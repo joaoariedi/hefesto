@@ -3,6 +3,15 @@
 <!-- Date: 2026-11-23 -->
 <!-- Revised 2026-11-23: plan review round 1 (11 changes) + the owner's answers to decisions 3 and 11; round 2 (13 changes); round 3 (6 changes); round 4 (4 changes); round 5 (4 changes); round 6's 3 changes applied as the owner's amendments on approval (A1–A3) -->
 
+## Amendment A7 (owner, 2026-11-28) — read before the sections below
+
+Amendment A7 — SC-002 relaxed for the verify sandbox (owner decision, 2026-11-28): rework 6 closes recipe writes to the
+real worktree at the OS layer, so the verify worker's sandbox gets `sandbox.filesystem.denyWrite` on the worktree and
+the git folders (`verify_deny_write` in `hooks/launch-item.sh`). Worker settings are built only in the launcher's
+`SETTINGS=` line, so SC-002 now allows that one line of `hooks/session-launch.sh` to change; every other launcher line,
+`tests/fixtures/launch-920.txt` and plan mode stay byte-unchanged, and the other roles' settings are unchanged (tested).
+Task T025 implements this.
+
 ## Amendment A6 (owner, 2026-11-26) — read before the sections below
 
 Amendment A6 — the five finders run when reproduction is unavailable (owner decision, 2026-11-26): A1's

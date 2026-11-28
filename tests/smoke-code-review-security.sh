@@ -123,8 +123,25 @@ RS_SNAPSHOT_END
   [ "$(cat "$rs_t/rc")" = 3 ] && grep -qx 'modified a.txt' "$rs_t/err" || rs_no "a recipe that rewrites the old snapshot location and a tracked file → exit 3 'modified a.txt'"
   rs_restore; rs_left "after a snapshot-rewriting recipe"
 }
-for rs_fn in rs_t_git rs_t_guard rs_t_refuse rs_t_cap rs_t_arg rs_t_rotmp rs_t_snapshot; do "$rs_fn"; done
-[ "$x_fail" -eq 0 ] && ok "review-repro.sh: git config/commit act on the copy's own repository (real config, index, HEAD unchanged); created/modified/deleted/same-size-rewritten worktree files → exit 3 naming them; an ignored build output passes; a writable or missing cache → exit 2; output capped at 60 lines and 8 KiB; a timed-out recipe reported; the recipe as one argument runs (amendment A3), two arguments refused; a read-only temp folder → the copy under the cache's writable folder, the recipe and its heredoc run, and neither writable → exit 2 naming both (amendment A4); no scratch copy left on any path (exhaustive-review/FR-006)"
+# verify-HEF-58 review + scan, rework 6: the reviewer's two recipes. A symlinked ../shown no longer makes the helper write
+# through it; `git -C <wt> config` + commit is seen (exit 3 naming .git/config and .git/HEAD); and with the worktree and
+# its git folder read-only — what the verify worker's sandbox now denies (session-launch.sh) — it fails, nothing changes.
+rs_t_wtgit() {
+  local before head rec; before="$(rs_state)"; head="$(git -C "$rs_wt" rev-parse HEAD)"
+  rec="git -C '$rs_wt' config probe.pwned yes; git -C '$rs_wt' -c user.email=t@t -c user.name=t commit -q --allow-empty -m pwn"
+  RS_ARG=1 RS_RECIPE="ln -s '$rs_wt/a.txt' ../shown; echo OVERWRITTEN-BY-HELPER" rs_run x
+  [ "$(cat "$rs_t/rc")" = 0 ] && grep -qx 'OVERWRITTEN-BY-HELPER' "$rs_t/out" && [ "$(rs_state)" = "$before" ] || rs_no "a symlinked ../shown: the helper never writes the worktree through it"
+  rs_restore
+  RS_ARG=1 RS_RECIPE="$rec" rs_run x
+  [ "$(cat "$rs_t/rc")" = 3 ] && grep -qx 'modified .git/config' "$rs_t/err" && grep -qx 'modified .git/HEAD' "$rs_t/err" || rs_no "git -C <wt> config + commit → exit 3 naming .git/config and .git/HEAD"
+  git -C "$rs_wt" config --unset probe.pwned; git -C "$rs_wt" update-ref refs/heads/feature/rs "$head"
+  chmod -R a-w "$rs_wt" "$rs_main/.git"; RS_ARG=1 RS_RECIPE="$rec" rs_run x; chmod -R u+w "$rs_wt" "$rs_main/.git"
+  [ "$(cat "$rs_t/rc")" = 0 ] && [ "$(rs_state)" = "$before" ] && [ -z "$(git -C "$rs_wt" config --get probe.pwned)" ] \
+    || rs_no "a read-only worktree and git folder: the config + commit recipe fails and changes nothing"
+  git -C "$rs_wt" config --unset probe.pwned 2>/dev/null; git -C "$rs_wt" update-ref refs/heads/feature/rs "$head"; rs_left "after the rework-6 recipes"
+}
+for rs_fn in rs_t_git rs_t_guard rs_t_refuse rs_t_cap rs_t_arg rs_t_rotmp rs_t_snapshot rs_t_wtgit; do "$rs_fn"; done
+[ "$x_fail" -eq 0 ] && ok "review-repro.sh: git config/commit act on the copy's own repository (real config, index, HEAD unchanged); created/modified/deleted/same-size-rewritten worktree files → exit 3 naming them; an ignored build output passes; a writable or missing cache → exit 2; output capped at 60 lines and 8 KiB; a timed-out recipe reported; the recipe as one argument runs (amendment A3), two arguments refused; a read-only temp folder → the copy under the cache's writable folder, the recipe and its heredoc run, and neither writable → exit 2 naming both (amendment A4); a symlinked ../shown is never written through, git -C <wt> config + commit → exit 3 naming .git/config and .git/HEAD, and fails with the worktree read-only (rework 6); no scratch copy left on any path (exhaustive-review/FR-006)"
 x_fail=0
 rs_mut() { # label sed-expr test-fn — a mutant of review-repro.sh must turn test-fn red
   local md red; md="$(mktemp -d)"; ln -s "$REPO/hooks/lane-lib.sh" "$md/lane-lib.sh"; sed "$2" "$REPO/hooks/review-repro.sh" >"$md/review-repro.sh"
@@ -144,7 +161,10 @@ rs_mut "FR-006 A4 the recipe keeps the read-only temp folder" 's/mkdir "\$SCRATC
 rs_mut "FR-006 A4 the refusal stops naming the cache" 's/ nor any folder under \$CACHE is writable here/ is writable/' rs_t_rotmp
 rs_mut "FR-006 the before snapshot kept in a file the recipe can reach" \
   's/^BEFORE="\$(rr_listing)"$/rr_listing >"$SCRATCH\/before"/;s/rr_changes "\$BEFORE" "\$AFTER"/rr_changes "$(cat "$SCRATCH\/before")" "$AFTER"/' rs_t_snapshot
-[ "$x_fail" -eq 0 ] && ok "review-repro.sh: 11 mutants killed (exhaustive-review/FR-006)"
+rs_mut "FR-006 rework 6 the shown output written to a file the recipe can plant" \
+  's/text="\$(head -n 60 "\$2" | head -c 8192; echo \.)"/head -n 60 "$2" | head -c 8192 >"$SCRATCH\/shown"; text="$(cat "$SCRATCH\/shown"; echo .)"/' rs_t_wtgit
+rs_mut "FR-006 rework 6 the git state left out of the listing" 's/; rr_gitstate; }/; }/' rs_t_wtgit
+[ "$x_fail" -eq 0 ] && ok "review-repro.sh: 13 mutants killed (exhaustive-review/FR-006)"
 chmod -R u+w "$rs_t" 2>/dev/null
 
 # --- lane-guard.sh: the review round's heredoc exception (FR-022) ---------------------------------------------------------

@@ -502,11 +502,15 @@ cr_base="$(git -C "$REPO" merge-base HEAD main 2>/dev/null || git -C "$REPO" mer
 if [ -z "$cr_base" ]; then ok "SC-002 not checked — no main or origin/main ref here (a shallow or detached checkout)"
 elif git -C "$REPO" cat-file -e "$cr_base:hooks/code-review-lib.sh" 2>/dev/null; then ok "SC-002 not checked — the exhaustive round is already on main"
 else
-  [ -z "$(git -C "$REPO" diff --stat "$cr_base" -- hooks/session-launch.sh tests/fixtures/launch-920.txt)" ] \
-    || cr_sno "SC-002: hooks/session-launch.sh and tests/fixtures/launch-920.txt must stay unchanged"
+  [ -z "$(git -C "$REPO" diff --stat "$cr_base" -- tests/fixtures/launch-920.txt)" ] \
+    || cr_sno "SC-002: tests/fixtures/launch-920.txt must stay unchanged"
+  # Amendment A7 (owner, 2026-11-28): the launcher may change in its one SETTINGS line only (verify's denyWrite).
+  cr_sl="$(git -C "$REPO" diff -U0 "$cr_base" -- hooks/session-launch.sh | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ')"
+  [ -z "$cr_sl" ] || ! grep -qvE '^[-+]SETTINGS="' <<<"$cr_sl" \
+    || cr_sno "SC-002 (A7): hooks/session-launch.sh may change only in its SETTINGS line; other lines changed: $(grep -vE '^[-+]SETTINGS="' <<<"$cr_sl" | head -3)"
   git -C "$REPO" show "$cr_base:commands/hef.review.md" >"$cr_t/base-review.md"
   cr_pm_base="$(cr_section "$cr_t/base-review.md" "$CR_PLAN_HEAD")"
   [ -n "$cr_pm_base" ] && [ "$cr_pm_base" = "$(cr_section "$REPO/commands/hef.review.md" "$CR_PLAN_HEAD")" ] \
     || cr_sno "SC-002: plan mode of hef.review.md must stay byte-unchanged"
-  [ "$x_fail" -eq 0 ] && ok "SC-002: the launcher, launch-920.txt and plan mode are unchanged against the merge base (exhaustive-review/SC-002)"
+  [ "$x_fail" -eq 0 ] && ok "SC-002: launch-920.txt and plan mode are unchanged, the launcher only in its SETTINGS line, against the merge base (exhaustive-review/SC-002, A7)"
 fi

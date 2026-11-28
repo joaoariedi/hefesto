@@ -17,7 +17,9 @@
 #
 # Stdout: `exit: <n>` then the output, capped at 60 lines and 8 KiB. Exit 0 after a run, whatever the recipe's status
 # (the status is data); 2 = refused (not inside the OS sandbox, no cache folder to probe, empty recipe, no scratch
-# folder); 3 = the worktree changed during the run, each path on stderr as `created|modified|deleted <path>`.
+# folder); 3 = the worktree changed during the run, each path on stderr as `created|modified|deleted <path>` — its
+# repository's HEAD, config, index and hooks folder as the pseudo-paths .git/HEAD, .git/config, .git/index, .git/hooks.
+# A verify worker's sandbox also denies writes to the worktree and its git folder (session-launch.sh): this is layer two.
 # The scratch copy is removed on every exit path (trap right after mktemp).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -60,15 +62,29 @@ case $# in
 esac
 grep -q '[^[:space:]]' "$SCRATCH/.hef-recipe.sh" || refuse "empty recipe — pass it as one single-quoted argument or a quoted heredoc"
 
+rr_git() { git -c core.fsmonitor=false -C "$TOP" "$@"; }   # the real repository, never a recipe-planted fsmonitor
 rr_files() { # NUL-separated paths relative to $TOP: tracked + unignored (never .git, never an ignored build output)
-  if [ "$USE_GIT" = 1 ]; then git -C "$TOP" ls-files -z --cached --others --exclude-standard
+  if [ "$USE_GIT" = 1 ]; then rr_git ls-files -z --cached --others --exclude-standard
   else (cd "$TOP" && find . -name .git -prune -o \( -type f -o -type l \) -print0) \
     | while IFS= read -r -d '' f; do printf '%s\0' "${f#./}"; done
   fi
 }
-rr_listing() { # → "<path><TAB><checksum> <size>" per file, sorted; a tracked file gone from disk is simply absent
-  (cd "$TOP" && rr_files | xargs -0 cksum 2>/dev/null) \
-    | sed -E "s/^([0-9]+) ([0-9]+) (.*)\$/\\3$(printf '\t')\\1 \\2/" | LC_ALL=C sort
+rr_listing() { # → "<path><TAB><checksum> <size>" per file, then the git state, sorted; a file gone from disk is absent
+  { (cd "$TOP" && rr_files | xargs -0 cksum 2>/dev/null) \
+    | sed -E "s/^([0-9]+) ([0-9]+) (.*)\$/\\3$(printf '\t')\\1 \\2/"; rr_gitstate; } | LC_ALL=C sort
+}
+# verify-HEF-58 review + scan (rework 6): `git -C <worktree> config|commit` changes no file of the listing above, yet
+# moves the branch and writes the repository's config (a core.hooksPath there runs in every later git call). So the
+# listing also carries what git could change from here — HEAD, the config git reads, the index, the hooks folder — each
+# as one pseudo-path under .git/. The verify worker's sandbox denies these writes (session-launch.sh, launch-item.sh);
+# this is the second layer. Its readers run with fsmonitor off, so a planted core.fsmonitor never runs here.
+rr_gitstate() {
+  [ "$USE_GIT" = 1 ] || return 0
+  local h; h="$(rr_git rev-parse --path-format=absolute --git-path hooks 2>/dev/null)"
+  printf '.git/HEAD\t%s\n' "$(rr_git rev-parse HEAD 2>/dev/null) $(rr_git symbolic-ref -q HEAD 2>/dev/null)"
+  printf '.git/config\t%s\n' "$(rr_git config --list --show-origin 2>/dev/null | cksum)"
+  printf '.git/index\t%s\n' "$(rr_git ls-files -s 2>/dev/null | cksum)"
+  printf '.git/hooks\t%s\n' "$( { [ -z "$h" ] || find "$h" -exec cksum {} + 2>/dev/null; } | cksum)"
 }
 rr_copy() { # the files into $SCRATCH/w, then its own repository with a fixed identity (no hooks, no signing)
   mkdir "$SCRATCH/w" || refuse "cannot make $SCRATCH/w"
@@ -90,14 +106,18 @@ rr_changes() { # before after (listings as text) → "created|modified|deleted <
   pc="$(LC_ALL=C comm -3 <(rr_lines "$b") <(rr_lines "$a") | sed "s/^$(printf '\t')//" | cut -f1 | LC_ALL=C sort -u)"
   LC_ALL=C comm -12 <(rr_lines "$pc") <(LC_ALL=C comm -12 <(rr_lines "$pb") <(rr_lines "$pa")) | while IFS= read -r p; do echo "modified $p"; done
 }
+# The shown part is kept in a variable, never in a file: the recipe runs inside $SCRATCH and could plant $SCRATCH/shown
+# as a symlink to a worktree file, which this write would then overwrite after the "after" listing was taken — exit 0,
+# the change unseen (verify-HEF-58 review, rework 6: `ln -s <wt>/tracked.txt ../shown`).
 rr_print() { # $1 status, $2 output file → `exit: <n>` and the output, capped at 60 lines and 8 KiB
-  local lines bytes shown
+  local lines bytes text nb nl
   echo "exit: $1"
-  head -n 60 "$2" | head -c 8192 >"$SCRATCH/shown"; cat "$SCRATCH/shown"
-  lines="$(wc -l <"$2" | tr -d ' ')"; bytes="$(wc -c <"$2" | tr -d ' ')"; shown="$(wc -c <"$SCRATCH/shown" | tr -d ' ')"
-  [ "$bytes" -gt "$shown" ] || return 0
-  [ -n "$(tail -c 1 "$SCRATCH/shown")" ] && echo   # a cut mid-line: the notice starts on its own line
-  printf '… +%s lines / %s bytes cut\n' "$((lines - $(wc -l <"$SCRATCH/shown" | tr -d ' ')))" "$((bytes - shown))"
+  text="$(head -n 60 "$2" | head -c 8192; echo .)"; text="${text%.}"; printf '%s' "$text"
+  lines="$(wc -l <"$2" | tr -d ' ')"; bytes="$(wc -c <"$2" | tr -d ' ')"
+  nb="$(printf '%s' "$text" | wc -c | tr -d ' ')"; nl="$(printf '%s' "$text" | wc -l | tr -d ' ')"
+  [ "$bytes" -gt "$nb" ] || return 0
+  [ "${text: -1}" = $'\n' ] || echo   # a cut mid-line: the notice starts on its own line
+  printf '… +%s lines / %s bytes cut\n' "$((lines - nl))" "$((bytes - nb))"
   return 0
 }
 
