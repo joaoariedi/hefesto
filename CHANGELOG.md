@@ -37,6 +37,10 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+## [9.6.0] - 2026-11-29
+
+**A code review now blocks only on what five independent finders report and a fresh verifier tries to reproduce, and the verify worker that runs those reproductions can no longer write the code it is judging.**
+
 ### Added
 
 - **The code review is exhaustive and reproduces what it blocks on** (HEF-58; `commands/hef.review.md`,
@@ -58,7 +62,22 @@ it is what caught the hand-bumped era:
   `evals/README.md`): 15 per-defect cases from the rejected rounds of three earlier items, 3 item replays at each
   item's first rejected commit, 3 controls at the merged heads, and the permission probe. They are graded on the
   spawns and on the defect reported as a blocker. Reproduction is not graded, because the eval sandbox has no
-  writable scratch folder. The results table is `not yet measured` until a person runs them.
+  writable scratch folder. First results (2026-11-26, in `evals/README.md`): the d22-3 case found its defect in 3 of 3 runs and the HEF-22 item replay found 3 of 3; the HEF-25 and HEF-31 item replays each missed at least one defect, and the controls over-block in the eval sandbox. The other 14 per-defect cases are not yet measured.
+
+### Security
+
+- **The verify worker's sandbox denies writes to the worktree and the repository's git folders** (HEF-58 rework 6;
+  `hooks/launch-item.sh` `verify_deny_write`, the launcher's settings line). A review recipe is derived from an
+  untrusted diff; before this, one could write the real worktree through an absolute path, a symlink or
+  `git -C <worktree> config|commit`, and a `core.hooksPath` set there would run in every later git call. The other
+  roles keep their writable worktree. `review-repro.sh` stays the second layer: it keeps its own output and its
+  "before" checksums in shell variables the recipe cannot reach, checks `.git` HEAD, config, index and hooks after
+  every recipe (exit 3 naming the file), and runs git with `core.fsmonitor=false`.
+- **The lane-guard heredoc exception is an allow-list** (rework rounds 2 and 5): its matching runs under `LC_ALL=C`,
+  and any byte outside printable ASCII, tab or newline on the head line or a delimiter-candidate line refuses the
+  command. This closes the CR, FF/VT and Unicode-space bypasses as a class.
+- **`code-review-check` fails closed** on any line it cannot read, accepts only the five named finders on one
+  `Finders:` line, and treats a tagged finding under Open questions as `INCOMPLETE`.
 
 ## [9.5.0] - 2026-11-23
 
