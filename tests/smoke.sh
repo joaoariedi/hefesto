@@ -6223,6 +6223,18 @@ l3l register LT-5 --ref TODO.md#LT-1 >/dev/null 2>&1 || l3l init LT-5 --kind tas
 git -C "$l3_t" worktree add -q "$l3_t/.claude/worktrees/LT-5" -b LT-5 >/dev/null 2>&1; l3l record LT-5 --worktree "$l3_t/.claude/worktrees/LT-5" --branch LT-5 >/dev/null 2>&1
 l3v() { (cd "$l3_t" && PATH="$l3_bin:$PATH" CLAUDE_CONFIG_DIR="$l3_cfg" HEFESTO_TRUSTED_TOP="${L3_TT:-$l3_t}" bash "${L3_SL:-$SL}" verify LT-5 --dry-run 2>&1); }
 l3v | grep -qF -- '--name verify-LT-5' || { bad "lane mode: a verify dry run over a sound worktree must print its line: $(l3v | head -c 300)"; l3_fail=1; }
+# verify-HEF-58 rework 6: a verify worker's sandbox may not write the worktree, the git folder, nor the worktree's admin
+# dir (a recipe's `git -C <wt> config|commit`, a symlinked ../shown); the cache stays its one writable folder, and the
+# building roles keep the worktree writable. Parsed as JSON from the dry-run line, as above.
+l3_dw() { grep -oE -- "--settings '[^']*'" | sed -E "s/^--settings '(.*)'$/\1/"; }
+l3_dwq='(.sandbox.filesystem.denyWrite // []) as $d | ($d | index($w)) != null and ($d | index($g)) != null and ($d | index($a)) != null and .sandbox.filesystem.allowWrite == [$c]'
+l3_dwa=(--arg w "$l3_t/.claude/worktrees/LT-5" --arg g "$l3_t/.git" --arg a "$(sed -n 's/^gitdir: //p' "$l3_t/.claude/worktrees/LT-5/.git")" --arg c "$SMOKE_XDG/hefesto/worker-cache/$(basename "$l3_t")-$(printf '%s' "$l3_t" | cksum | cut -d' ' -f1)")
+jq -e "${l3_dwa[@]}" "$l3_dwq" <<<"$(l3v | l3_dw)" >/dev/null 2>&1 || { bad "verify: the worker settings must deny writes to the worktree, its git folder and admin dir, the cache the one allowWrite: $(l3v | l3_dw)"; l3_fail=1; }
+jq -e 'has("sandbox") and (.sandbox.filesystem | has("denyWrite") | not)' <<<"$(l3s implement LT-1 --dry-run 2>&1 | l3_dw)" >/dev/null 2>&1 || { bad "implement: a building worker's settings must carry no denyWrite"; l3_fail=1; }
+for l3_dwm in "s/'\[\$w, \$t, \$g, \$a\]/'[]/" "s/, \$g, \$a\]/]/"; do
+  L3_SL="$l3_md/session-launch.sh"; l3_mut launch-item.sh "$l3_dwm"
+  jq -e "${l3_dwa[@]}" "$l3_dwq" <<<"$(l3v | l3_dw)" >/dev/null 2>&1 && { bad "mutation survived ($l3_dwm): the verify denyWrite weakened, yet the settings still deny"; l3_fail=1; }; l3_restore launch-item.sh; L3_SL=""
+done
 grep -qF 'not the main checkout hefesto-setup.sh trusted' <<<"$(L3_TT=/elsewhere l3v)" || { bad "lane mode: a launch outside the trusted folder must be refused"; l3_fail=1; }
 l3_o="$(cd "$l3_t/.claude/worktrees/LT-5" && PATH="$l3_bin:$PATH" CLAUDE_CONFIG_DIR="$l3_cfg" HEFESTO_TRUSTED_TOP="$l3_t" bash "$SL" implement LT-1 --dry-run 2>&1)"
 grep -qF 'is not the main checkout hefesto-setup.sh trusted' <<<"$l3_o" || { bad "lane mode: a launch from an item worktree (its config is a worker's) must be refused: $(head -c 200 <<<"$l3_o")"; l3_fail=1; }
@@ -7109,6 +7121,8 @@ grep -qF '/sandbox' "$REPO/docs/install.md" || { bad "install.md no longer tells
 . "$REPO/tests/smoke-forward-routing.sh"   # part 17b: the routing mutations, then part 17's fixture removed (HEF-31 merge-forward FR-017)
 . "$REPO/tests/smoke-rework.sh"            # part 18: a verify FAIL goes back to the build stage, up to verify_rounds (HEF-57 verify-fix-loop)
 . "$REPO/tests/smoke-rework-ruling.sh"     # part 18b: a disputed finding, the person's ruling, and the verify it reaches (HEF-57 verify-fix-loop)
+. "$REPO/tests/smoke-code-review.sh"       # part 19: the exhaustive review round's check, route and shape (HEF-58 exhaustive-review)
+. "$REPO/tests/smoke-code-review-security.sh"  # part 19s: review-repro.sh and the lane-guard heredoc exception (HEF-58 exhaustive-review)
 
 # 9.3.0: a plugin command resolves only as /hefesto:hef.<name> (code.claude.com/docs/en/plugins/components.md), so a
 # command written for a person to type — or for a session to tell a person — is never the bare /hef.<name>.
