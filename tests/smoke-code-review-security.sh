@@ -302,8 +302,12 @@ if [ -n "$LG_U8" ]; then
     && ok "lane-guard: with the byte allow-list off, LC_ALL=C alone denies every head-line byte under $LG_U8" \
     || { bad "lane-guard: with the byte allow-list off, a head-line byte got through under $LG_U8 — LC_ALL=C does not hold"; x_fail=1; }
   rm -rf "$lg_md"
-  lg_mut "FR-022 LC_ALL=C dropped (with the byte allow-list off)" \
-    's/heredoc_bytes_ok "\$word" || return 1/true/;s/local LC_ALL=C /local /' lg_t_head
+  # The mutant differs from the guard only where the locale classes U+2003 as [[:blank:]] (glibc); macOS bash 3.2's
+  # UTF-8 locale does not, so there dropping LC_ALL=C is an equivalent mutant (CI smoke-macos, PR #226, 2026-11-28).
+  if LC_ALL="$LG_U8" bash -c 's="$(printf "\342\200\203")"; [[ "$s" == [[:blank:]] ]]' 2>/dev/null; then
+    lg_mut "FR-022 LC_ALL=C dropped (with the byte allow-list off)" \
+      's/heredoc_bytes_ok "\$word" || return 1/true/;s/local LC_ALL=C /local /' lg_t_head
+  else ok "lane-guard: $LG_U8 here does not class U+2003 as blank, so dropping LC_ALL=C is an equivalent mutant — not run"; fi
 else
   ok "lane-guard: no UTF-8 locale on this host (en_US.UTF-8, C.UTF-8) — the LC_ALL=C-only check is skipped; the byte cases ran"
 fi
