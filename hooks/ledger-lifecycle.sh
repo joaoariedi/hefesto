@@ -181,8 +181,9 @@ HEF_PLAIN_REF_RE='^[A-Za-z0-9._/,@%][A-Za-z0-9._/+,=@%-]*$'
 # One key per PR whatever its spelling (HEF-60 D1): host without www. or a trailing dot, owner, repo lower-cased, the
 # number as an integer, the tail dropped; an unparseable URL has no key ("") and matches nothing.
 # shellcheck disable=SC2016  # a jq program, single-quoted on purpose
-JQ_PRKEY='def prkey: (. // "") | (capture("^https://(?:www\\.)?(?<h>[^/]+?)\\.?/(?<o>[^/]+)/(?<r>[^/]+)/pull/(?<n>[0-9]+)") // null)
-  | if . == null then "" else "\(.h | ascii_downcase)/\(.o | ascii_downcase)/\(.r | ascii_downcase)/\(.n | tonumber)" end;'
+# The whole URL is lower-cased first, so `WWW.` folds as `www.` does (HEF-60 review F1).
+JQ_PRKEY='def prkey: (. // "") | ascii_downcase | (capture("^https://(?:www\\.)?(?<h>[^/]+?)\\.?/(?<o>[^/]+)/(?<r>[^/]+)/pull/(?<n>[0-9]+)") // null)
+  | if . == null then "" else "\(.h)/\(.o)/\(.r)/\(.n | tonumber)" end;'
 forward_cmd() {   # forward <id> --verdict conflict|behind [--past-cap --by <name>]
   local id="${1:-}" v="" past=0 by="" e st hb wt why
   [ -n "$id" ] || usage; shift
@@ -231,7 +232,7 @@ forward_url_why() { # $1 entry JSON → a reason on stdout when the recorded URL
   # the value is never echoed: record --pr takes any string and this reason reaches a question file a lane reads
   # (HEF-31 verify r3, scan) — the person reads .pr.url from `ledger.sh show <id>`
   if [[ "$u" =~ ^https://[A-Za-z0-9.-]+:[0-9]+/ ]]; then
-    echo "the recorded PR URL names a port — a merge forward does not support one; merge it forward by hand (ledger.sh show <id> has the URL)"
+    echo "the recorded PR URL names a port — a merge forward does not support one; merge it forward by hand (ledger.sh show $(jq -r .id <<<"$1") has the URL)"
   else echo "the recorded PR URL is not https://<host>/<owner>/<repo>/pull/<n>[/<path>] — record the right one (ledger.sh record <id> --pr <url>), then merge forward again"; fi
 }
 

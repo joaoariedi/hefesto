@@ -48,7 +48,7 @@ cnf_child() { # cnf_child <part> [smoke-cnf.sh copy] [code run after cnf_start] 
   LC_ALL=C "$BASH" -c '. "$1"; ok() { :; }; bad() { echo "FAIL $1"; }; cnf_start "$2/log"; eval "$4"; . "$3"; cnf_finish' \
     _ "${2:-$REPO/tests/smoke-cnf.sh}" "$cnf_t" "$1" "${3:-}" 2>"$cnf_t/child.err"
 }
-cnf_hit() { grep -qF 'FAIL a test called an undefined command' <<<"$1"; }
+cnf_hit() { grep -q 'FAIL a test called an undefined command.*hef_undefined_fn_xyz' <<<"$1"; }   # the FAIL names the command (FR-011)
 cnf_mut() { # cnf_mut <sed> → a mutated copy of this file at $cnf_t/cnf.mut (0), or bad + 1
   sed "$1" "$REPO/tests/smoke-cnf.sh" > "$cnf_t/cnf.mut"
   ! cmp -s "$cnf_t/cnf.mut" "$REPO/tests/smoke-cnf.sh" || { bad "smoke-cnf mutation did not apply: $1"; return 1; }

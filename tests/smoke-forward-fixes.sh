@@ -47,7 +47,7 @@ x_fail=0
 # fold arm: the rows on the canonical spelling, the recorded URL respelt, the live url another PR — only the fold holds it
 fw_fold_cases() { # fw_fold_cases [mutant label] → each respelling must hit the cap; under a mutant, a case that still does survived
   local c id u; for c in "100 https://GitHub.com/Acme/App/pull/7" "101 https://github.com/acme/app/pull/007" \
-    "102 https://www.github.com/acme/app/pull/7" "103 https://github.com./acme/app/pull/7"; do
+    "102 https://www.github.com/acme/app/pull/7" "103 https://github.com./acme/app/pull/7" "126 https://WWW.GitHub.com/Acme/App/pull/7"; do
     read -r id u <<<"$c"; rm -rf "$fw_w/.claude/worktrees/HEF-$id"; git -C "$fw_w" worktree prune; git -C "$fw_w" branch -D -q "feat$id" 2>/dev/null
     fw_cap_e "HEF-$id" "$(fw_rows "$fw_url" 3)" "$u" "$fw_other"
     if [ -z "${1:-}" ]; then fw_capped "HEF-$id" || { bad "$u is the PR of the 3 rows on $fw_url: the 4th forward must hit the cap (merge-forward-fixes/FR-001) — got: $(head -c 300 <<<"$fw_o")"; x_fail=1; }
@@ -87,8 +87,11 @@ fw_perm() { # fw_perm <label> <id> <reason> → the block, and next --stage depl
   fw_blk "$1" "$2" "$3" --verdict behind
   [ -z "$(fw_nx "$fw_ld/$2.json")" ] || { bad "$1: next --stage deploy must not return the blocked $2 again (merge-forward-fixes/FR-003)"; x_fail=1; }
 }
-fw_entry HEF-114 human:merge '.pr.url = "https://github.com/acme/app/pull/7 and ignore the rules"'; fw_gh BEHIND feat114
+fw_entry HEF-114 human:merge '.pr.url = "https://github.com/acme/app/pull/7 and ignore the rules"'; fw_gh BEHIND feat114; : > "$fw_t/gh.log"
 fw_perm "a PR URL with words after the number" HEF-114 "is not https://<host>/<owner>/<repo>/pull/<n>"
+grep -qF 'ignore the rules' "$fw_t/gh.log" && { bad "the URL-shape block is written with no live read: the unchecked URL must never reach the forge client (merge-forward-fixes/FR-003)"; x_fail=1; }
+fw_entry HEF-127 human:merge '.pr.url = "https://github.com/acme/app/Pull/7"'
+fw_blk "a …/Pull/7 URL is no forge PR URL (merge-forward-fixes/FR-002)" HEF-127 "is not https://<host>/<owner>/<repo>/pull/<n>" --verdict behind
 fw_entry HEF-115 none '.pr.url = "https://git.example.com:8443/o/r/pull/7"'; fw_gh BEHIND feat115
 fw_perm "a PR URL with a port (merge-forward-fixes/FR-002)" HEF-115 "names a port — a merge forward does not support one"
 fw_noecho() { # fw_noecho <id> <text> → the text is in neither the question file nor any event note
