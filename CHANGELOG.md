@@ -37,6 +37,10 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+## [9.6.1] - 2026-11-30
+
+**Merge-forward fixes: the six defects HEF-58's exhaustive review reproduced on the code shipped in 9.4.4–9.6.0, plus a suite that now fails when a test part calls a command that does not exist.**
+
 ### Fixed
 
 - **The merge forward's cap counts per PR, whatever the URL's spelling** (HEF-60, merge-forward-fixes FR-001;
