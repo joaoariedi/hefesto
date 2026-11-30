@@ -61,10 +61,12 @@ fw_capped HEF-104 || { bad "the forge's own url is the 3 rows' PR: the cap must 
 # forge_url row arm: the rows recorded the renamed spelling and the forge's url; recorded and live are both the forge's
 fw_cap_e HEF-105 "$(fw_rows "$fw_ren" 3) | .forwards |= map(.forge_url = \"$fw_url\")" "$fw_url" "$fw_url"
 fw_capped HEF-105 || { bad "rows whose forge_url is this PR count toward its cap (merge-forward-fixes/FR-001) — got: $(head -c 300 <<<"$fw_o")"; x_fail=1; }
-# control: rows on another PR (pull/8) → no cap, the entry moves, the row records forge_url
-fw_cap_e HEF-106 "$(fw_rows "https://github.com/acme/app/pull/8" 3)" "$fw_url" "$fw_url"
+# control: rows on another PR (pull/8) → no cap, the entry moves, the row records forge_url — the live url spelt apart
+# from the recorded .pr.url, so a row that recorded .pr.url as forge_url cannot pass
+fw_live="https://GitHub.com/Acme/App/pull/7"
+fw_cap_e HEF-106 "$(fw_rows "https://github.com/acme/app/pull/8" 3)" "$fw_url" "$fw_live"
 fw_moves "rows on pull/8 do not cap pull/7" HEF-106 --verdict conflict
-fw_j HEF-106 "(.forwards | length) == 4 and .forwards[3].forge_url == \"$fw_url\"" || { bad "a new forward row records the forge's url as forge_url (merge-forward-fixes/FR-001) — got: $(jq -c '.forwards[3]' "$fw_ld/HEF-106.json")"; x_fail=1; }
+fw_j HEF-106 "(.forwards | length) == 4 and .forwards[3].forge_url == \"$fw_live\" and .forwards[3].pr_url == \"$fw_url\"" || { bad "a new forward row records the forge's url as forge_url (merge-forward-fixes/FR-001) — got: $(jq -c '.forwards[3]' "$fw_ld/HEF-106.json")"; x_fail=1; }
 # --past-cap --by still moves a respelt PR at the cap
 fw_cap_e HEF-107 "$(fw_rows "$fw_url" 3)" "https://GitHub.com/Acme/App/pull/7" "$fw_url"
 fw_moves "--past-cap --by past a respelt cap" HEF-107 --verdict conflict --past-cap --by p
@@ -75,7 +77,9 @@ fw_mut ledger-lifecycle.sh 's#, (\$st\.url | prkey)##' && { fw_cap_e HEF-108 "$(
   fw_capped HEF-108 && fw_survived "the live url's key dropped, yet the renamed recording hit the cap"; }; fw_unmut
 fw_mut ledger-lifecycle.sh 's#, (\.forge_url | prkey)##' && { fw_cap_e HEF-109 "$(fw_rows "$fw_ren" 3) | .forwards |= map(.forge_url = \"$fw_url\")" "$fw_url" "$fw_url"
   fw_capped HEF-109 && fw_survived "the rows' forge_url key dropped, yet rows on the renamed spelling hit the cap"; }; fw_unmut
-[ "$x_fail" -eq 0 ] && ok "the cap holds on GitHub.com/Acme/App, pull/007, www., a trailing dot (fold), a renamed recording (live url), rows with forge_url; pull/8 counts from zero and records forge_url; --past-cap --by moves it; the three key-arm mutants caught (merge-forward-fixes/FR-001 merge-forward-fixes/FR-013)"
+fw_mut ledger-lifecycle.sh 's#forge_url: \$st\.url#forge_url: .pr.url#' && { fw_cap_e HEF-128 "$(fw_rows "https://github.com/acme/app/pull/8" 3)" "$fw_url" "$fw_live"
+  fw forward HEF-128 --verdict conflict >/dev/null 2>&1; fw_j HEF-128 ".forwards[3].forge_url == \"$fw_live\"" && fw_survived "forge_url recorded from .pr.url, yet the row held the live url"; }; fw_unmut
+[ "$x_fail" -eq 0 ] && ok "the cap holds on GitHub.com/Acme/App, pull/007, www., a trailing dot (fold), a renamed recording (live url), rows with forge_url; pull/8 counts from zero and records the live url as forge_url; --past-cap --by moves it; the three key-arm mutants and the forge_url-source mutant caught (merge-forward-fixes/FR-001 merge-forward-fixes/FR-013)"
 
 # --- defect 2: a permanent refusal is one conflict block, never redispatched (merge-forward-fixes/FR-002–FR-004) ----------
 head_ "Merge forward fixes: a refusal the PR's own data decides blocks conflict; a transient one changes nothing (merge-forward-fixes FR-002 FR-003 FR-004)"
