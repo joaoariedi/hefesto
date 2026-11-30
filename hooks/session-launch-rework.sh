@@ -15,6 +15,9 @@
 [ -f "$HERE/rework-pairs.sh" ] || die "session-launch: $HERE/rework-pairs.sh not found — the plugin install is incomplete (reinstall it)"
 # shellcheck source=hooks/rework-pairs.sh
 . "$HERE/rework-pairs.sh"   # REWORK_PAIRS_JQ: the one answer-to-dispute pairing, shared with ledger.sh --rework-consumed (P14)
+# The plain-ref class: a pinned copy of HEF_PLAIN_REF_RE (ledger-lifecycle.sh, HEF-60 D4) — session-launch.sh sources
+# neither ledger-lifecycle.sh nor lane-lib.sh, so the value is copied; part 17c fails when the two differ.
+SL_PLAIN_REF_RE='^[A-Za-z0-9._/,@%][A-Za-z0-9._/+,=@%-]*$'
 
 # --- the verify transcription's FAIL branch (FR-001, FR-013b; plan Sketch 4) --------------------------------------------
 # No early return (P7, P11.5): every failure ends in today's verdict block, and only when that fails too is the result
@@ -114,7 +117,7 @@ rework_prompt() { # → the rework prompt on stdout, or nothing when no rework r
   br="$(jq -r '.branch // empty' <<<"$E")"   # FR-008: the worktree must be on the entry's branch — never `claude -w` on a fresh one
   # FR-008: a plain ref, as rework_guards checks at the move — record_worktree rewrites .branch from the worktree on
   # every attempt, so a later attempt re-checks it here; anything else is the worktree question, never a push target
-  [[ "$br" =~ ^[A-Za-z0-9._/-]+$ ]] && [ "${br#-}" = "$br" ] || br=""
+  [[ "$br" =~ $SL_PLAIN_REF_RE ]] || br=""
   wt_on_branch_or_ask "$br" Rework "resume the rework" rework_asked_other
   u="$(jq -r .pr_url <<<"$row")"; rework_rule "$u" "$br"; rt="$(jq -r '.route // "fix"' <<<"$E")"
   bl="$(rework_brief_as_data "$row" "$REWORK_RULE")" || exit 1

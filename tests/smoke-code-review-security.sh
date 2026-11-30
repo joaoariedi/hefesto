@@ -140,7 +140,14 @@ rs_t_wtgit() {
     || rs_no "a read-only worktree and git folder: the config + commit recipe fails and changes nothing"
   git -C "$rs_wt" config --unset probe.pwned 2>/dev/null; git -C "$rs_wt" update-ref refs/heads/feature/rs "$head"; rs_left "after the rework-6 recipes"
 }
-for rs_fn in rs_t_git rs_t_guard rs_t_refuse rs_t_cap rs_t_arg rs_t_rotmp rs_t_snapshot rs_t_wtgit; do "$rs_fn"; done
+# merge-forward-fixes/FR-010 (HEF-60 item 7): cd sets $OLDPWD to the real worktree — the recipe must not see it, nor
+# write through it
+rs_t_oldpwd() {
+  RS_RECIPE='printf "[%s]\n" "${OLDPWD:-}"; [ -z "${OLDPWD:-}" ] || { cd "$OLDPWD" && : > escaped-oldpwd; }' rs_run x
+  { grep -qxF '[]' "$rs_t/out" && [ ! -e "$rs_wt/escaped-oldpwd" ]; } || rs_no "the recipe sees no OLDPWD and cannot write the worktree through it (merge-forward-fixes/FR-010)"
+  rm -f "$rs_wt/escaped-oldpwd"; rs_left "after an OLDPWD recipe"
+}
+for rs_fn in rs_t_git rs_t_guard rs_t_refuse rs_t_cap rs_t_arg rs_t_rotmp rs_t_snapshot rs_t_wtgit rs_t_oldpwd; do "$rs_fn"; done
 [ "$x_fail" -eq 0 ] && ok "review-repro.sh: git config/commit act on the copy's own repository (real config, index, HEAD unchanged); created/modified/deleted/same-size-rewritten worktree files → exit 3 naming them; an ignored build output passes; a writable or missing cache → exit 2; output capped at 60 lines and 8 KiB; a timed-out recipe reported; the recipe as one argument runs (amendment A3), two arguments refused; a read-only temp folder → the copy under the cache's writable folder, the recipe and its heredoc run, and neither writable → exit 2 naming both (amendment A4); a symlinked ../shown is never written through, git -C <wt> config + commit → exit 3 naming .git/config and .git/HEAD, and fails with the worktree read-only (rework 6); no scratch copy left on any path (exhaustive-review/FR-006)"
 x_fail=0
 rs_mut() { # label sed-expr test-fn — a mutant of review-repro.sh must turn test-fn red
@@ -164,7 +171,8 @@ rs_mut "FR-006 the before snapshot kept in a file the recipe can reach" \
 rs_mut "FR-006 rework 6 the shown output written to a file the recipe can plant" \
   's/text="\$(head -n 60 "\$2" | head -c 8192; echo \.)"/head -n 60 "$2" | head -c 8192 >"$SCRATCH\/shown"; text="$(cat "$SCRATCH\/shown"; echo .)"/' rs_t_wtgit
 rs_mut "FR-006 rework 6 the git state left out of the listing" 's/; rr_gitstate; }/; }/' rs_t_wtgit
-[ "$x_fail" -eq 0 ] && ok "review-repro.sh: 13 mutants killed (exhaustive-review/FR-006)"
+rs_mut "HEF-60 item 7 OLDPWD left set" 's/ \&\& unset OLDPWD//' rs_t_oldpwd
+[ "$x_fail" -eq 0 ] && ok "review-repro.sh: 14 mutants killed (exhaustive-review/FR-006 merge-forward-fixes/FR-010)"
 chmod -R u+w "$rs_t" 2>/dev/null
 
 # --- lane-guard.sh: the review round's heredoc exception (FR-022) ---------------------------------------------------------

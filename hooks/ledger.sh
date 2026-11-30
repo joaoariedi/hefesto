@@ -386,12 +386,14 @@ metrics_render() { # stdin = the JSON object; $1 since (or "")
 # external-board FR-003: one worker per REPOSITORY. An entry is skipped while another entry of its repo is
 # owned, so ops and ui run side by side. In-repo mode keeps today's `next` (no filter; /hefesto:hef.orchestrate
 # step 2 still stops on any owned entry) — the existing suite pins that. Uses SEL, ORDER, STAGE, FILES.
-claim_lock() { # one claim at a time per ledger: check-then-write must not interleave. A lock older than a minute is a crashed claim's.
-  local i=0 l="$DIR/.claim.lock"
+# shellcheck disable=SC2120  # the optional label is passed by ledger-lifecycle.sh's forward_commit, which this file sources
+claim_lock() { # [<label>] one claim at a time per ledger: check-then-write must not interleave. A lock older than a minute is a crashed claim's.
+  local i=0 l="$DIR/.claim.lock"   # a label (forward <id>, HEF-60 FR-005) names its caller; none keeps claim's message
   until mkdir "$l" 2>/dev/null; do
     i=$((i + 1))
     if [ "$i" -ge 50 ]; then
       [ -n "$(find "$l" -maxdepth 0 -mmin +1 2>/dev/null)" ] && rmdir "$l" 2>/dev/null && continue
+      [ -z "${1:-}" ] || die "ledger $1: $l is held — a claim or a merge forward is running; nothing changed — retry (remove it only if no ledger.sh is running)"
       die "ledger claim: $l is held — another claim is running; retry (remove it only if no ledger.sh is running)"
     fi
     sleep 0.1

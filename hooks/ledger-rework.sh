@@ -71,11 +71,12 @@ rework_pr_branch_ok() { # $1 id, $2 entry JSON — the PR URL and the branch rea
   u=$(jq -r '.pr.url // empty' <<<"$2"); b=$(jq -r '.branch // empty' <<<"$2")
   [ -n "$u" ] || die "ledger rework $1: no PR URL is recorded — the builder has no pull request to fix"
   # the shape a forge gives, a plain path tail at most (ledger-lifecycle.sh forward_guards, HEF-31 verify r3)
-  [[ "$u" =~ ^https://[A-Za-z0-9.-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+(/[A-Za-z0-9._-]+)*$ ]] \
+  [[ "$u" =~ $HEF_PR_URL_RE ]] \
     || die "ledger rework $1: the recorded PR URL '$u' is not https://<host>/<owner>/<repo>/pull/<n>[/<path>]"
-  # the branch reaches the builder's `git push origin HEAD:<branch>` unquoted (forward_cmd, scan 2026-11-22)
-  [[ "$b" =~ ^[A-Za-z0-9._/-]+$ && "$b" != -* ]] \
-    || die "ledger rework $1: the recorded branch '${b:-<none>}' is not a plain ref (letters, digits, . _ / -, no leading -)"
+  # the branch reaches the builder's `git push origin HEAD:<branch>` unquoted (forward_cmd, scan 2026-11-22); the
+  # class is forward's own (ledger-lifecycle.sh, HEF-60 D4), so a branch merged forward is never refused here
+  [[ "$b" =~ $HEF_PLAIN_REF_RE ]] \
+    || die "ledger rework $1: the recorded branch '${b:-<none>}' is not a plain ref (letters, digits, . _ / - + , = @ %; no leading - + or =)"
 }
 
 rework_summary_ok() { # $1 id, $2 summary file or "" — read into the brief, so never through a link and never huge

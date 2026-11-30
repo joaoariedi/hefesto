@@ -151,15 +151,11 @@ fw_same HEF-6 || { bad "the worker refusal must leave the entry byte-identical (
 fw_gh CLEAN feat6 "$fw_h6";   fw_no "forward on a human:merge entry whose PR is CLEAN (SC-003)" "is 'mergeable' now" HEF-6 --verdict conflict
 fw_gh UNKNOWN feat6 "$fw_h6"; fw_no "forward while GitHub recomputes (UNKNOWN)" "is 'pending' now" HEF-6 --verdict behind
 fw_gh BEHIND feat6 "$fw_h6"; touch "$fw_t/gh.fail"; fw_no "forward when pr-watch.sh state fails" "pr-watch.sh state" HEF-6 --verdict behind; rm -f "$fw_t/gh.fail"
-# the ref names go into the brief and the worker's push: an option-like or malformed name is refused, nothing written
-fw_gh BEHIND -x "$fw_h6";   fw_no "a head branch named -x" "head branch '-x' is not a valid branch name" HEF-6 --verdict behind
-fw_gh BEHIND a..b "$fw_h6"; fw_no "a head branch named a..b" "head branch 'a..b' is not a valid branch name" HEF-6 --verdict behind
-fw_gh BEHIND feat6 "$fw_h6" 'ma in'; fw_no "a base branch with a space" "base branch 'ma in'" HEF-6 --verdict behind
-fw_gh BEHIND feat6 nothex;  fw_no "a head commit that is not a sha" "head commit 'nothex'" HEF-6 --verdict behind
+# a bad head/base name or head sha is a conflict block now (HEF-60 D3): part 17c (tests/smoke-forward-fixes.sh)
 # a stopped merge action is no longer open: the merge path forwards right after merge_stop (T008)
 jq -n '{aid: "HEF-6-A1", entry: "HEF-6", status: "stopped", scope: {kind: "merge"}}' > "$fw_ld/actions/HEF-6-A1.json"; fw_gh BEHIND feat6 "$fw_h6"
 fw forward HEF-6 --verdict behind >/dev/null 2>&1 && fw_j HEF-6 '.phase == "implement"' || { bad "a stopped merge action must not refuse the forward (merge-forward/FR-003)"; x_fail=1; }
-[ "$x_fail" -eq 0 ] && ok "forward refuses, byte-identical, naming what it saw: not pr, no PR URL, closed, a bad --verdict, --by alone, every D12 block kind, a live headless owner, an approved/taken merge action, HEFESTO_WORKER, a live CLEAN/UNKNOWN PR, a failed state read, a bad head/base name or head sha (merge-forward/FR-003 SC-003)"
+[ "$x_fail" -eq 0 ] && ok "forward refuses, byte-identical, naming what it saw: not pr, no PR URL, closed, a bad --verdict, --by alone, every D12 block kind, a live headless owner, an approved/taken merge action, HEFESTO_WORKER, a live CLEAN/UNKNOWN PR, a failed state read (merge-forward/FR-003 SC-003)"
 
 # --- T003 + T006: no usable worktree → a readable conflict block, phase pr (merge-forward/FR-005a, FR-015) ----------
 head_ "Merge forward: no worktree on the head branch → a conflict block ledger.sh questions reads (merge-forward FR-005a FR-015)"
@@ -263,9 +259,7 @@ if fw_mut ledger-lifecycle.sh '/never from inside a launched worker — the laun
   (cd "$fw_w" && HEFESTO_WORKER=1 HEFESTO_GH_BIN="$fw_t/bin/gh" bash "$FW_LG" forward HEF-6 --verdict behind) >/dev/null 2>&1
   fw_same HEF-6 && fw_survived "the worker refusal dropped, yet HEFESTO_WORKER=1 was refused"
 fi
-# the ref-name check
-fw_entry HEF-6; fw_gh BEHIND -x "$fw_h6"; fw_snap HEF-6
-fw_mut ledger-lifecycle.sh 's/^  forward_refs_ok "\$1" "\$st"$/  true/' && { fw forward HEF-6 --verdict behind >/dev/null 2>&1; fw_same HEF-6 && fw_survived "the ref-name check dropped, yet a head branch named -x wrote nothing"; }
+# the ref-name check: one mutant per forward_refs_why arm, in part 17c (HEF-60)
 # the worktree test, its branch comparison, and the launch path (not .worktree)
 fw_entry HEF-7; fw_gh BEHIND feat7; fw_snap HEF-7
 fw_mut ledger-lifecycle.sh 's/forward_worktree_ok "\$wt" "\$hb" ||/true ||/' && { fw forward HEF-7 --verdict behind >/dev/null 2>&1; fw_j HEF-7 '.phase == "implement"' || fw_survived "the worktree test dropped, yet an entry with no worktree did not move"; }
@@ -278,7 +272,7 @@ fw_entry HEF-4 none '.answers = [{path: "/x/a1.md", sha256: "aa", by: "Ana", kin
 fw_mut ledger-lifecycle.sh 's/| (if .answers then .answers |= map(.consumed = true) else . end)$/| ./' && { fw forward HEF-4 --verdict behind >/dev/null 2>&1; fw_j HEF-4 'all(.answers[]; .consumed == true)' && fw_survived "the answers consumption dropped, yet the answers were consumed"; }
 # the cap, and --past-cap's person-only gate (lane-lib.sh is_person_sub)
 fw_entry HEF-12 human:merge "$(fw_rows "$fw_url" 3)"; fw_gh DIRTY feat12 "$fw_h12"
-fw_mut ledger-lifecycle.sh 's/if \[ "\$past" = 0 \] && forward_cap_reached "\$e"; then/if false; then/' && { fw forward HEF-12 --verdict conflict >/dev/null 2>&1; fw_j HEF-12 '.phase == "implement"' || fw_survived "the cap dropped, yet a 4th forward was blocked"; }
+fw_mut ledger-lifecycle.sh 's/if \[ "\$past" = 0 \] && forward_cap_reached "\$e" "\$st"; then/if false; then/' && { fw forward HEF-12 --verdict conflict >/dev/null 2>&1; fw_j HEF-12 '.phase == "implement"' || fw_survived "the cap dropped, yet a 4th forward was blocked"; }
 fw_entry HEF-14 conflict "$(fw_rows "$fw_url" 3)"; fw_gh DIRTY feat14 "$fw_h14"; fw_snap HEF-14
 fw_mut lane-lib.sh 's/^    forward|rework) shift; for a in/    rework) shift; for a in/' && { fw_lane sid-fw-deployer-0001 forward HEF-14 --verdict conflict --past-cap --by p >/dev/null 2>&1; fw_same HEF-14 && fw_survived "the forward case dropped from is_person_sub, yet --past-cap from the deployer lane was refused"; }
 # questions_item admitting a conflict block that has a question_path (ledger-lanes.sh): HEF-12 blocked at the cap again
@@ -291,7 +285,7 @@ fw_mut ledger.sh 's/      --forward-consumed)/      --forward-consumed-gone)/' &
 fw_entry HEF-16
 fw_mut ledger.sh 's/if .forwards then .forwards |= map(.consumed = true) else . end/.forwards = ((.forwards \/\/ []) | map(.consumed = true))/' && { fw record HEF-16 --forward-consumed >/dev/null 2>&1; fw_j HEF-16 'has("forwards") | not' && fw_survived "an empty .forwards written on an entry with none, yet none appeared"; }
 unset FW_LG
-[ "$x_fail" -eq 0 ] && ok "mutations caught: the phase guard, the live-verdict check, the D12 kinds, the merge-action refusal, the headless-owner and worker refusals, the ref-name check, the worktree test / its branch / the launch path, the answers consumption, the cap, --past-cap's person-only gate, questions_item's conflict admission, record --forward-consumed (merge-forward/FR-017 SC-004)"
+[ "$x_fail" -eq 0 ] && ok "mutations caught: the phase guard, the live-verdict check, the D12 kinds, the merge-action refusal, the headless-owner and worker refusals, the worktree test / its branch / the launch path, the answers consumption, the cap, --past-cap's person-only gate, questions_item's conflict admission, record --forward-consumed (merge-forward/FR-017 SC-004)"
 
 # --- helpers for the launcher cases (T007–T012) ------------------------------------------------------------------------
 fw_res() { jq -nc --argjson so "$1" '{session_id: "fw", total_cost_usd: 0, structured_output: $so}' > "$fw_t/result.json"; }   # the fake claude's result
@@ -367,15 +361,13 @@ grep -qF 'is not held by the lane repo-deployer' <<<"$fw_o" || { bad "the older-
 fw_d13 HEF-26 feat26
 fw_mut_sl session-launch.sh 's/^    transcribe; }$/    transcribe; }; [ "$FWD" = 0 ] || transcribe/' \
   && { fw_o="$(fw_fin HEF-26 2>&1)"; grep -qF 'forward refused' <<<"$fw_o" || fw_survived "the forwarded --finish transcribes, yet no second forward was refused"; }; fw_unmut
-fw_d13 HEF-27 feat27; (cd "$fw_w" && launcher bash "$REPO/hooks/ledger.sh" claim HEF-27 --session repo-builder --role implement --mode interactive) >/dev/null 2>&1
-fw_mut_sl session-launch.sh 's/^  \[ "\$FWD" = 1 \] || { HEFESTO_LAUNCHER=1/  HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 0 --usd 0 --session-id in-lane --note in-lane >\/dev\/null 2>\&1; [ "$FWD" = 1 ] || { HEFESTO_LAUNCHER=1/' \
-  && { fw_fin HEF-27 >/dev/null 2>&1; fw_j HEF-27 '.owner.session_name == "repo-builder" and (.runs | length) == 0' && fw_survived "the forwarded --finish records a run, yet the builder kept its claim and no run appeared"; }; fw_unmut
+# the run-recorded mutant (the builder's claim released) lives in part 17c, on a fixture whose claim is asserted (HEF-60)
 fw_d13 HEF-28 feat28
 fw_mut_sl session-launch.sh 's/ || { \[ "\$ROLE" = deploy \] && forwarded_since_prepare "\$E" "\$PF" && FWD=1; }//' \
   && { fw_fin HEF-28 >/dev/null 2>&1 && fw_survived "forwarded_since_prepare dropped from the owner check, yet --finish of a forwarded entry passed"; }; fw_unmut
 printf '{"name":"app"}\n' > "$fw_w/.claude/project-status.json"
-fw_put HEF-24 '.owner = null'; fw_put HEF-27 '.owner = null'   # the builder claims hold the repository's one implement slot
-[ "$x_fail" -eq 0 ] && ok "a lane's --prepare → step-4 forward → --finish exits 0 with phase implement, one row, files cleaned, the finished line, no second forward; a builder's claim in between survives with no run; a row older than the prepare is refused; mutations caught: transcribe, run, forwarded_since_prepare dropped (merge-forward/FR-006 D13)"
+fw_put HEF-24 '.owner = null'   # the builder's claim holds the repository's one implement slot
+[ "$x_fail" -eq 0 ] && ok "a lane's --prepare → step-4 forward → --finish exits 0 with phase implement, one row, files cleaned, the finished line, no second forward; a builder's claim in between survives with no run; a row older than the prepare is refused; mutations caught: transcribe, forwarded_since_prepare dropped (merge-forward/FR-006 D13)"
 
 # --- T008: the lane merge's state step and action stop --block conflict forward (merge-forward/FR-007, D14) ----------
 head_ "Merge forward: a lane merge that finds conflict/behind sends the entry back to the build stage (merge-forward FR-007 D14)"
