@@ -479,7 +479,7 @@ cr_t_docs() {
     || cr_sno "FR-020: the subcommand count is 53 in docs/architecture.md and README.md"
   grep -qF '22 review-replay cases below — 37 in' "$REPO/evals/README.md" || cr_sno "FR-020: evals/README.md counts 37 cases"
   sed -n 3p "$REPO/commands/hef.review.md" | grep -qF 'five finders by lens and a verifier' || cr_sno "FR-020: hef.review.md's description names the exhaustive round"
-  sed -n '/^## \[Unreleased\]/,/^## \[[0-9]/p' "$REPO/CHANGELOG.md" | grep -qF 'The code review is exhaustive' || cr_sno "FR-020: CHANGELOG [Unreleased] describes the exhaustive round"
+  sed -n '/^## \[Unreleased\]/,/^## \[9\.5\.0\]/p' "$REPO/CHANGELOG.md" | grep -qF 'The code review is exhaustive' || cr_sno "FR-020: CHANGELOG [Unreleased]..[9.6.0] describes the exhaustive round"   # through the release that shipped it
 }
 x_fail=0
 cr_t_results_table; cr_t_docs
