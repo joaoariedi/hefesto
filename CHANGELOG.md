@@ -37,6 +37,53 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+### Fixed
+
+- **The merge forward's cap counts per PR, whatever the URL's spelling** (HEF-60, merge-forward-fixes FR-001;
+  `hooks/ledger-lifecycle.sh`). The cap of 3 compared URLs case-sensitively, so `ledger.sh record <id> --pr
+  https://GitHub.com/Acme/App/pull/7` gave the same PR a fresh count and a 4th forward moved with no `--past-cap`
+  signature. The key is now the PR's host (no `www.`, no trailing dot), owner and repo lower-cased and its number as an
+  integer, taken from the recorded URL and from the forge's own `url` in the live state; new `.forwards[]` rows also
+  record that `forge_url`. Rows from 9.4.4–9.6.0 are keyed at read time, with no migration.
+- **A merge-forward refusal that no retry can change is now a conflict block** (FR-002–FR-004). A recorded PR URL
+  that is no `https://<host>/<owner>/<repo>/pull/<n>` (a port included — `https://git.example.com:8443/…` is not
+  supported), a head or base name git refuses, and a head that is no full sha all used to `die`. The deploy stage then
+  redispatched the entry on every pass, because the routing caller swallows the refusal by design. Each one now
+  writes one `conflict` block whose question says why, and `next --stage deploy` stops returning the entry. The URL
+  block is written with no live read and may replace `human:merge`; the URL itself is never echoed. Transient
+  refusals (a live verdict that is no longer conflict/behind, a failed `pr-watch.sh` read) still exit non-zero with
+  the entry byte-identical.
+- **A merge forward no longer erases a write made during its live PR read** (FR-005). `forward` read the entry,
+  spent seconds in `pr-watch.sh state`, then rewrote the entry from its snapshot, so a `ledger.sh claim` landing in
+  between was lost. The write now goes through one commit point: it takes the claim lock after the live read and
+  writes only when the entry is byte-identical to the snapshot. Otherwise it refuses, naming what changed. A lock held
+  by another process refuses as `ledger forward <id>: …`, and no exit path leaves the lock behind.
+- **A branch git accepts and the shell cannot read is merged forward** (FR-006; `hooks/ledger-lifecycle.sh`,
+  `hooks/ledger-rework.sh`, `hooks/session-launch-rework.sh`). `feat+x`, `user@fix`, `a=b`, `x,y` and `p%20` were
+  blocked `conflict`. A plain ref is now any git branch name made of `A-Za-z0-9 . _ / - + , = @ %` with no leading
+  `-`, `+` or `=`. Forward and `ledger.sh rework` share the class (`HEF_PLAIN_REF_RE`) and the URL shape
+  (`HEF_PR_URL_RE`), and the rework launch keeps a pinned copy that the suite compares, so a `feat+x` rework launches
+  its prompt.
+- **Two mutation checks that could never report a survivor now can, and the suite proves it** (FR-007–FR-009;
+  `tests/smoke-forward-fixes.sh`, new part 17c). The URL-shape check piped into `grep -q` under `pipefail`, and the
+  D13 builder-claim check ran on a claim that had silently been refused. Both moved to part 17c, the first with its
+  output captured, the second with its fixture's claim asserted. Each also runs once against a sham mutant that
+  leaves its guard intact, and must report it.
+- **`review-repro.sh`'s `unset OLDPWD` is pinned by a test** (FR-010; `tests/smoke-code-review-security.sh`): a recipe
+  that `cd "$OLDPWD"`s and writes leaves the real worktree untouched, and the mutant that drops the `unset` is caught.
+- **An undefined command in a test part fails the suite** (FR-011, FR-012; `tests/smoke-cnf.sh`, `tests/smoke.sh`).
+  A part that called a function nobody defined printed `command not found`, ran nothing, and left tier 1 green. The
+  suite's stderr is now teed into a log and scanned for bash's `<file under tests/>: line N: <cmd>: command not
+  found`, and on bash ≥ 4 a `command_not_found_handle` also records calls whose stderr is redirected. Each hit is
+  one FAIL. A self-test runs fixture parts in child shells and catches the mutants that empty the scan, delete the
+  handler or the tee, or unwire `cnf_start` / `cnf_finish`. **Limitation:** on macOS `/bin/bash` 3.2 (no such
+  handler) an undefined call whose stderr is redirected or captured is not seen, nor a call in `smoke.sh`'s own body
+  when the suite runs as `cd tests && bash smoke.sh`. Linux CI (bash ≥ 4) sees both. The first full run with the scan
+  live surfaced no existing hit.
+- **`tests/smoke-code-review.sh`'s CHANGELOG check no longer pipes into `grep -q` under `pipefail`**: once the
+  `[Unreleased]` section grew, `sed` died of SIGPIPE and the check failed on a CHANGELOG that held the text. It now
+  matches captured output.
+
 ## [9.6.0] - 2026-11-29
 
 **A code review now blocks only on what five independent finders report and a fresh verifier tries to reproduce, and the verify worker that runs those reproductions can no longer write the code it is judging.**

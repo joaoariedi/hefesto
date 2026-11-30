@@ -165,12 +165,26 @@ handoff_refuse_merged() {
 # --- forward: a PR behind or conflicting with its base goes back to the build stage (merge-forward, HEF-31) --------
 # The second backward move beside reopen, and a mechanical one: git decides, not the caller (the `deployed` precedent)
 # — pr-watch.sh state is read again here and only a live conflict/behind moves the entry, so no caller can pull a
-# CLEAN PR off a person's human:merge gate. Every refusal comes before the first write (constitution 5). The two
-# outcomes that are not a move — no usable worktree, the cap — are each one written conflict block whose reason
-# `ledger.sh questions` serves (a question file, as `block` has no --reason), exit 0, so a routing caller never loops.
+# CLEAN PR off a person's human:merge gate. Every refusal comes before the first write (constitution 5). The outcomes
+# that are not a move — a refusal the PR's own data decides (an unusable recorded URL, a port included; an invalid or
+# non-plain ref; a head that is no full sha), no usable worktree, the cap — are each one written conflict block whose
+# reason `ledger.sh questions` serves (a question file, as `block` has no --reason), exit 0, so a routing caller never
+# loops (HEF-60 D3). The URL-shape block is written with no live read — the URL is never handed to pr-watch unchecked —
+# and may replace human:merge: a person reads the reason and unblocks. Every write goes through forward_commit: under
+# the claim lock, and only when the entry is byte-identical to the snapshot the live read was made for (HEF-60 D5).
 FORWARD_CAP=3
+# One URL shape and one plain-ref class for forward and rework (HEF-60 D4, FR-006): both reach a worker's words
+# unquoted. A plain ref is shell-inert, with no leading - + or = (`+` is git's refspec force marker; `=cmd` is zsh's
+# command-path expansion); session-launch-rework.sh pins a copy of the class (SL_PLAIN_REF_RE), compared by part 17c.
+HEF_PR_URL_RE='^https://[A-Za-z0-9.-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+(/[A-Za-z0-9._-]+)*$'
+HEF_PLAIN_REF_RE='^[A-Za-z0-9._/,@%][A-Za-z0-9._/+,=@%-]*$'
+# One key per PR whatever its spelling (HEF-60 D1): host without www. or a trailing dot, owner, repo lower-cased, the
+# number as an integer, the tail dropped; an unparseable URL has no key ("") and matches nothing.
+# shellcheck disable=SC2016  # a jq program, single-quoted on purpose
+JQ_PRKEY='def prkey: (. // "") | (capture("^https://(?:www\\.)?(?<h>[^/]+?)\\.?/(?<o>[^/]+)/(?<r>[^/]+)/pull/(?<n>[0-9]+)") // null)
+  | if . == null then "" else "\(.h | ascii_downcase)/\(.o | ascii_downcase)/\(.r | ascii_downcase)/\(.n | tonumber)" end;'
 forward_cmd() {   # forward <id> --verdict conflict|behind [--past-cap --by <name>]
-  local id="${1:-}" v="" past=0 by="" e st hb wt
+  local id="${1:-}" v="" past=0 by="" e st hb wt why
   [ -n "$id" ] || usage; shift
   while [ $# -gt 0 ]; do case "$1" in --verdict) v="${2:-}"; shift ;; --past-cap) past=1 ;; --by) by="${2:-}"; shift ;;
     *) die "ledger forward $id: unexpected '$1'" ;; esac; shift; done
@@ -178,21 +192,47 @@ forward_cmd() {   # forward <id> --verdict conflict|behind [--past-cap --by <nam
   [ -z "${HEFESTO_WORKER:-}" ] || [ "$HEFESTO_WORKER" = 0 ] \
     || die "ledger forward $id: never from inside a launched worker — the launcher forwards from the worker's structured output"
   forward_by_ok "$id" "$past" "$by"
-  e=$(entry "$id") || exit 1; forward_guards "$id" "$e"
-  st=$(forward_live_state "$id" "$e" "$v") || exit 1
+  e=$(entry "$id") || exit 1; forward_guards "$id" "$e"                 # transient: die, nothing written (FR-004)
+  why=$(forward_url_why "$e"); [ -z "$why" ] || { forward_commit "$id" "$e" forward_block_reason "$why"; return; }
+  st=$(forward_live_state "$id" "$e" "$v") || exit 1                   # the live verdict only; transient
+  why=$(forward_refs_why "$st"); [ -z "$why" ] || { forward_commit "$id" "$e" forward_block_reason "$why"; return; }
   hb=$(jq -r .headRefName <<<"$st")
-  # both refs reach the worker's `git fetch` / `git push` words unquoted: a name git accepts can still carry $( ; | `
-  # (HEF-31 verify, scan 2026-11-22) — only a plain ref is merged forward; anything else is a person's, by hand
-  for r in "$hb" "$(jq -r .baseRefName <<<"$st")"; do [[ "$r" =~ ^[A-Za-z0-9._/-]+$ && "$r" != -* ]] \
-    || { forward_block_reason "$id" "$e" "the pull request's branch '$r' is not a plain ref (letters, digits, . _ / -) — merge it forward by hand"; return 0; }; done
   # the implement launch's own path (session-launch.sh: <top>/.claude/worktrees/<id>), never .worktree, which a
   # handoff may record elsewhere — a launch there would make a fresh branch with `claude -w` (FR-005a)
   wt="$(entry_repo_top "$e")/.claude/worktrees/$id" || exit 1
-  forward_worktree_ok "$wt" "$hb" || { forward_block_reason "$id" "$e" "no worktree on $hb to merge forward in: '$wt' — restore it (git worktree add $wt $hb), then merge forward again"; return 0; }
-  if [ "$past" = 0 ] && forward_cap_reached "$e"; then
-    forward_block_reason "$id" "$e" "merge forward cap $FORWARD_CAP reached for $(jq -r .pr.url <<<"$e") — a person decides (forward $id --verdict <v> --past-cap --by <name>)"; return 0
+  forward_worktree_ok "$wt" "$hb" || { forward_commit "$id" "$e" forward_block_reason "no worktree on $hb to merge forward in: '$wt' — restore it (git worktree add $wt $hb), then merge forward again"; return; }
+  if [ "$past" = 0 ] && forward_cap_reached "$e" "$st"; then
+    forward_commit "$id" "$e" forward_block_reason "merge forward cap $FORWARD_CAP reached for $(jq -r .pr.url <<<"$e") — a person decides (forward $id --verdict <v> --past-cap --by <name>)"; return
   fi
-  forward_write "$id" "$e" "$st" "$by"
+  forward_commit "$id" "$e" forward_write "$st" "$by"
+}
+
+# forward_commit <id> <snapshot JSON> <writer> <its args…> — the only place forward writes (HEF-60 FR-005). The live
+# pr-watch call is made before it, lock-free; here the claim lock is taken, the entry re-read and compared byte for
+# byte with the snapshot (every write stamps .updated, so any write in between shows), then the writer runs in a
+# subshell, so its die/exit still reaches the unlock. A writer that skips claim_lock (record, block) can still land
+# between the compare and the mv — the window is one jq and one mv, no longer a network call.
+forward_commit() {
+  local id="$1" snap="$2" fn="$3" now rc; shift 3
+  claim_lock "forward $id"
+  now=$(cat "$DIR/$id.json" 2>/dev/null) || { forward_unlock; die "ledger forward $id: the entry vanished — nothing changed"; }
+  [ "$now" = "$snap" ] || { forward_unlock; die "ledger forward $id: the entry changed while its PR was read ($(forward_changed "$snap" "$now")) — nothing changed; run it again"; }
+  ( "$fn" "$id" "$snap" "$@" ); rc=$?; forward_unlock; return "$rc"
+}
+forward_unlock() { rmdir "$DIR/.claim.lock" 2>/dev/null; trap - EXIT; }
+forward_changed() { # $1 snapshot JSON, $2 current JSON → the fields that moved, for the refusal's message only
+  jq -rn --argjson a "$1" --argjson b "$2" '[["phase", "owner", "blocked_on", "pr"][] as $k | select($a[$k] != $b[$k]) | $k]
+    + (if ($a.forwards // [] | length) != ($b.forwards // [] | length) then ["forwards"] else [] end)
+    | if length == 0 then "updated" else join(", ") end' 2>/dev/null || echo "unreadable"
+}
+
+forward_url_why() { # $1 entry JSON → a reason on stdout when the recorded URL is no forge PR URL; nothing when it is
+  local u; u=$(jq -r .pr.url <<<"$1"); [[ "$u" =~ $HEF_PR_URL_RE ]] && return 0
+  # the value is never echoed: record --pr takes any string and this reason reaches a question file a lane reads
+  # (HEF-31 verify r3, scan) — the person reads .pr.url from `ledger.sh show <id>`
+  if [[ "$u" =~ ^https://[A-Za-z0-9.-]+:[0-9]+/ ]]; then
+    echo "the recorded PR URL names a port — a merge forward does not support one; merge it forward by hand (ledger.sh show <id> has the URL)"
+  else echo "the recorded PR URL is not https://<host>/<owner>/<repo>/pull/<n>[/<path>] — record the right one (ledger.sh record <id> --pr <url>), then merge forward again"; fi
 }
 
 forward_by_ok() { # $1 id, $2 past-cap 0|1, $3 by — --past-cap is a person's decision and names them (FR-005)
@@ -207,10 +247,7 @@ forward_guards() { # $1 id, $2 entry JSON — the refusals the entry alone decid
   ph=$(jq -r '.phase // ""' <<<"$2")
   [ "$ph" = pr ] || die "ledger forward $1: phase is '$ph', not pr — only an entry waiting on its PR is merged forward"
   [ -n "$(jq -r '.pr.url // empty' <<<"$2")" ] || die "ledger forward $1: no PR URL is recorded — nothing to merge forward"
-  # the URL reaches the worker's merge-forward instruction: only the shape a forge gives, a plain path tail at most
-  # (HEF-31 verify r3, scan) — the cap counts …/pull/7/files as …/pull/7 (forward_cap_reached)
-  [[ "$(jq -r .pr.url <<<"$2")" =~ ^https://[A-Za-z0-9.-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+(/[A-Za-z0-9._-]+)*$ ]] \
-    || die "ledger forward $1: the recorded PR URL is not https://<host>/<owner>/<repo>/pull/<n>[/<path>] — nothing to merge forward"
+  # the URL's shape (it reaches the worker's merge-forward instruction) is a permanent refusal: forward_url_why, a block
   # D12: what a merge forward may clear — no block, the merge gate (re-earned through the verifier) or conflict
   bk=$(jq -r '.blocked_on.kind // empty' <<<"$2")
   case "$bk" in ""|human:merge|conflict) ;;
@@ -239,7 +276,6 @@ forward_live_state() { # $1 id, $2 entry JSON, $3 the caller's verdict → the p
   # either live verdict is accepted and the live one recorded: a DIRTY↔BEHIND flip between two reads is no refusal (D3)
   case "$live" in conflict|behind) ;;
     *) die "ledger forward $1: $url is '${live:-unreadable}' now, not conflict or behind (the caller saw '$3') — nothing changed" ;; esac
-  forward_refs_ok "$1" "$st"
   printf '%s\n' "$st"
 }
 
@@ -247,12 +283,16 @@ forward_ref_ok() { # $1 a branch name → 0 when git takes it as a branch name u
   case "$1" in ""|-*) return 1 ;; esac
   [ "$(git check-ref-format --branch "$1" 2>/dev/null)" = "$1" ]
 }
-forward_refs_ok() { # $1 id, $2 state JSON — the names go into the brief and into the worker's git push (FR-003)
-  local h b o
-  h=$(jq -r '.headRefName // empty' <<<"$2"); b=$(jq -r '.baseRefName // empty' <<<"$2"); o=$(jq -r '.headRefOid // empty' <<<"$2")
-  forward_ref_ok "$h" || die "ledger forward $1: the PR's head branch '$h' is not a valid branch name — nothing changed"
-  forward_ref_ok "$b" || die "ledger forward $1: the PR's base branch '$b' is not a valid branch name — nothing changed"
-  [[ "$o" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || die "ledger forward $1: the PR's head commit '$o' is not a full sha — nothing changed"
+forward_refs_why() { # $1 state JSON → a reason on stdout when a ref is unusable; nothing when both are fine (HEF-60 D3)
+  local h b o r
+  h=$(jq -r '.headRefName // empty' <<<"$1"); b=$(jq -r '.baseRefName // empty' <<<"$1"); o=$(jq -r '.headRefOid // empty' <<<"$1")
+  forward_ref_ok "$h" || { echo "the PR's head branch '$h' is not a valid branch name — merge it forward by hand"; return; }
+  forward_ref_ok "$b" || { echo "the PR's base branch '$b' is not a valid branch name — merge it forward by hand"; return; }
+  [[ "$o" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || { echo "the PR's head commit '$o' is not a full sha — merge it forward by hand"; return; }
+  # both refs reach the worker's `git fetch` / `git push` words unquoted: a name git accepts can still carry $( ; | `
+  # (HEF-31 verify, scan 2026-11-22) — only a plain ref is merged forward; anything else is a person's, by hand
+  for r in "$h" "$b"; do [[ "$r" =~ $HEF_PLAIN_REF_RE ]] \
+    || { echo "the pull request's branch '$r' is not a plain ref (letters, digits, . _ / - + , = @ %; no leading - + or =) — merge it forward by hand"; return; }; done
 }
 
 forward_worktree_ok() { # $1 the launch's worktree path, $2 the PR's head branch → 0 when a worktree is checked out on it there
@@ -263,10 +303,11 @@ forward_worktree_ok() { # $1 the launch's worktree path, $2 the PR's head branch
   [ "$(git -C "$1" rev-parse --abbrev-ref HEAD 2>/dev/null)" = "$2" ]
 }
 
-forward_cap_reached() { # $1 entry JSON → 0 when FORWARD_CAP forwards already went to its current PR (FR-005)
-  # one PR, whatever the URL's tail: …/pull/7 and …/pull/7/files count together (HEF-31 verify round 2, review)
-  [ "$(jq --argjson c "$FORWARD_CAP" 'def pr: (. // "") | sub("^(?<p>.*/pull/[0-9]+).*$"; "\(.p)");
-    (.pr.url | pr) as $u | [(.forwards // [])[] | select((.pr_url | pr) == $u)] | length >= $c' <<<"$1")" = true ]
+forward_cap_reached() { # $1 entry JSON, $2 live state JSON → 0 when FORWARD_CAP forwards already went to this PR (HEF-60 FR-001)
+  # one PR whatever its spelling: the current PR is known by the key of the recorded .pr.url and that of the forge's own
+  # url; a row counts when the key of its pr_url or forge_url (rows before 9.7 carry pr_url only) is either
+  [ "$(jq --argjson c "$FORWARD_CAP" --argjson st "$2" "$JQ_PRKEY"'([(.pr.url | prkey), ($st.url | prkey)] - [""]) as $k
+    | [(.forwards // [])[] | select(([(.pr_url | prkey), (.forge_url | prkey)] - [""]) | any(. as $x | $k | any(. == $x)))] | length >= $c' <<<"$1")" = true ]
 }
 
 forward_block_reason() { # $1 id, $2 entry JSON, $3 reason → one conflict block whose question file holds the reason
@@ -298,7 +339,7 @@ forward_write() { # $1 id, $2 entry JSON, $3 state JSON, $4 by → the brief, it
   jq --argjson st "$3" --argjson n "$n" --arg h "$h" --arg by "$4" '(if $by == "" then null else $by end) as $b
     | .phase = "implement" | .owner = null | .attempts = 0 | .blocked_on = null
     | (if .answers then .answers |= map(.consumed = true) else . end)
-    | .forwards = ((.forwards // []) + [{n: $n, pr_url: .pr.url, head_sha: $st.headRefOid, head_branch: $st.headRefName,
+    | .forwards = ((.forwards // []) + [{n: $n, pr_url: .pr.url, forge_url: $st.url, head_sha: $st.headRefOid, head_branch: $st.headRefName,
         base: $st.baseRefName, verdict: $st.verdict, sha256: $h, at: (now | todate), by: $b, consumed: false}])
     | .events = ((.events // []) + [{kind: "forward", at: (now | todate), verdict: $st.verdict, pr_url: .pr.url, head_sha: $st.headRefOid, by: $b}])' <<<"$2" \
     | write_entry "$1" || exit 1

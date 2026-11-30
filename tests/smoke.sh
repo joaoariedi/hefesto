@@ -48,6 +48,9 @@ FAIL=0
 ok()   { printf '  \033[32mok\033[0m   %s\n' "$1"; PASS=$((PASS + 1)); }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$1"; FAIL=$((FAIL + 1)); }
 head_() { printf '\n\033[1m%s\033[0m\n' "$1"; }
+# HEF-60 item 8: an undefined command in a part is a FAIL — stderr teed and scanned, plus a bash ≥ 4 handler
+. "$REPO/tests/smoke-cnf.sh"
+cnf_start "$SMOKE_TMP/stderr.log"
 # HEF-27 FR-010: ledger.sh runs claim and run only for the launcher — HEFESTO_LAUNCHER=1 with no session id, as
 # session-launch.sh calls it. A test standing in for the launcher marks exactly those two subcommands; every other
 # ledger call keeps the caller's environment (the suite itself runs from a Claude session, which sets the id).
@@ -7118,11 +7121,13 @@ grep -qF '/sandbox' "$REPO/docs/install.md" || { bad "install.md no longer tells
 . "$REPO/tests/smoke-run-survival.sh"      # part 15: runs survive the orchestrator and never starve the host (HEF-25 run-survival)
 . "$REPO/tests/smoke-publish-commit.sh"    # part 16: publish commits the marked column on an external board (HEF-16 publish-commit)
 . "$REPO/tests/smoke-forward.sh"           # part 17: a PR behind or conflicting with its base goes back to the build stage (HEF-31 merge-forward)
+. "$REPO/tests/smoke-forward-fixes.sh"     # part 17c: the merge forward's six defects fixed, each with its mutant (HEF-60 merge-forward-fixes)
 . "$REPO/tests/smoke-forward-routing.sh"   # part 17b: the routing mutations, then part 17's fixture removed (HEF-31 merge-forward FR-017)
 . "$REPO/tests/smoke-rework.sh"            # part 18: a verify FAIL goes back to the build stage, up to verify_rounds (HEF-57 verify-fix-loop)
 . "$REPO/tests/smoke-rework-ruling.sh"     # part 18b: a disputed finding, the person's ruling, and the verify it reaches (HEF-57 verify-fix-loop)
 . "$REPO/tests/smoke-code-review.sh"       # part 19: the exhaustive review round's check, route and shape (HEF-58 exhaustive-review)
 . "$REPO/tests/smoke-code-review-security.sh"  # part 19s: review-repro.sh and the lane-guard heredoc exception (HEF-58 exhaustive-review)
+cnf_selftest                                    # HEF-60 item 8: the command-not-found scan proven on fixture parts (merge-forward-fixes FR-012)
 
 # 9.3.0: a plugin command resolves only as /hefesto:hef.<name> (code.claude.com/docs/en/plugins/components.md), so a
 # command written for a person to type — or for a session to tell a person — is never the bare /hef.<name>.
@@ -7136,5 +7141,6 @@ ns_rc=0; ns_bad="$(cd "$REPO" && git grep -n -E '(^|[^A-Za-z0-9_./:-])/hef\.[a-z
 
 # --- Result --------------------------------------------------------------------------
 rmdir "$SMOKE_NO_GH_DIR" 2>/dev/null
+cnf_finish   # HEF-60 item 8: every `command not found` a part raised is one FAIL (merge-forward-fixes FR-011)
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
