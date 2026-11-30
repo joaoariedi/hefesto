@@ -46,3 +46,5 @@ decision: no
 1. Account for the three existing mutants whose sed anchors the change removes (Affected Files, Risks row 4, the trivial list): smoke-forward.sh:267-268 (anchors on forward_refs_ok "$1" "$st", and its predicate inverts under D3) — remove it and name its replacement in 17c, one mutant per forward_refs_why arm (invalid name, head not a full sha); smoke-forward.sh:281 — re-anchor to Sketch 5's forward_cap_reached "$e" "$st" line; smoke-forward-routing.sh:61 — re-anchor to prkey (e.g. a $ appended after (?<n>[0-9]+)).
 2. Make the tail case able to fail: in fw_cap_tail (or the case moved to 17c) set the live .url in $fw_t/pr.json to another key so only the tail fold holds the cap; state that the re-anchored mutant turns it red.
 3. Minor: add the cd tests && bash smoke.sh body case to the bash 3.2 limitation (Sketch 8 and CHANGELOG); correct the Principle 1 line to name commands/ and docs/.
+
+## Segment — person answer — 2026-11-30 — cap 5

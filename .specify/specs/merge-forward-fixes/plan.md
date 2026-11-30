@@ -362,3 +362,5 @@ rs_mut "HEF-60 item 7 OLDPWD left set" 's/ \&\& unset OLDPWD//' rs_t_oldpwd
 3. Add the moved checks as functions with their sham proofs (Sketches 6–7), the race, held-lock and lock-left tests.
 4. Add `rs_t_oldpwd` + mutant (Sketch 10), then `smoke-cnf.sh` + its self-test and wiring check (Sketches 8–9); full tier 1 run; fix any newly surfaced hits at their tests.
 5. CHANGELOG `[Unreleased]`.
+
+## Reviewed 2026-11-30 — approved by the person

@@ -179,3 +179,6 @@ catches; the two vacuous mutation checks are made able to fail, and shown to.
 
 ## Clarifications
 _None — every decision above is made from the code (D1–D7)._
+
+### Session 2026-11-30
+- Q: Plan review stopped at the 5-round cap — approve the plan as it stands? → A: The owner approves the plan as it stands after round 5, including round 5's three folded changes (re-anchored mutants at `smoke-forward.sh:267-268` and `:281` and `smoke-forward-routing.sh:61`, the URL-tail cap test made able to fail, the two wording fixes). No more review rounds.
