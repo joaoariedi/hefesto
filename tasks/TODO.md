@@ -518,3 +518,26 @@ prose) that launches the next run when the host has room (HEF-25's gate and cap)
 fix (HEF-57), reaps dead claims at the start of every pass, counts plan and verify attempts and stalls at 3, and
 stops only at a block a person must clear. Done when: a fixture board item goes from `tasks` to `human:merge` with
 no person's command; a killed run is reclaimed on the next pass; a busy host (exit 75) is retried, not dropped.
+
+## HEF-60 — six reproduced defects in the shipped merge-forward (HEF-31)
+
+Found 2026-11-26 by HEF-58's exhaustive review (five finders and a verifier) run on HEF-31's merged head (3b5bfb5) with
+a real verify worker's tools and sandbox: all six blockers REPRODUCED by a verifier that did not write them. Shipped in
+9.4.4 and 9.5.0. (1) `hooks/ledger-lifecycle.sh:254` — the forward cap is keyed on the case-sensitive PR URL; a lane
+respells it with `ledger.sh record <id> --pr` and the count restarts, so a 4th forward moves with no `--past-cap`
+signature (the round-2 fix normalised the tail, not the case). (2) `:212` — a `forward` refusal that never clears (the
+PR-URL shape guard refusing a host with a port; swallowed by `forward_route`) leaves a conflicting `pr` entry
+dispatchable forever, no block written. (3) `:181` — `forward_cmd` rewrites the entry from a snapshot taken before the
+live `pr-watch.sh state` call, with no lock and no re-read: a claim landing during the call is erased. (4) `:187` — a
+branch git accepts but with a character outside `[A-Za-z0-9._/-]` (e.g. `feat+x`) is blocked `conflict`, where FR-002
+says it moves. (5) `tests/smoke-forward-routing.sh:77` — the PR-URL shape mutation check cannot fail (`… | grep -qF …
+&& fw_survived` under `set -o pipefail`). (6) `tests/smoke-forward.sh:370` — the D13 "builder keeps its claim" mutation
+check cannot fail: its fixture's claim is refused (the one implement slot is held). (7) From HEF-58's verify scan
+(MEDIUM, defense in depth — the verify worker's OS sandbox already keeps the worktree read-only): `hooks/review-repro.sh`
+leaves `$OLDPWD` set to the real worktree, so a recipe can `cd "$OLDPWD"` out of its scratch copy (fixed in HEF-58's
+rework round 2 — verify it stays fixed). (8) From HEF-58's verify round 4: a test part that calls an undefined
+function (`cr_t_finder_linecr_t_status: command not found`) leaves `tests/smoke.sh` green — two cited tests never ran
+and tier 1 still reported 647 passed, 0 failed; a "command not found" (exit 127) inside any part must fail the suite.
+Done when: each is fixed with a
+test that fails before the fix and a mutant caught, and the two vacuous checks are shown to fail when their guard is
+removed.
