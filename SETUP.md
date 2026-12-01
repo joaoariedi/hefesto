@@ -1,7 +1,8 @@
 # SETUP — install, upgrade, fix or configure Hefesto, with Claude
 
-**For the engineer.** Open Claude Code inside one of your git projects (not your home folder) and
-type:
+**For the engineer.** Open Claude Code inside one of your git projects (not your home folder, and
+not the hefesto folder `~/.claude-framework` itself: a session there may leave changes in it, and the
+upgrade then stops on them) and type:
 
 > Run `curl -fsSL https://raw.githubusercontent.com/joaoariedi/hefesto/main/SETUP.md` and follow it.
 
@@ -73,6 +74,9 @@ for p in "$HOME/.claude" "$HOME"/.claude-*; do
   o="$(jq -r 'if .plugins["ai-development-framework@ai-development-framework"] then "yes" else "no" end' "$f" 2>/dev/null || echo no)"
   echo "profile: $p  hefesto=$v  old-plugin=$o"
 done
+for b in $(ls -td "$HOME"/hefesto-old/*/ 2>/dev/null | head -5); do
+  echo "backup: $b  hefesto=$(jq -r '[.plugins["hefesto@hefesto"][]? | select(.scope == "user") | .version][0] // "-"' "$b.claude/plugins/installed_plugins.json" 2>/dev/null || echo -)"
+done
 ls -d ~/.claude/commands/hef.*.md ~/.claude/commands/speckit.*.md ~/.claude/agents/quality-guardian.md 2>/dev/null | sed 's/^/legacy: /'
 d="$(pwd)"; if [ "$d" = "$HOME" ] || ! git -C "$d" rev-parse --show-toplevel >/dev/null 2>&1; then echo "folder: $d is not a git project"; else echo "folder: git project"; fi
 EOF
@@ -89,6 +93,7 @@ nothing: ask the engineer to restart Claude Code inside a git project, and run S
 | `gh` is `MISSING` | fine for now | Recommend installing it now. It is required, with `gh auth login` done, before Step 4. |
 | `clone: none`, a profile below `latest` or with `hefesto=-`, `old-plugin=yes`, a `legacy:` line, or local changes in the clone | install or upgrade | Step 2 |
 | every profile at `latest`, but the session line is missing or shows an older version | the session is stale, or something is broken | Step 3 |
+| every profile at `latest`, the session line matches, and a `backup:` line shows an older `hefesto=` (the wizard just upgraded) | upgraded | Step 3, then Step 3b |
 | every profile at `latest` and the session line matches | installed | Step 3 (quick checks), then Step 4 |
 
 A profile is a Claude config folder: `~/.claude`, or `~/.claude-<name>` used with `CLAUDE_CONFIG_DIR`.
@@ -116,6 +121,7 @@ Read what they paste:
 | `… has local changes. I stop here` (`… tem mudanças locais. Paro aqui`) | Show them `git -C <clone> status`. Do not discard anything; they ask their lead. |
 | a missing tool, with an install hint | They install it, then run the wizard again. |
 | `Not every profile runs hefesto X` (`Nem todo perfil roda o hefesto X`) | Step 3 |
+| nothing new for minutes after `Successfully updated marketplace` (seen on macOS, which has no `timeout`) | `claude plugin` is stuck. They press Ctrl+C, run `pkill -KILL -f 'claude plugin'`, and run the wizard again: it picks up where it stopped. |
 | anything else | Explain the message in plain words. If it is unclear, stop; they send it to their lead. |
 
 ## Step 3 — Check it works, and fix what does not
@@ -159,7 +165,36 @@ this there.
 }
 ```
 
-When the three checks pass, go to Step 4.
+When the three checks pass, go to Step 3b if this was an upgrade (Step 1's table), otherwise Step 4.
+
+## Step 3b — After an upgrade: what changed, and the projects already set up
+
+1. **The version they came from**: the newest `backup:` line in Step 1 whose `hefesto=` is below
+   `latest` (the wizard backs every profile's plugin list up before it changes it). No such line: ask
+   the engineer which version they had, or say you do not know.
+2. **What changed for them.** In `<clone>/CHANGELOG.md` (`<clone>` is the folder Step 1 printed),
+   read every release section newer than that version, and in them only the subsections headed
+   `### Upgrade`, `### Upgrading`, `### Breaking`, `### Changed - BREAKING` and `### Migration`. Tell
+   the engineer in plain words what they must do or know (renamed commands, a moved file, a setting
+   to edit), with the version each item comes from. Skip everything else in those sections. Do not
+   run anything they name: what needs doing is items 3 and 4, or a change you ask about first.
+3. **Projects already set up.** Ask which of their projects use hefesto (this folder too, if it is
+   one). For each, run, read-only:
+   ```bash
+   cd <project folder> && bash <clone>/hooks/hefesto-setup.sh --check
+   jq -r '.env.HEFESTO_LANES // "single lane"' .claude/settings.local.json 2>/dev/null
+   ```
+   `setup: ok` → nothing to do there. Anything else: setup must run again, because its rules name the
+   installed version's folder. The engineer runs it **in a normal terminal**, in that folder (you
+   cannot: it writes `.claude/settings.local.json`):
+   `bash <clone>/hooks/hefesto-setup.sh`, adding ` --lanes` when the `jq` line printed `1`. Then run
+   the `--check` line again; it must print `setup: ok`. If setup says to commit a file (for example
+   the board config), that goes in a pull request (Step 4c item 7), never straight to the default branch.
+4. **Lanes.** Lanes opened before the upgrade still run the old copy: close them and open them
+   again (`claude --name <repo>-orchestrator`, and with four lanes the stage lanes, each with its
+   `/hefesto:hef.orchestrate --stage …` once — Step 5).
+
+Then go to Step 4 only if the engineer wants a new project set up; otherwise report back.
 
 ## Step 4 — Set up the project (once per repository)
 
@@ -354,6 +389,8 @@ Only a person merges. When in doubt, stop and ask the lead. The same steps, to k
 When done, tell the engineer, briefly and in their language:
 
 - what Step 1 found and which steps you went through;
+- after an upgrade: from which version to which, what changed for them (Step 3b), and which projects
+  were set up again;
 - what changed, and who changed it (the wizard, you, or the engineer);
 - each check in Step 3: passed, or failed with its output;
 - what is left for a person: restarting Claude Code, the lead's GitHub settings, merging the setup
