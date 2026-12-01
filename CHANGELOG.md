@@ -37,6 +37,12 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+### Added
+
+- **`docs/upgrade.html`, the upgrade runbook as one page** (English or Portuguese, macOS or Linux, chosen at the top
+  or by `#pt-linux`-style links): let Claude guide it with `SETUP.md`, or the installer by hand, what to do depending
+  on the version you start from, and what to do when something goes wrong. Open it rendered through raw.githack.com.
+
 ### Changed
 
 - **`SETUP.md` guides an upgrade to the end, not only the wizard run.** Step 1 also lists the wizard's last
