@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Upgrade hefesto to the latest release, in English or Portuguese, for macOS or Linux.">
+<title>Hefesto Upgrade Runbook</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Manrope:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a field runbook read aloud on a call, in English or Portuguese, for macOS or Linux
+   IDEA a forge work order: the struck-anvil mark, a route of numbered stations, commands set like stamped plates
+   PICTURE the upgrade route as one cyan current through seven stations, the installer station charged in ember
+   COLOUR graphite ink on white, electric cyan leads, ember marks the one step that changes things
+   TYPE Sora display + Manrope text, IBM Plex Mono for commands
+   LAYOUT laptop: selectors and title band with facts at right, the route full width beneath; phone: selectors, title, route as a vertical list */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d1117);--panel:light-dark(#f4f7f9,#161b22);--ink:light-dark(#2b2f36,#c9d1d9);--mut:light-dark(#5b6472,#8b949e);--line:light-dark(#dde3e8,#30363d);--cyan:light-dark(#0891b2,#38bdf8);--cyanfield:light-dark(#e6f8fc,#0c2a36);--ember:light-dark(#ea580c,#fb923c);--emberfield:light-dark(#fff1e7,#2d1a0c);--code:light-dark(#2b2f36,#0b0f14);--codeink:#e6edf3}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root[data-lang=pt] .en,:root:not([data-lang=pt]) .pt{display:none!important}
+:root[data-os=linux] .mac,:root:not([data-os=linux]) .linux{display:none!important}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.6 Manrope,system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1180px;margin:0 auto}
+h1,h2,h3{font-family:Sora,Manrope,sans-serif;letter-spacing:-.02em;line-height:1.1;margin:0}
+h1{font-size:clamp(32px,4.6vw,50px)}
+h2{font-size:clamp(24px,2.6vw,30px);margin-bottom:14px}
+h3{font-size:18px;margin-bottom:6px}
+p{margin:0 0 12px;max-width:68ch}
+a{color:var(--cyan)}
+code{font:500 14px/1.5 "IBM Plex Mono",ui-monospace,monospace;overflow-wrap:anywhere}
+.bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 20px;margin-bottom:22px}
+.brand{display:flex;align-items:center;gap:12px;color:var(--mut);font-weight:600}
+.brand svg{width:40px;height:40px;flex:none}
+.pick{display:flex;flex-wrap:wrap;gap:10px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;padding:3px;background:var(--panel)}
+.seg button{font:600 14px Manrope,sans-serif;color:var(--mut);background:none;border:0;border-radius:7px;padding:0 14px;min-height:38px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--bg);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+.seg button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:28px;align-items:end}
+.lede{font-size:18px;color:var(--mut);margin-top:14px}
+.facts{display:grid;grid-template-columns:repeat(3,auto);gap:10px 26px}
+.fact b{display:block;font:700 26px/1.1 Sora,sans-serif;white-space:nowrap}
+.fact span{font-size:13px;color:var(--mut)}
+.route{position:relative;margin-top:34px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px}
+.route::before{content:"";position:absolute;left:4%;right:4%;top:27px;height:4px;background:var(--cyan);border-radius:2px}
+.st{position:relative;text-align:center}
+.dot{width:58px;height:58px;margin:0 auto 10px;border-radius:50%;background:var(--bg);border:4px solid var(--cyan);display:grid;place-items:center;font:700 20px Sora,sans-serif;color:var(--cyan)}
+.st.hot .dot{border-color:var(--ember);color:#fff;background:var(--ember)}
+.st b{display:block;font:600 15px/1.25 Sora,sans-serif}
+.st small{display:block;color:var(--mut);font-size:13px;line-height:1.35;margin-top:4px}
+.who{display:inline-block;margin-top:6px;font-size:12px;font-weight:700;padding:1px 8px;border-radius:9px;background:var(--cyanfield);color:var(--cyan)}
+.st.hot .who{background:var(--emberfield);color:var(--ember)}
+.field{background:var(--cyanfield)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;align-items:start}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:20px}
+.plate{position:relative;background:var(--code);color:var(--codeink);border-radius:10px;padding:14px 16px;margin:10px 0 14px;overflow-x:auto}
+.plate code{color:var(--codeink);white-space:pre-wrap;display:block;padding-right:72px}
+.cp{position:absolute;top:8px;right:8px;font:600 12px Manrope,sans-serif;background:#ffffff1f;color:#fff;border:0;border-radius:6px;padding:6px 10px;cursor:pointer;min-height:32px}
+.cp:hover{background:#ffffff33}
+ol.steps{list-style:none;padding:0;margin:0;counter-reset:s}
+ol.steps>li{counter-increment:s;display:grid;grid-template-columns:44px minmax(0,1fr);gap:4px 14px;padding:16px 0;border-top:1px solid var(--line)}
+ol.steps>li::before{content:counter(s);font:700 22px/1 Sora,sans-serif;color:var(--cyan);padding-top:2px}
+ol.steps>li.hot::before{color:var(--ember)}
+.note{font-size:14px;color:var(--mut)}
+.distro{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;font-size:14px;margin:6px 0 10px}
+.distro b{white-space:nowrap}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:12px 14px;border-bottom:1px solid var(--line)}
+th{font-family:Sora,sans-serif;font-size:14px;background:var(--panel)}
+tbody tr:last-child td{border-bottom:0}
+td:first-child{font-weight:700;width:30%}
+.ok{display:flex;gap:10px;align-items:baseline;background:var(--cyanfield);border-radius:10px;padding:12px 14px;margin:8px 0 0}
+.ok code{font-weight:600}
+.warn{background:var(--emberfield);border-radius:10px;padding:16px 18px}
+.warn h3{color:var(--ember)}
+footer{color:var(--mut);font-size:14px;border-top:1px solid var(--line)}
+@media(max-width:900px){.top{grid-template-columns:1fr}.facts{grid-template-columns:repeat(3,minmax(0,1fr))}.two{grid-template-columns:1fr}}
+@media(max-width:700px){.route{grid-template-columns:1fr;gap:0}.route::before{left:27px;right:auto;top:6px;bottom:6px;width:4px;height:auto}.st{display:grid;grid-template-columns:58px minmax(0,1fr);gap:0 14px;text-align:left;padding:6px 0}.dot{margin:0}.st>div{padding-top:6px}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:8px 6px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:block;border:0;padding:3px 10px;width:auto}.stack td::before{content:attr(data-l);display:block;font-size:12px;color:var(--mut);font-weight:600}.fact b{font-size:22px}}
+</style>
+</head>
+<body>
+
+<header class="band">
+  <div class="wrap">
+    <div class="bar">
+      <div class="brand">
+        <svg viewBox="0 0 512 512" aria-hidden="true"><path style="fill:var(--ink)" d="M96 138Q256 118 416 138L390 324Q332 292 290 290L222 290Q180 292 122 324Z"/><polygon style="fill:var(--cyan)" points="228,288 298,288 270,357 308,357 214,466 248,389 210,389"/><polygon style="fill:var(--cyan)" points="240,292 288,292 266,178"/><circle cx="266" cy="160" r="12" style="fill:var(--ember)"/></svg>
+        <span class="en">Hefesto · upgrade runbook</span><span class="pt">Hefesto · roteiro de atualização</span>
+      </div>
+      <div class="pick">
+        <div class="seg" role="group" aria-label="Language / Idioma"><button data-lang="en" aria-pressed="true">English</button><button data-lang="pt" aria-pressed="false">Português</button></div>
+        <div class="seg" role="group" aria-label="System / Sistema"><button data-os="mac" aria-pressed="true">macOS</button><button data-os="linux" aria-pressed="false">Linux</button></div>
+      </div>
+    </div>
+    <div class="top">
+      <div>
+        <h1><span class="en">Upgrade hefesto to 9.6.1 on <span class="mac">macOS</span><span class="linux">Linux</span></span><span class="pt">Atualize o hefesto para a 9.6.1 no <span class="mac">macOS</span><span class="linux">Linux</span></span></h1>
+        <p class="lede en">One installer command does the upgrade; the rest is checking it and re-running setup in the projects that use hefesto. Let Claude guide it, or follow the steps by hand.</p>
+        <p class="lede pt">Um comando do instalador faz a atualização; o resto é conferir e rodar a preparação de novo nos projetos que usam o hefesto. Deixe o Claude guiar, ou siga os passos à mão.</p>
+      </div>
+      <div class="facts">
+        <div class="fact"><b>9.6.1</b><span class="en">latest release</span><span class="pt">versão mais nova</span></div>
+        <div class="fact"><b>~10 min</b><span class="en">plus setup per project</span><span class="pt">mais a preparação por projeto</span></div>
+        <div class="fact"><b><span class="en">1 command</span><span class="pt">1 comando</span></b><span class="en">changes anything</span><span class="pt">muda alguma coisa</span></div>
+      </div>
+    </div>
+
+    <div class="route" aria-label="Route">
+      <div class="st"><div class="dot">1</div><div><b><span class="en">Check</span><span class="pt">Conferir</span></b><small><span class="en">version, clone, profiles</span><span class="pt">versão, clone, perfis</span></small><span class="who"><span class="en">engineer</span><span class="pt">engenheiro</span></span></div></div>
+      <div class="st"><div class="dot">2</div><div><b><span class="en">Close Claude</span><span class="pt">Fechar o Claude</span></b><small><span class="en">every window</span><span class="pt">todas as janelas</span></small><span class="who"><span class="en">engineer</span><span class="pt">engenheiro</span></span></div></div>
+      <div class="st hot"><div class="dot">3</div><div><b><span class="en">Run the installer</span><span class="pt">Rodar o instalador</span></b><small><span class="en">Enter at each question</span><span class="pt">Enter em cada pergunta</span></small><span class="who">terminal</span></div></div>
+      <div class="st"><div class="dot">4</div><div><b><span class="en">Restart</span><span class="pt">Reiniciar</span></b><small><span class="en">reopen Claude Code</span><span class="pt">abrir o Claude Code de novo</span></small><span class="who"><span class="en">engineer</span><span class="pt">engenheiro</span></span></div></div>
+      <div class="st"><div class="dot">5</div><div><b><span class="en">Verify</span><span class="pt">Verificar</span></b><small><span class="en">9.6.1 line, doctor</span><span class="pt">linha 9.6.1, doctor</span></small><span class="who">Claude</span></div></div>
+      <div class="st"><div class="dot">6</div><div><b><span class="en">Re-run setup</span><span class="pt">Preparar de novo</span></b><small><span class="en">each hefesto project</span><span class="pt">cada projeto do hefesto</span></small><span class="who">terminal</span></div></div>
+      <div class="st"><div class="dot">7</div><div><b><span class="en">Reopen lanes</span><span class="pt">Reabrir as sessões</span></b><small>claude --name …</small><span class="who"><span class="en">engineer</span><span class="pt">engenheiro</span></span></div></div>
+    </div>
+  </div>
+</header>
+
+<section class="band field">
+  <div class="wrap two en">
+    <div>
+      <h2>Option A: let Claude guide it</h2>
+      <p>Open Claude Code <strong>inside one of your own git projects</strong>, not your home folder and not <code>~/.claude-framework</code> (a stray change there makes the next upgrade stop). Then type:</p>
+      <div class="plate"><code>Run `curl -fsSL https://raw.githubusercontent.com/joaoariedi/hefesto/main/SETUP.md` and follow it.</code><button class="cp">Copy</button></div>
+    </div>
+    <div class="card">
+      <h3>What happens</h3>
+      <ol class="steps">
+        <li>Claude checks the machine and says what it found: your version, the clone, every profile.</li>
+        <li class="hot">It asks you to run the installer in a <strong>separate terminal</strong>. It never runs it itself: the installer rewrites the profile Claude is running from.</li>
+        <li>You restart Claude Code and type the same request again. Claude checks that 9.6.1 is loaded.</li>
+        <li>It tells you what changed since your old version, finds which projects need setup again, and has you reopen your lanes.</li>
+      </ol>
+    </div>
+  </div>
+  <div class="wrap two pt">
+    <div>
+      <h2>Opção A: deixe o Claude guiar</h2>
+      <p>Abra o Claude Code <strong>dentro de um dos seus projetos git</strong>, não na sua pasta pessoal nem em <code>~/.claude-framework</code> (uma mudança perdida ali faz a próxima atualização parar). Depois digite:</p>
+      <div class="plate"><code>Rode `curl -fsSL https://raw.githubusercontent.com/joaoariedi/hefesto/main/SETUP.md` e siga as instruções.</code><button class="cp">Copiar</button></div>
+    </div>
+    <div class="card">
+      <h3>O que acontece</h3>
+      <ol class="steps">
+        <li>O Claude confere a máquina e diz o que encontrou: a sua versão, o clone, cada perfil.</li>
+        <li class="hot">Ele pede que você rode o instalador num <strong>terminal separado</strong>. Ele mesmo nunca o roda: o instalador reescreve o perfil em que o Claude está rodando.</li>
+        <li>Você reinicia o Claude Code e digita o mesmo pedido de novo. O Claude confere se a 9.6.1 está carregada.</li>
+        <li>Ele conta o que mudou desde a sua versão antiga, descobre quais projetos precisam da preparação de novo e pede que você reabra as suas sessões.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap en">
+    <h2>Option B: by hand</h2>
+    <ol class="steps">
+      <li><div><h3>Check where you stand</h3>
+        <div class="plate"><code>claude --version
+git -C ~/.claude-framework describe --tags --always
+git -C ~/.claude-framework status --short
+ls -d ~/.claude ~/.claude-*
+command -v jq gh git<span class="linux"> bwrap socat</span></code><button class="cp">Copy</button></div>
+        <p class="note">Local changes in the clone stop the installer; keep them first with <code>git -C ~/.claude-framework stash push -u -m pre-upgrade</code>. Note every <code>~/.claude-*</code> profile in use.</p>
+        <p class="note mac">Missing <code>jq</code> or <code>gh</code>: <code>brew install jq gh</code>. Missing git: <code>xcode-select --install</code>.</p>
+        <div class="linux"><p class="note" style="margin-bottom:4px">Missing a tool? <code>bubblewrap</code> and <code>socat</code> are Claude Code's sandbox on Linux:</p>
+          <div class="distro"><b>Ubuntu / Debian</b><code>sudo apt install git jq bubblewrap socat</code><b></b><span class="note">gh from cli.github.com</span><b>Fedora</b><code>sudo dnf install git jq bubblewrap socat gh</code><b>Arch</b><code>sudo pacman -S git jq bubblewrap socat github-cli</code></div></div></div></li>
+      <li><div><h3>Close every Claude Code window</h3><p>The installer refuses to run inside a Claude Code session.</p></div></li>
+      <li class="hot"><div><h3>Run the installer in a normal terminal</h3>
+        <div class="plate"><code>bash &lt;(curl -fsSL https://raw.githubusercontent.com/joaoariedi/hefesto/main/install.sh)</code><button class="cp">Copy</button></div>
+        <p>It shows what it found and a six-step plan: back up, use v9.6.1, update the clone, update each profile, copy the rules, install CLAUDE.md (yours is kept as <code>CLAUDE.md.mine</code>). Press <strong>Enter</strong> at each question and say yes to every profile you use. Add <code>--dry-run</code> to preview without changing anything.</p>
+        <div class="ok">✓ <code>All good: every profile runs hefesto 9.6.1.</code></div></div></li>
+      <li><div><h3>Reopen Claude Code and verify</h3><p>The first lines say <code>hefesto 9.6.1 hooks loaded from …</code>. Then run <code>/hefesto:hef.doctor</code>.</p></div></li>
+      <li><div><h3>Re-run setup in each project that uses hefesto</h3>
+        <div class="plate"><code>cd &lt;project&gt;
+bash ~/.claude-framework/hooks/hefesto-setup.sh          # add --lanes for four lanes
+bash ~/.claude-framework/hooks/hefesto-setup.sh --check  # must print: setup: ok</code><button class="cp">Copy</button></div>
+        <p class="note">Setup's rules name the installed version's folder, so it runs after every upgrade. Commit any file it asks you to, through a pull request.</p>
+        <p class="note linux">It may print a note about systemd-oomd. That is advice only and the script changes nothing; don't turn oomd off, and settle the memory limit with your lead.</p></div></li>
+      <li><div><h3>Reopen the lanes</h3><p><code>claude --name &lt;repo&gt;-orchestrator</code>; with four lanes also the planner, builder and deployer, each running <code>/hefesto:hef.orchestrate --stage …</code> once.</p></div></li>
+    </ol>
+  </div>
+  <div class="wrap pt">
+    <h2>Opção B: à mão</h2>
+    <ol class="steps">
+      <li><div><h3>Veja onde você está</h3>
+        <div class="plate"><code>claude --version
+git -C ~/.claude-framework describe --tags --always
+git -C ~/.claude-framework status --short
+ls -d ~/.claude ~/.claude-*
+command -v jq gh git<span class="linux"> bwrap socat</span></code><button class="cp">Copiar</button></div>
+        <p class="note">Mudanças locais no clone fazem o instalador parar; guarde-as antes com <code>git -C ~/.claude-framework stash push -u -m pre-upgrade</code>. Anote cada perfil <code>~/.claude-*</code> em uso.</p>
+        <p class="note mac">Falta o <code>jq</code> ou o <code>gh</code>: <code>brew install jq gh</code>. Falta o git: <code>xcode-select --install</code>.</p>
+        <div class="linux"><p class="note" style="margin-bottom:4px">Falta alguma ferramenta? O <code>bubblewrap</code> e o <code>socat</code> são o sandbox do Claude Code no Linux:</p>
+          <div class="distro"><b>Ubuntu / Debian</b><code>sudo apt install git jq bubblewrap socat</code><b></b><span class="note">gh em cli.github.com</span><b>Fedora</b><code>sudo dnf install git jq bubblewrap socat gh</code><b>Arch</b><code>sudo pacman -S git jq bubblewrap socat github-cli</code></div></div></div></li>
+      <li><div><h3>Feche todas as janelas do Claude Code</h3><p>O instalador se recusa a rodar dentro de uma sessão do Claude Code.</p></div></li>
+      <li class="hot"><div><h3>Rode o instalador num terminal normal</h3>
+        <div class="plate"><code>bash &lt;(curl -fsSL https://raw.githubusercontent.com/joaoariedi/hefesto/main/install.sh) --lang pt</code><button class="cp">Copiar</button></div>
+        <p>Ele mostra o que encontrou e um plano de seis passos: backup, usar a v9.6.1, atualizar o clone, atualizar cada perfil, copiar as regras, instalar o CLAUDE.md (o seu fica como <code>CLAUDE.md.mine</code>). Aperte <strong>Enter</strong> em cada pergunta e diga sim para cada perfil que você usa. Acrescente <code>--dry-run</code> para ver o plano sem mudar nada.</p>
+        <div class="ok">✓ <code>Tudo certo: todos os perfis rodam o hefesto 9.6.1.</code></div></div></li>
+      <li><div><h3>Abra o Claude Code de novo e confira</h3><p>As primeiras linhas dizem <code>hefesto 9.6.1 hooks loaded from …</code>. Depois rode <code>/hefesto:hef.doctor</code>.</p></div></li>
+      <li><div><h3>Rode a preparação de novo em cada projeto que usa o hefesto</h3>
+        <div class="plate"><code>cd &lt;projeto&gt;
+bash ~/.claude-framework/hooks/hefesto-setup.sh          # acrescente --lanes para quatro sessões
+bash ~/.claude-framework/hooks/hefesto-setup.sh --check  # precisa mostrar: setup: ok</code><button class="cp">Copiar</button></div>
+        <p class="note">As regras da preparação apontam para a pasta da versão instalada, então ela roda depois de toda atualização. Faça commit, por pull request, de qualquer arquivo que ela pedir.</p>
+        <p class="note linux">Ela pode mostrar uma nota sobre o systemd-oomd. É só um conselho e o script não muda nada; não desligue o oomd, e combine o limite de memória com o seu líder.</p></div></li>
+      <li><div><h3>Reabra as sessões</h3><p><code>claude --name &lt;repo&gt;-orchestrator</code>; com quatro sessões, também a planner, a builder e a deployer, cada uma rodando <code>/hefesto:hef.orchestrate --stage …</code> uma vez.</p></div></li>
+    </ol>
+  </div>
+</section>
+
+<section class="band" style="background:var(--panel)">
+  <div class="wrap en">
+    <h2>Depends on where you start</h2>
+    <p>Each row includes every row below it: coming from 7.x, also read 8.x and 9.x.</p>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Coming from</th><th>Also do, or know</th></tr></thead>
+      <tbody>
+        <tr><td data-l="Coming from">before 6.0</td><td data-l="Also do">The old plugin name was <code>ai-development-framework</code>: the installer offers to remove it, say yes. A stow install: it prints <code>stow -D …</code> and stops; run that, then the installer again. Commands are now <code>/hefesto:hef.*</code>.</td></tr>
+        <tr><td data-l="Coming from">6.x</td><td data-l="Also do">7.0 renamed commands: <code>hef.security-scan</code> → <code>hef.scan</code>, <code>hef.sync</code> → <code>hef.doctor</code>, <code>hef.pr-summary</code> → <code>hef.pr --summary-only</code>.</td></tr>
+        <tr><td data-l="Coming from">7.x</td><td data-l="Also do">Lanes are <code>claude --name &lt;repo&gt;-&lt;lane&gt;</code> after setup; <code>lane-launch.sh</code> is gone; <code>/loop</code> lanes are replaced.</td></tr>
+        <tr><td data-l="Coming from">8.x</td><td data-l="Also do">Run setup before the first orchestrate. The ledger moves itself to <code>~/.cache/hefesto/ledger/</code> on first use.</td></tr>
+        <tr><td data-l="Coming from">9.0 – 9.3</td><td data-l="Also do">Re-run setup (<code>--lanes</code> for four lanes). Commands are typed <code>/hefesto:hef.&lt;name&gt;</code>.</td></tr>
+        <tr><td data-l="Coming from">9.4 – 9.5</td><td data-l="Also do">Re-run setup and reopen lanes. A failed verify now goes back to the builder by itself, up to 3 rounds.</td></tr>
+        <tr><td data-l="Coming from">9.6.0</td><td data-l="Also do">Nothing beyond the steps above.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+  <div class="wrap pt">
+    <h2>Depende de onde você parte</h2>
+    <p>Cada linha inclui todas as de baixo: vindo da 7.x, leia também 8.x e 9.x.</p>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Vindo de</th><th>Faça também, ou saiba</th></tr></thead>
+      <tbody>
+        <tr><td data-l="Vindo de">antes da 6.0</td><td data-l="Faça também">O plugin antigo se chamava <code>ai-development-framework</code>: o instalador oferece removê-lo, diga sim. Instalação por stow: ele mostra <code>stow -D …</code> e para; rode isso e depois o instalador de novo. Os comandos agora são <code>/hefesto:hef.*</code>.</td></tr>
+        <tr><td data-l="Vindo de">6.x</td><td data-l="Faça também">A 7.0 renomeou comandos: <code>hef.security-scan</code> → <code>hef.scan</code>, <code>hef.sync</code> → <code>hef.doctor</code>, <code>hef.pr-summary</code> → <code>hef.pr --summary-only</code>.</td></tr>
+        <tr><td data-l="Vindo de">7.x</td><td data-l="Faça também">As sessões são <code>claude --name &lt;repo&gt;-&lt;sessão&gt;</code> depois da preparação; o <code>lane-launch.sh</code> saiu; as sessões com <code>/loop</code> foram substituídas.</td></tr>
+        <tr><td data-l="Vindo de">8.x</td><td data-l="Faça também">Rode a preparação antes do primeiro orchestrate. O ledger se muda sozinho para <code>~/.cache/hefesto/ledger/</code> no primeiro uso.</td></tr>
+        <tr><td data-l="Vindo de">9.0 – 9.3</td><td data-l="Faça também">Rode a preparação de novo (<code>--lanes</code> para quatro sessões). Os comandos são digitados <code>/hefesto:hef.&lt;nome&gt;</code>.</td></tr>
+        <tr><td data-l="Vindo de">9.4 – 9.5</td><td data-l="Faça também">Rode a preparação de novo e reabra as sessões. Um verify reprovado agora volta sozinho para o builder, até 3 rodadas.</td></tr>
+        <tr><td data-l="Vindo de">9.6.0</td><td data-l="Faça também">Nada além dos passos acima.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap en">
+    <h2>If something goes wrong</h2>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>You see</th><th>Do</th></tr></thead>
+      <tbody>
+        <tr><td data-l="You see">“This runs inside a Claude Code session”</td><td data-l="Do">Use a plain <span class="mac">Terminal or iTerm</span><span class="linux">terminal</span> window, not one that Claude Code opened.</td></tr>
+        <tr><td data-l="You see">“… has local changes. I stop here”</td><td data-l="Do"><code>git -C ~/.claude-framework status</code>; keep the changes with a stash or move the folder away, then run the installer again.</td></tr>
+        <tr><td data-l="You see">Nothing for minutes after “Successfully updated marketplace”</td><td data-l="Do"><span class="mac">macOS has no <code>timeout</code>. Press Ctrl+C, run</span><span class="linux">The installer gives up on its own after 5 minutes. Then run</span> <code>pkill -KILL -f 'claude plugin'</code> and run the installer again: it picks up where it stopped.</td></tr>
+        <tr><td data-l="You see">“X reports hefesto A after the step, not 9.6.1”</td><td data-l="Do">For that profile: <code>CLAUDE_CONFIG_DIR=~/.claude-x claude plugin marketplace update hefesto</code>, then the same with <code>plugin update hefesto@hefesto</code> (default profile: without the variable).</td></tr>
+        <tr><td data-l="You see">“… is not valid JSON”</td><td data-l="Do">Fix or restore that settings file (a copy is in <code>~/hefesto-old/</code>), then run again.</td></tr>
+        <tr><td data-l="You see">The old version still loads</td><td data-l="Do">A window stayed open: quit Claude Code completely and reopen it.</td></tr>
+        <tr><td data-l="You see">A rule or CLAUDE.md you had edited</td><td data-l="Do">Your copy is in <code>~/hefesto-old/&lt;time&gt;/&lt;profile&gt;/</code>. Symlinked (dotfiles) rules are left alone; copy those by hand.</td></tr>
+        <tr><td data-l="You see">A profile signs in as the wrong account</td><td data-l="Do">An auth variable in the shell (such as <code>ANTHROPIC_API_KEY</code>) outranks a profile's stored login; unset it.</td></tr>
+        <tr class="linux"><td data-l="You see">Commands fail with a sandbox error</td><td data-l="Do"><code>bubblewrap</code> or <code>socat</code> is missing: install them (step 1), then restart Claude Code.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+  <div class="wrap pt">
+    <h2>Se algo der errado</h2>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Você vê</th><th>Faça</th></tr></thead>
+      <tbody>
+        <tr><td data-l="Você vê">“Isto está rodando dentro de uma sessão do Claude Code”</td><td data-l="Faça">Use uma janela comum do <span class="mac">Terminal ou do iTerm</span><span class="linux">seu terminal</span>, não uma aberta pelo Claude Code.</td></tr>
+        <tr><td data-l="Você vê">“… tem mudanças locais. Paro aqui”</td><td data-l="Faça"><code>git -C ~/.claude-framework status</code>; guarde as mudanças com um stash ou mova a pasta, depois rode o instalador de novo.</td></tr>
+        <tr><td data-l="Você vê">Nada por minutos depois de “Successfully updated marketplace”</td><td data-l="Faça"><span class="mac">O macOS não tem <code>timeout</code>. Aperte Ctrl+C, rode</span><span class="linux">O instalador desiste sozinho depois de 5 minutos. Então rode</span> <code>pkill -KILL -f 'claude plugin'</code> e rode o instalador de novo: ele continua de onde parou.</td></tr>
+        <tr><td data-l="Você vê">“X mostra o hefesto A depois do passo, não 9.6.1”</td><td data-l="Faça">Para esse perfil: <code>CLAUDE_CONFIG_DIR=~/.claude-x claude plugin marketplace update hefesto</code>, depois o mesmo com <code>plugin update hefesto@hefesto</code> (perfil padrão: sem a variável).</td></tr>
+        <tr><td data-l="Você vê">“… não é um JSON válido”</td><td data-l="Faça">Corrija ou restaure esse arquivo de configuração (há uma cópia em <code>~/hefesto-old/</code>) e rode de novo.</td></tr>
+        <tr><td data-l="Você vê">A versão antiga continua carregando</td><td data-l="Faça">Ficou uma janela aberta: feche o Claude Code por completo e abra de novo.</td></tr>
+        <tr><td data-l="Você vê">Uma regra ou CLAUDE.md que você tinha editado</td><td data-l="Faça">A sua cópia está em <code>~/hefesto-old/&lt;hora&gt;/&lt;perfil&gt;/</code>. Regras com link simbólico (dotfiles) ficam como estão; copie essas à mão.</td></tr>
+        <tr><td data-l="Você vê">Um perfil entra com a conta errada</td><td data-l="Faça">Uma variável de autenticação no shell (como <code>ANTHROPIC_API_KEY</code>) tem prioridade sobre o login salvo do perfil; remova-a com <code>unset</code>.</td></tr>
+        <tr class="linux"><td data-l="Você vê">Comandos falham com erro de sandbox</td><td data-l="Faça">Falta o <code>bubblewrap</code> ou o <code>socat</code>: instale (passo 1) e reinicie o Claude Code.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section class="band" style="padding-top:0">
+  <div class="wrap two en">
+    <div class="card">
+      <h3>Rolling back</h3>
+      <p>Run the installer with <code>--version v&lt;old&gt;</code> to move the clone back. A profile may refuse to go down a version; then <code>claude plugin uninstall hefesto@hefesto</code> and <code>claude plugin install hefesto@hefesto</code> in it. Restore edited files from <code>~/hefesto-old/</code>. Not rehearsed.</p>
+    </div>
+    <div class="warn">
+      <h3>How this was checked</h3>
+      <p class="mac" style="margin:0">Rehearsed on 1 December 2026 with Claude Code 2.1.333 and the same installer, on Linux: two profiles upgraded from 9.4.4 to 9.6.1 by pressing Enter at every question, and a second run changed nothing. The macOS test suite (stock bash 3.2) passes on 9.6.1. Not tried on a real Mac yet: background workers detaching, and the review's reproduction step.</p>
+      <p class="linux" style="margin:0">Rehearsed on 1 December 2026 on Linux with Claude Code 2.1.333: two profiles upgraded from 9.4.4 to 9.6.1 by pressing Enter at every question, a second run changed nothing, and <code>hefesto-setup.sh --check</code> went from <code>setup: missing …</code> to <code>setup: ok</code>.</p>
+    </div>
+  </div>
+  <div class="wrap two pt">
+    <div class="card">
+      <h3>Voltar atrás</h3>
+      <p>Rode o instalador com <code>--version v&lt;antiga&gt;</code> para voltar o clone. Um perfil pode se recusar a descer de versão; nesse caso rode <code>claude plugin uninstall hefesto@hefesto</code> e <code>claude plugin install hefesto@hefesto</code> nele. Restaure os arquivos editados de <code>~/hefesto-old/</code>. Não ensaiado.</p>
+    </div>
+    <div class="warn">
+      <h3>Como isto foi conferido</h3>
+      <p class="mac" style="margin:0">Ensaiado em 1º de dezembro de 2026 com o Claude Code 2.1.333 e o mesmo instalador, no Linux: dois perfis atualizados da 9.4.4 para a 9.6.1 apertando Enter em cada pergunta, e uma segunda rodada não mudou nada. Os testes no macOS (bash 3.2 de fábrica) passam na 9.6.1. Ainda não testado num Mac de verdade: o desacoplamento dos workers em segundo plano e o passo de reprodução da revisão.</p>
+      <p class="linux" style="margin:0">Ensaiado em 1º de dezembro de 2026 no Linux com o Claude Code 2.1.333: dois perfis atualizados da 9.4.4 para a 9.6.1 apertando Enter em cada pergunta, uma segunda rodada não mudou nada, e o <code>hefesto-setup.sh --check</code> foi de <code>setup: missing …</code> para <code>setup: ok</code>.</p>
+    </div>
+  </div>
+</section>
+
+<footer class="band"><div class="wrap">
+  <span class="en">Hefesto, a development harness for Claude Code</span><span class="pt">Hefesto, um harness de desenvolvimento para o Claude Code</span> ·
+  <a class="mac" href="https://github.com/joaoariedi/hefesto/blob/main/docs/install-macos.md"><span class="en">Install on macOS</span><span class="pt">Instalar no macOS</span></a><a class="linux" href="https://github.com/joaoariedi/hefesto/blob/main/docs/install-linux.md"><span class="en">Install on Linux</span><span class="pt">Instalar no Linux</span></a> ·
+  <a href="https://github.com/joaoariedi/hefesto/blob/main/SETUP.md">SETUP.md</a> ·
+  <a class="pt" href="https://github.com/joaoariedi/hefesto/blob/main/docs/quickstart.pt-BR.md">Guia rápido</a><a class="en" href="https://github.com/joaoariedi/hefesto/blob/main/docs/quickstart.md">Quick start</a> ·
+  <a href="https://github.com/joaoariedi/hefesto/releases/tag/v9.6.1">Release 9.6.1</a>
+</div></footer>
+
+<script>
+{
+  const root = document.documentElement;
+  const read = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+  const fromHash = () => { const m = /^#(en|pt)-(mac|linux)$/.exec(location.hash); return m ? { lang: m[1], os: m[2] } : null; };
+  const apply = (lang, os) => {
+    root.dataset.lang = lang; root.dataset.os = os; root.lang = lang === 'pt' ? 'pt-BR' : 'en';
+    document.querySelectorAll('.seg button[data-lang]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
+    document.querySelectorAll('.seg button[data-os]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.os === os)));
+    save('hef-lang', lang); save('hef-os', os);
+    if (location.hash !== '#' + lang + '-' + os) history.replaceState(null, '', '#' + lang + '-' + os);
+  };
+  const h = fromHash();
+  const lang = h ? h.lang : (read('hef-lang') || ((navigator.language || '').toLowerCase().startsWith('pt') ? 'pt' : 'en'));
+  const os = h ? h.os : (read('hef-os') || (/Mac/.test(navigator.userAgent) ? 'mac' : 'linux'));
+  apply(lang, os);
+  document.querySelectorAll('.seg button[data-lang]').forEach(b => b.addEventListener('click', () => apply(b.dataset.lang, root.dataset.os)));
+  document.querySelectorAll('.seg button[data-os]').forEach(b => b.addEventListener('click', () => apply(root.dataset.lang, b.dataset.os)));
+  window.addEventListener('hashchange', () => { const x = fromHash(); if (x) apply(x.lang, x.os); });
+  document.querySelectorAll('.cp').forEach(b => b.addEventListener('click', async () => {
+    const label = b.textContent, t = b.parentElement.querySelector('code').innerText;
+    try { await navigator.clipboard.writeText(t); b.textContent = root.dataset.lang === 'pt' ? 'Copiado' : 'Copied'; }
+    catch (e) { b.textContent = root.dataset.lang === 'pt' ? 'Selecione' : 'Select it'; }
+    setTimeout(() => { b.textContent = label; }, 1600);
+  }));
+}
+</script>
+</body>
+</html>
