@@ -37,6 +37,16 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+### Changed
+
+- **`SETUP.md` guides an upgrade to the end, not only the wizard run.** Step 1 also lists the wizard's last
+  backups (`backup: … hefesto=<version>`), so after the restart Claude still knows the version the engineer came
+  from. A new Step 3b relays only the CHANGELOG's Upgrade, Upgrading, Breaking and Migration notes between that
+  version and the latest, checks each project already set up with `hefesto-setup.sh --check`, has the engineer
+  re-run setup where it is not `setup: ok` (with `--lanes` when the project runs four lanes), and reopens the lanes.
+  Step 2 covers the wizard stuck after `Successfully updated marketplace` (macOS has no `timeout`), and the
+  intro says not to open Claude in the hefesto folder itself, where a stray change makes the next upgrade stop.
+
 ## [9.6.1] - 2026-11-30
 
 **Merge-forward fixes: the six defects HEF-58's exhaustive review reproduced on the code shipped in 9.4.4–9.6.0, plus a suite that now fails when a test part calls a command that does not exist.**
