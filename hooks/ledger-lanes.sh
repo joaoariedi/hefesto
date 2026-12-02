@@ -174,6 +174,18 @@ lease_stale() { # $1 entry file → 0 when its owner's lease (or the grace after
   # the claim's age, computed by jq (fromdateiso8601): no GNU/BSD date parsing to keep apart
   [ "$(jq -r '((.owner.started // "") | try (now - fromdateiso8601) catch -1) > 300' "$1" 2>/dev/null)" = true ]
 }
+# single-lane-driver code review B2: after a host suspend a live launcher's lease reads over five minutes old until its
+# heartbeat's next tick, and the reaper released it — the driver then relaunched the item beside the live run. A
+# launcher this process SEES alive, whose command line is session-launch.sh, keeps its claim. A pid not visible here
+# (another pid namespace) or running something else (pid reuse), or no working ps, keeps the lease rule: this only
+# ever prevents a reap. `ps -p <pid> -o command=` reads the same on procps and BSD.
+launcher_alive() { # $1 entry file → 0 when its owner.pid is a live session-launch.sh
+  local p c
+  p=$(jq -r '.owner.pid // "" | tostring' "$1" 2>/dev/null)
+  [[ "$p" =~ ^[1-9][0-9]*$ ]] && kill -0 "$p" 2>/dev/null || return 1
+  c=$(ps -p "$p" -o command= 2>/dev/null) || return 1
+  case "$c" in *session-launch.sh*) return 0 ;; esac; return 1
+}
 reap_dead_owners() { # every owned entry whose lease ran out → owner released (call under claim_lock)
   # single-lane-driver FR-003: the result is data — REAPED_IDS (released) and REAP_FAILED (the write failed); claim
   # ignores both, `reap` prints the first and fails on the second. The stderr note stays human text, never parsed.
@@ -184,6 +196,7 @@ reap_dead_owners() { # every owned entry whose lease ran out → owner released 
     [ -f "$f" ] || continue
     [ "$(jq -r '.owner != null and .owner.mode != "interactive"' "$f" 2>/dev/null)" = true ] || continue   # a lane's claim has no lease (FR-016)
     lease_stale "$f" || continue
+    launcher_alive "$f" && continue   # review B2: stale by age, yet its launcher lives — the heartbeat renews it
     e=$(jq '.runs = ((.runs // []) + [{kind: "reaped", role: .owner.role, session_name: .owner.session_name, session_id: "", usd: 0, at: (now | todate), note: "the launcher stopped renewing its lease — the run was cut off"}]) | .owner = null' "$f") || continue
     id=$(basename "$f" .json)
     # in a subshell: write_entry dies on a failed write, which would end this loop (and the caller) unrecorded

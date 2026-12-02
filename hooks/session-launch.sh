@@ -68,7 +68,7 @@ usage() { echo "usage: session-launch.sh <plan|implement|verify|deploy> <id> [--
 # transcription — are hefesto's, not the lane's, so the caller's id is kept only for the --lane check below.
 CALLER_SID="${CLAUDE_CODE_SESSION_ID:-}"; unset CLAUDE_CODE_SESSION_ID
 [ $# -ge 2 ] || usage
-ROLE="$1"; ID="$2"; shift 2; DRY=0; MODE=run; LANE=""; OUTF=""
+ROLE="$1"; ID="$2"; shift 2; DRY=0; MODE=run; LANE=""; OUTF=""; TESTS_ONLY=""   # TESTS_ONLY: never the caller's (review B1) — only tier 1's FAIL sets it
 while [ $# -gt 0 ]; do case "$1" in --dry-run) DRY=1 ;; --prepare) MODE=prepare ;; --finish) MODE=finish ;;
   --lane) [ -z "$LANE" ] || die "session-launch: --lane given twice — a lane names itself once"; LANE="${2:-}"; shift ;;
   --outcome-file) OUTF="${2:-}"; shift ;; *) usage ;; esac; shift; done

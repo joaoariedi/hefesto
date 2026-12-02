@@ -284,7 +284,8 @@ try_grant
 # its own rule below (reads stay free); hefesto's helpers keep their role rules. Helpers are known by basename, never by
 # this hook's directory: setup points the record at ${CLAUDE_PLUGIN_ROOT:-clone}/hooks, which differs from the
 # per-profile plugin cache this hook may run from (plan change 1).
-is_hefesto_helper() { case "$1" in */ledger.sh|*/session-launch.sh|*/pr-watch.sh|*/status-board.sh) return 0 ;; *) return 1 ;; esac; }
+# lane-driver.sh (single-lane-driver FR-016, code review B3): the launcher's loop, so exactly the launcher's treatment
+is_hefesto_helper() { case "$1" in */ledger.sh|*/session-launch.sh|*/lane-driver.sh|*/pr-watch.sh|*/status-board.sh) return 0 ;; *) return 1 ;; esac; }
 if [ -n "$EXCL_HIT" ] && [ "$EXCL_HIT" != gh ] && ! is_hefesto_helper "$EXCL_HIT"; then
   # every command here starts with the bare word: one that names it elsewhere was denied by the plain-words rule above
   what="$EXCL_HIT runs outside the sandbox, so in a --lanes project it"

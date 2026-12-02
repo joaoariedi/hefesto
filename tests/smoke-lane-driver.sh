@@ -184,6 +184,14 @@ dr_sc010 a; dr_waitpid "$DR_PID" 600 || { dr_stop; DR_RC=124; }
 if dr_mut lane-driver.sh 's/then fail_add "\$id" "\$rc" "\$err"; fi/then :; fi/'; then
   dr_sc010 b; dr_until 600 dr_atl 'session-launch.sh implement DR-Mb' 2 && dr_kill || dr_survived "the no-progress rule removed, yet the refused item was launched once"; dr_stop
 fi; dr_hk
+# code review B4: the same refusal with a runs folder whose path holds a space (XDG_CACHE_HOME) — still once, ✖, exit 1
+dr_xdg="$XDG_CACHE_HOME"; XDG_CACHE_HOME="$dr_t/x dg"; mkdir -p "$XDG_CACHE_HOME"
+dr_sc010 c; dr_waitpid "$DR_PID" 600 || { dr_stop; DR_RC=124; }
+{ [ "$DR_RC" = 1 ] && [ "$(dr_n 'session-launch.sh implement DR-Mc')" = 1 ] && [ "$(grep -c '^✖ ' "$dr_t/out")" = 1 ] && grep -qF '✖ DR-Mc · exit 1 — session-launch implement DR-Mc: orchestrate.min_free_mb' "$dr_t/out"; } \
+  || { bad "SC-010 with a space in the runs folder's path: launched once, one ✖ line, exit 1 (single-lane-driver/FR-007) — $(dr_why)"; x_fail=1; }
+if dr_mut lane-driver.sh 's/{ IFS= read -r role; IFS= read -r _; IFS= read -r err; IFS= read -r dig; }/read -r role _ err dig/'; then
+  dr_sc010 d; dr_until 600 dr_atl 'session-launch.sh implement DR-Md' 2 && dr_kill || dr_survived "the space-separated result read restored, yet the refused item was launched once"; dr_stop
+fi; dr_hk; XDG_CACHE_HOME="$dr_xdg"
 # SC-010: a claim that writes the stall in the same second (FakeClockJq stamps every ledger write alike) is ⏸, not ✖
 mkdir -p "$dr_t/clock"; printf '#!/bin/bash\na=(); for x in "$@"; do [ "$x" = %s ] && x=%s; a+=("$x"); done\nexec %s "${a[@]}"\n' \
   "'.updated = (now | todate)'" "'.updated = \"2026-11-30T00:00:00Z\"'" "$(command -v jq)" > "$dr_t/clock/jq"; chmod +x "$dr_t/clock/jq"
@@ -203,7 +211,7 @@ dr_sc014 a; dr_waitpid "$DR_PID" 900 || { dr_stop; DR_RC=124; }
 if dr_mut lane-driver.sh 's/ --skip "\$(skip_csv)"//'; then
   dr_sc014 b; dr_until 600 dr_atl 'session-launch.sh implement DR-Ab' 2; [ "$(dr_n 'session-launch.sh implement DR-Bb')" = 0 ] && dr_kill || dr_survived "--skip not passed, yet the item behind the ✖ one was launched"; dr_stop
 fi; dr_hk
-[ "$x_fail" -eq 0 ] && ok "SC-009/SC-010/SC-014: a verify entry blocked verdict is never launched nor turned into a stall; a pre-claim refusal (malformed min_free_mb) is launched once, ✖ with its first stderr line, exit 1; a same-second claim stall is ⏸ stall, not ✖; a ✖ lowest id does not block the next item; blocked-filter, no-progress, updated-digest and --skip mutations caught (single-lane-driver/FR-004 single-lane-driver/FR-007)"
+[ "$x_fail" -eq 0 ] && ok "SC-009/SC-010/SC-014: a verify entry blocked verdict is never launched nor turned into a stall; a pre-claim refusal (malformed min_free_mb) is launched once, ✖ with its first stderr line, exit 1, also with a space in the runs folder's path; a same-second claim stall is ⏸ stall, not ✖; a ✖ lowest id does not block the next item; blocked-filter, no-progress, space-split result, updated-digest and --skip mutations caught (single-lane-driver/FR-004 single-lane-driver/FR-007)"
 
 # --- SC-019: a pass forced before the first child claims — the second build and plan item wait; the run cap ----------
 # FakeMemGate: HEFESTO_PROC_MEMINFO is a FIFO, so each launch waits at the memory gate, before its claim, until the
@@ -352,8 +360,8 @@ dr_st="$(dr_static "$REPO/hooks/lane-driver.sh")"; [ -z "$dr_st" ] || { bad "SC-
 [ "$x_fail" -eq 0 ] && ok "SC-015/SC-011/SC-006: --interval 4, 3601 and x refused; idle on an empty board; --dry-run launches and reaps nothing; ▷ for an unblocked pr, deploy never launched; a ledger error exits 1 with no ⏸/▷/idle; a failed release write stops the driver; the run refuses inside a worker; no person-only subcommand or gh pr merge in the driver; next-3, worker-refusal and static mutations caught (single-lane-driver/FR-001 single-lane-driver/FR-002 single-lane-driver/FR-011 single-lane-driver/FR-012)"
 
 dr_reap
-[ "$dr_caught" -eq 16 ] && ok "lane-driver.sh: 16 of 16 mutations caught (single-lane-driver/FR-001 single-lane-driver/FR-013)" \
-  || bad "lane-driver.sh: $dr_caught of 16 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-001 single-lane-driver/FR-013)"
+[ "$dr_caught" -eq 17 ] && ok "lane-driver.sh: 17 of 17 mutations caught (single-lane-driver/FR-001 single-lane-driver/FR-013)" \
+  || bad "lane-driver.sh: $dr_caught of 17 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-001 single-lane-driver/FR-013)"
 unset -f dr_g dr_vso dr_cfg dr_entry dr_wt dr_vent dr_put dr_j dr_clean dr_trace dr_hk dr_mut dr_bg dr_reap dr_waitpid dr_run dr_waitf dr_waitl dr_stop dr_n \
   dr_atl dr_poll dr_until dr_dead dr_lock_fresh dr_no_child dr_mtime dr_gap \
   dr_survived dr_kill dr_why dr_blk dr_ago dr_sc002 dr_sc009 dr_sc010 dr_sc010s dr_sc014 dr_gate_open dr_gate_close dr_sc019 dr_cap dr_sc020 dr_taken dr_busy dr_static

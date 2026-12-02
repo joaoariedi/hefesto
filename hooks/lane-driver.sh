@@ -136,12 +136,13 @@ verify_candidate() { # the first unowned, unblocked phase-verify entry with no c
 entry_digest() { drv_call "$LEDGER" show "$1" 2>/dev/null | cksum; }   # FR-007: content, not `updated` (1 s resolution)
 
 # --- children (FR-005, FR-013; plan Sketch 3) ------------------------------------------------------------------------
-run_launch() { # $1 role, $2 id, $3 seq → the launcher's exit; writes "<role> <rc> <err file> <digest before>" for the parent
+run_launch() { # $1 role, $2 id, $3 seq → the launcher's exit; writes role, rc, err file, digest before — one per line
   local err d rc
   err="$RUNDIR/$2.driver.$1.$(date -u +%Y%m%dT%H%M%SZ).$3.err"; d="$(entry_digest "$2")"
   echo "launch $1 $2"
   drv_call "$SL" "$1" "$2" >/dev/null 2>"$err"; rc=$?
-  printf '%s %s %s %s\n' "$1" "$rc" "$err" "$d" > "$CHDIR/$3.res" 2>/dev/null
+  # one value per line (review B4): the err path holds a space when the runs folder does, and cksum's digest always does
+  printf '%s\n%s\n%s\n%s\n' "$1" "$rc" "$err" "$d" > "$CHDIR/$3.res" 2>/dev/null
   ls -1t "$RUNDIR/$2".driver.*.err 2>/dev/null | sed -n '6,$p' | while IFS= read -r old; do rm -f "$old"; done   # the last five per item
   return "$rc"
 }
@@ -170,7 +171,7 @@ child_exit() { # $1 "pid|kind|id|seq" of an exited child → its code handled (F
   IFS='|' read -r pid kind id seq <<<"$1"
   wait "$pid"; rc=$?
   role="$kind"; [ "$kind" != build ] || role=implement
-  [ ! -f "$CHDIR/$seq.res" ] || read -r role _ err dig < "$CHDIR/$seq.res"   # the code is wait's; the file names the last launch
+  [ ! -f "$CHDIR/$seq.res" ] || { IFS= read -r role; IFS= read -r _; IFS= read -r err; IFS= read -r dig; } < "$CHDIR/$seq.res"   # the code is wait's; the file names the last launch
   echo "exit $role $id $rc"
   case "$rc" in
     0)  busy_del "$id"; EARLY=1 ;;

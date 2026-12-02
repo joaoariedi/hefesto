@@ -212,8 +212,24 @@ if ts_mut session-launch.sh "$ts_hb_sed;"'s/kill -0 "\$\$" 2>\/dev\/null || { c=
   ts_hb_case TS-K1; [ "$ts_hb_alive" = 1 ] && ts_survived "the heartbeat watching \$\$ only, yet the lease stayed fresh after the launcher's SIGKILL" || ts_kill
 fi; ts_unmut
 [ "$x_fail" -eq 0 ] && ok "SC-016: TERM to the launcher during the suite records exit 143, releases the claim and stops the suite; SIGKILL of the launcher leaves the heartbeat renewing the lease while the worker runs and stopping once it ends; the \$\$-only mutation caught (single-lane-driver/FR-014)"
-[ "$ts_caught" -eq 7 ] && ok "tier 1: 7 of 7 mutations caught (single-lane-driver/FR-014 single-lane-driver/FR-015)" \
-  || bad "tier 1: $ts_caught of 7 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-014 single-lane-driver/FR-015)"
+
+# --- code review B1: TESTS_ONLY in the caller's environment never skips the verifier's required-gate synthesis --------
+x_fail=0
+ts_inh_case() { # ts_inh_case <id>: no tests step, a verifier that reports no verdict, launched with TESTS_ONLY=1 inherited
+  ts_wt "$1"; ts_cfg '{}'; cp "$ts_t/result.json" "$ts_t/result.keep"
+  jq -nc '{session_id: "ts", total_cost_usd: 0, structured_output: {summary: "VERIFIER", verdicts: []}}' > "$ts_t/result.json"
+  (cd "$ts_w" && ts_env TESTS_ONLY=1 bash "${TS_SL:-$REPO/hooks/session-launch.sh}" verify "$1") >/dev/null 2>&1
+  mv "$ts_t/result.keep" "$ts_t/result.json"
+}
+ts_inh_case TS-I
+ts_j TS-I '.phase == "implement" and (.reworks | length) == 1 and ([.verdicts[] | select(.gate == "review" and .verdict == "FAIL")] | length) == 1' \
+  || { bad "a verify launched with TESTS_ONLY=1 in the caller's environment and a verifier reporting no verdict records review FAIL and is reworked to implement, never pr (single-lane-driver/FR-014) — got: $(jq -c '{phase, reworks, verdicts}' "$ts_ld/TS-I.json" | head -c 400)"; x_fail=1; }
+if ts_mut session-launch.sh 's/; TESTS_ONLY=""   # TESTS_ONLY: never the caller/   # /'; then
+  ts_inh_case TS-I1; ts_j TS-I1 '.phase == "implement"' && ts_survived "TESTS_ONLY left uninitialised, yet the inherited value did not skip the review synthesis" || ts_kill
+fi; ts_unmut
+[ "$x_fail" -eq 0 ] && ok "a verify launch whose caller carries TESTS_ONLY=1 still synthesizes the missing review verdict as FAIL and reworks to implement; the uninitialised-TESTS_ONLY mutation caught (single-lane-driver/FR-014)"
+[ "$ts_caught" -eq 8 ] && ok "tier 1: 8 of 8 mutations caught (single-lane-driver/FR-014 single-lane-driver/FR-015)" \
+  || bad "tier 1: $ts_caught of 8 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-014 single-lane-driver/FR-015)"
 
 # --- SC-012 / SC-006 static: the orchestrator runs the driver; setup excludes it, byte for byte; no person-only call --
 # sc_: a temp project and HOME (no profile: the clone is the one root), setup run as a person runs it from a terminal;
@@ -299,3 +315,37 @@ if sc_su_mut 's/(if \$drv == 0 or /(if true or /'; then
   sc_mut_red "setup --check without the driver line" "$(grep -qF 'the lane driver allow rule' <<<"$sc_o" || echo 'not named')"; fi; sc_su_restore
 [ "$sc_caught" -eq 7 ] && ok "SC-012 / SC-006: 7 of 7 static and setup mutations caught (single-lane-driver/FR-016 single-lane-driver/FR-011)" \
   || bad "SC-012 / SC-006: $sc_caught of 7 static and setup mutations caught — each must turn its check red (single-lane-driver/FR-016 single-lane-driver/FR-011)"
+
+# --- code review B3: in a --lanes project lane-guard gives lane-driver.sh session-launch.sh's treatment; a scope refuses both
+# Hand-written session records (smoke-lane-grants.sh's model) whose excluded list holds the driver, as setup writes it.
+x_fail=0; ts_caught=0; mkdir -p "$HOME/.cache/hefesto/sessions"
+for ts_r in orchestrator deploy; do
+  jq -nc --arg r "$ts_r" --arg h "$REPO/hooks" --arg l "$ts_ld" '{title: "repo-\($r)", role: $r, name: "repo-\($r)", lanes: true, worker: false, ledger: $l,
+    excluded: ["gh *", "\($h)/ledger.sh *", "\($h)/session-launch.sh *", "\($h)/lane-driver.sh *"]}' > "$HOME/.cache/hefesto/sessions/sid-sld-$ts_r-0001.json"
+done
+ts_gd() { # ts_gd <lane> <command> [hook] → deny | allow | none (lane-guard's decision for that lane's Bash call)
+  local o; o="$(jq -nc --arg c "$2" --arg s "sid-sld-$1-0001" --arg d "$ts_t" '{tool_name: "Bash", tool_input: {command: $c}, session_id: $s, cwd: $d}' | bash "${3:-$REPO/hooks/lane-guard.sh}" 2>/dev/null)"
+  [ -n "$o" ] || { echo none; return; }; jq -r '.hookSpecificOutput.permissionDecision // "none"' <<<"$o" 2>/dev/null || echo none
+}
+for ts_r in orchestrator deploy; do
+  ts_a="$(ts_gd "$ts_r" "$REPO/hooks/lane-driver.sh run")"; ts_b="$(ts_gd "$ts_r" "$REPO/hooks/session-launch.sh verify TS-A")"
+  { [ "$ts_a" = none ] && [ "$ts_b" = none ]; } \
+    || { bad "lane-guard, the $ts_r lane of a --lanes project: lane-driver.sh run is treated as session-launch.sh is — no deny (single-lane-driver/FR-016) — driver: $ts_a, launcher: $ts_b"; x_fail=1; }
+done
+if ts_mut lane-guard.sh 's/|\*\/lane-driver\.sh|/|/'; then
+  [ "$(ts_gd orchestrator "$REPO/hooks/lane-driver.sh run" "$ts_t/mut/lane-guard.sh")" = deny ] && ts_kill || ts_survived "lane-driver.sh dropped from lane-guard's helpers, yet the orchestrator's driver run was not denied"
+fi; ts_unmut
+# the action scope: a hefesto helper is never an action's command — lane-driver.sh as session-launch.sh
+ts_entry TS-Q; ts_lr() { (cd "$ts_w" && env -u CLAUDE_CODE_SESSION_ID -u HEFESTO_WORKER bash "${1:-$REPO/hooks/ledger.sh}" request TS-Q --to repo-deploy --scope-file "$ts_t/scope.json" 2>&1); }
+ts_scope() { jq -nc --arg c "$1" '{title: "run it", steps: ["one"], commands: [$c]}' > "$ts_t/scope.json"; }
+for ts_c in "$REPO/hooks/lane-driver.sh run" "$REPO/hooks/session-launch.sh verify TS-Q"; do
+  ts_scope "$ts_c"; ts_o="$(ts_lr)" && { bad "an action scope naming '$ts_c' must be refused (single-lane-driver/FR-016)"; x_fail=1; }
+  grep -qF 'no hefesto helper' <<<"$ts_o" || { bad "the refusal of '$ts_c' in a scope names the helper rule (single-lane-driver/FR-016) — got: $(head -c 300 <<<"$ts_o")"; x_fail=1; }
+done
+ts_scope "docker ps"; ts_o="$(ts_lr)" || { bad "a plain scope command is accepted — the control for the helper refusal (single-lane-driver/FR-016) — got: $(head -c 300 <<<"$ts_o")"; x_fail=1; }
+if ts_mut ledger-actions.sh 's/|lane-driver|hefesto-setup/|hefesto-setup/'; then
+  ts_scope "$REPO/hooks/lane-driver.sh run"; ts_lr "$ts_t/mut/ledger.sh" >/dev/null && ts_kill || ts_survived "lane-driver dropped from the scope rule, yet the driver was refused in a scope"
+fi; ts_unmut
+rm -rf "${ts_ld:?}/actions"; rm -f "$HOME"/.cache/hefesto/sessions/sid-sld-*-0001.json
+[ "$x_fail" -eq 0 ] && [ "$ts_caught" -eq 2 ] && ok "code review B3: in a --lanes project lane-driver.sh run passes lane-guard wherever session-launch.sh does (orchestrator and deploy lanes); an action scope refuses lane-driver.sh as it does session-launch.sh; 2 of 2 mutations caught (single-lane-driver/FR-016)" \
+  || bad "code review B3: lane-driver.sh's lane-guard and scope treatment — $ts_caught of 2 mutations caught (single-lane-driver/FR-016)"

@@ -100,7 +100,20 @@ ld_reap_fx; ld_mut ledger-lanes.sh '/ledger reap: never from inside a launched w
   && { ld_wk "$ld_t/r" reap >/dev/null 2>&1 && ld_catch || ld_survived "reap's worker refusal dropped, yet a worker's reap was refused"; }; ld_unmut
 ld_reap_fx; ld_mut ledger-lanes.sh 's/^  for i in \$REAPED_IDS; do echo "reaped \$i"; done$/  :/' \
   && { [ "$(ld_run "$ld_t/r" reap 2>/dev/null)" = "reaped LD-R1" ] && ld_survived "the reaped list never printed, yet reap printed it" || ld_catch; }; ld_unmut
-[ "$x_fail" -eq 0 ] && ok "ledger.sh reap prints 'reaped <id>' for a 6-minute lease only (a 1-minute lease and a lane's claim kept), exit 0 with nothing to reap, refused inside a worker and with an argument, exit 1 naming the entry when its release write fails (the rest released); $ld_caught mutations caught (single-lane-driver/FR-003)"
+# code review B2: a 6-minute lease whose launcher is alive (a host suspend: the heartbeat renews it on its next tick) is
+# not reaped; once that launcher is gone, it is. FakeLauncher: a script named session-launch.sh that only sleeps.
+printf 'sleep 30\n' > "$ld_t/session-launch.sh"
+ld_live() { ld_reap_fx; bash "$ld_t/session-launch.sh" & ld_lp=$!; ld_set "$ld_rd" LD-R1 ".owner.pid = $ld_lp"; }   # → ld_lp
+ld_live; ld_o="$(ld_run "$ld_t/r" reap 2>"$ld_t/err")"; ld_rc=$?
+{ [ "$ld_rc" -eq 0 ] && [ -z "$ld_o" ] && ld_j "$ld_rd" LD-R1 ".owner.pid == $ld_lp and .runs == []" && [ -e "$ld_rd/LD-R1.lease" ]; } \
+  || { bad "reap: a 6-minute lease whose owner.pid is a live session-launch.sh is kept — owned, no reaped run, its lease kept (single-lane-driver/FR-003) — rc $ld_rc, got: $ld_o / $(head -c 300 "$ld_t/err")"; x_fail=1; }
+kill "$ld_lp" 2>/dev/null; wait "$ld_lp" 2>/dev/null
+[ "$(ld_run "$ld_t/r" reap 2>/dev/null)" = "reaped LD-R1" ] && ld_j "$ld_rd" LD-R1 '.owner == null and .runs[-1].kind == "reaped"' \
+  || { bad "reap: once the launcher is gone, the same 6-minute lease is reaped (single-lane-driver/FR-003)"; x_fail=1; }
+ld_live; ld_mut ledger-lanes.sh '/^    launcher_alive "\$f" && continue/d' \
+  && { [ "$(ld_run "$ld_t/r" reap 2>/dev/null)" = "reaped LD-R1" ] && ld_catch || ld_survived "the live-launcher skip dropped, yet the live run's claim was kept"; }; ld_unmut
+kill "$ld_lp" 2>/dev/null; wait "$ld_lp" 2>/dev/null
+[ "$x_fail" -eq 0 ] && ok "ledger.sh reap prints 'reaped <id>' for a 6-minute lease only (a 1-minute lease and a lane's claim kept), exit 0 with nothing to reap, refused inside a worker and with an argument, exit 1 naming the entry when its release write fails (the rest released); a stale lease whose launcher is alive kept, then reaped once it is gone; $ld_caught mutations caught (single-lane-driver/FR-003)"
 
 # --- FR-004a: next --skip, exit 3 on every "nothing" path, 1 on an error, 2 on a bad --skip id ------------------------------
 head_ "Single-lane driver: ledger.sh next --skip never returns a listed id; nothing → exit 3, an error → 1 (single-lane-driver FR-004a)"
@@ -223,5 +236,5 @@ ld_mut ledger.sh 's/ incident vulnerability tests"/ incident vulnerability"/' &&
 
 # --- cleanup: the fixture repos and their ledgers -----------------------------------------------------------------------------
 rm -rf -- "${ld_ld:?}" "${ld_rd:?}" "${ld_kd:?}" "$(sld "$ld_t/e")" "${ld_t:?}"
-unset -f ld_g ld_repo ld_run ld_ln ld_wk ld_put ld_set ld_j ld_ago ld_own ld_mkmut ld_mut_add ld_mut ld_unmut ld_survived ld_catch ld_reap_fx \
+unset -f ld_g ld_repo ld_run ld_ln ld_wk ld_put ld_set ld_j ld_ago ld_own ld_mkmut ld_mut_add ld_mut ld_unmut ld_survived ld_catch ld_reap_fx ld_live \
   ld_rc ld_next_ok ld_claims ld_stalled ld_blk ld_reset ld_reset_lines
