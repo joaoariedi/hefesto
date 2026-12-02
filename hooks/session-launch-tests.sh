@@ -26,7 +26,7 @@ tests_pin_check() { # after the shape check, before the claim → 0, or die nami
   fi
   h="$(printf '%s' "$TESTS_CMD" | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null; } | cut -c1-64)"
   # fail closed: with no hash tool the empty hash would equal an absent pin
-  [ -n "$h" ] || die "session-launch $ROLE $ID: cannot check orchestrate.tests against its pin — neither sha256sum nor shasum is on PATH; install coreutils (sha256sum) or perl (shasum)"
+  [ -n "$h" ] || die "session-launch $ROLE $ID: cannot check orchestrate.tests against its pin — no SHA-256 tool on PATH (coreutils' sha256 sum, or perl's shasum)"
   [ "$h" = "${HEFESTO_TESTS_SHA:-}" ] \
     || die "session-launch $ROLE $ID: orchestrate.tests is not the command hefesto-setup.sh recorded (HEFESTO_TESTS_SHA ${HEFESTO_TESTS_SHA:-absent}) — a sandboxed session can write the board config; re-run hefesto-setup.sh to accept it"
 }

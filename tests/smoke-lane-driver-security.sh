@@ -221,9 +221,9 @@ ts_nohash() { # [hooks dir] → ts_rc, ts_o of tests_pin_check in lane mode, a c
     TESTS_CMD="tests/smoke.sh"; LANE_MODE=1; MODE=run; ROLE=verify; ID=TS-H; tests_pin_check; echo ACCEPTED' _ "${1:-$REPO/hooks}/session-launch-tests.sh" 2>&1)" || ts_rc=$?
 }
 ts_nohash
-{ [ "$ts_rc" = 1 ] && grep -qF 'neither sha256sum nor shasum is on PATH' <<<"$ts_o" && ! grep -qF ACCEPTED <<<"$ts_o"; } \
+{ [ "$ts_rc" = 1 ] && grep -qF 'no SHA-256 tool on PATH' <<<"$ts_o" && ! grep -qF ACCEPTED <<<"$ts_o"; } \
   || { bad "lane mode with no hash tool on PATH: tests_pin_check refuses naming the missing tool, never accepts the empty hash as an absent pin (single-lane-driver/FR-014 single-lane-driver/FR-015) — rc $ts_rc: $(tail -c 300 <<<"$ts_o")"; x_fail=1; }
-if ts_mut session-launch-tests.sh '/neither sha256sum nor shasum/s/^  \[ -n "\$h" \] || die/  true || die/'; then
+if ts_mut session-launch-tests.sh '/no SHA-256 tool on PATH/s/^  \[ -n "\$h" \] || die/  true || die/'; then
   ts_nohash "$ts_t/mut"; grep -qF ACCEPTED <<<"$ts_o" && ts_kill || ts_survived "the empty-hash refusal dropped, yet the check did not accept an empty hash as an absent pin"
 fi; ts_unmut
 [ "$x_fail" -eq 0 ] && ok "review round 2 B1 + round 3 B2: in lane mode (HEFESTO_TRUSTED_TOP) a verify whose orchestrate.tests has no HEFESTO_TESTS_SHA pin, or a pin for another string, is refused before the claim naming the cause and the re-run of hefesto-setup.sh — entry and folder byte-identical, the command not run; the matching pin runs it; a pin whose key was removed is refused before the claim; with no sha256sum/shasum the check refuses instead of matching an absent pin; outside lane mode no pin is needed; dropped-comparison, removed-key and empty-hash mutations caught (single-lane-driver/FR-014 single-lane-driver/FR-015)"
