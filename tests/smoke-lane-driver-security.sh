@@ -104,14 +104,25 @@ ts_ev="$(ts_tev TS-A)"
 { grep -qF '### tests — FAIL' "$ts_ld/TS-A.rework-1.md" && grep -qF 'LINE-60-' "$ts_ld/TS-A.rework-1.md"; } 2>/dev/null \
   || { bad "the rework brief carries the tests FAIL and its output as data (single-lane-driver/FR-014) — got: $(head -c 300 "$ts_ld/TS-A.rework-1.md" 2>&1)"; x_fail=1; }
 [ -z "$(ts_left TS-A)" ] || { bad "the per-run files (.child, .tests) are removed on the FAIL exit (single-lane-driver/FR-014) — left: $(ts_left TS-A)"; x_fail=1; }
-# the timeout: run-bounded's own 124 needs a minute (tests_timeout_min's floor), so the suite exits 124 itself — what
-# is checked is the launcher's handling of 124, with the 40-line cut on short lines
-ts_wt TS-B; ts_cfgt 'for i in $(seq 1 60); do echo "L$i"; done; exit 124' '{"tests_timeout_min": 1}'; ts_c0="$(ts_calls)"
-ts_sl verify TS-B >/dev/null 2>&1 || { bad "a timed-out suite must exit 0 (single-lane-driver/FR-014)"; x_fail=1; }
+# the timeout: tests_timeout_min's floor is a minute, so the scratch hooks folder holds a run-bounded.sh shim
+# (ScaledRunBounded) that records the bound it was given and execs the REAL run-bounded.sh with 1 s (-k 1): the suite
+# sleeps, then would exit 0 — only the bound turns it into 124 (verifier round 1: a suite that exited 124 itself kept
+# this green with run-bounded.sh removed)
+ts_rbshim() { # the scratch hooks folder (ts_mkmut, or a ts_mut one) with run-bounded.sh replaced by the shim
+  rm -f "$ts_t/mut/run-bounded.sh" "$ts_t/rb.args"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$1 $2 $3" > %q\nexec %q -k 1 1 "${@:4}"\n' "$ts_t/rb.args" "$REPO/hooks/run-bounded.sh" > "$ts_t/mut/run-bounded.sh"
+  chmod +x "$ts_t/mut/run-bounded.sh"
+}
+ts_slow='for i in $(seq 1 60); do echo "L$i"; done; sleep 6; exit 0'
+ts_to_case() { ts_wt "$1"; ts_cfgt "$ts_slow" '{"tests_timeout_min": 1}'; ts_c0="$(ts_calls)"; ts_rc=0; ts_sl verify "$1" >/dev/null 2>&1 || ts_rc=$?; }
+ts_mkmut; ts_rbshim; ts_to_case TS-B; ts_unmut
 ts_ev="$(ts_tev TS-B)"
-{ [ "$(ts_calls)" = "$ts_c0" ] && ts_j TS-B '.phase == "implement" and .runs[-1].exit == 124' && [ "${ts_ev%%$'\n'*}" = "timed out after 1 min (exit 124)" ] \
-  && grep -qx 'L21' <<<"$ts_ev" && grep -qx 'L60' <<<"$ts_ev" && ! grep -qx 'L20' <<<"$ts_ev"; } \
-  || { bad "a timeout (124): no verifier, run exit 124, reworked, the evidence names the timeout and holds the last 40 lines only (single-lane-driver/FR-014) — got: $(head -c 300 <<<"$ts_ev") / $(jq -c '{phase, runs}' "$ts_ld/TS-B.json" | head -c 300)"; x_fail=1; }
+{ [ "$ts_rc" = 0 ] && [ "$(ts_calls)" = "$ts_c0" ] && [ "$(cat "$ts_t/rb.args" 2>/dev/null)" = "-k 30 60" ] && ts_j TS-B '.phase == "implement" and .runs[-1].exit == 124' \
+  && [ "${ts_ev%%$'\n'*}" = "timed out after 1 min (exit 124)" ] && grep -qx 'L60' <<<"$ts_ev" && ! grep -qx 'L20' <<<"$ts_ev"; } \
+  || { bad "a timeout: the suite runs under run-bounded.sh -k 30 <tests_timeout_min × 60>, whose 124 means no verifier, exit 0, run exit 124, reworked, the evidence naming the timeout over the last 40 lines only (single-lane-driver/FR-014) — rc $ts_rc, bound '$(cat "$ts_t/rb.args" 2>/dev/null)', got: $(head -c 300 <<<"$ts_ev") / $(jq -c '{phase, runs}' "$ts_ld/TS-B.json" | head -c 300)"; x_fail=1; }
+if ts_mut session-launch-tests.sh 's/"\$HERE\/run-bounded.sh" -k 30 "\$((TESTS_MIN \* 60))" //'; then
+  ts_rbshim; ts_to_case TS-B1; ts_j TS-B1 '.runs[0].exit == 124' && ts_survived "the run-bounded.sh bound dropped, yet the slow suite timed out" || ts_kill
+fi; ts_unmut
 # mutations: the config read from the worktree; the FAIL not reworked; the TESTS_ONLY guard dropped (review synthesized)
 if ts_mut session-launch-tests.sh 's/TESTS_CMD="\$(cfg /TESTS_CMD="$(CONFIG="$WORKTREE\/.claude\/project-status.json" cfg /'; then
   ts_red_case TS-A1; [ "$(cat "$ts_t/which" 2>/dev/null)" = WT ] && ts_kill || ts_survived "the command read from the worktree, yet the worktree's command did not run"
@@ -122,7 +133,7 @@ fi; ts_unmut
 if ts_mut session-launch.sh 's/if \[ -z "\${TESTS_ONLY:-}" \] \&\& ! jq/if ! jq/'; then
   ts_red_case TS-A3; ts_j TS-A3 '[.verdicts[] | select(.gate == "review")] | length == 0' && ts_survived "the review synthesis ran on a tests FAIL, yet no review verdict was recorded" || ts_kill
 fi; ts_unmut
-[ "$x_fail" -eq 0 ] && ok "SC-008: a red suite and a timeout (124) record gate tests FAIL (the last 40 lines, ≤500 chars, the cause first), the run (exit, usd 0), no verifier session, exit 0, reworked with the output in the brief; the board's command runs, not the worktree's copy; per-run files removed; 3 mutations caught (single-lane-driver/FR-014 single-lane-driver/FR-015)"
+[ "$x_fail" -eq 0 ] && ok "SC-008: a red suite and a timeout (124 from run-bounded.sh's bound, its value tests_timeout_min × 60) record gate tests FAIL (the last 40 lines, ≤500 chars, the cause first), the run (exit, usd 0), no verifier session, exit 0, reworked with the output in the brief; the board's command runs, not the worktree's copy; per-run files removed; 4 mutations caught (single-lane-driver/FR-014 single-lane-driver/FR-015)"
 
 # --- SC-008: a malformed orchestrate.tests or tests_timeout_min is refused before the claim, naming the value ---------
 x_fail=0; ts_wt TS-C
@@ -277,8 +288,8 @@ if ts_mut session-launch.sh 's/; TESTS_ONLY=""   # TESTS_ONLY: never the caller/
   ts_inh_case TS-I1; ts_j TS-I1 '.phase == "implement"' && ts_survived "TESTS_ONLY left uninitialised, yet the inherited value did not skip the review synthesis" || ts_kill
 fi; ts_unmut
 [ "$x_fail" -eq 0 ] && ok "a verify launch whose caller carries TESTS_ONLY=1 still synthesizes the missing review verdict as FAIL and reworks to implement; the uninitialised-TESTS_ONLY mutation caught (single-lane-driver/FR-014)"
-[ "$ts_caught" -eq 11 ] && ok "tier 1: 11 of 11 mutations caught (single-lane-driver/FR-014 single-lane-driver/FR-015)" \
-  || bad "tier 1: $ts_caught of 11 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-014 single-lane-driver/FR-015)"
+[ "$ts_caught" -eq 12 ] && ok "tier 1: 12 of 12 mutations caught (single-lane-driver/FR-014 single-lane-driver/FR-015)" \
+  || bad "tier 1: $ts_caught of 12 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-014 single-lane-driver/FR-015)"
 
 # --- SC-012 / SC-006 static: the orchestrator runs the driver; setup excludes it, byte for byte; no person-only call --
 # sc_: a temp project and HOME (no profile: the clone is the one root), setup run as a person runs it from a terminal;

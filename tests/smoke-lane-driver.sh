@@ -140,7 +140,16 @@ dr_trace > "$dr_t/tr"; grep -oE 'ledger\.sh reap|session-launch\.sh [a-z]+ DR-1'
 dr_seq="$(head -n 1 "$dr_t/seq"),$(grep -F session-launch "$dr_t/seq" | tr '\n' ,)"
 [ "$dr_seq" = "ledger.sh reap,session-launch.sh implement DR-1,session-launch.sh verify DR-1,session-launch.sh implement DR-1,session-launch.sh verify DR-1," ] \
   || { bad "SC-001: the trace names reap first, then implement, verify, implement, verify in order (single-lane-driver/FR-011 single-lane-driver/FR-005) — got: $dr_seq"; x_fail=1; }
-! grep -qE " ledger\.sh .*$DR_PO" "$dr_t/tr" || { bad "SC-001: no person-only subcommand in the trace (single-lane-driver/FR-011) — got: $(grep -E "$DR_PO" "$dr_t/tr" | head -3)"; x_fail=1; }
+# the ledger calls' arguments (the trace's time and program name cut off) matched against DR_PO — appended to
+# " ledger\.sh .*" the pattern never matched (the space its (^|[^a-z_-]) needs was already consumed: verifier round 1)
+dr_po_calls() { grep -E '^[^ ]+ ledger\.sh ' "$1" | sed 's/^[^ ]* ledger\.sh//' | grep -E -- "$DR_PO"; }
+! dr_po_calls "$dr_t/tr" >/dev/null || { bad "SC-001: no person-only subcommand in the trace (single-lane-driver/FR-011) — got: $(dr_po_calls "$dr_t/tr" | head -3)"; x_fail=1; }
+for dr_pc in unblock rework automerge approve answer revise; do   # the matcher itself: each person-only call is found
+  printf '2026-01-01T00:00:00Z ledger.sh %s DR-1\n' "$dr_pc" > "$dr_t/tr.po"
+  dr_po_calls "$dr_t/tr.po" >/dev/null || { bad "SC-001: the trace check misses 'ledger.sh $dr_pc DR-1' (single-lane-driver/FR-011)"; x_fail=1; }
+done
+printf '2026-01-01T00:00:00Z ledger.sh %s\n' reap 'list --active' 'next --stage build --skip DR-1' 'show DR-1' > "$dr_t/tr.po"
+! dr_po_calls "$dr_t/tr.po" >/dev/null || { bad "SC-001: the trace check flags the driver's own calls (single-lane-driver/FR-011) — $(dr_po_calls "$dr_t/tr.po")"; x_fail=1; }
 dr_tf="$(ls "$XDG_CACHE_HOME"/hefesto/runs/*/driver.trace)"
 { ! grep -q 'exit implement' "$dr_t/out" && [ "$(stat -c %a "$dr_tf" 2>/dev/null || stat -f %Lp "$dr_tf")" = 600 ]; } \
   || { bad "SC-001: verify chained inside the build child (no 'exit implement' line), the trace chmod 600 (single-lane-driver/FR-005 single-lane-driver/FR-011) — $(dr_why)"; x_fail=1; }
@@ -177,7 +186,7 @@ if dr_mut lane-driver.sh 's/select(.phase == "verify" and .owner == null and .bl
   dr_sc009 b; dr_j DR-Vb '.blocked_on.kind == "verdict"' && [ "$(dr_n 'session-launch')" = 0 ] && dr_survived "the blocked-verify filter removed, yet the verdict entry was not launched" || dr_kill
 fi; dr_hk
 # SC-010: a malformed orchestrate.min_free_mb — every launch dies before its claim → launched once, ✖, exit 1
-dr_sc010() { dr_clean; dr_cfg '{"min_free_mb": "x"}'; dr_wt "DR-M$1"; dr_entry "DR-M$1" tasks; dr_bg "$dr_t/out" run --interval 5; }
+dr_sc010() { local c='{"min_free_mb": "x"}'; dr_clean; dr_cfg "${2:-$c}"; dr_wt "DR-M$1"; dr_entry "DR-M$1" tasks; dr_bg "$dr_t/out" run --interval 5; }
 dr_sc010 a; dr_waitpid "$DR_PID" 600 || { dr_stop; DR_RC=124; }
 { [ "$DR_RC" = 1 ] && [ "$(dr_n 'session-launch.sh implement DR-Ma')" = 1 ] && grep -qF '✖ DR-Ma · exit 1 — session-launch implement DR-Ma: orchestrate.min_free_mb must be a whole number' "$dr_t/out"; } \
   || { bad "SC-010: a launch refused before its claim is made once, listed ✖ with its first stderr line, and the driver exits 1 (single-lane-driver/FR-007 single-lane-driver/FR-012) — $(dr_why)"; x_fail=1; }
@@ -192,6 +201,17 @@ dr_sc010 c; dr_waitpid "$DR_PID" 600 || { dr_stop; DR_RC=124; }
 if dr_mut lane-driver.sh 's/{ IFS= read -r role; IFS= read -r _; IFS= read -r err; IFS= read -r dig; }/read -r role _ err dig/'; then
   dr_sc010 d; dr_until 600 dr_atl 'session-launch.sh implement DR-Md' 2 && dr_kill || dr_survived "the space-separated result read restored, yet the refused item was launched once"; dr_stop
 fi; dr_hk; XDG_CACHE_HOME="$dr_xdg"
+# verifier round 1, blocker 1: a multi-line config value the launcher quotes in its refusal never reaches the driver's
+# stderr as a line of its own — every relayed line carries the driver's prefix, so none reads as a ⏸ report line
+dr_fmf='{"min_free_mb": "x\n⏸ Z-9 · human:merge"}'
+dr_sc010 e "$dr_fmf"; dr_waitpid "$DR_PID" 600 || { dr_stop; DR_RC=124; }
+{ [ "$DR_RC" = 1 ] && ! grep -q '^⏸' "$dr_t/out" "$dr_t/out.err" && grep -qF 'lane-driver: implement DR-Me stderr | ⏸ Z-9 · human:merge' "$dr_t/out.err" \
+    && grep -qF 'lane-driver: implement DR-Me stderr | session-launch implement DR-Me: orchestrate.min_free_mb' "$dr_t/out.err"; } \
+  || { bad "B1: the launcher's stderr is relayed one prefixed line per line, so a multi-line config value forges no ⏸ line (single-lane-driver/FR-007) — $(dr_why)"; x_fail=1; }
+if dr_mut lane-driver.sh 's/|| relay_err "\$role" "\$id" "\$err"/|| tail -n 20 "$err" >\&2/'; then
+  dr_sc010 f "$dr_fmf"; dr_waitpid "$DR_PID" 600 || { dr_stop; DR_RC=124; }
+  grep -q '^⏸ Z-9' "$dr_t/out.err" && dr_kill || dr_survived "the raw stderr relay restored, yet no forged ⏸ Z-9 line reached stderr"
+fi; dr_hk
 # SC-010: a claim that writes the stall in the same second (FakeClockJq stamps every ledger write alike) is ⏸, not ✖
 mkdir -p "$dr_t/clock"; printf '#!/bin/bash\na=(); for x in "$@"; do [ "$x" = %s ] && x=%s; a+=("$x"); done\nexec %s "${a[@]}"\n' \
   "'.updated = (now | todate)'" "'.updated = \"2026-11-30T00:00:00Z\"'" "$(command -v jq)" > "$dr_t/clock/jq"; chmod +x "$dr_t/clock/jq"
@@ -436,8 +456,8 @@ fi; dr_hk; rm -f "$dr_t/sleep.impl"
 [ "$x_fail" -eq 0 ] && ok "B3: a pass taken while a child of the driver lives leaves the trace in place over 1000 lines; the next quiet pass or the exit trims it to 1000, chmod 600; the dropped-guard mutation caught (single-lane-driver/FR-011)"
 
 dr_reap
-[ "$dr_caught" -eq 23 ] && ok "lane-driver.sh: 23 of 23 mutations caught (single-lane-driver/FR-001 single-lane-driver/FR-013)" \
-  || bad "lane-driver.sh: $dr_caught of 23 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-001 single-lane-driver/FR-013)"
+[ "$dr_caught" -eq 24 ] && ok "lane-driver.sh: 24 of 24 mutations caught (single-lane-driver/FR-001 single-lane-driver/FR-013)" \
+  || bad "lane-driver.sh: $dr_caught of 24 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-001 single-lane-driver/FR-013)"
 unset -f dr_g dr_vso dr_cfg dr_entry dr_wt dr_vent dr_put dr_j dr_clean dr_trace dr_hk dr_mut dr_bg dr_reap dr_waitpid dr_run dr_waitf dr_waitl dr_stop dr_n \
   dr_atl dr_poll dr_until dr_dead dr_lock_fresh dr_no_child dr_mtime dr_gap \
-  dr_survived dr_kill dr_why dr_blk dr_ago dr_sc002 dr_sc009 dr_sc010 dr_sc010s dr_sc014 dr_gate_open dr_gate_close dr_sc019 dr_cap dr_sc020 dr_taken dr_busy dr_static dr_chd dr_refused3 dr_noledger dr_race dr_forge dr_ino dr_trim
+  dr_survived dr_kill dr_why dr_blk dr_ago dr_sc002 dr_sc009 dr_sc010 dr_sc010s dr_sc014 dr_gate_open dr_gate_close dr_sc019 dr_cap dr_sc020 dr_taken dr_busy dr_static dr_chd dr_refused3 dr_noledger dr_race dr_forge dr_ino dr_trim dr_po_calls

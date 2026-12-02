@@ -174,6 +174,12 @@ fail_add() { # $1 id, $2 rc, $3 err file → never launched again by this driver
   FAILED="${FAILED:+$FAILED }$1"
   printf '✖ %s · exit %s — %s\n' "$1" "$2" "$(head -n 1 "$3" 2>/dev/null | tr -d '\r')" >> "$CHDIR/failed"   # one line: no CR (round 3 B1)
 }
+relay_err() { # $1 role, $2 id, $3 err file → its last 20 lines on stderr (FR-007), each prefixed, no control character
+  # verifier round 1, blocker 1: the launcher's stderr quotes config values a sandboxed session can write (a multi-line
+  # min_free_mb) — relayed raw, a line of it could read `⏸ <id> · human:merge` to whoever reads the driver's output
+  tail -n 20 "$3" 2>/dev/null | LC_ALL=C tr -d '\000-\010\013-\037\177' \
+    | while IFS= read -r l || [ -n "$l" ]; do printf 'lane-driver: %s %s stderr | %s\n' "$1" "$2" "$l"; done >&2
+}
 child_exit() { # $1 "pid|kind|id|seq" of an exited child → its code handled (FR-006, FR-007)
   local pid kind id seq rc role err="" dig=""
   IFS='|' read -r pid kind id seq <<<"$1"
@@ -185,7 +191,7 @@ child_exit() { # $1 "pid|kind|id|seq" of an exited child → its code handled (F
     0)  busy_del "$id"; EARLY=1 ;;
     75) busy_add "$id" "$(date +%s)"; echo "busy $id — retry in ${INTERVAL}s"   # never EARLY: one launch per interval
         [ "$NEXT_AT" -ge $(( $(date +%s) + INTERVAL )) ] || NEXT_AT=$(( $(date +%s) + INTERVAL )) ;;
-    *)  busy_del "$id"; EARLY=1; [ -z "$err" ] || tail -n 20 "$err" >&2
+    *)  busy_del "$id"; EARLY=1; [ -z "$err" ] || relay_err "$role" "$id" "$err"
         if [ -n "$dig" ] && [ "$(entry_digest "$id")" = "$dig" ]; then fail_add "$id" "$rc" "$err"; fi ;;
   esac
 }
