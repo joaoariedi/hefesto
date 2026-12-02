@@ -103,7 +103,7 @@ ld_reap_fx; ld_mut ledger-lanes.sh 's/^  for i in \$REAPED_IDS; do echo "reaped 
 # code review B2: a 6-minute lease whose launcher is alive (a host suspend: the heartbeat renews it on its next tick) is
 # not reaped; once that launcher is gone, it is. FakeLauncher: a script named session-launch.sh that only sleeps.
 printf 'sleep 30\n' > "$ld_t/session-launch.sh"
-ld_live() { ld_reap_fx; bash "$ld_t/session-launch.sh" & ld_lp=$!; ld_set "$ld_rd" LD-R1 ".owner.pid = $ld_lp"; }   # → ld_lp
+ld_live() { ld_reap_fx; bash "$ld_t/session-launch.sh" implement "${1:-LD-R1}" & ld_lp=$!; ld_set "$ld_rd" LD-R1 ".owner.pid = $ld_lp"; }   # [launched id] → ld_lp
 ld_live; ld_o="$(ld_run "$ld_t/r" reap 2>"$ld_t/err")"; ld_rc=$?
 { [ "$ld_rc" -eq 0 ] && [ -z "$ld_o" ] && ld_j "$ld_rd" LD-R1 ".owner.pid == $ld_lp and .runs == []" && [ -e "$ld_rd/LD-R1.lease" ]; } \
   || { bad "reap: a 6-minute lease whose owner.pid is a live session-launch.sh is kept — owned, no reaped run, its lease kept (single-lane-driver/FR-003) — rc $ld_rc, got: $ld_o / $(head -c 300 "$ld_t/err")"; x_fail=1; }
@@ -113,7 +113,14 @@ kill "$ld_lp" 2>/dev/null; wait "$ld_lp" 2>/dev/null
 ld_live; ld_mut ledger-lanes.sh '/^    launcher_alive "\$f" && continue/d' \
   && { [ "$(ld_run "$ld_t/r" reap 2>/dev/null)" = "reaped LD-R1" ] && ld_catch || ld_survived "the live-launcher skip dropped, yet the live run's claim was kept"; }; ld_unmut
 kill "$ld_lp" 2>/dev/null; wait "$ld_lp" 2>/dev/null
-[ "$x_fail" -eq 0 ] && ok "ledger.sh reap prints 'reaped <id>' for a 6-minute lease only (a 1-minute lease and a lane's claim kept), exit 0 with nothing to reap, refused inside a worker and with an argument, exit 1 naming the entry when its release write fails (the rest released); a stale lease whose launcher is alive kept, then reaped once it is gone; $ld_caught mutations caught (single-lane-driver/FR-003)"
+# review round 2 S2: a live launcher of ANOTHER item (session-launch.sh implement LD-R12 — a reused pid) keeps nothing
+ld_live LD-R12; [ "$(ld_run "$ld_t/r" reap 2>/dev/null)" = "reaped LD-R1" ] && ld_j "$ld_rd" LD-R1 '.owner == null' \
+  || { bad "reap: a stale lease whose owner.pid is a live session-launch.sh for a DIFFERENT id (implement LD-R12) is reaped (single-lane-driver/FR-003)"; x_fail=1; }
+kill "$ld_lp" 2>/dev/null; wait "$ld_lp" 2>/dev/null
+ld_live LD-R12; ld_mut ledger-lanes.sh 's/^  case " \$c " in \*"\/session-launch.sh \$r \$id "\*|\*" session-launch.sh \$r \$id "\*)/  case "$c" in *session-launch.sh*)/' \
+  && { [ "$(ld_run "$ld_t/r" reap 2>/dev/null)" = "reaped LD-R1" ] && ld_survived "launcher_alive matching any session-launch.sh, yet another item's launcher did not keep the claim" || ld_catch; }; ld_unmut
+kill "$ld_lp" 2>/dev/null; wait "$ld_lp" 2>/dev/null
+[ "$x_fail" -eq 0 ] && ok "ledger.sh reap prints 'reaped <id>' for a 6-minute lease only (a 1-minute lease and a lane's claim kept), exit 0 with nothing to reap, refused inside a worker and with an argument, exit 1 naming the entry when its release write fails (the rest released); a stale lease whose launcher is alive kept, then reaped once it is gone, and reaped when the live launcher is another item's; $ld_caught mutations caught (single-lane-driver/FR-003)"
 
 # --- FR-004a: next --skip, exit 3 on every "nothing" path, 1 on an error, 2 on a bad --skip id ------------------------------
 head_ "Single-lane driver: ledger.sh next --skip never returns a listed id; nothing → exit 3, an error → 1 (single-lane-driver FR-004a)"
@@ -135,6 +142,14 @@ ld_next_ok "with every candidate skipped (nothing dispatchable)" 3 "" ld_run "$l
 ld_next_ok "--stage plan --skip LD-N1" 0 LD-N2 ld_run "$ld_w" next --stage plan --skip LD-N1
 ld_next_ok "--skip 'x;y' (a bad id)" 2 "" ld_run "$ld_w" next --skip 'LD-N1,x;y'
 grep -qF "ledger next: --skip takes <id>[,<id>…], each [A-Za-z][A-Za-z0-9_-]* (got 'x;y' in 'LD-N1,x;y')" "$ld_t/err" || { bad "a bad --skip id is named with the expected shape (single-lane-driver/FR-004a) — got: $(head -c 200 "$ld_t/err")"; x_fail=1; }
+# review round 2 S3: a newline (or another control character) in --skip is refused whole — the ids after it were unread
+for ld_v in $'LD-N1\nLD-N2' $'LD-N1\nx;y' $'LD-N1\tLD-N2'; do
+  ld_next_ok "--skip with a control character ($(printf '%q' "$ld_v"))" 2 "" ld_run "$ld_w" next --stage build --skip "$ld_v"
+  grep -qF 'ledger next: --skip takes one line, <id>[,<id>…] with no newline or other control character' "$ld_t/err" \
+    || { bad "a --skip value with a control character is refused naming the shape (single-lane-driver/FR-004a) — got: $(head -c 200 "$ld_t/err")"; x_fail=1; }
+done
+ld_mut ledger.sh 's/^  \[\[ "\$1" != \*\[\[:cntrl:\]\]\* \]\] || {.*}; IFS=, read/  IFS=, read/' \
+  && { [ "$(ld_rc ld_run "$ld_w" next --stage build --skip $'LD-N1\nLD-N2')" = 2 ] && ld_survived "the control-character refusal dropped, yet the newline --skip exited 2" || ld_catch; }; ld_unmut
 printf '{' > "$ld_ld/LD-NX.json"; ld_next_ok "with an invalid entry" 1 "" ld_run "$ld_w" next; rm -f "$ld_ld/LD-NX.json"
 # the external board: no candidate, every candidate's repo busy (3); an entry that records no repo (1)
 ld_put "$ld_kd" LD-X1 '.repo = "app" | .blocked_on = {kind: "stall", since: "2026-11-01T00:00:00Z", question_path: null}'
@@ -151,7 +166,7 @@ if ld_mut ledger.sh 's/>&2; exit 3/>\&2; exit 1/g'; then
   ld_own "$ld_kd" LD-X3; [ "$(ld_rc ld_run "$ld_t/app" next)" = 3 ] && ld_survived "next's 3 mapped as 1, yet every repo busy exited 3" || ld_catch
 fi; ld_unmut
 ld_mut ledger.sh '/SKIPJ: ids checked/d' && { [ "$(ld_run "$ld_w" next --skip LD-N1 2>/dev/null)" = LD-N2 ] && ld_survived "--skip ignored, yet LD-N1 was skipped" || ld_catch; }; ld_unmut
-[ "$x_fail" -eq 0 ] && ok "next --skip never returns a listed id (exact ids, '' skips nothing, every candidate skipped → 3), a bad id → 2 naming it; exit 3 on an empty ledger, nothing dispatchable, an external board with no candidate or every repo busy; 1 on an invalid entry and an entry with no repo; $ld_caught mutations caught (single-lane-driver/FR-004a)"
+[ "$x_fail" -eq 0 ] && ok "next --skip never returns a listed id (exact ids, '' skips nothing, every candidate skipped → 3), a bad id → 2 naming it, a newline or tab in the value → 2 naming the one-line shape; exit 3 on an empty ledger, nothing dispatchable, an external board with no candidate or every repo busy; 1 on an invalid entry and an entry with no repo; $ld_caught mutations caught (single-lane-driver/FR-004a)"
 
 # --- FR-008: plan and verify claims count in .role_attempts; the 4th is a stall, never over a person's block ---------------
 head_ "Single-lane driver: the 4th plan claim and the 4th verify claim record a stall; implement keeps its own count (single-lane-driver FR-008)"

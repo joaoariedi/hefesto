@@ -59,6 +59,8 @@ it is what caught the hand-bumped era:
   worker environment: a red or timed-out suite is gate `tests` FAIL and a rework round with no verifier session spent.
   It runs the branch's code outside the worker sandbox as your user, so the worker sandbox no longer bounds the
   builder in that project; while it runs it holds a `max_concurrent_runs` slot.
+  In a set-up project a lane's launch runs only the command `hefesto-setup.sh` pinned (`HEFESTO_TESTS_SHA`): after
+  setting or changing `tests`, re-run setup to accept it — `--check` names a stale pin.
 
 ### Changed
 

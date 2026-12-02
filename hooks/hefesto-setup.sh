@@ -229,7 +229,13 @@ if [ "$LANES" = 1 ]; then
   LCK="$(ledger_key "$CDIR")" || die "cannot compute the lane cache key for $CDIR"
   LCP="$(hef_cache)/lane-cache/$LCK"; writable+=("$LCP")
 fi
-envj="$(jq -nc --arg t "$TOP" --arg b "${BTOP:-}" --argjson lanes "$LANES" --arg m "$LMAP" --arg lc "$LCP" '{HEFESTO_TRUSTED_TOP: $t} + (if $b != "" then {HEFESTO_TRUSTED_BOARD: $b} else {} end)
+# single-lane-driver FR-014/FR-015 (spec D4, review round 2 B1): orchestrate.tests runs outside every sandbox and the
+# board config is lane-writable, so the lane-mode verify launcher runs it only when its sha256 is this pin — running
+# setup is the person accepting the command (session-launch-tests.sh, tests_pin_check). No string, no pin.
+TSHA="$(jq -r '.orchestrate.tests // empty | strings' "$BCFG" 2>/dev/null)"
+[ -z "$TSHA" ] || TSHA="$(printf '%s' "$TSHA" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64)"
+envj="$(jq -nc --arg t "$TOP" --arg b "${BTOP:-}" --argjson lanes "$LANES" --arg m "$LMAP" --arg lc "$LCP" --arg ts "$TSHA" '{HEFESTO_TRUSTED_TOP: $t} + (if $b != "" then {HEFESTO_TRUSTED_BOARD: $b} else {} end)
+  + (if $ts != "" then {HEFESTO_TESTS_SHA: $ts} else {} end)
   + (if $lanes == 1 then {HEFESTO_LANES: "1", HEFESTO_LANE_MAP: $m, HEFESTO_LANE_CACHE: $lc} else {} end)')"
 # What else setup adds (lanes-interactive FR-022, review rounds 2–3), recorded in env.HEFESTO_SETUP_EXTRA so every run
 # can take its previous set out first: gh outside the sandbox (so a merge is decided by the rules) with only its
@@ -389,6 +395,7 @@ if [ "$MODE" = check ]; then
       (if .env.HEFESTO_TRUSTED_TOP then empty else "the trusted project folder" end)
     ] | join(", ")' <<<"$CUR")"
   [ "${#badx[@]}" -eq 0 ] || miss="${miss:+$miss, }the removal of a launcher exclusion for a missing or writable file (${badx[*]})"
+  [ "$(jq -r '.env.HEFESTO_TESTS_SHA // empty' <<<"$CUR")" = "$TSHA" ] || miss="${miss:+$miss, }the orchestrate.tests pin (HEFESTO_TESTS_SHA — the test command in $BCFG is not the one setup recorded; run setup again to accept it)"
   if [ "$(jq -r '.env.HEFESTO_LANES // empty' <<<"$CUR")" = 1 ]; then
     lcr="$(jq -r '.env.HEFESTO_LANE_CACHE // empty' <<<"$CUR")"
     if [ -z "$lcr" ]; then miss="${miss:+$miss, }the lanes' build cache (HEFESTO_LANE_CACHE)"
@@ -485,6 +492,8 @@ NEW="$(jq -c --argjson r "$RULES" --arg mode "$MODE" '
   | (if $mode == "remove" and ($mk | index(["autoallow"])) then del(.sandbox.autoAllowBashIfSandboxed) else . end)
   | (if $mode == "remove" and ($mk | index(["sandbox"])) then del(.sandbox.enabled, .sandbox.failIfUnavailable) else . end)
   | (if $mode == "remove" and .env then .env |= (del(.HEFESTO_TRUSTED_TOP, .HEFESTO_TRUSTED_BOARD, .HEFESTO_SETUP_SET, .HEFESTO_LANES, .HEFESTO_LANE_MAP, .HEFESTO_LANE_CACHE, .HEFESTO_SETUP_EXTRA)) else . end)
+  # the tests pin always comes out: --remove leaves none, a re-run writes the current one back from $r.env (or none)
+  | (if .env then .env |= del(.HEFESTO_TESTS_SHA) else . end)
   # 9.0: without --strict, sandboxed commands run without a dialog again (7.x behaviour, user decision 2026-10-23):
   # the autoAllowBashIfSandboxed false of an 8.x setup is taken back out; the env lane keys follow the current --lanes.
   | (if $mode != "remove" and $r.strict == 0 and ($mk | index(["autoallow"])) then del(.sandbox.autoAllowBashIfSandboxed) else . end)

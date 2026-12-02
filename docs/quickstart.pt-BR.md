@@ -165,7 +165,10 @@ fase `verify` sem dono (numa sessão só, o condutor tenta de novo na passada se
 - `"tests": "make check"` — uma linha, o seu comando de testes. Todo verify em segundo plano o roda primeiro, na
   worktree do item (ou na pasta do app dele); uma suíte vermelha ou que estourou o tempo é um verify reprovado, que
   volta ao builder com o fim da saída, e nenhuma sessão de verificador é gasta com ele. O comando vem da configuração
-  do quadro na sua pasta principal, nunca do branch.
+  do quadro na sua pasta principal, nunca do branch. Num projeto configurado com `hefesto-setup.sh`, o setup registra o
+  comando que viu, e o lançamento de uma sessão roda só esse: depois de definir ou mudar `tests`, rode
+  `hefesto-setup.sh` de novo para aceitá-lo (uma sessão no sandbox consegue editar a configuração do quadro, então até
+  lá o lançamento do verify dela é recusado, dizendo isso).
 - `"tests_timeout_min": 30` — quanto tempo a suíte pode rodar (1–240 minutos, padrão 30).
 
 Saiba o que você aceita ao definir `tests`: a suíte roda **fora do sandbox dos workers, como o seu usuário**, sobre

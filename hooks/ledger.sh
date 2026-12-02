@@ -418,7 +418,8 @@ next_external() {
 }
 next_skip_json() { # $1 "<id>[,<id>…]" → a JSON array of the ids (empty items ignored: "" skips nothing); 1 on a bad id
   local s a=() j='[]'
-  IFS=, read -r -a a <<<"$1"
+  # review round 2 S3: read stops at a newline, so the ids after one were neither checked nor skipped — refused whole
+  [[ "$1" != *[[:cntrl:]]* ]] || { echo "ledger next: --skip takes one line, <id>[,<id>…] with no newline or other control character (got $(printf '%q' "$1"))" >&2; return 1; }; IFS=, read -r -a a <<<"$1"
   for s in ${a[@]+"${a[@]}"}; do
     [ -n "$s" ] || continue
     [[ "$s" =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] || { echo "ledger next: --skip takes <id>[,<id>…], each [A-Za-z][A-Za-z0-9_-]* (got '$s' in '$1')" >&2; return 1; }

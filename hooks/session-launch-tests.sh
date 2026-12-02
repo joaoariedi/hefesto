@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# shellcheck disable=SC2154  # ROLE, ID, LEDGER, HERE, NAME, OUT, CHILDF, HB, WORKER_ENV are session-launch.sh's
+# shellcheck disable=SC2154  # ROLE, ID, LEDGER, HERE, NAME, OUT, CHILDF, HB, WORKER_ENV, LANE_MODE, MODE are session-launch.sh's
 # session-launch-tests.sh — tier 1 of the verify launch (single-lane-driver FR-014, FR-015; plan Sketch 6), sourced by
 # session-launch.sh (which sits at its 500-code-line limit). Functions only; they read the launcher's ROLE, ID, LEDGER,
 # HERE, NAME, OUT, CHILDF, HB and WORKER_ENV, its die, cfg and transcribe, and set CHILD, SO and RC.
@@ -11,6 +11,16 @@
 
 TESTS_CMD=""; TESTS_MIN=30
 
+# Review round 2, B1 (spec D4: the command is the PERSON's): the board config is a file a sandboxed lane can write, and
+# this launcher is the one command a lane runs outside its sandbox — so in lane mode (HEFESTO_TRUSTED_TOP set, from
+# settings.local.json, which no sandboxed session can write) the command runs only when its sha256 is the one
+# hefesto-setup.sh recorded there (HEFESTO_TESTS_SHA). Only a run executes the suite; a terminal or the suite needs no pin.
+tests_pin_check() { # after the shape check, before the claim → 0, or die naming the cause and the fix
+  [ -n "$TESTS_CMD" ] && [ "$LANE_MODE" = 1 ] && [ "$MODE" = run ] || return 0
+  [ "$(printf '%s' "$TESTS_CMD" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64)" = "${HEFESTO_TESTS_SHA:-}" ] \
+    || die "session-launch $ROLE $ID: orchestrate.tests is not the command hefesto-setup.sh recorded (HEFESTO_TESTS_SHA ${HEFESTO_TESTS_SHA:-absent}) — a sandboxed session can write the board config; re-run hefesto-setup.sh to accept it"
+}
+
 tests_config_check() { # FR-015, before the claim → TESTS_CMD (empty: no step) and TESTS_MIN, or die naming the value
   local t
   # not `// …`: false must be refused, not read as absent; a control character (a newline above all) is refused
@@ -18,6 +28,7 @@ tests_config_check() { # FR-015, before the claim → TESTS_CMD (empty: no step)
   [ "$t" = none ] || [ "$t" = ok ] \
     || die "session-launch $ROLE $ID: orchestrate.tests must be a non-empty single-line string — the test command, e.g. \"tests/smoke.sh\" (absent: no tests step) — got $(cfg '.orchestrate.tests | tojson' 2>/dev/null)"
   TESTS_CMD=""; [ "$t" = none ] || TESTS_CMD="$(cfg '.orchestrate.tests')"
+  tests_pin_check
   TESTS_MIN="$(cfg '.orchestrate.tests_timeout_min | if . == null then "30" elif type == "number" then tostring else tojson end')"
   [[ "$TESTS_MIN" =~ ^[0-9]{1,3}$ ]] && [ "$TESTS_MIN" -ge 1 ] && [ "$TESTS_MIN" -le 240 ] \
     || die "session-launch $ROLE $ID: orchestrate.tests_timeout_min must be a whole number of minutes from 1 to 240 (default 30) — got '$TESTS_MIN'"

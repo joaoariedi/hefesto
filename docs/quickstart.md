@@ -158,7 +158,9 @@ lane, the driver retries it on its next pass).
 - `"tests": "make check"` — one line, your test command. Every background verify runs it first, in the item's
   worktree (or its app folder); a red or timed-out suite is a failed verify that goes back to the builder with the
   end of its output, and no verifier session is spent on it. The command comes from the board config on your main
-  folder, never from the branch.
+  folder, never from the branch. In a project set up with `hefesto-setup.sh`, setup records the command it saw, and a
+  lane's launch runs only that one: after you set or change `tests`, run `hefesto-setup.sh` again to accept it (a
+  sandboxed session can edit the board config, so until then its verify launch is refused, naming this).
 - `"tests_timeout_min": 30` — how long the suite may run (1–240 minutes, default 30).
 
 Know what you accept by setting `tests`: the suite runs **outside the worker sandbox, as your user**, on code a build

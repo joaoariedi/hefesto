@@ -448,7 +448,7 @@ rs_mem_case RS-27 "$HEFESTO_PROC_MEMINFO" "$HEFESTO_PROC_PRESSURE"
 { [ "$rs_rc" = 75 ] && grep -qF ': busy: 2 runs at once' <<<"$rs_se" && cmp -s "$rs_w/before.json" "$rs_ld/RS-27.json"; } \
   || { bad "FR-008 a launch refused by the run cap → exit 75, entry unchanged — rc=$rs_rc: $rs_se"; rs_fail=1; }
 # mutation (f): the busy → 75 mapping dropped → exit 1
-if rs_mutant session-launch.sh 's/case "\$CLERR" in \*": busy: "\*) exit 75 ;; esac; //'; then
+if rs_mutant session-launch.sh 's/case "\$CLERR" in \*": busy: "\*|\*": the repository is busy with "\*) exit 75 ;; esac; //'; then
   RS_LAUNCHER="$RS_MD/session-launch.sh" rs_mem_case RS-27 "$HEFESTO_PROC_MEMINFO" "$HEFESTO_PROC_PRESSURE"
   [ "$rs_rc" = 75 ] && { bad "mutation (f) survived: the busy → 75 mapping dropped, still 75"; rs_fail=1; }
   rm -rf "$RS_MD"

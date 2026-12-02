@@ -222,15 +222,16 @@ dr_gate_open() { rm -f "$dr_t/gate.stop"; ( while [ ! -e "$dr_t/gate.stop" ]; do
 dr_gate_close() { local r i; touch "$dr_t/gate.stop"; for i in 1 2; do ( cat "$dr_t/mem.fifo" >/dev/null ) & r=$!; sleep 0.2; kill "$r" 2>/dev/null; done
   kill "$DR_GATE" 2>/dev/null; wait "$DR_GATE" 2>/dev/null; pkill -f -- "$dr_t/ample" 2>/dev/null; return 0; }
 dr_sc019() { # dr_sc019 <suffix> <tenths> → the driver in the background, its first pass's two runs held at the gate, the
-  # early pass done (its build pick traced), then up to <tenths> for a second build launch to show (it must not)
+  # early pass done through its LAST pick (its second `next --stage plan` traced — review round 2 B4: sampled at the
+  # build pick, the plan half could not fail), then up to <tenths> for a second build or plan launch to show (neither may)
   local i; dr_clean; dr_cfg '{"max_concurrent_runs": 3, "max_builders": 1, "plan_first": true}'; dr_vent "DR-Q$1" '.item_kind = "bogus"'
   for i in P1 P2; do dr_wt "DR-$i$1"; dr_entry "DR-$i$1" tasks; done
   for i in K1 K2; do dr_wt "DR-$i$1"; dr_entry "DR-$i$1" queued; done
   { dr_blk human:clarify; dr_blk human:clarify; } > "$dr_t/q.impl"
   DR_ENV="HEFESTO_PROC_MEMINFO=$dr_t/mem.fifo" dr_bg "$dr_t/out" run --interval 5
-  dr_waitl 600 "exit verify DR-Q$1 1"; dr_until 300 dr_atl 'next --stage build' 2; dr_waitl "$2" "launch implement DR-P2$1"
+  dr_waitl 600 "exit verify DR-Q$1 1"; dr_until 300 dr_atl 'next --stage plan' 2; dr_waitl "$2" "launch implement DR-P2$1" "launch plan DR-K2$1"
 }
-dr_sc019 a 0   # a second launch here would also end ✖ once the gate opens (claim's busy refusal) — checked below
+dr_sc019 a 10   # a second launch here would also end ✖ once the gate opens (claim's busy refusal) — checked below
 { [ "$(dr_n 'session-launch.sh implement')" = 1 ] && [ "$(dr_n 'session-launch.sh plan')" = 1 ] && [ "$(dr_n 'ledger\.sh reap')" -ge 2 ]; } \
   || { bad "SC-019: the early pass starts while the first build and plan runs wait before their claims — it launches neither second item (single-lane-driver/FR-004) — $(dr_why) / $(dr_trace | grep -c session-launch)"; x_fail=1; }
 dr_gate_open; dr_waitpid "$DR_PID" 900 || { dr_stop; DR_RC=124; }; dr_gate_close
@@ -240,6 +241,9 @@ dr_gate_open; dr_waitpid "$DR_PID" 900 || { dr_stop; DR_RC=124; }; dr_gate_close
 if dr_mut lane-driver.sh '/per-repository stage limit/s/ || return 1 / || : /'; then
   dr_sc019 b 300; [ "$(dr_n 'session-launch.sh implement')" -ge 2 ] && dr_kill || dr_survived "the per-repo stage pre-check removed, yet the early pass launched no second build"; dr_stop
 fi; dr_hk
+if dr_mut lane-driver.sh 's/^  pick plan plan 1$/  pick plan plan 9/'; then   # review round 2 B4: the plan slot's own pre-check
+  dr_sc019 c 300; [ "$(dr_n 'session-launch.sh plan')" -ge 2 ] && dr_kill || dr_survived "the plan-slot pre-check removed (limit 9), yet the early pass launched no second plan"; dr_stop
+fi; dr_hk
 dr_cap() { dr_clean; dr_cfg '{"max_concurrent_runs": 1}'; dr_vent "DR-C$1"; dr_wt "DR-D$1"; dr_entry "DR-D$1" tasks; dr_blk human:clarify > "$dr_t/q.impl"; dr_run 60 run --once --interval 5; }
 dr_cap a
 { [ "$DR_RC" = 0 ] && [ "$(dr_n 'session-launch')" = 1 ] && grep -qx 'launch verify DR-Ca' "$dr_t/out" && dr_j DR-Da '.runs == [] and .phase == "tasks"'; } \
@@ -247,7 +251,25 @@ dr_cap a
 if dr_mut lane-driver.sh 's/^  room=\$(( RUN_CAP - \$(live_runs) - \$(unclaimed_children any any) ))$/  room=9/'; then
   dr_cap b; [ "$(dr_n 'session-launch.sh implement DR-Db')" = 1 ] && dr_kill || dr_survived "the run-cap pre-check removed, yet the pass launched one run only"
 fi; dr_hk
-[ "$x_fail" -eq 0 ] && ok "SC-019: with max_builders 1 and a pass forced before the first claims, the second build item and the second plan item wait (never ✖) and are launched after the first ones; max_concurrent_runs 1 with a verify and a build candidate makes one launch per pass; per-repo stage and run-cap mutations caught (single-lane-driver/FR-004)"
+[ "$x_fail" -eq 0 ] && ok "SC-019: with max_builders 1 and a pass forced before the first claims, the second build item and the second plan item wait (never ✖) and are launched after the first ones; max_concurrent_runs 1 with a verify and a build candidate makes one launch per pass; per-repo stage (build, and plan — sampled after the pass's plan pick), and run-cap mutations caught (single-lane-driver/FR-004)"
+
+# --- review round 2 B3 (US3 Error line): the launcher maps claim's per-repository stage refusal to 75, as the run cap ---
+x_fail=0
+dr_race() { # dr_race <suffix> → DR_RC of `session-launch.sh implement DR-H2<s>` while a hand claim on DR-H1<s> holds the
+  # repository's one builder slot (max_builders 1, an interactive owner: no pid, never reaped); DR_CK the entry before
+  dr_clean; dr_wt "DR-H2$1"; dr_entry "DR-H2$1" tasks
+  dr_entry "DR-H1$1" implement '.owner = {session_name: "hand", role: "implement", mode: "interactive", started: (now | todate)}'
+  DR_CK="$(cksum < "$dr_ld/DR-H2$1.json")"
+  (cd "$dr_w" && env -u CLAUDE_CODE_SESSION_ID -u HEFESTO_WORKER PATH="$dr_t/bin:$PATH" HEFESTO_GH_BIN="$dr_t/bin/gh" CLAUDE_CONFIG_DIR="$dr_t/cfg" \
+    HEFESTO_PROC_MEMINFO="$dr_t/ample" bash "$dr_t/hk/session-launch.sh" implement "DR-H2$1") > "$dr_t/out" 2> "$dr_t/out.err"; DR_RC=$?
+}
+dr_race a
+{ [ "$DR_RC" = 75 ] && grep -qF 'the repository is busy with DR-H1a (owned by hand)' "$dr_t/out.err" && [ "$(cksum < "$dr_ld/DR-H2a.json")" = "$DR_CK" ] && [ ! -s "$dr_t/claude.log" ]; } \
+  || { bad "B3: an implement launch refused by claim's per-repository stage limit exits 75 (busy), the entry unchanged, no session (single-lane-driver/FR-006) — $(dr_why)"; x_fail=1; }
+if dr_mut session-launch.sh 's/\*": busy: "\*|\*": the repository is busy with "\*) exit 75/*": busy: "*) exit 75/'; then
+  dr_race b; [ "$DR_RC" = 75 ] && dr_survived "the stage-refusal → 75 mapping reverted, yet the launch still exited 75" || dr_kill
+fi; dr_hk
+[ "$x_fail" -eq 0 ] && ok "B3: a launch whose claim is refused by the per-repository stage limit (a hand claim holds the one builder slot) exits 75 like the run cap, the entry byte-identical, no session; the reverted-mapping mutation caught (single-lane-driver/FR-006)"
 
 # --- SC-020 + SC-011: a TERM'd driver leaves no lock and its build child launches no verify; the next driver does ------
 x_fail=0
@@ -269,6 +291,16 @@ fi; dr_hk
 dr_clean; mkdir "$dr_ld/driver.lock"; echo "$$" > "$dr_ld/driver.lock/pid"; dr_run 60 run --once --interval 5
 { [ "$DR_RC" = 75 ] && grep -qF "another driver holds $dr_ld/driver.lock (pid $$)" "$dr_t/out.err" && [ "$(cat "$dr_ld/driver.lock/pid")" = "$$" ]; } \
   || { bad "SC-011: a second driver exits 75 naming the holder, the lock untouched (single-lane-driver/FR-010) — $(dr_why)"; x_fail=1; }
+# review round 2 S1: the scratch folder is made after the lock — three starts refused with 75 leave no driver.* folder
+dr_chd() { find "$XDG_CACHE_HOME/hefesto/runs" -mindepth 2 -maxdepth 2 -type d -name 'driver.*' 2>/dev/null | wc -l | tr -d ' '; }
+dr_refused3() { local i; DR_CHD0="$(dr_chd)"; DR_R3=""; for i in 1 2 3; do dr_run 60 run --once --interval 5; DR_R3="$DR_R3$DR_RC "; done; }
+dr_refused3
+{ [ "$DR_R3" = "75 75 75 " ] && [ "$(dr_chd)" = "$DR_CHD0" ]; } \
+  || { bad "SC-011: three starts refused with 75 leave no driver.* scratch folder (single-lane-driver/FR-010) — codes $DR_R3, folders $DR_CHD0 → $(dr_chd)"; x_fail=1; }
+if dr_mut lane-driver.sh 's/^lock_take$/mk_chdir; lock_take/'; then
+  dr_refused3; [ "$(dr_chd)" -gt "$DR_CHD0" ] && dr_kill || dr_survived "the scratch folder made before the lock, yet the refused starts left none"
+  find "$XDG_CACHE_HOME/hefesto/runs" -mindepth 2 -maxdepth 2 -type d -name 'driver.*' -exec rm -rf {} + 2>/dev/null
+fi; dr_hk
 dr_clean; mkdir "$dr_ld/driver.lock"; echo 999999 > "$dr_ld/driver.lock/pid"; touch -t 202601010000 "$dr_ld/driver.lock"; dr_run 60 run --once --interval 5
 { [ "$DR_RC" = 0 ] && grep -qF "took over $dr_ld/driver.lock" "$dr_t/out.err" && grep -qx idle "$dr_t/out" && [ ! -e "$dr_ld/driver.lock" ]; } \
   || { bad "SC-011: a 6-minute-old lock is taken over with a stderr note, and removed by its new holder at exit (single-lane-driver/FR-010) — $(dr_why)"; x_fail=1; }
@@ -285,7 +317,7 @@ dr_stop
 if dr_mut lane-driver.sh '/^lock_renew()/s/lock_mine || /true || /'; then
   dr_taken b; [ "$DR_RC" = running ] && dr_kill || dr_survived "the lock's pid check removed, yet the taken-over driver stopped"; dr_stop
 fi; dr_hk; rm -f "$dr_t/sleep.impl"
-[ "$x_fail" -eq 0 ] && ok "SC-020/SC-011: a TERM'd driver exits 143 and leaves no lock, its implement run finishes and records its outcome, its child launches no verify, and the next driver does; a second driver exits 75 naming the holder; a 6-minute-old lock is taken over; a taken-over driver exits 75 leaving the new holder's lock as it was; lock-before-verify and pid-check mutations caught (single-lane-driver/FR-010 single-lane-driver/FR-013)"
+[ "$x_fail" -eq 0 ] && ok "SC-020/SC-011: a TERM'd driver exits 143 and leaves no lock, its implement run finishes and records its outcome, its child launches no verify, and the next driver does; a second driver exits 75 naming the holder, and three such refused starts leave no scratch folder; a 6-minute-old lock is taken over; a taken-over driver exits 75 leaving the new holder's lock as it was; lock-before-verify, scratch-before-lock and pid-check mutations caught (single-lane-driver/FR-010 single-lane-driver/FR-013)"
 
 # --- SC-003 + SC-017: a 75 records nothing and is retried after --interval; a busy item a person blocks leaves the set --
 x_fail=0
@@ -325,6 +357,18 @@ for dr_v in 4 3601 x; do
 done
 dr_clean; dr_run 60 run --once --interval 5
 { [ "$DR_RC" = 0 ] && [ "$(cat "$dr_t/out")" = idle ]; } || { bad "SC-015: an empty board prints idle, exit 0 (single-lane-driver/FR-012) — $(dr_why)"; x_fail=1; }
+# review round 2 B2: a board whose ledger folder does not exist yet (a fresh repository) is idle too, run and dry run
+dr_noledger() { # → DR_NL: the two runs' codes and outputs, then whether the ledger folder stayed absent (the ledger restored after)
+  DR_NL=""; mv "$dr_ld" "$dr_ld.away"
+  dr_run 60 run --once --interval 5; DR_NL="$DR_RC:$(cat "$dr_t/out") "
+  dr_run 60 run --dry-run --interval 5; DR_NL="$DR_NL$DR_RC:$(cat "$dr_t/out") "; [ -e "$dr_ld" ] && DR_NL="${DR_NL}made"
+  rm -rf "$dr_ld"; mv "$dr_ld.away" "$dr_ld"
+}
+dr_noledger
+[ "$DR_NL" = "0:idle 0:idle " ] || { bad "SC-015: with no ledger folder yet the driver prints idle and exits 0 (run and --dry-run), taking no lock and making no folder (single-lane-driver/FR-012 single-lane-driver/FR-010) — got '$DR_NL'; $(dr_why)"; x_fail=1; }
+if dr_mut lane-driver.sh 's/^  \[ -d "\$LDIR" \] || { echo idle; exit 0; }$/  :/'; then
+  dr_noledger; [ "$DR_NL" = "0:idle 0:idle " ] && dr_survived "the no-ledger-folder check dropped, yet the driver still printed idle" || dr_kill
+fi; dr_hk
 if dr_mut lane-driver.sh 's/0) ;; 3) return 1 ;; \*)/0) ;; *)/'; then
   dr_run 60 run --once --interval 5; [ "$DR_RC" = 1 ] && dr_kill || dr_survived "next's exit 3 mapped as an error, yet the empty board read as idle"
 fi; dr_hk
@@ -357,11 +401,11 @@ dr_static() { grep -nE -- "$DR_PO" "$1"; }
 dr_st="$(dr_static "$REPO/hooks/lane-driver.sh")"; [ -z "$dr_st" ] || { bad "SC-006: lane-driver.sh names a person-only subcommand or gh pr merge (single-lane-driver/FR-011) — $dr_st"; x_fail=1; }
 { cat "$REPO/hooks/lane-driver.sh"; printf '%s\n' 'drv_call "$LEDGER" unblock "$id"'; } > "$dr_t/static-mut.sh"
 [ -n "$(dr_static "$dr_t/static-mut.sh")" ] && dr_kill || dr_survived "a person-only subcommand added to the driver, yet the static check passed"
-[ "$x_fail" -eq 0 ] && ok "SC-015/SC-011/SC-006: --interval 4, 3601 and x refused; idle on an empty board; --dry-run launches and reaps nothing; ▷ for an unblocked pr, deploy never launched; a ledger error exits 1 with no ⏸/▷/idle; a failed release write stops the driver; the run refuses inside a worker; no person-only subcommand or gh pr merge in the driver; next-3, worker-refusal and static mutations caught (single-lane-driver/FR-001 single-lane-driver/FR-002 single-lane-driver/FR-011 single-lane-driver/FR-012)"
+[ "$x_fail" -eq 0 ] && ok "SC-015/SC-011/SC-006: --interval 4, 3601 and x refused; idle on an empty board and on one with no ledger folder yet (run and dry run, no lock); --dry-run launches and reaps nothing; ▷ for an unblocked pr, deploy never launched; a ledger error exits 1 with no ⏸/▷/idle; a failed release write stops the driver; the run refuses inside a worker; no person-only subcommand or gh pr merge in the driver; next-3, worker-refusal and static mutations caught (single-lane-driver/FR-001 single-lane-driver/FR-002 single-lane-driver/FR-011 single-lane-driver/FR-012)"
 
 dr_reap
-[ "$dr_caught" -eq 17 ] && ok "lane-driver.sh: 17 of 17 mutations caught (single-lane-driver/FR-001 single-lane-driver/FR-013)" \
-  || bad "lane-driver.sh: $dr_caught of 17 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-001 single-lane-driver/FR-013)"
+[ "$dr_caught" -eq 21 ] && ok "lane-driver.sh: 21 of 21 mutations caught (single-lane-driver/FR-001 single-lane-driver/FR-013)" \
+  || bad "lane-driver.sh: $dr_caught of 21 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-001 single-lane-driver/FR-013)"
 unset -f dr_g dr_vso dr_cfg dr_entry dr_wt dr_vent dr_put dr_j dr_clean dr_trace dr_hk dr_mut dr_bg dr_reap dr_waitpid dr_run dr_waitf dr_waitl dr_stop dr_n \
   dr_atl dr_poll dr_until dr_dead dr_lock_fresh dr_no_child dr_mtime dr_gap \
-  dr_survived dr_kill dr_why dr_blk dr_ago dr_sc002 dr_sc009 dr_sc010 dr_sc010s dr_sc014 dr_gate_open dr_gate_close dr_sc019 dr_cap dr_sc020 dr_taken dr_busy dr_static
+  dr_survived dr_kill dr_why dr_blk dr_ago dr_sc002 dr_sc009 dr_sc010 dr_sc010s dr_sc014 dr_gate_open dr_gate_close dr_sc019 dr_cap dr_sc020 dr_taken dr_busy dr_static dr_chd dr_refused3 dr_noledger dr_race

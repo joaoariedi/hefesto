@@ -58,9 +58,12 @@ ts_wt() { # ts_wt <id> → the entry and its worktree at the launch path on bran
   git -C "$ts_w" worktree add -q "$p" -b "b-$1" main >/dev/null 2>&1 && ts_g "$p" commit -q --allow-empty -m "work $1" >/dev/null 2>&1
   mkdir -p "$p/.claude"; ts_entry "$1"
 }
-ts_env() { env -u CLAUDE_CODE_SESSION_ID PATH="$ts_t/bin:$PATH" HEFESTO_GH_BIN="$TS_GH" CLAUDE_CONFIG_DIR="$ts_t/cfg" "$@"; }
+ts_env() { env -u CLAUDE_CODE_SESSION_ID -u HEFESTO_TESTS_SHA PATH="$ts_t/bin:$PATH" HEFESTO_GH_BIN="$TS_GH" CLAUDE_CONFIG_DIR="$ts_t/cfg" "$@"; }
 ts_sl() { (cd "$ts_w" && ts_env bash "${TS_SL:-$REPO/hooks/session-launch.sh}" "$@"); }
-ts_slt() { (cd "$ts_w" && ts_env HEFESTO_TRUSTED_TOP="$ts_w" bash "${TS_SL:-$REPO/hooks/session-launch.sh}" "$@"); }   # a lane's environment
+ts_sha() { printf '%s' "$1" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64; }
+ts_pin() { ts_sha "$(jq -r '.orchestrate.tests // empty' "$ts_w/.claude/project-status.json")"; }   # the pin setup records for the board's command
+# a lane's environment: HEFESTO_TRUSTED_TOP, and the pin setup would have written (TS_PIN overrides it; TS_PIN="" → none)
+ts_slt() { local p="${TS_PIN-$(ts_pin)}"; (cd "$ts_w" && ts_env HEFESTO_TRUSTED_TOP="$ts_w" ${p:+"HEFESTO_TESTS_SHA=$p"} bash "${TS_SL:-$REPO/hooks/session-launch.sh}" "$@"); }
 ts_bg() { (cd "$ts_w" && exec env -u CLAUDE_CODE_SESSION_ID PATH="$ts_t/bin:$PATH" HEFESTO_GH_BIN="$TS_GH" CLAUDE_CONFIG_DIR="$ts_t/cfg" bash "${TS_SL:-$REPO/hooks/session-launch.sh}" verify "$1") >/dev/null 2>&1 & }   # $! is the launcher (owner.pid)
 ts_j() { jq -e "${@:2}" "$ts_ld/$1.json" >/dev/null 2>&1; }   # ts_j <id> [--arg …] <jq test>
 ts_put() { jq "$2" "$ts_ld/$1.json" > "$ts_t/e.tmp" && mv "$ts_t/e.tmp" "$ts_ld/$1.json"; }
@@ -179,6 +182,27 @@ if ts_mut session-launch.sh 's/^\[ "\$ROLE" != verify \] || tests_run_step/{ [ "
 fi; ts_unmut
 [ "$x_fail" -eq 0 ] && ok "SC-016: a green suite records gate tests PASS before the verifier, which runs; it runs in the verifier's cwd with HEFESTO_WORKER=1 and the workers' cache, from a terminal and with HEFESTO_TRUSTED_TOP set; ledger.sh unblock / rework from the suite are refused as a worker's; worker-env and lane-mode mutations caught (single-lane-driver/FR-014)"
 
+# --- review round 2 B1 (spec D4): in lane mode orchestrate.tests runs only when hefesto-setup.sh pinned that exact string --
+x_fail=0
+ts_pin_case() { # ts_pin_case <id> <pin, "" for none> → ts_rc, ts_o of a lane-mode verify; the suite would create $ts_t/pinned.ran
+  ts_wt "$1"; rm -f "$ts_t/pinned.ran"; ts_cfgt "touch $ts_t/pinned.ran" '{"min_free_mb": 0}'; ts_snap "$1"; ts_c0="$(ts_calls)"; ts_rc=0
+  ts_o="$(TS_PIN="$2" ts_slt verify "$1" 2>&1)" || ts_rc=$?
+}
+ts_pin_refused() { # ts_pin_refused <label> <id>: refused before the claim naming cause and fix, entry and folder byte-identical, nothing ran
+  { [ "$ts_rc" != 0 ] && grep -qF 'orchestrate.tests is not the command hefesto-setup.sh recorded' <<<"$ts_o" && grep -qF 're-run hefesto-setup.sh to accept it' <<<"$ts_o" \
+    && ts_same "$2" && [ ! -e "$ts_t/pinned.ran" ] && [ "$(ts_calls)" = "$ts_c0" ]; } \
+    || { bad "lane mode, $1: the verify launch is refused before the claim, naming the cause and the fix; entry and ledger folder byte-identical, the command not run, no session (single-lane-driver/FR-014 single-lane-driver/FR-015) — rc $ts_rc: $(tail -c 300 <<<"$ts_o")"; x_fail=1; }
+}
+ts_pin_case TS-P1 ""; ts_pin_refused "no HEFESTO_TESTS_SHA" TS-P1
+ts_pin_case TS-P2 "$(ts_sha 'tests/other.sh')"; ts_pin_refused "a pin for a different string" TS-P2
+ts_pin_case TS-P3 "$(ts_sha "touch $ts_t/pinned.ran")"
+{ [ "$ts_rc" = 0 ] && [ -e "$ts_t/pinned.ran" ] && ts_j TS-P3 '.verdicts[0].gate == "tests" and .verdicts[0].verdict == "PASS" and .phase == "pr"'; } \
+  || { bad "lane mode with the matching pin: the suite runs, tests PASS, the verifier follows (single-lane-driver/FR-014 single-lane-driver/FR-015) — rc $ts_rc: $(tail -c 300 <<<"$ts_o")"; x_fail=1; }
+if ts_mut session-launch-tests.sh 's/^  \[ "\$(printf .* = "\${HEFESTO_TESTS_SHA:-}" \] \\$/  true \\/'; then
+  ts_pin_case TS-P4 ""; [ -e "$ts_t/pinned.ran" ] && ts_kill || ts_survived "the pin comparison dropped, yet the unpinned command did not run in lane mode"
+fi; ts_unmut
+[ "$x_fail" -eq 0 ] && ok "review round 2 B1: in lane mode (HEFESTO_TRUSTED_TOP) a verify whose orchestrate.tests has no HEFESTO_TESTS_SHA pin, or a pin for another string, is refused before the claim naming the cause and the re-run of hefesto-setup.sh — entry and folder byte-identical, the command not run; the matching pin runs it; outside lane mode no pin is needed; the dropped-comparison mutation caught (single-lane-driver/FR-014 single-lane-driver/FR-015)"
+
 # --- SC-016: TERM during the suite records 143 and releases; a launcher SIGKILL leaves the heartbeat on the worker ----
 x_fail=0
 ts_wt TS-E; ts_cfgt "echo \$\$ > $ts_t/suite.pid; exec sleep 30"; rm -f "$ts_t/suite.pid"; ts_c0="$(ts_calls)"
@@ -228,8 +252,8 @@ if ts_mut session-launch.sh 's/; TESTS_ONLY=""   # TESTS_ONLY: never the caller/
   ts_inh_case TS-I1; ts_j TS-I1 '.phase == "implement"' && ts_survived "TESTS_ONLY left uninitialised, yet the inherited value did not skip the review synthesis" || ts_kill
 fi; ts_unmut
 [ "$x_fail" -eq 0 ] && ok "a verify launch whose caller carries TESTS_ONLY=1 still synthesizes the missing review verdict as FAIL and reworks to implement; the uninitialised-TESTS_ONLY mutation caught (single-lane-driver/FR-014)"
-[ "$ts_caught" -eq 8 ] && ok "tier 1: 8 of 8 mutations caught (single-lane-driver/FR-014 single-lane-driver/FR-015)" \
-  || bad "tier 1: $ts_caught of 8 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-014 single-lane-driver/FR-015)"
+[ "$ts_caught" -eq 9 ] && ok "tier 1: 9 of 9 mutations caught (single-lane-driver/FR-014 single-lane-driver/FR-015)" \
+  || bad "tier 1: $ts_caught of 9 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-014 single-lane-driver/FR-015)"
 
 # --- SC-012 / SC-006 static: the orchestrator runs the driver; setup excludes it, byte for byte; no person-only call --
 # sc_: a temp project and HOME (no profile: the clone is the one root), setup run as a person runs it from a terminal;
@@ -315,6 +339,24 @@ if sc_su_mut 's/(if \$drv == 0 or /(if true or /'; then
   sc_mut_red "setup --check without the driver line" "$(grep -qF 'the lane driver allow rule' <<<"$sc_o" || echo 'not named')"; fi; sc_su_restore
 [ "$sc_caught" -eq 7 ] && ok "SC-012 / SC-006: 7 of 7 static and setup mutations caught (single-lane-driver/FR-016 single-lane-driver/FR-011)" \
   || bad "SC-012 / SC-006: $sc_caught of 7 static and setup mutations caught — each must turn its check red (single-lane-driver/FR-016 single-lane-driver/FR-011)"
+
+# --- review round 2 B1: setup pins orchestrate.tests (env HEFESTO_TESTS_SHA), replaces it on a re-run, --check names a
+# stale one, --remove takes it out; no key, no pin
+x_fail=0; sc_caught=0; SC_CFG="$sc_p/.claude/project-status.json"
+sc_tests() { jq -nc --arg c "$1" '{name: "p", orchestrate: (if $c == "" then {} else {tests: $c} end)}' > "$SC_CFG"; }   # "" → no key
+sc_pinv() { jq -r '.env.HEFESTO_TESTS_SHA // "none"' "$SC_F" 2>/dev/null; }
+sc_fresh; sc_tests 'tests/smoke.sh --fast'; sc_su >/dev/null 2>&1
+[ "$(sc_pinv)" = "$(ts_sha 'tests/smoke.sh --fast')" ] || { bad "setup writes env HEFESTO_TESTS_SHA = the sha256 of orchestrate.tests (single-lane-driver/FR-015) — got $(sc_pinv)"; x_fail=1; }
+sc_tests 'tests/other.sh'; sc_o="$(sc_su --check 2>&1)"
+grep -qF 'the orchestrate.tests pin (HEFESTO_TESTS_SHA' <<<"$sc_o" || { bad "setup --check names a pin that no longer matches orchestrate.tests (single-lane-driver/FR-015) — got: $(tail -c 300 <<<"$sc_o")"; x_fail=1; }
+sc_su >/dev/null 2>&1; [ "$(sc_pinv)" = "$(ts_sha 'tests/other.sh')" ] || { bad "a setup re-run replaces the pin with the current command's (single-lane-driver/FR-015) — got $(sc_pinv)"; x_fail=1; }
+sc_tests ''; sc_su >/dev/null 2>&1; [ "$(sc_pinv)" = none ] || { bad "with no orchestrate.tests setup writes no pin, and a re-run takes the old one out (single-lane-driver/FR-015) — got $(sc_pinv)"; x_fail=1; }
+sc_tests 'tests/smoke.sh'; sc_su >/dev/null 2>&1; sc_su --remove >/dev/null 2>&1; [ "$(sc_pinv)" = none ] || { bad "setup --remove takes the pin out (single-lane-driver/FR-015) — got $(sc_pinv)"; x_fail=1; }
+if sc_su_mut 's/  + (if \$ts != "" then {HEFESTO_TESTS_SHA: \$ts} else {} end)$/  + {}/'; then
+  sc_fresh; sc_tests 'tests/smoke.sh'; sc_su >/dev/null 2>&1; sc_mut_red "setup without the tests pin" "$([ "$(sc_pinv)" = "$(ts_sha 'tests/smoke.sh')" ] || echo 'no pin')"; fi; sc_su_restore
+rm -f "$SC_CFG"
+[ "$x_fail" -eq 0 ] && [ "$sc_caught" -eq 1 ] && ok "review round 2 B1: hefesto-setup.sh writes env HEFESTO_TESTS_SHA (the sha256 of orchestrate.tests), replaces it on a re-run, writes none without the key, --check names a stale pin, --remove takes it out; the no-pin mutation caught (single-lane-driver/FR-014 single-lane-driver/FR-015)" \
+  || bad "review round 2 B1: setup's tests pin — $sc_caught of 1 mutation caught (single-lane-driver/FR-015)"
 
 # --- code review B3: in a --lanes project lane-guard gives lane-driver.sh session-launch.sh's treatment; a scope refuses both
 # Hand-written session records (smoke-lane-grants.sh's model) whose excluded list holds the driver, as setup writes it.

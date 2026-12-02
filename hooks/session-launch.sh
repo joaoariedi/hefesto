@@ -711,8 +711,9 @@ if [ "$RUN_COPY" = 0 ]; then read -r -a PRE <<<"$(hl_detacher "$ID" "$ROLE" "$LA
 # D6/D7: measured in the copy that claims, at the moment that matters — the detach marker grants no way around it
 MEMMSG="$(hl_memory_gate "$MIN_FREE" "$MEMINFO" "$PSI")" || { rm -f "${RFC_PIN:-}"; echo "session-launch $ROLE $ID: $MEMMSG — retry on the next pass" >&2; exit 75; }
 # HEF-27 FR-010: claim/run carry the launcher marker per call, never exported — the claude worker launched below
-# would inherit an exported one, and its own session could then claim. A `busy:` refusal (the run cap) is exit 75.
-CLERR="$(HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$NAME" --role "$ROLE" --pid "$$" 2>&1 >/dev/null)" && { [ -z "$CLERR" ] || echo "$CLERR" >&2; rfc_pin_record; } || { rm -f "${RFC_PIN:-}"; echo "$CLERR" >&2; case "$CLERR" in *": busy: "*) exit 75 ;; esac; exit 1; }
+# would inherit an exported one, and its own session could then claim. A `busy:` refusal (the run cap) is exit 75, and so
+# is the per-repository stage limit (max_builders, one planner): both are "try again later" (single-lane-driver US3, FR-006).
+CLERR="$(HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$NAME" --role "$ROLE" --pid "$$" 2>&1 >/dev/null)" && { [ -z "$CLERR" ] || echo "$CLERR" >&2; rfc_pin_record; } || { rm -f "${RFC_PIN:-}"; echo "$CLERR" >&2; case "$CLERR" in *": busy: "*|*": the repository is busy with "*) exit 75 ;; esac; exit 1; }
 [ -z "$APP_NEW" ] || "$LEDGER" record "$ID" --spec-root "$APP_NEW" >/dev/null || exit 1   # #172: after the gate and the claim
 case "$ROLE:$PHASE" in
   implement:queued|implement:tasks) "$LEDGER" advance "$ID" implement >/dev/null || exit 1 ;;

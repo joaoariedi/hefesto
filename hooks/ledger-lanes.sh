@@ -179,12 +179,15 @@ lease_stale() { # $1 entry file → 0 when its owner's lease (or the grace after
 # launcher this process SEES alive, whose command line is session-launch.sh, keeps its claim. A pid not visible here
 # (another pid namespace) or running something else (pid reuse), or no working ps, keeps the lease rule: this only
 # ever prevents a reap. `ps -p <pid> -o command=` reads the same on procps and BSD.
-launcher_alive() { # $1 entry file → 0 when its owner.pid is a live session-launch.sh
-  local p c
+launcher_alive() { # $1 entry file → 0 when its owner.pid is a live `session-launch.sh <owner.role> <this id>`
+  local p c r id
   p=$(jq -r '.owner.pid // "" | tostring' "$1" 2>/dev/null)
   [[ "$p" =~ ^[1-9][0-9]*$ ]] && kill -0 "$p" 2>/dev/null || return 1
+  r=$(jq -r '.owner.role // ""' "$1" 2>/dev/null); id=$(basename "$1" .json)
   c=$(ps -p "$p" -o command= 2>/dev/null) || return 1
-  case "$c" in *session-launch.sh*) return 0 ;; esac; return 1
+  # review round 2 S2: THIS entry's launch, as whole words (the launcher is `session-launch.sh <role> <id> …`) — a live
+  # launcher of another item behind a reused pid keeps nothing
+  case " $c " in *"/session-launch.sh $r $id "*|*" session-launch.sh $r $id "*) return 0 ;; esac; return 1
 }
 reap_dead_owners() { # every owned entry whose lease ran out → owner released (call under claim_lock)
   # single-lane-driver FR-003: the result is data — REAPED_IDS (released) and REAP_FAILED (the write failed); claim

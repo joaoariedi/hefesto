@@ -64,6 +64,8 @@ lock_take() {
 drv_setup() {
   local cfgf
   LDIR="$(drv_call "$LEDGER" dir)" || exit 1
+  # FR-012 (review round 2 B2): a board with no ledger folder yet has no entries — idle, not a lock that cannot be made
+  [ -d "$LDIR" ] || { echo idle; exit 0; }
   # the launcher's RUNDIR rule (session-launch.sh): the same folder, so the trace sits beside the runs it launched
   RUNDIR="${XDG_CACHE_HOME:-$HOME/.cache}/hefesto/runs/$(printf '%s' "$LDIR" | cksum | cut -d' ' -f1)"
   mkdir -p "$RUNDIR" && chmod 700 "$RUNDIR" 2>/dev/null || die "lane-driver: cannot create $RUNDIR for the trace"
@@ -272,8 +274,9 @@ drive() {
   report
 }
 
+mk_chdir() { CHDIR="$(mktemp -d "$RUNDIR/driver.XXXXXX")" || die "lane-driver: cannot create a scratch folder in $RUNDIR"; }
 drv_setup
-CHDIR="$(mktemp -d "$RUNDIR/driver.XXXXXX")" || die "lane-driver: cannot create a scratch folder in $RUNDIR"
-if [ "$DRY" = 1 ]; then trap 'rm -rf "$CHDIR"' EXIT; drive_pass || die "$DRV_ERR"; exit 0; fi
+if [ "$DRY" = 1 ]; then mk_chdir; trap 'rm -rf "$CHDIR"' EXIT; drive_pass || die "$DRV_ERR"; exit 0; fi
 lock_take
+mk_chdir   # after the lock (review round 2 S1): a start refused with 75 leaves no scratch folder behind
 drive
