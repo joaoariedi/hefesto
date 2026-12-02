@@ -46,3 +46,5 @@ decision: no
 3. Make FR-007's test a content comparison: a digest of `ledger.sh show <id>` before and after the launch, not `updated` (one-second resolution). Fixture: a launch whose claim writes a stall in the same second as the preceding `reap` is reported `⏸ <id> · stall`, not `✖`.
 4. Give the launcher reorder its own guard (Sketch 6, Risks row 3): fixture in `tests/smoke-lane-driver-security.sh` — SIGKILL the launcher copy (`owner.pid`) while the fake worker sleeps; the heartbeat stays alive and the entry owned; it exits once the worker ends. SC-005 mutation: the heartbeat watches `$$` only. Correct the Risks row, which names a fixture that kills the caller.
 5. Align Sketch 2's `room` line with its prose: subtract the launched-but-unclaimed children as well.
+
+## Segment — person answer — 2026-12-02 — cap 5
