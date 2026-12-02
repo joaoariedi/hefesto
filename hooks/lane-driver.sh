@@ -36,7 +36,10 @@ command -v jq >/dev/null 2>&1 || die "lane-driver: jq not found — install jq: 
 TRACE=""
 drv_trace() { # one trace line: the UTC time, the program's name, its arguments
   [ -n "$TRACE" ] || return 0
-  { printf '%s %s' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(basename "$1")"; [ $# -lt 2 ] || printf ' %s' "${@:2}"; printf '\n'; } >> "$TRACE" 2>/dev/null
+  # the line is built first and written by ONE printf (one O_APPEND write): the children append concurrently, and a
+  # line written in pieces interleaved with theirs (review round 3 verification)
+  local line; line="$(date -u +%Y-%m-%dT%H:%M:%SZ) $(basename "$1")"; [ $# -lt 2 ] || line="$line$(printf ' %s' "${@:2}")"
+  printf '%s\n' "$line" >> "$TRACE" 2>/dev/null
 }
 drv_call() { drv_trace "$@"; "$@"; }   # the one door to ledger.sh and session-launch.sh (FR-011)
 trace_trim() { # the last 1000 lines kept, chmod 600
