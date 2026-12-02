@@ -192,6 +192,15 @@ ld_o="$(ld_ln "$ld_w" claim LD-A3 --session s-4 --role verify --pid "$$" 2>&1)" 
 { grep -qF "ledger claim LD-A3: verify attempt 4 exceeds 3 — it stays blocked on human:merge (a person's block is never overwritten by a stall)" <<<"$ld_o" \
   && ld_j "$ld_ld" LD-A3 '.blocked_on.kind == "human:merge" and .owner == null'; } \
   || { bad "a human:* block is kept over the stall, with the 'never overwritten' message (single-lane-driver/FR-008) — got: $(head -c 300 <<<"$ld_o") / $(jq -c .blocked_on "$ld_ld/LD-A3.json")"; x_fail=1; }
+# review round 3 S1 (SC-009): a verdict block (the verify-rounds cap a person decides) is never replaced by the stall
+ld_verdict4() { ld_put "$ld_ld" "$1" '.phase = "verify" | .role_attempts = {verify: 3} | .blocked_on = {kind: "verdict", since: "2026-11-01T00:00:00Z", question_path: null}'
+  ld_o="$(ld_ln "$ld_w" claim "$1" --session s-4 --role verify --pid "$$" 2>&1)"; ld_rc=$?; }
+ld_verdict4 LD-A6
+{ [ "$ld_rc" -ne 0 ] && grep -qF "ledger claim LD-A6: verify attempt 4 exceeds 3 — it stays blocked on verdict (an existing block is never overwritten by a stall)" <<<"$ld_o" \
+  && ld_j "$ld_ld" LD-A6 '.blocked_on.kind == "verdict" and .owner == null'; } \
+  || { bad "the 4th verify claim over a verdict block exits non-zero, the block stays verdict, the message names it (single-lane-driver/FR-008) — rc $ld_rc, got: $(head -c 300 <<<"$ld_o") / $(jq -c .blocked_on "$ld_ld/LD-A6.json")"; x_fail=1; }
+ld_mut ledger.sh "s/      jq 'if .blocked_on != null then . else .blocked_on = {kind: \"stall\"/      jq 'if ((.blocked_on.kind \/\/ \"\") | startswith(\"human:\")) then . else .blocked_on = {kind: \"stall\"/" \
+  && { ld_verdict4 LD-A7; ld_j "$ld_ld" LD-A7 '.blocked_on.kind == "verdict"' && ld_survived "the stall over any non-human block restored, yet the verdict block was kept" || ld_catch; }; ld_unmut
 ld_put "$ld_ld" LD-A4 '.phase = "implement"'
 ld_ln "$ld_w" claim LD-A4 --session s-1 --role implement --pid "$$" >/dev/null 2>&1 && ld_j "$ld_ld" LD-A4 '.attempts == 1 and (has("role_attempts") | not)' \
   || { bad "an implement claim counts .attempts and never touches .role_attempts (single-lane-driver/FR-008) — got: $(jq -c '{attempts, role_attempts}' "$ld_ld/LD-A4.json")"; x_fail=1; }
@@ -200,7 +209,7 @@ ld_put "$ld_ld" LD-A5 '.phase = "intake" | .role_attempts = {plan: 3}'
 ld_mut ledger.sh 's/^    RA=0; case "\$ROLE" in plan|verify) RA=.*$/    RA=0/' \
   && { ld_ln "$ld_w" claim LD-A5 --session s-4 --role plan --pid "$$" >/dev/null 2>&1 && ld_catch || ld_survived "no role count, yet the 4th plan claim was refused"; }; ld_unmut
 ld_set "$ld_ld" LD-A5 '.owner = null'
-[ "$x_fail" -eq 0 ] && ok "claim counts plan and verify claims in .role_attempts (a lane's interactive claim too); the 4th of either exits non-zero recording blocked_on stall with no reason, a human:merge block is kept with the 'never overwritten' message; implement claims never touch .role_attempts; $ld_caught mutation caught (single-lane-driver/FR-008)"
+[ "$x_fail" -eq 0 ] && ok "claim counts plan and verify claims in .role_attempts (a lane's interactive claim too); the 4th of either exits non-zero recording blocked_on stall with no reason, a human:merge block is kept with the 'never overwritten' message, and so is a verdict block (SC-009); implement claims never touch .role_attempts; $ld_caught mutations caught (single-lane-driver/FR-008)"
 
 # --- FR-009: every .attempts reset clears .role_attempts — one fixture per site, plus the static line check ----------------
 head_ "Single-lane driver: unblock, intake clear, answer, revise, the plan approval, rework, forward and reopen each clear .role_attempts (single-lane-driver FR-009)"
@@ -252,4 +261,4 @@ ld_mut ledger.sh 's/ incident vulnerability tests"/ incident vulnerability"/' &&
 # --- cleanup: the fixture repos and their ledgers -----------------------------------------------------------------------------
 rm -rf -- "${ld_ld:?}" "${ld_rd:?}" "${ld_kd:?}" "$(sld "$ld_t/e")" "${ld_t:?}"
 unset -f ld_g ld_repo ld_run ld_ln ld_wk ld_put ld_set ld_j ld_ago ld_own ld_mkmut ld_mut_add ld_mut ld_unmut ld_survived ld_catch ld_reap_fx ld_live \
-  ld_rc ld_next_ok ld_claims ld_stalled ld_blk ld_reset ld_reset_lines
+  ld_rc ld_next_ok ld_claims ld_stalled ld_verdict4 ld_blk ld_reset ld_reset_lines

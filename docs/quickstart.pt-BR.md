@@ -107,7 +107,8 @@ saída diz por que ele parou:
 - **75** — outro condutor já roda para este projeto: nada foi feito.
 O deploy continua com a orchestrator, uma passada do babysitter por passada da orchestrator. Para parar o condutor,
 pare o processo dele (Ctrl-C no terminal); as execuções que ele lançou continuam, e o próximo condutor retoma pelo
-ledger.
+ledger. Num host sem `systemd-run` e sem `setsid` (o macOS de fábrica) as execuções ficam presas ao condutor: pará-lo
+para todas elas, cada uma registrando exit 143 e liberando seu claim, e o próximo condutor as lança de novo.
 
 ## 6. Quatro sessões
 

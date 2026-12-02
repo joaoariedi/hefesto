@@ -103,7 +103,9 @@ says why it stopped:
 - **1** — an error, or only failed (`✖`) items are left: read the message; it is not restarted.
 - **75** — another driver already runs for this project: nothing was done.
 Deploy stays with the orchestrator, one babysitter pass per orchestrator pass. To stop the driver, stop its process
-(Ctrl-C in a terminal); the runs it launched keep going, and the next driver picks up from the ledger.
+(Ctrl-C in a terminal); the runs it launched keep going, and the next driver picks up from the ledger. On a host
+with neither `systemd-run` nor `setsid` (stock macOS) the runs are attached to the driver: stopping it stops them too,
+each recording exit 143 and releasing its claim, and the next driver launches them again.
 
 ## 6. Four lanes
 

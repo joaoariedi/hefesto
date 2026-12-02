@@ -198,10 +198,35 @@ ts_pin_case TS-P2 "$(ts_sha 'tests/other.sh')"; ts_pin_refused "a pin for a diff
 ts_pin_case TS-P3 "$(ts_sha "touch $ts_t/pinned.ran")"
 { [ "$ts_rc" = 0 ] && [ -e "$ts_t/pinned.ran" ] && ts_j TS-P3 '.verdicts[0].gate == "tests" and .verdicts[0].verdict == "PASS" and .phase == "pr"'; } \
   || { bad "lane mode with the matching pin: the suite runs, tests PASS, the verifier follows (single-lane-driver/FR-014 single-lane-driver/FR-015) — rc $ts_rc: $(tail -c 300 <<<"$ts_o")"; x_fail=1; }
-if ts_mut session-launch-tests.sh 's/^  \[ "\$(printf .* = "\${HEFESTO_TESTS_SHA:-}" \] \\$/  true \\/'; then
+if ts_mut session-launch-tests.sh 's/^  \[ "\$h" = "\${HEFESTO_TESTS_SHA:-}" \] \\$/  true \\/'; then
   ts_pin_case TS-P4 ""; [ -e "$ts_t/pinned.ran" ] && ts_kill || ts_survived "the pin comparison dropped, yet the unpinned command did not run in lane mode"
 fi; ts_unmut
-[ "$x_fail" -eq 0 ] && ok "review round 2 B1: in lane mode (HEFESTO_TRUSTED_TOP) a verify whose orchestrate.tests has no HEFESTO_TESTS_SHA pin, or a pin for another string, is refused before the claim naming the cause and the re-run of hefesto-setup.sh — entry and folder byte-identical, the command not run; the matching pin runs it; outside lane mode no pin is needed; the dropped-comparison mutation caught (single-lane-driver/FR-014 single-lane-driver/FR-015)"
+# review round 3 B2a: a pin with the key removed from the board config — refused before the claim, never a verify with no tier 1
+ts_unpinned_case() { # ts_unpinned_case <id> → ts_rc, ts_o of a lane-mode verify whose board has no orchestrate.tests, pinned all the same
+  ts_wt "$1"; ts_cfg '{"min_free_mb": 0}'; ts_snap "$1"; ts_c0="$(ts_calls)"; ts_rc=0
+  ts_o="$(TS_PIN="$(ts_sha "touch $ts_t/pinned.ran")" ts_slt verify "$1" 2>&1)" || ts_rc=$?
+}
+ts_unpinned_case TS-P5
+{ [ "$ts_rc" != 0 ] && grep -qF 'orchestrate.tests was removed after hefesto-setup.sh recorded it' <<<"$ts_o" && grep -qF 're-run hefesto-setup.sh to accept it' <<<"$ts_o" \
+  && ts_same TS-P5 && [ "$(ts_calls)" = "$ts_c0" ]; } \
+  || { bad "lane mode, HEFESTO_TESTS_SHA set and orchestrate.tests removed: refused before the claim naming the removal and the fix, entry and folder byte-identical, no session (single-lane-driver/FR-014 single-lane-driver/FR-015) — rc $ts_rc: $(tail -c 300 <<<"$ts_o")"; x_fail=1; }
+if ts_mut session-launch-tests.sh '/orchestrate.tests was removed after/s/|| die/|| true/'; then
+  ts_unpinned_case TS-P6; [ "$(ts_calls)" != "$ts_c0" ] && ts_kill || ts_survived "the removed-key refusal dropped, yet no verifier ran without tier 1"
+fi; ts_unmut
+# review round 3 B2b: no hash tool on PATH — the empty hash must not equal an absent pin. tests_pin_check is called
+# directly (the file sourced with a stub die, as session-launch.sh sources it), under a PATH of symlinks holding cut only
+mkdir -p "$ts_t/nohash"; ln -sf "$(command -v cut)" "$ts_t/nohash/cut"
+ts_nohash() { # [hooks dir] → ts_rc, ts_o of tests_pin_check in lane mode, a command set, no pin, no sha256sum/shasum
+  ts_rc=0; ts_o="$(PATH="$ts_t/nohash" HEFESTO_TESTS_SHA="" "$BASH" -c 'die() { echo "$*" >&2; exit 1; }; . "$1"
+    TESTS_CMD="tests/smoke.sh"; LANE_MODE=1; MODE=run; ROLE=verify; ID=TS-H; tests_pin_check; echo ACCEPTED' _ "${1:-$REPO/hooks}/session-launch-tests.sh" 2>&1)" || ts_rc=$?
+}
+ts_nohash
+{ [ "$ts_rc" = 1 ] && grep -qF 'neither sha256sum nor shasum is on PATH' <<<"$ts_o" && ! grep -qF ACCEPTED <<<"$ts_o"; } \
+  || { bad "lane mode with no hash tool on PATH: tests_pin_check refuses naming the missing tool, never accepts the empty hash as an absent pin (single-lane-driver/FR-014 single-lane-driver/FR-015) — rc $ts_rc: $(tail -c 300 <<<"$ts_o")"; x_fail=1; }
+if ts_mut session-launch-tests.sh '/neither sha256sum nor shasum/s/^  \[ -n "\$h" \] || die/  true || die/'; then
+  ts_nohash "$ts_t/mut"; grep -qF ACCEPTED <<<"$ts_o" && ts_kill || ts_survived "the empty-hash refusal dropped, yet the check did not accept an empty hash as an absent pin"
+fi; ts_unmut
+[ "$x_fail" -eq 0 ] && ok "review round 2 B1 + round 3 B2: in lane mode (HEFESTO_TRUSTED_TOP) a verify whose orchestrate.tests has no HEFESTO_TESTS_SHA pin, or a pin for another string, is refused before the claim naming the cause and the re-run of hefesto-setup.sh — entry and folder byte-identical, the command not run; the matching pin runs it; a pin whose key was removed is refused before the claim; with no sha256sum/shasum the check refuses instead of matching an absent pin; outside lane mode no pin is needed; dropped-comparison, removed-key and empty-hash mutations caught (single-lane-driver/FR-014 single-lane-driver/FR-015)"
 
 # --- SC-016: TERM during the suite records 143 and releases; a launcher SIGKILL leaves the heartbeat on the worker ----
 x_fail=0
@@ -252,8 +277,8 @@ if ts_mut session-launch.sh 's/; TESTS_ONLY=""   # TESTS_ONLY: never the caller/
   ts_inh_case TS-I1; ts_j TS-I1 '.phase == "implement"' && ts_survived "TESTS_ONLY left uninitialised, yet the inherited value did not skip the review synthesis" || ts_kill
 fi; ts_unmut
 [ "$x_fail" -eq 0 ] && ok "a verify launch whose caller carries TESTS_ONLY=1 still synthesizes the missing review verdict as FAIL and reworks to implement; the uninitialised-TESTS_ONLY mutation caught (single-lane-driver/FR-014)"
-[ "$ts_caught" -eq 9 ] && ok "tier 1: 9 of 9 mutations caught (single-lane-driver/FR-014 single-lane-driver/FR-015)" \
-  || bad "tier 1: $ts_caught of 9 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-014 single-lane-driver/FR-015)"
+[ "$ts_caught" -eq 11 ] && ok "tier 1: 11 of 11 mutations caught (single-lane-driver/FR-014 single-lane-driver/FR-015)" \
+  || bad "tier 1: $ts_caught of 11 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-014 single-lane-driver/FR-015)"
 
 # --- SC-012 / SC-006 static: the orchestrator runs the driver; setup excludes it, byte for byte; no person-only call --
 # sc_: a temp project and HOME (no profile: the clone is the one root), setup run as a person runs it from a terminal;

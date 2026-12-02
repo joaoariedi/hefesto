@@ -40,6 +40,9 @@ drv_trace() { # one trace line: the UTC time, the program's name, its arguments
 }
 drv_call() { drv_trace "$@"; "$@"; }   # the one door to ledger.sh and session-launch.sh (FR-011)
 trace_trim() { # the last 1000 lines kept, chmod 600
+  # review round 3 B3: never while a child of this driver lives — its drv_trace appends between the tail and the mv
+  # would be lost; the trace may pass 1000 lines while children run and is trimmed at the next quiet pass, or at exit
+  [ -z "$CHILDREN" ] || return 0
   [ "$(wc -l < "$TRACE" | tr -d ' ')" -le 1000 ] && return 0
   tail -n 1000 "$TRACE" > "$TRACE.$$" && mv "$TRACE.$$" "$TRACE"; chmod 600 "$TRACE" 2>/dev/null
 }
@@ -166,7 +169,7 @@ launch_kind() { # $1 kind (verify|build|plan), $2 id → a background child (or,
 }
 fail_add() { # $1 id, $2 rc, $3 err file → never launched again by this driver, reported ✖
   FAILED="${FAILED:+$FAILED }$1"
-  printf '✖ %s · exit %s — %s\n' "$1" "$2" "$(head -n 1 "$3" 2>/dev/null)" >> "$CHDIR/failed"
+  printf '✖ %s · exit %s — %s\n' "$1" "$2" "$(head -n 1 "$3" 2>/dev/null | tr -d '\r')" >> "$CHDIR/failed"   # one line: no CR (round 3 B1)
 }
 child_exit() { # $1 "pid|kind|id|seq" of an exited child → its code handled (FR-006, FR-007)
   local pid kind id seq rc role err="" dig=""
@@ -252,10 +255,14 @@ wait_all() { # --once: the pass's children to their end, the lock renewed every 
 report() { # one line per entry waiting on a person or on deploy, then the ✖ lines; exit 0, or 1 when only ✖ remain
   local all="" lines
   drv_list all || die "$DRV_ERR"
-  lines="$(jq -r '.[] | select((.item_kind // "") != "op" and .terminal == null
+  trace_trim   # after the driver's last traced call, no child left: the trim a busy pass skipped (review round 3 B3)
+  # review round 3 B1 (FR-012): every value is entry data a worker can write (record --pr takes a newline) — control
+  # characters become spaces, so one entry is always one line and no value forges a ⏸ line the orchestrator acts on
+  lines="$(jq -r 'def one: tostring | explode | map(if . < 32 or . == 127 then 32 else . end) | implode;
+    .[] | select((.item_kind // "") != "op" and .terminal == null
       and ((.phase // "") as $p | ["merged", "released", "dropped", "folded", "superseded"] | any(. == $p) | not))
-    | if .blocked_on != null then "⏸ \(.id) · \(.blocked_on.kind)" + (if (.blocked_on.reason // "") != "" then " — \(.blocked_on.reason)" else "" end)
-      elif .phase == "pr" then "▷ \(.id) · awaiting deploy (PR \(.pr.url // "none"))" else empty end' <<<"$all")" \
+    | if .blocked_on != null then "⏸ \(.id | one) · \(.blocked_on.kind | one)" + (if (.blocked_on.reason // "") != "" then " — \(.blocked_on.reason | one)" else "" end)
+      elif .phase == "pr" then "▷ \(.id | one) · awaiting deploy (PR \((.pr.url // "none") | one))" else empty end' <<<"$all")" \
     || die "lane-driver: the ledger list could not be read for the stop report"
   [ -z "$lines" ] || printf '%s\n' "$lines"
   [ ! -s "$CHDIR/failed" ] || cat "$CHDIR/failed"

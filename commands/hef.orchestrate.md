@@ -288,7 +288,9 @@ Run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh actions --status 
    When stages run here, come back to step 2 as each launch's exit notice arrives — a finished stage can end
    in a new decision — until nothing is runnable without the person.
    **Exit 75 is busy, not a failure**: the host was short of memory (`orchestrate.min_free_mb`, default 4096 MiB,
-   or memory pressure over 50 %) or `orchestrate.max_concurrent_runs` runs were already going. Nothing was claimed
+   or memory pressure over 50 %), `orchestrate.max_concurrent_runs` runs were already going, or the repository's
+   stage limit was reached (claim's "the repository is busy with <id>": one planner, `orchestrate.max_builders`
+   builders). Nothing was claimed
    or recorded: report it in one line ("busy — next pass") and skip that stage until the next pass. A verifier
    refused with 75 is relaunched by the "phase verify, no owner" rule above, so only after its 10-minute window —
    in single-lane mode by the driver instead, on a later pass.
@@ -436,7 +438,8 @@ never contain it.
      question for the person (the orchestrator asks it)
    - `deploy`: `${CLAUDE_PLUGIN_ROOT}/hooks/session-launch.sh deploy <id>` — one babysitter pass; on a PR a
      person already merged it records the merge and launches nothing
-   A launch that exits 75 is busy (short of memory, or `orchestrate.max_concurrent_runs` runs at once): nothing
+   A launch that exits 75 is busy (short of memory, `orchestrate.max_concurrent_runs` runs at once, or the
+   repository's stage limit — "the repository is busy with <id>"): nothing
    was claimed — report it as "busy — next pass", never as a failure, and ring back `done busy <id>`. Any
    other non-zero exit is reported with its stderr; the ledger already holds the state. A
    **changed since claim** refusal (someone edited the item after it was registered) and **blocked_on:

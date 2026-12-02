@@ -16,8 +16,18 @@ TESTS_CMD=""; TESTS_MIN=30
 # settings.local.json, which no sandboxed session can write) the command runs only when its sha256 is the one
 # hefesto-setup.sh recorded there (HEFESTO_TESTS_SHA). Only a run executes the suite; a terminal or the suite needs no pin.
 tests_pin_check() { # after the shape check, before the claim → 0, or die naming the cause and the fix
-  [ -n "$TESTS_CMD" ] && [ "$LANE_MODE" = 1 ] && [ "$MODE" = run ] || return 0
-  [ "$(printf '%s' "$TESTS_CMD" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64)" = "${HEFESTO_TESTS_SHA:-}" ] \
+  local h
+  [ "$LANE_MODE" = 1 ] && [ "$MODE" = run ] || return 0
+  # review round 3 B2: a pin with no command is the key deleted from the board config — tier 1 silently gone
+  if [ -z "$TESTS_CMD" ]; then
+    [ -z "${HEFESTO_TESTS_SHA:-}" ] \
+      || die "session-launch $ROLE $ID: orchestrate.tests was removed after hefesto-setup.sh recorded it (HEFESTO_TESTS_SHA $HEFESTO_TESTS_SHA) — a sandboxed session can write the board config; re-run hefesto-setup.sh to accept it"
+    return 0
+  fi
+  h="$(printf '%s' "$TESTS_CMD" | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null; } | cut -c1-64)"
+  # fail closed: with no hash tool the empty hash would equal an absent pin
+  [ -n "$h" ] || die "session-launch $ROLE $ID: cannot check orchestrate.tests against its pin — neither sha256sum nor shasum is on PATH; install coreutils (sha256sum) or perl (shasum)"
+  [ "$h" = "${HEFESTO_TESTS_SHA:-}" ] \
     || die "session-launch $ROLE $ID: orchestrate.tests is not the command hefesto-setup.sh recorded (HEFESTO_TESTS_SHA ${HEFESTO_TESTS_SHA:-absent}) — a sandboxed session can write the board config; re-run hefesto-setup.sh to accept it"
 }
 

@@ -550,9 +550,10 @@ case "$SUB" in
     # a planner or verifier that keeps dying would otherwise loop; a lane's interactive claim counts, as implement's does
     RA=0; case "$ROLE" in plan|verify) RA=$(jq --arg r "$ROLE" '((.role_attempts // {})[$r] // 0) + 1' <<<"$E") ;; esac
     if [ "$RA" -gt 3 ]; then
-      jq 'if ((.blocked_on.kind // "") | startswith("human:")) then . else .blocked_on = {kind: "stall", since: (now | todate), question_path: null} end' <<<"$E" | write_entry "$ID" || exit 1
-      K2=$(jq -r '.blocked_on.kind // empty' <<<"$E")
-      [[ "$K2" != human:* ]] || die "ledger claim $ID: $ROLE attempt $RA exceeds 3 — it stays blocked on $K2 (a person's block is never overwritten by a stall)"
+      # review round 3 S1 (SC-009): never over ANY block — a verdict block is the verify-rounds cap a person decides
+      jq 'if .blocked_on != null then . else .blocked_on = {kind: "stall", since: (now | todate), question_path: null} end' <<<"$E" | write_entry "$ID" || exit 1
+      K2=$(jq -r '.blocked_on.kind // empty' <<<"$E"); W="an existing block"; [[ "$K2" != human:* ]] || W="a person's block"
+      [ -z "$K2" ] || die "ledger claim $ID: $ROLE attempt $RA exceeds 3 — it stays blocked on $K2 ($W is never overwritten by a stall)"
       die "ledger claim $ID: $ROLE attempt $RA exceeds 3 — blocked_on: stall (a person decides: Retry, split or drop)"
     fi
     # --pid: the launcher's own process, so a claim it never closed (a crash) can be released; without it no
