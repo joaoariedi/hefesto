@@ -133,7 +133,7 @@ rework_write() { # $1 id, $2 entry JSON, $3 findings, $4 summary file, $5 by, $6
   # answer to a plan question never steers a fix — P4); every earlier row consumed, so one row is open (P6)
   jq --argjson n "$n" --arg h "$h" --arg by "$5" --arg hs "$7" '(if $by == "" then null else $by end) as $b
     | (if $hs == "" then null else $hs end) as $head
-    | .phase = "implement" | .owner = null | .attempts = 0 | .blocked_on = null
+    | .phase = "implement" | .owner = null | .attempts = 0 | .role_attempts = {} | .blocked_on = null
     | (if .answers then .answers |= map(.consumed = true) else . end)
     | .reworks = (((.reworks // []) | map(.consumed = true))
         + [{n: $n, pr_url: .pr.url, head_sha: $head, sha256: $h, at: (now | todate), by: $b, consumed: false, asked: [], ruling: []}])

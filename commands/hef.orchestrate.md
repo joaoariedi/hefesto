@@ -251,7 +251,8 @@ Run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh actions --status 
    `revise` is the same with `ledger.sh revise <id> … --notes-file <f>` and the change notes. Write only what the person
    answered — never an answer they did not give, never text taken from the questions.
 
-3. **Send each stage its work.** First, a build whose verifier never ran: an entry in phase `verify` with no
+3. **Send each stage its work.** First — unless no stage lane is open at all (single-lane: the driver below chains
+   verify itself) — a build whose verifier never ran: an entry in phase `verify` with no
    owner (`ledger.sh list --phase verify`) whose last run ended more than 10 minutes ago (`.runs[-1].at` — sooner,
    its builder lane is about to launch the verifier itself) gets
    `${CLAUDE_PLUGIN_ROOT}/hooks/session-launch.sh verify <id>` here, in the background — in worker mode only: with the
@@ -267,6 +268,20 @@ Run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh actions --status 
      not ring a lane whose last doorbell back was `done idle` until the ledger has changed since — nor, on the pass
      a `done busy` doorbell started, the lane that rang it (a refusal for memory writes nothing to the ledger; it
      waits for the next pass).
+   - **No stage lane is open at all (single-lane)** → the plan and build stages are the driver's: ONE Bash call with
+     `run_in_background: true` and `timeout: 7200000`: `${CLAUDE_PLUGIN_ROOT}/hooks/lane-driver.sh run` (it replaces
+     the plan and build launches below, and the 10-minute unowned-verify rule above does not apply — the driver
+     chains verify itself). Deploy stays here, unchanged: the one `next --stage deploy` launch below, once per
+     orchestrator pass; the driver's `▷` lines are information only, never a second trigger. On the driver's exit
+     notice:
+     - exit 0 → its `⏸`/`✖` lines go to step 2, then the deploy launch (`ledger.sh show <id>` before and after it).
+       Start the driver again only when that step 2 recorded a decision or the deploy launch changed its entry's
+       phase or block; otherwise go on to the brief (step 5).
+     - exit 1 → report its stderr as a failure; start none (a restart would meet the same error).
+     - exit 75 → another driver holds the lock: name the holder it printed; start none.
+     - the Bash tool reports the call timed out or was killed → start it once more; if that start exits 75 (the
+       killed driver's lock is taken over five minutes after its last renewal), the brief says the next
+       orchestrator pass starts it.
    - **No such lane** → run the stage's launch here (below), in the background. Stages overlap: a plan, a build
      and a deploy launched here run side by side, each a separate background call.
    With lanes open, end the turn after ringing: each lane's `done` doorbell starts the next orchestrator pass.
@@ -275,7 +290,8 @@ Run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh actions --status 
    **Exit 75 is busy, not a failure**: the host was short of memory (`orchestrate.min_free_mb`, default 4096 MiB,
    or memory pressure over 50 %) or `orchestrate.max_concurrent_runs` runs were already going. Nothing was claimed
    or recorded: report it in one line ("busy — next pass") and skip that stage until the next pass. A verifier
-   refused with 75 is relaunched by the "phase verify, no owner" rule above, so only after its 10-minute window.
+   refused with 75 is relaunched by the "phase verify, no owner" rule above, so only after its 10-minute window —
+   in single-lane mode by the driver instead, on a later pass.
    **A run survives the orchestrator.** Each launch detaches its run into its own scope (`systemd-run`) or session
    (`setsid`): closing this session, or oomd killing it, stops no worker. A pass after a restart reads every run's
    outcome from the ledger (`list --active`, then each entry). To stop a run, `kill <owner.pid>` (from
@@ -368,8 +384,9 @@ never contain it.
    - `train`: per repo, in the scope's order — the state step, the checks, the merge — and record each before the next
      repo; a failure stops the action before any later repo is touched. `done` checks every head; no item phase moves
      (items reach `released` through `deployed`).
-1. `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh next --stage <stage>`. Non-zero → nothing to do: ring the
-   orchestrator `<your name>: done idle` (if its lane is open) and stop.
+1. `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh next --stage <stage>`. Exit 3 → nothing to do: ring the
+   orchestrator `<your name>: done idle` (if its lane is open) and stop. Any other non-zero exit is an error, never
+   "nothing to do": report its stderr in this pane and stop.
 2. **Interactive lane mode** (`${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh lanes --modes` names this stage `interactive`, #134):
    you do the stage here, in this conversation — no background session, no USD cap.
    - `${CLAUDE_PLUGIN_ROOT}/hooks/session-launch.sh <role> <id> --prepare --lane <your name>` (role: `plan`, `implement`,

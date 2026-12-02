@@ -84,7 +84,7 @@ plan_approval_clear() {
     now=$(lanes_sha256 "$p")
     [ "$now" = "$pin" ] || die "ledger unblock $ID: the RFC $p changed since the plan was made from it — bring spec, plan and tasks in line with it in the item's folder, re-pin it (ledger.sh record $ID --rfc), then approve"
   fi
-  jq --arg by "$RBY" --arg s "$now" '.blocked_on = null | .attempts = 0
+  jq --arg by "$RBY" --arg s "$now" '.blocked_on = null | .attempts = 0 | .role_attempts = {}
     | .reviewed = ((.reviewed // []) + [{kind: "human:plan-approval", by: $by, at: (now | todate)} + (if $s != "" then {rfc_sha: $s} else {} end)])
     | if .phase == "plan-review" then .phase = "tasks" else . end' <<<"$E" | write_entry "$ID" || exit 1
   echo "$ID plan approved by $RBY — phase $(jq -r 'if .phase == "plan-review" then "tasks" else .phase end' <<<"$E")"
@@ -140,7 +140,7 @@ answer_item() { # $1 file|-
   # question: the file of the block this answer clears — a ruling pairs on it (HEF-57 verify: pairing by count alone
   # let an answer to a swapped-in question rule on a dispute)
   jq --arg p "$dst" --arg s "$(lanes_sha256 "$dst")" --arg by "$RBY" --arg k "$k" \
-    '(.blocked_on.question_path // null) as $q | .blocked_on = null | .attempts = 0 | .answers = ((.answers // []) + [{path: $p, sha256: $s, by: $by, kind: $k, question: $q, at: (now | todate)}])' <<<"$E" | write_entry "$ID" || exit 1
+    '(.blocked_on.question_path // null) as $q | .role_attempts = {} | .blocked_on = null | .attempts = 0 | .answers = ((.answers // []) + [{path: $p, sha256: $s, by: $by, kind: $k, question: $q, at: (now | todate)}])' <<<"$E" | write_entry "$ID" || exit 1
   echo "$ID answered by $RBY ($k cleared) — the planner resumes with the answers on its next pass"
   lanes_echo_text "$dst"
 }
@@ -153,7 +153,7 @@ revise_item() { # $1 file|-
   n=$(( $(jq '.revisions // [] | length' <<<"$E") + 1 )); dst="$DIR/$ID.notes-$n.md"
   lanes_take_text "$1" "$dst" revise
   jq --arg p "$dst" --arg s "$(lanes_sha256 "$dst")" --arg by "$RBY" \
-    '.blocked_on = null | .attempts = 0 | .phase = "intake" | .revisions = ((.revisions // []) + [{path: $p, sha256: $s, by: $by, at: (now | todate)}])' <<<"$E" | write_entry "$ID" || exit 1
+    '.blocked_on = null | .attempts = 0 | .role_attempts = {} | .phase = "intake" | .revisions = ((.revisions // []) + [{path: $p, sha256: $s, by: $by, at: (now | todate)}])' <<<"$E" | write_entry "$ID" || exit 1
   echo "$ID sent back to the planner by $RBY — it revises spec, plan and tasks to the notes, then waits for approval again"
   lanes_echo_text "$dst"
 }
@@ -175,16 +175,33 @@ lease_stale() { # $1 entry file → 0 when its owner's lease (or the grace after
   [ "$(jq -r '((.owner.started // "") | try (now - fromdateiso8601) catch -1) > 300' "$1" 2>/dev/null)" = true ]
 }
 reap_dead_owners() { # every owned entry whose lease ran out → owner released (call under claim_lock)
-  local f e
+  # single-lane-driver FR-003: the result is data — REAPED_IDS (released) and REAP_FAILED (the write failed); claim
+  # ignores both, `reap` prints the first and fails on the second. The stderr note stays human text, never parsed.
+  local f e id
+  REAPED_IDS=""; REAP_FAILED=""
   [ -z "${HEFESTO_WORKER:-}" ] || [ "$HEFESTO_WORKER" = 0 ] || return 0
   for f in "$DIR"/*.json; do
     [ -f "$f" ] || continue
     [ "$(jq -r '.owner != null and .owner.mode != "interactive"' "$f" 2>/dev/null)" = true ] || continue   # a lane's claim has no lease (FR-016)
     lease_stale "$f" || continue
     e=$(jq '.runs = ((.runs // []) + [{kind: "reaped", role: .owner.role, session_name: .owner.session_name, session_id: "", usd: 0, at: (now | todate), note: "the launcher stopped renewing its lease — the run was cut off"}]) | .owner = null' "$f") || continue
-    write_entry "$(basename "$f" .json)" <<<"$e" && rm -f "$DIR/$(basename "$f" .json).lease" \
-      && echo "ledger: released $(basename "$f" .json) — its launcher stopped renewing the lease over five minutes ago; recorded as reaped, not as a failed run" >&2
+    id=$(basename "$f" .json)
+    # in a subshell: write_entry dies on a failed write, which would end this loop (and the caller) unrecorded
+    if ( write_entry "$id" <<<"$e" ); then
+      rm -f "$DIR/$id.lease"; REAPED_IDS="$REAPED_IDS $id"
+      echo "ledger: released $id — its launcher stopped renewing the lease over five minutes ago; recorded as reaped, not as a failed run" >&2
+    else REAP_FAILED="$REAP_FAILED $id"; fi
   done
+}
+# `ledger.sh reap` (single-lane-driver FR-003): the reaper on its own, under claim's lock — the driver's first call
+# each pass. `reaped <id>` per released owner on stdout; exit 0 with nothing to reap, 1 when a release write failed.
+reap_cmd() {
+  [ $# -eq 0 ] || die "ledger reap: takes no arguments (got '$*')"
+  [ -z "${HEFESTO_WORKER:-}" ] || [ "$HEFESTO_WORKER" = 0 ] || die "ledger reap: never from inside a launched worker — the driver or a person runs it"
+  local i
+  claim_lock; reap_dead_owners
+  for i in $REAPED_IDS; do echo "reaped $i"; done
+  [ -z "$REAP_FAILED" ] || die "ledger reap: could not release$REAP_FAILED — the entry write failed; nothing else changed"
 }
 
 # monorepo-spec-roots (#172): an item's owning app. spec_roots belongs to the CODE repository: on an external board

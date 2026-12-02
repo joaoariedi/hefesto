@@ -149,7 +149,7 @@ reopen_cmd() {   # reopen <id> --reason-file <f>
   local n dst; n=$(( $(jq '.followups // [] | length' <<<"$e") + 1 )); dst="$DIR/$id.followup-$n.md"
   rm -f -- "$dst"; cp "$rfile" "$dst" || die "ledger reopen $id: cannot copy the reason to $dst"   # never through a link
   pr_stamp_merged "${via%% *}" "$sha" "$([ "$ver" = unverified ] && echo true || echo false)" <<<"$e" \
-    | jq --arg by "${by:-person}" --arg h "$(hef_sha256 < "$dst")" '.phase = "implement" | .owner = null | .attempts = 0 | .blocked_on = null
+    | jq --arg by "${by:-person}" --arg h "$(hef_sha256 < "$dst")" '.phase = "implement" | .owner = null | .attempts = 0 | .role_attempts = {} | .blocked_on = null
       | .followups = ((.followups // []) + [{sha256: $h, by: $by, at: (now | todate)}])
       | .events = ((.events // []) + [{kind: "reopen", at: (now | todate), by: $by, note: "for a follow-up PR", reason_sha256: $h}])' \
     | write_entry "$id" || exit 1
@@ -338,7 +338,7 @@ forward_write() { # $1 id, $2 entry JSON, $3 state JSON, $4 by → the brief, it
   h=$(hef_sha256 < "$dst")
   # an answer to an earlier question never steers a merge forward: every recorded answer is consumed here
   jq --argjson st "$3" --argjson n "$n" --arg h "$h" --arg by "$4" '(if $by == "" then null else $by end) as $b
-    | .phase = "implement" | .owner = null | .attempts = 0 | .blocked_on = null
+    | .phase = "implement" | .owner = null | .attempts = 0 | .role_attempts = {} | .blocked_on = null
     | (if .answers then .answers |= map(.consumed = true) else . end)
     | .forwards = ((.forwards // []) + [{n: $n, pr_url: .pr.url, forge_url: $st.url, head_sha: $st.headRefOid, head_branch: $st.headRefName,
         base: $st.baseRefName, verdict: $st.verdict, sha256: $h, at: (now | todate), by: $b, consumed: false}])

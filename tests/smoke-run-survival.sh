@@ -233,7 +233,9 @@ rs_claim() { # id role pid|interactive [ledger] → rc in rs_rc, stderr in rs_e
   if [ "$3" = pid ]; then rs_e="$(cd "$rs_t" && launcher bash "${4:-$RS_LG}" claim "$1" --session "s-$1" --role "$2" --pid "$$" 2>&1 >/dev/null)" || rs_rc=$?
   else rs_e="$(cd "$rs_t" && launcher bash "${4:-$RS_LG}" claim "$1" --session "s-$1" --role "$2" --mode interactive 2>&1 >/dev/null)" || rs_rc=$?; fi
 }
-rs_free() { local f; for f in "$rs_ld"/RS-*.json; do jq '.owner = null' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; done; }
+# del(.role_attempts): these fixtures re-claim the same entries as plan/verify many times; since single-lane-driver
+# FR-008 the 4th such claim stalls, which is not what a run-cap case measures
+rs_free() { local f; for f in "$rs_ld"/RS-*.json; do jq '.owner = null | del(.role_attempts)' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; done; }
 [ -f "$rs_ld/RS-40.json" ] || { bad "the run-survival fixture ledger was not created at $rs_ld"; rs_fail=1; }
 # run-survival/FR-004: default 2 — two launched runs, then a third (another role, another stage limit) is busy
 rs_claim RS-1 plan pid; rs_claim RS-2 deploy pid

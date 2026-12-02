@@ -57,6 +57,8 @@ usage() { echo "usage: session-launch.sh <plan|implement|verify|deploy> <id> [--
 . "$HERE/session-launch-forward.sh" || exit 1   # the merge-forward arm: prompt, schema, routing, transcription (HEF-31)
 # shellcheck source=hooks/session-launch-rework.sh
 [ -f "$HERE/session-launch-rework.sh" ] && . "$HERE/session-launch-rework.sh" || die "session-launch: $HERE/session-launch-rework.sh not found — the plugin install is incomplete (reinstall it)"   # the verify-fix arm (HEF-57)
+# shellcheck source=hooks/session-launch-tests.sh
+[ -f "$HERE/session-launch-tests.sh" ] && . "$HERE/session-launch-tests.sh" || die "session-launch: $HERE/session-launch-tests.sh not found — the plugin install is incomplete (reinstall it)"   # tier 1 (single-lane-driver FR-014)
 # shellcheck source=hooks/host-limits.sh
 # hl_detacher, hl_run_detached, hl_memory_gate (run-survival, HEF-25); LAUNCH_CWD before any cd: the detached copy
 # starts where the caller did (lane mode checks the folder)
@@ -403,14 +405,15 @@ case "$ROLE" in
     done < <(jq -c '.verdicts[]' <<<"$SO")
     # The kind's gate is REQUIRED (item-kinds FR-005): no PASS/FAIL verdict for it — absent, or SKIPPED —
     # is a FAIL, decided here and not left to the verifier's prose.
-    if [ -n "$KIND_GATE" ] && ! jq -e --arg g "$ITEM_KIND" '[.verdicts[] | select(.gate == $g and (.verdict == "PASS" or .verdict == "FAIL"))] | length > 0' <<<"$SO" >/dev/null; then
+    if [ -z "${TESTS_ONLY:-}" ] && [ -n "$KIND_GATE" ] && ! jq -e --arg g "$ITEM_KIND" '[.verdicts[] | select(.gate == $g and (.verdict == "PASS" or .verdict == "FAIL"))] | length > 0' <<<"$SO" >/dev/null; then
       WHY=$(jq -r --arg g "$ITEM_KIND" '[.verdicts[] | select(.gate == $g)][0] | if . == null then "gate missing from the verifier'"'"'s report" else (.evidence // "skipped without a reason") end' <<<"$SO")
       "$LEDGER" verdict "$ID" --gate "$ITEM_KIND" --verdict FAIL --by "$NAME" --evidence "required $ITEM_KIND gate not passed: $WHY" >/dev/null || exit 1
       FAIL=1
     fi
     # the code review is not optional: a verify outcome with no PASS/FAIL review verdict is a FAIL (code review of PR B,
-    # B4 — an empty verdict list used to advance the item to pr)
-    if ! jq -e '[.verdicts[]? | select(.gate == "review" and (.verdict == "PASS" or .verdict == "FAIL"))] | length > 0' <<<"$SO" >/dev/null; then
+    # B4 — an empty verdict list used to advance the item to pr). TESTS_ONLY (single-lane-driver FR-014): a tier-1 FAIL ran
+    # no verifier, so neither required gate is synthesized — its tests FAIL alone goes through rework_route
+    if [ -z "${TESTS_ONLY:-}" ] && ! jq -e '[.verdicts[]? | select(.gate == "review" and (.verdict == "PASS" or .verdict == "FAIL"))] | length > 0' <<<"$SO" >/dev/null; then
       "$LEDGER" verdict "$ID" --gate review --verdict FAIL --by "$NAME" --evidence "no review verdict was reported" >/dev/null || exit 1
       FAIL=1
     fi
@@ -552,7 +555,7 @@ EOF
     ROUTE="$(jq -r '.route // "fix"' <<<"$E")"
     [ -n "$WORKTREE" ] || die "session-launch verify $ID: no worktree recorded on the entry — run 'session-launch.sh implement $ID' first"
     [ -d "$WORKTREE" ] || die "session-launch verify $ID: recorded worktree missing: $WORKTREE"
-    verify_rounds_check   # HEF-57 FR-005: the transcription's rework reads it; a bad value dies here, before anything runs
+    verify_rounds_check; tests_config_check   # HEF-57 FR-005: the transcription's rework reads it; a bad value dies here, before anything runs; single-lane-driver FR-015: orchestrate.tests too
     CHAIN="/hefesto:hef.review (code mode), then /hefesto:hef.quality, then /hefesto:hef.scan"
     [ "$ROUTE" != fix ] && [ -n "$SPEC_DIR" ] && CHAIN="/hefesto:hef.verify (spec at $SPEC_DIR), then $CHAIN"
     [ -n "$KIND_GATE" ] && CHAIN="$CHAIN, then $KIND_GATE (report it as gate \"$ITEM_KIND\")"
@@ -731,15 +734,17 @@ ls -1t "$RUNDIR/$ID".*.events.jsonl 2>/dev/null | sed -n '6,$p' | while IFS= rea
 # The lease: renewed every 20 s while this launcher lives, so a later claim can tell a cut-off run from a
 # running one without seeing this process (ledger-lanes.sh, lease_stale).
 # VH0: the head before the worker starts — a commit landing in the worktree during the run is never the verified head
-LEASE="$("$LEDGER" dir)/$ID.lease"; touch "$LEASE" 2>/dev/null || true; VH0="$(git -C "$WT" rev-parse HEAD 2>/dev/null)"
-"${CMD[@]}" > "$EVENTS" 2>"$OUT.err" &
-CHILD=$!
-# renewed while the launcher OR its worker lives: a SIGKILL of the launcher cannot be trapped, and its worker
+# (and before tier 1: rework_route hands it as --head on a tests FAIL). single-lane-driver Sketch 6: the trap and the
+# heartbeat come first, over whichever child is current (CHILD, and its pid in CHILDF), so they cover the suite too.
+LEASE="$("$LEDGER" dir)/$ID.lease"; touch "$LEASE" 2>/dev/null || true; CHILD=""; CHILDF="$RUNDIR/$ID.$RUNTAG.child"; : > "$CHILDF"; VH0="$(git -C "$WT" rev-parse HEAD 2>/dev/null)"
+# renewed while the launcher OR its current child lives: a SIGKILL of the launcher cannot be trapped, and its worker
 # must keep its claim while it runs (review 2026-10-22). touch, not ": >", moves the mtime on every filesystem.
-( while kill -0 "$$" 2>/dev/null || kill -0 "$CHILD" 2>/dev/null; do touch "$LEASE" 2>/dev/null; sleep 20; done ) >/dev/null 2>&1 &
-HB=$!
-trap 'kill "$CHILD" "$HB" 2>/dev/null; wait "$CHILD" 2>/dev/null; HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 143 --usd 0 --pid "$$" >/dev/null 2>&1; exit 143' TERM INT HUP
-wait "$CHILD"; RC=$?
+( while kill -0 "$$" 2>/dev/null || { c="$(cat "$CHILDF" 2>/dev/null)"; [ -n "$c" ] && kill -0 "$c" 2>/dev/null; }; do touch "$LEASE" 2>/dev/null; sleep 20; done ) >/dev/null 2>&1 &
+HB=$!; trap 'rm -f "$CHILDF" "$OUT.tests"' EXIT   # after the fork: the per-run files go on every exit path but a SIGKILL
+trap '[ -z "$CHILD" ] || { kill "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; }; kill "$HB" 2>/dev/null; HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 143 --usd 0 --pid "$$" >/dev/null 2>&1; exit 143' TERM INT HUP
+[ "$ROLE" != verify ] || tests_run_step || { "$LEDGER" show "$ID"; exit 0; }   # tier 1 (FR-014): a FAIL is already recorded and transcribed
+"${CMD[@]}" > "$EVENTS" 2>"$OUT.err" & CHILD=$!; echo "$CHILD" > "$CHILDF"
+wait "$CHILD"; RC=$?; CHILD=""
 trap - TERM INT HUP; kill "$HB" 2>/dev/null
 # the outcome: the stream's last `result` event — or, from a session that printed one JSON object (the json
 # output format), that object

@@ -30,7 +30,7 @@ usage: ledger.sh <subcommand> …
   dir                                                   print the ledger directory
   board                                                 the resolved board as JSON: mode (in-repo|external), board_top, config, ledger_dir, repos, repo
   init <id> --kind <tasks-repo|github-project> --ref <ref> [--url <u>] [--body-file <f>] [--item-kind feature|incident|vulnerability] [--repo <name>] [--intake-file <f>]   (--repo: required on an external board; --intake-file: born blocked human:intake)
-  claim <id> --session <name> --role <role> [--pid <launcher pid>]   exclusive; implement attempts > 2 → stall (a person's clear starts the count again); releases claims whose lease (<id>.lease, renewed by the launcher) is over 5 min old
+  claim <id> --session <name> --role <role> [--pid <launcher pid>]   exclusive; implement attempts > 2, plan or verify attempts > 3 → stall (a person's clear starts the count again); releases claims whose lease (<id>.lease, renewed by the launcher) is over 5 min old
   advance <id> <phase>                                  forward-only along the phase enum
   verdict <id> --gate <g> --verdict <PASS|FAIL|SKIPPED> --by <session> [--evidence <text>]
   block <id> --kind <kind> [--question <path>] [--cause push-refused|host-denied|credential-helper-missing [--host <h>]]   (--cause/--host: stall only; the reason is rendered from the plugin's fix table)
@@ -49,7 +49,8 @@ usage: ledger.sh <subcommand> …
   direct <id> --to <lane> [--file f] | directives [--to <lane>] [--open] | directive <id> <n> (--done | --refused-file f)   the orchestrator's directive to a lane (stdin or --file)
   note <id> [--file f]                                  the claiming lane's progress note (stdin or --file), read back at its next start
   park --all | release <id> --reviewed-by-human --by <name> | lanes [--modes]   before an upgrade, the claims that need a fresh note; a person frees an interactive claim; the lane map
-  show <id> | list [--phase p] [--blocked] [--active] [--today] | list --undecided-app | next [--stage plan|build|deploy]
+  show <id> | list [--phase p] [--blocked] [--active] [--today] | list --undecided-app | next [--stage plan|build|deploy] [--skip <id>[,<id>…]]   (next: exit 3 = nothing to dispatch, 1 = an error)
+  reap                                                  release every launched claim whose lease ran out: reaped <id> per release; exit 1 when a release write failed
   spec-roots <id>                                       the apps declared by the entry repository, and its spec_root (the app form)
   metrics [--since YYYY-MM-DD] [--json]                 delivery numbers from the entries (report 17 §7)
   drop <id> --reason-file <f> | fold <id> --into <id2> --reason-file <f> | supersede <id> --by <id2> --reason-file <f>   a terminal phase (person-only)
@@ -248,7 +249,7 @@ is_protected() { # $1 branch, $2 model JSON — glob match over the effective pr
 ID_SORT='sort_by(.id | (capture("^(?<p>.*?)(?<n>[0-9]+)$") // {p: ., n: "0"}) | [.p, (.n | tonumber)])'
 PHASES=(queued intake spec plan plan-review tasks implement verify quality security pr merged released)
 KINDS="human:clarify human:plan-review human:plan-approval human:merge human:intake ci conflict budget stall verdict"
-GATES="verify review quality scan mutate incident vulnerability"   # the last two: item-kinds FR-002
+GATES="verify review quality scan mutate incident vulnerability tests"   # incident, vulnerability: item-kinds FR-002; tests: tier 1 (single-lane-driver FR-015)
 
 ledger_dir() { # the folder, computed (board-lib) — never created here: a read must work where nothing can write
   local l; l=$(jq -r '.ledger_dir // empty' <<<"$BCTX")
@@ -410,10 +411,20 @@ next_external() {
     || die "ledger next: an entry in $DIR is not valid JSON — repair or remove it"
   if [ -z "$n" ] && [ -n "$(jq -rs "map(select($SEL)) | .[0].id // empty" "${FILES[@]}")" ]; then
     busy=$(jq -rs "$JQ_LIVE_OWNER"'[.[] | select(live_owner) | "\(.repo // "<none>") (owned by \(.owner.session_name) on \(.id))"] | join(", ")' "${FILES[@]}")
-    die "ledger next: no dispatchable entry for stage $STAGE — every candidate's repo is busy (one worker per repository): $busy"
+    echo "ledger next: no dispatchable entry for stage $STAGE — every candidate's repo is busy (one worker per repository): $busy" >&2; exit 3
   fi
-  [ -n "$n" ] || die "ledger next: no dispatchable entry for stage $STAGE in $DIR (plan: queued|intake; build: queued|tasks|implement, unowned, unblocked; deploy: pr with a PR)"
+  [ -n "$n" ] || { echo "ledger next: no dispatchable entry for stage $STAGE in $DIR (plan: queued|intake; build: queued|tasks|implement, unowned, unblocked; deploy: pr with a PR)" >&2; exit 3; }
   echo "$n"
+}
+next_skip_json() { # $1 "<id>[,<id>…]" → a JSON array of the ids (empty items ignored: "" skips nothing); 1 on a bad id
+  local s a=() j='[]'
+  IFS=, read -r -a a <<<"$1"
+  for s in ${a[@]+"${a[@]}"}; do
+    [ -n "$s" ] || continue
+    [[ "$s" =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] || { echo "ledger next: --skip takes <id>[,<id>…], each [A-Za-z][A-Za-z0-9_-]* (got '$s' in '$1')" >&2; return 1; }
+    j=$(jq -c --arg s "$s" '. + [$s]' <<<"$j")
+  done
+  echo "$j"
 }
 
 [ $# -ge 1 ] || usage
@@ -534,11 +545,20 @@ case "$SUB" in
       if [[ "$K2" == human:* ]]; then die "ledger claim $ID: attempt $N exceeds 2 — it stays blocked on $K2 (a person's block is never overwritten by a stall)"; fi
       die "ledger claim $ID: attempt $N exceeds 2 — blocked_on: stall (a human decides whether to split or drop it)"
     fi
+    # single-lane-driver FR-008: plan and verify claims count too (.role_attempts), three per segment — a driver relaunching
+    # a planner or verifier that keeps dying would otherwise loop; a lane's interactive claim counts, as implement's does
+    RA=0; case "$ROLE" in plan|verify) RA=$(jq --arg r "$ROLE" '((.role_attempts // {})[$r] // 0) + 1' <<<"$E") ;; esac
+    if [ "$RA" -gt 3 ]; then
+      jq 'if ((.blocked_on.kind // "") | startswith("human:")) then . else .blocked_on = {kind: "stall", since: (now | todate), question_path: null} end' <<<"$E" | write_entry "$ID" || exit 1
+      K2=$(jq -r '.blocked_on.kind // empty' <<<"$E")
+      [[ "$K2" != human:* ]] || die "ledger claim $ID: $ROLE attempt $RA exceeds 3 — it stays blocked on $K2 (a person's block is never overwritten by a stall)"
+      die "ledger claim $ID: $ROLE attempt $RA exceeds 3 — blocked_on: stall (a person decides: Retry, split or drop)"
+    fi
     # --pid: the launcher's own process, so a claim it never closed (a crash) can be released; without it no
     # pid is recorded and the claim is released only by `ledger run` (this process's own pid dies at once)
-    jq --arg s "$SESSION" --arg r "$ROLE" --arg p "$CPID" --argjson i "$INC" --arg m "$CMODE" \
+    jq --arg s "$SESSION" --arg r "$ROLE" --arg p "$CPID" --argjson i "$INC" --arg m "$CMODE" --argjson ra "$RA" \
       '.owner = ({session_name: $s, role: $r, started: (now | todate)} + (if $p != "" then {pid: ($p | tonumber)} else {} end)
-         + (if $m != "" then {mode: $m} else {} end)) | .attempts += $i' <<<"$E" | write_entry "$ID" || exit 1
+         + (if $m != "" then {mode: $m} else {} end)) | .attempts += $i | (if $ra > 0 then .role_attempts[$r] = $ra else . end)' <<<"$E" | write_entry "$ID" || exit 1
     echo "$ID claimed by $SESSION (attempt $N)" ;;
 
   advance)
@@ -647,7 +667,7 @@ case "$SUB" in
     # attempts reset on a person's clear (live trial 2026-10-23): the count stops a run that keeps failing with
     # nobody looking, so a person's decision starts it again — before, an item that asked twice could never build
     # again, "Retry" on its stall re-stalled it at the next claim. A worker never resets it, nor clears a stall.
-    RESET='.'; if [ -z "${HEFESTO_WORKER:-}" ] || [ "$HEFESTO_WORKER" = 0 ]; then RESET='.attempts = 0'
+    RESET='.'; if [ -z "${HEFESTO_WORKER:-}" ] || [ "$HEFESTO_WORKER" = 0 ]; then RESET='.attempts = 0'; RESET="$RESET | .role_attempts = {}"
     elif [ "$KIND" = stall ]; then die "ledger unblock $ID: stall is never cleared from inside a launched worker — a person decides whether to retry, split or drop it"; fi
     SPEC_DIR=$(entry_spec_dir "$E")
     case "$KIND" in
@@ -690,7 +710,7 @@ case "$SUB" in
         else echo "UNVERIFIED (no PR is recorded; the merge commit was not checked against one)"; fi
       fi
     elif [ "$KIND" = human:intake ]; then
-      jq --arg by "$RBY" '.blocked_on = null | .attempts = 0 | .reviewed = ((.reviewed // []) + [{kind: "human:intake", by: $by, at: (now | todate)}])' <<<"$E" | write_entry "$ID" || exit 1
+      jq --arg by "$RBY" '.blocked_on = null | .attempts = 0 | .role_attempts = {} | .reviewed = ((.reviewed // []) + [{kind: "human:intake", by: $by, at: (now | todate)}])' <<<"$E" | write_entry "$ID" || exit 1
       echo "$ID unblocked ($KIND, reviewed by $RBY)"
     else
       jq ".blocked_on = null | $RESET" <<<"$E" | { if [ "$KIND" = human:merge ]; then pr_stamp_merged branch; else cat; fi; } \
@@ -777,6 +797,7 @@ case "$SUB" in
   action) [ $# -ge 2 ] || usage; VERB="$1"; AID="$2"; shift 2; action_cmd "$VERB" "$@" ;;
   actions) actions_list "$@" ;;
   drop|fold|supersede) terminal_cmd "$SUB" "$@" ;;   # US1 — person-only; ledger-lifecycle.sh
+  reap) reap_cmd "$@" ;;       # single-lane-driver FR-003 — the dead-launcher reaper alone; ledger-lanes.sh
   reopen) reopen_cmd "$@" ;;   # US2 — person-only; ledger-lifecycle.sh
   forward) forward_cmd "$@" ;;   # merge-forward — git decides; --past-cap person-only; ledger-lifecycle.sh
   rework) rework_cmd "$@" ;;     # verify-fix-loop (HEF-57) — the verify launcher's; --past-cap person-only; ledger-rework.sh
@@ -974,7 +995,8 @@ case "$SUB" in
     # deploy picks a pr entry with a PR — even while blocked on human:merge, since that wait is what the
     # babysitter babysits — unblocked first, then the one babysat least recently, so a PR parked at the
     # gate never monopolises the stage.
-    STAGE=build; while [ $# -gt 0 ]; do case "$1" in --stage) STAGE="${2:-}"; shift ;; *) usage ;; esac; shift; done
+    # single-lane-driver FR-004a: --skip ids are never returned (read-only); "nothing" exits 3, so 1 stays an error
+    STAGE=build; SKIPJ='[]'; while [ $# -gt 0 ]; do case "$1" in --stage) STAGE="${2:-}"; shift ;; --skip) SKIPJ=$(next_skip_json "${2-}") || exit 2; shift ;; *) usage ;; esac; shift; done
     case "$STAGE" in
       # lanes-v3 FR-017: a queued 🐞 fix is the build stage's, never planned — with plan_first or without
       plan)   SEL='.owner == null and .blocked_on == null and (.phase == "queued" or .phase == "intake") and (.phase != "queued" or .item_kind != "incident")'; ORDER="$ID_SORT" ;;
@@ -987,12 +1009,13 @@ case "$SUB" in
       *) usage ;;
     esac
     SEL="($SEL) and (.item_kind != \"op\")"   # lanes-interactive FR-004: an op entry holds actions; no stage takes it
+    SEL="$SEL and (.id as \$i | $SKIPJ | any(. == \$i) | not)"   # SKIPJ: ids checked against valid_id's shape
     shopt -s nullglob; FILES=("$DIR"/*.json); shopt -u nullglob
-    [ "${#FILES[@]}" -gt 0 ] || die "ledger next: no entries in $DIR (run: ledger.sh init <id> …)"
+    [ "${#FILES[@]}" -gt 0 ] || { echo "ledger next: no entries in $DIR (run: ledger.sh init <id> …)" >&2; exit 3; }
     if is_external; then next_external; exit $?; fi
     N=$(jq -rs "map(select($SEL)) | $ORDER | .[0].id // empty" "${FILES[@]}") \
       || die "ledger next: an entry in $DIR is not valid JSON — repair or remove it"
-    [ -n "$N" ] || die "ledger next: no dispatchable entry for stage $STAGE in $DIR (plan: queued|intake; build: queued|tasks|implement, unowned, unblocked; deploy: pr with a PR)"
+    [ -n "$N" ] || { echo "ledger next: no dispatchable entry for stage $STAGE in $DIR (plan: queued|intake; build: queued|tasks|implement, unowned, unblocked; deploy: pr with a PR)" >&2; exit 3; }
     echo "$N" ;;
 
   metrics)

@@ -94,6 +94,21 @@ Rode a preparação (seção 5 ou 6, passo 1), depois abra o `claude` nessa past
 5. **Faça o merge** do pull request no GitHub com **Create a merge commit** e rode `/hefesto:hef.orchestrate` uma
    vez: ele registra o merge.
 
+**O condutor da sessão única.** Numa sessão só, as etapas de plan e build rodam por um script, `hooks/lane-driver.sh`.
+A passada da orchestrator o inicia em segundo plano (`lane-driver.sh run`); você também pode rodá-lo num terminal, na
+pasta principal do projeto: `bash ~/.claude-framework/hooks/lane-driver.sh run` (`--once` para uma passada só,
+`--interval <s>` para a espera entre passadas, padrão 60, `--dry-run` para ver o que ele lançaria). Ele planeja,
+constrói, verifica e devolve ao builder um verify reprovado sozinho, e para quando não resta nada a fazer sem você.
+Ele nunca faz merge e nunca responde por você. Ao parar, imprime uma linha por item: `⏸ <id> · <o que espera>`,
+`▷ <id> · awaiting deploy (PR <url>)`, `✖ <id> · exit <código> — <primeira linha de erro>`, ou `idle`. O código de
+saída diz por que ele parou:
+- **0** — acabou o trabalho: a orchestrator pergunta a você o que as linhas `⏸` esperam e o inicia de novo.
+- **1** — um erro, ou só restam itens que falharam (`✖`): leia a mensagem; ele não é reiniciado.
+- **75** — outro condutor já roda para este projeto: nada foi feito.
+O deploy continua com a orchestrator, uma passada do babysitter por passada da orchestrator. Para parar o condutor,
+pare o processo dele (Ctrl-C no terminal); as execuções que ele lançou continuam, e o próximo condutor retoma pelo
+ledger.
+
 ## 6. Quatro sessões
 
 1. **Prepare o projeto uma vez** — num terminal, na pasta principal do projeto:
@@ -143,7 +158,22 @@ ela para o seu worker e registra a saída 143. Duas chaves em `orchestrate` evit
 
 Um lançamento recusado por qualquer das duas sai com **75**: ocupado, nada reivindicado nem registrado, tentado de
 novo na próxima passada. Um verificador recusado assim é lançado de novo quando o seu build já esperou 10 minutos na
-fase `verify` sem dono.
+fase `verify` sem dono (numa sessão só, o condutor tenta de novo na passada seguinte).
+
+**Rodar os testes do projeto antes do verificador** (opcional, desligado por padrão). Mais duas chaves em
+`orchestrate`:
+- `"tests": "make check"` — uma linha, o seu comando de testes. Todo verify em segundo plano o roda primeiro, na
+  worktree do item (ou na pasta do app dele); uma suíte vermelha ou que estourou o tempo é um verify reprovado, que
+  volta ao builder com o fim da saída, e nenhuma sessão de verificador é gasta com ele. O comando vem da configuração
+  do quadro na sua pasta principal, nunca do branch.
+- `"tests_timeout_min": 30` — quanto tempo a suíte pode rodar (1–240 minutos, padrão 30).
+
+Saiba o que você aceita ao definir `tests`: a suíte roda **fora do sandbox dos workers, como o seu usuário**, sobre
+código que um worker de build escreveu. Esse código passa a alcançar o que você alcança — os arquivos do ledger do
+hefesto, as suas credenciais —, então naquele projeto o sandbox dos workers deixa de limitar o builder. Qualquer sessão
+que consiga chamar o launcher a roda. Defina só onde você rodaria os testes daquele branch no seu próprio terminal de
+qualquer jeito. Enquanto a suíte roda, o verify dela ocupa uma das vagas de `max_concurrent_runs`, por até
+`tests_timeout_min`: com o padrão de 2, uma suíte longa corta pela metade o que roda ao mesmo tempo.
 
 ## No dia a dia
 

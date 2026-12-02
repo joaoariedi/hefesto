@@ -17,7 +17,7 @@
 #                             always shows
 #   permissions.deny          Edit on ~/.cache/hefesto/{ledger,approvals,sessions}, by every spelling of the path
 #   sandbox.enabled / failIfUnavailable  true: a lane never runs unsandboxed by accident
-#   sandbox.excludedCommands  session-launch.sh, ledger.sh, pr-watch.sh, status-board.sh, `gh *`, and each
+#   sandbox.excludedCommands  session-launch.sh, lane-driver.sh, ledger.sh, pr-watch.sh, status-board.sh, `gh *`, and each
 #                             --unsandboxed-command (an absolute path no sandboxed session can write)
 #   sandbox.network.deniedDomains  api.github.com: only the unsandboxed gh, decided by the rules, reaches it
 #   sandbox.filesystem.allowWrite  with --lanes, the lanes' build cache ~/.cache/hefesto/lane-cache/<key>
@@ -162,6 +162,7 @@ LEDGER_LAUNCHER=(claim run automerge rework)
 LEDGER_ALLOW=(board list next show metrics register publish escalate questions request actions action "op new" direct
   directives directive note lanes deployed record advance handoff block release unblock verdict init where branches spec-roots
   merge-by    # read-only (HEF-30)
+  reap        # releases dead launchers' claims only, refused inside a worker (single-lane-driver FR-003)
   forward)    # mechanical routing, git decides (merge-forward D3); its --past-cap form is a signature above
 LEDGER_ALLOW_EXACT=("park --all" dir "merge-auto preview" "merge-auto show")
 # The signature ask rules for one hooks folder (FR-001): written by setup, looked for by --check. ask outranks allow
@@ -201,6 +202,10 @@ for i in "${!roots[@]}"; do h="$(hooks_of "${roots[$i]}" "${kinds[$i]}")"
   # need the API the lanes' sandbox no longer reaches (code review of PR A)
   excl+=("$h/session-launch.sh *" "$h/ledger.sh *" "$h/pr-watch.sh *" "$h/status-board.sh *")
   allow+=("Bash($h/pr-watch.sh:*)")
+  # the single-lane driver starts session-launch.sh, so it runs where the launcher does (single-lane-driver
+  # FR-016) — only for a root that has it: an older installed copy without the file would get an exclusion for a
+  # missing file, which the validation below drops and --check reports, on every run
+  [ -f "$h/lane-driver.sh" ] && { allow+=("Bash($h/lane-driver.sh:*)"); excl+=("$h/lane-driver.sh *"); }
 done
 # hefesto 9 keeps the ledger in ~/.cache/hefesto, outside every sandbox: the 8.x grant of the board repo's
 # .git/hefesto (and this project's) is taken out, and nothing a sandbox can reach is granted in its place.
@@ -286,7 +291,7 @@ done
 # creates that file run it outside the sandbox: every run drops such entries, whoever wrote them.
 badx=()
 while IFS= read -r x; do
-  case "$x" in */hooks/session-launch.sh\ \*) f="${x% \*}"; { [ -f "$f" ] && ! unsafe_root "$(dirname "$(dirname "$f")")"; } || badx+=("$x") ;; esac
+  case "$x" in */hooks/session-launch.sh\ \*|*/hooks/lane-driver.sh\ \*) f="${x% \*}"; { [ -f "$f" ] && ! unsafe_root "$(dirname "$(dirname "$f")")"; } || badx+=("$x") ;; esac
 done < <(jq -r '.sandbox.excludedCommands // [] | .[] | strings' <<<"$CUR")
 jarr() { if [ $# -eq 0 ]; then echo '[]'; else printf '%s\n' "$@" | jq -R . | jq -sc .; fi; }
 jarr_lines() { jq -R . | jq -sc .; }   # stdin, one string per line → a JSON array
@@ -368,12 +373,14 @@ if [ "$MODE" = check ]; then
   # This session's root and its kind come from setup's own roots/kinds (installed wins, FR-005); a root setup does
   # not trust — or never saw — is reported, never given a guessed spelling.
   mh=""; for i in "${!roots[@]}"; do [ "${roots[$i]}" = "$me" ] && { mh="$(hooks_of "$me" "${kinds[$i]}")"; break; }; done
-  miss="$(jq -r --arg h "$mh" --arg me "$me" --argjson sig "$(if [ -n "$mh" ]; then jarr_lines < <(sign_asks "$mh"); else echo '[]'; fi)" '[
+  miss="$(jq -r --arg h "$mh" --arg me "$me" --argjson drv "$([ -n "$mh" ] && [ -f "$mh/lane-driver.sh" ] && echo 1 || echo 0)" --argjson sig "$(if [ -n "$mh" ]; then jarr_lines < <(sign_asks "$mh"); else echo '[]'; fi)" '[
       (if $h == "" then "the hefesto folder this session runs from (\($me)) is not one setup trusts" else
       # forward is the newest allow rule (merge-forward FR-018): an allowlist written before it would ask on every forward
       (if ((.permissions.allow // []) | index(["Bash(\($h)/ledger.sh board:*)"]) and index(["Bash(\($h)/ledger.sh forward:*)"])) then empty else "the helper allowlist" end),
       ($sig[] as $r | if ((.permissions.ask // []) | index([$r])) then empty else "the ask rule \($r | ltrimstr("Bash(\($h)/") | rtrimstr(")"))" end),
       (if ((.sandbox.excludedCommands // []) | index(["\($h)/session-launch.sh *"])) then empty else "the launcher sandbox exclusion" end),
+      (if $drv == 0 or (((.sandbox.excludedCommands // []) | index(["\($h)/lane-driver.sh *"])) and ((.permissions.allow // []) | index(["Bash(\($h)/lane-driver.sh:*)"])))
+       then empty else "the lane driver allow rule and sandbox exclusion" end),
       (if ((.sandbox.excludedCommands // []) | index(["\($h)/ledger.sh *"])) then empty else "the ledger.sh sandbox exclusion (hefesto 9 keeps the ledger outside the project)" end) end),
       (if ((.sandbox.excludedCommands // []) | index(["gh *"])) then empty else "gh outside the sandbox (so a merge is decided by the permission rules)" end),
       (if .sandbox.enabled == true then empty else "sandbox.enabled true" end),
@@ -453,7 +460,7 @@ NEW="$(jq -c --argjson r "$RULES" --arg mode "$MODE" '
   # ours: under a known root, and naming one of the hefesto helpers — the other rules of a person under the
   # same folder are left alone
   def ours: (sub("^Bash\\((bash )?"; "")) as $s | any($r.prefixes[]; . as $p | ($s | startswith($p + "/"))
-    and ($s[($p | length):] | test("^/([^/ ]+/)*/?hooks/(status-board|ledger|session-launch|speckit-helper|hefesto-setup|run-follow|pr-watch|review-repro)\\.sh( |:|\\)|$)")));
+    and ($s[($p | length):] | test("^/([^/ ]+/)*/?hooks/(status-board|ledger|session-launch|lane-driver|speckit-helper|hefesto-setup|run-follow|pr-watch|review-repro)\\.sh( |:|\\)|$)")));
   def addu($xs): (. // []) as $a | $a + [$xs[] | select(. as $x | $a | index([$x]) | not)];
   def strip: (. // []) | map(select((type == "string" and ours) | not));
   def gaugeours: (.statusLine.command? // "") as $c | ($c | type == "string") and ($c | test("/hooks/context-gauge[.]sh( --with-user)?$"))
