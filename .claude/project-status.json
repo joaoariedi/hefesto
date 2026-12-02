@@ -53,6 +53,7 @@
       "github.com",
       "api.github.com"
     ],
-    "decider": "ariedi"
+    "decider": "ariedi",
+    "plan_review_rounds": 3
   }
 }
