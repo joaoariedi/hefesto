@@ -19,6 +19,9 @@ set -uo pipefail
 
 usage() { echo "usage: lane-driver.sh run [--once] [--interval <5..3600>] [--dry-run]" >&2; exit 2; }
 die() { echo "$*" >&2; exit 1; }
+# verifier round 2, blocker 1: a config value quoted in a refusal is stripped of control characters (newlines too) and
+# cut to 40 bytes — a multi-line max_concurrent_runs printed raw could forge a `⏸ <id> · human:merge` report line
+cfg_q() { printf '%s' "$1" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-40; }
 
 HERE="$(cd "$(dirname "$0")" && pwd)"; LEDGER="$HERE/ledger.sh"; SL="$HERE/session-launch.sh"
 # FR-011: never from inside a launched worker — a worker that could start the driver could launch its own reviewer
@@ -55,15 +58,19 @@ lock_mine() { [ "$(cat "$L/pid" 2>/dev/null)" = "$$" ]; }   # in a child subshel
 lock_drop() { lock_mine && rm -rf "$L"; rm -rf "${CHDIR:-}"; }
 lock_renew() { lock_mine || { echo "lane-driver: $L was taken over — stopping; runs continue" >&2; exit 75; }; touch "$L"; }
 lock_take() {
+  # verifier round 2, blocker 2: a TERM during the takeover (the `sleep 1`) killed the driver before its traps existed,
+  # leaving a fresh lock that made every later driver exit 75 — signals are held until the pid is written, then acted on
+  DRV_SIG=0; trap 'DRV_SIG=1' TERM INT HUP
   if ! mkdir "$L" 2>/dev/null; then
     [ -n "$(find "$L" -maxdepth 0 -mmin +5 2>/dev/null)" ] \
       || { echo "lane-driver: another driver holds $L (pid $(cat "$L/pid" 2>/dev/null || echo unknown)) — one driver per ledger" >&2; exit 75; }
-    { mv "$L" "$L.stale.$$" 2>/dev/null && mkdir "$L" 2>/dev/null; } || { echo "lane-driver: lost the takeover of $L to another driver" >&2; exit 75; }
+    { mv "$L" "$L.stale.$$" 2>/dev/null && mkdir "$L" 2>/dev/null; } || { rm -rf "$L.stale.$$"; echo "lane-driver: lost the takeover of $L to another driver" >&2; exit 75; }
     echo "$$" > "$L/pid"; rm -rf "$L.stale.$$"; sleep 1
     lock_mine || { echo "lane-driver: lost the takeover of $L to another driver" >&2; exit 75; }
     echo "lane-driver: took over $L — its driver stopped renewing it over five minutes ago" >&2
   else echo "$$" > "$L/pid"; fi
   trap 'lock_drop' EXIT; trap 'lock_drop; exit 143' TERM INT HUP   # explicit: the holder removes its lock on a kill it can trap
+  [ "$DRV_SIG" = 0 ] || { lock_drop; exit 143; }   # a signal held during the takeover
 }
 
 # --- setup: the ledger, the runs folder, the board config ------------------------------------------------------------
@@ -83,8 +90,8 @@ drv_setup() {
     RUN_CAP="$(jq -r '.orchestrate.max_concurrent_runs // 2' "$cfgf")" || die "lane-driver: $cfgf is not valid JSON"
     MAX_BUILDERS="$(jq -r '.orchestrate.max_builders // 1' "$cfgf")" || die "lane-driver: $cfgf is not valid JSON"
   fi
-  [[ "$RUN_CAP" =~ ^[1-8]$ ]] || die "lane-driver: orchestrate.max_concurrent_runs must be a whole number from 1 to 8 (got '$RUN_CAP')"
-  [[ "$MAX_BUILDERS" =~ ^[1-8]$ ]] || die "lane-driver: orchestrate.max_builders must be a whole number from 1 to 8 (got '$MAX_BUILDERS')"
+  [[ "$RUN_CAP" =~ ^[1-8]$ ]] || die "lane-driver: orchestrate.max_concurrent_runs must be a whole number from 1 to 8 (got '$(cfg_q "$RUN_CAP")')"
+  [[ "$MAX_BUILDERS" =~ ^[1-8]$ ]] || die "lane-driver: orchestrate.max_builders must be a whole number from 1 to 8 (got '$(cfg_q "$MAX_BUILDERS")')"
   L="$LDIR/driver.lock"
 }
 

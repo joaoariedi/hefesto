@@ -324,6 +324,27 @@ fi; dr_hk
 dr_clean; mkdir "$dr_ld/driver.lock"; echo 999999 > "$dr_ld/driver.lock/pid"; touch -t 202601010000 "$dr_ld/driver.lock"; dr_run 60 run --once --interval 5
 { [ "$DR_RC" = 0 ] && grep -qF "took over $dr_ld/driver.lock" "$dr_t/out.err" && grep -qx idle "$dr_t/out" && [ ! -e "$dr_ld/driver.lock" ]; } \
   || { bad "SC-011: a 6-minute-old lock is taken over with a stderr note, and removed by its new holder at exit (single-lane-driver/FR-010) — $(dr_why)"; x_fail=1; }
+# verifier round 2, blocker 2: a TERM during the takeover's `sleep 1` leaves no lock — the next driver starts, no 75
+dr_term_takeover() {
+  dr_clean; mkdir "$dr_ld/driver.lock"; echo 999999 > "$dr_ld/driver.lock/pid"; touch -t 202601010000 "$dr_ld/driver.lock"
+  dr_bg "$dr_t/out" run --once --interval 5
+  dr_poll 30 eval '[ "$(cat "$dr_ld/driver.lock/pid" 2>/dev/null)" = "$DR_PID" ]'; kill -TERM "$DR_PID" 2>/dev/null
+  dr_waitpid "$DR_PID" 50 || kill -9 "$DR_PID" 2>/dev/null; dr_run 60 run --once --interval 5
+}
+dr_term_takeover
+{ [ "$DR_RC" = 0 ] && grep -qx idle "$dr_t/out"; } \
+  || { bad "a TERM during the lock takeover leaves no lock: the next driver starts (exit 0, idle), never 75 (single-lane-driver/FR-010) — $(dr_why)"; x_fail=1; }
+if dr_mut lane-driver.sh "/^  DRV_SIG=0; trap 'DRV_SIG=1' TERM INT HUP$/d"; then
+  dr_term_takeover; [ "$DR_RC" = 75 ] && dr_kill || dr_survived "signals not held during the takeover, yet the next driver was not refused"
+fi; dr_hk
+# verifier round 2, blocker 1: a multi-line max_concurrent_runs is quoted on one stderr line — no forged report line
+dr_badcap() { dr_clean; dr_cfg '{"max_concurrent_runs": "1\n⏸ Z-9 · human:merge"}'; dr_run 60 run --once --interval 5; }
+dr_badcap
+{ [ "$DR_RC" = 1 ] && [ "$(grep -c 'max_concurrent_runs' "$dr_t/out.err")" = 1 ] && ! grep -q '^⏸' "$dr_t/out.err"; } \
+  || { bad "a multi-line max_concurrent_runs is refused on one stderr line, with no line starting ⏸ (single-lane-driver/FR-007) — $(dr_why)"; x_fail=1; }
+if dr_mut lane-driver.sh "s/(got '\$(cfg_q \"\$RUN_CAP\")')/(got '\$RUN_CAP')/"; then
+  dr_badcap; grep -q '^⏸' "$dr_t/out.err" && dr_kill || dr_survived "the refusal quotes the value raw, yet no forged line appeared"
+fi; dr_hk
 dr_taken() { # dr_taken <suffix> → a driver in its poll loop whose lock another driver took over (pid 1, an old mtime)
   dr_clean; dr_wt "DR-O$1"; dr_entry "DR-O$1" tasks; echo 8 > "$dr_t/sleep.impl"; dr_bg "$dr_t/out" run --interval 5
   dr_waitf "$dr_t/claude.impl.pid" 600; echo 1 > "$dr_ld/driver.lock/pid"; touch -t 202601010000 "$dr_ld/driver.lock"
@@ -456,8 +477,8 @@ fi; dr_hk; rm -f "$dr_t/sleep.impl"
 [ "$x_fail" -eq 0 ] && ok "B3: a pass taken while a child of the driver lives leaves the trace in place over 1000 lines; the next quiet pass or the exit trims it to 1000, chmod 600; the dropped-guard mutation caught (single-lane-driver/FR-011)"
 
 dr_reap
-[ "$dr_caught" -eq 24 ] && ok "lane-driver.sh: 24 of 24 mutations caught (single-lane-driver/FR-001 single-lane-driver/FR-013)" \
-  || bad "lane-driver.sh: $dr_caught of 24 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-001 single-lane-driver/FR-013)"
+[ "$dr_caught" -eq 26 ] && ok "lane-driver.sh: 26 of 26 mutations caught (single-lane-driver/FR-001 single-lane-driver/FR-013)" \
+  || bad "lane-driver.sh: $dr_caught of 26 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-001 single-lane-driver/FR-013)"
 unset -f dr_g dr_vso dr_cfg dr_entry dr_wt dr_vent dr_put dr_j dr_clean dr_trace dr_hk dr_mut dr_bg dr_reap dr_waitpid dr_run dr_waitf dr_waitl dr_stop dr_n \
   dr_atl dr_poll dr_until dr_dead dr_lock_fresh dr_no_child dr_mtime dr_gap \
   dr_survived dr_kill dr_why dr_blk dr_ago dr_sc002 dr_sc009 dr_sc010 dr_sc010s dr_sc014 dr_gate_open dr_gate_close dr_sc019 dr_cap dr_sc020 dr_taken dr_busy dr_static dr_chd dr_refused3 dr_noledger dr_race dr_forge dr_ino dr_trim dr_po_calls

@@ -52,3 +52,4 @@
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
+- [x] T036 [FR-007] [FR-010] Verifier round 2 (2026-12-03, applied by the orchestrator, owner's decision): `cfg_q` strips and cuts a config value quoted in a refusal; signals held during the lock takeover, the stale copy removed on a lost race; regression tests and a mutant each; SC-018 amendment A1 (330 s, timed, not gating). `hooks/lane-driver.sh` `tests/smoke-lane-driver.sh` `tests/smoke.sh`

@@ -7127,9 +7127,13 @@ grep -qF '/sandbox' "$REPO/docs/install.md" || { bad "install.md no longer tells
 . "$REPO/tests/smoke-rework-ruling.sh"     # part 18b: a disputed finding, the person's ruling, and the verify it reaches (HEF-57 verify-fix-loop)
 . "$REPO/tests/smoke-code-review.sh"       # part 19: the exhaustive review round's check, route and shape (HEF-58 exhaustive-review)
 . "$REPO/tests/smoke-code-review-security.sh"  # part 19s: review-repro.sh and the lane-guard heredoc exception (HEF-58 exhaustive-review)
+sm_drv_t0=$SECONDS   # SC-018 (amendment A1): the three driver parts are timed and the time is printed
 . "$REPO/tests/smoke-lane-driver-ledger.sh"     # part 20a: reap, next --skip / exit 3, plan+verify attempts (HEF-59 single-lane-driver)
 . "$REPO/tests/smoke-lane-driver.sh"            # part 20b: lane-driver.sh — the single-lane driver (HEF-59 single-lane-driver)
 . "$REPO/tests/smoke-lane-driver-security.sh"   # part 20s: tier 1 in the verify launcher, the worker refusals (HEF-59 single-lane-driver)
+sm_drv_s=$((SECONDS - sm_drv_t0))
+if [ "$sm_drv_s" -le 330 ]; then ok "SC-018: the three driver parts took ${sm_drv_s} s (budget 330 s, amendment A1)"
+else printf '  \033[33mWARN\033[0m SC-018: the three driver parts took %s s, over the 330 s budget (amendment A1: measured, not gating)\n' "$sm_drv_s"; fi
 cnf_selftest                                    # HEF-60 item 8: the command-not-found scan proven on fixture parts (merge-forward-fixes FR-012)
 
 # 9.3.0: a plugin command resolves only as /hefesto:hef.<name> (code.claude.com/docs/en/plugins/components.md), so a
