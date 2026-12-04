@@ -30,7 +30,8 @@ sg_project() { # → a fresh git project (a temp folder: its own files are what 
   printf '%s\n' "$p"
 }
 sg_root() { # $1 a folder → a fake installed hefesto root there, with the launcher file setup's badx looks for
-  mkdir -p "$1/hooks" && printf '#!/bin/bash\n' > "$1/hooks/session-launch.sh" && printf '%s\n' "$1"
+  # lane-driver.sh too: setup writes the driver's exclusion only for a root that has the file (single-lane-driver FR-016)
+  mkdir -p "$1/hooks" && printf '#!/bin/bash\n' > "$1/hooks/session-launch.sh" && printf '#!/bin/bash\n' > "$1/hooks/lane-driver.sh" && printf '%s\n' "$1"
 }
 sg_profile() { # $1 a profile (config) folder, then installPaths → its installed_plugins.json, user scope
   local cfg="$1"; shift; mkdir -p "$cfg/plugins"
@@ -102,7 +103,7 @@ sg_reduced() { # → empty when $SG_F holds the reduced shape (SC-001), else the
         (if ([$al[] | select(startswith("Bash(" + $c + "/")) | tail($c)] | sort) == ([$al[] | select(startswith("Bash(" + $i + "/")) | tail($i)] | sort) then empty
          else "the two roots do not hold the same allow set" end),
         (if ($al | map(select(test("ledger[.]sh (claim|run|rework)[ :)]"))) | length) == 0 then empty else "an allow rule for the launcher-only claim/run/rework" end),
-        (if (.sandbox.excludedCommands | sort) == ((["docker *", "gh *"] + ([$c, $i] | map(. + "/session-launch.sh *", . + "/ledger.sh *", . + "/pr-watch.sh *", . + "/status-board.sh *"))) | sort)
+        (if (.sandbox.excludedCommands | sort) == ((["docker *", "gh *"] + ([$c, $i] | map(. + "/session-launch.sh *", . + "/lane-driver.sh *", . + "/ledger.sh *", . + "/pr-watch.sh *", . + "/status-board.sh *"))) | sort)
          then empty else "sandbox.excludedCommands is not one spelling per root: \(.sandbox.excludedCommands)" end),
         (if (tostring | contains($v2) or contains($rd) or contains("Bash(bash ") or contains($i1 + "/")) then "a stale version, the // spelling of the clone, a bash spelling or the installed single-slash spelling is left" else empty end),
         (if (.permissions.allow | index(["Bash(ls)"])) and (.permissions.allow[0] == "Bash(ls)") then empty else "the allow rule of the person, Bash(ls) moved or went" end)

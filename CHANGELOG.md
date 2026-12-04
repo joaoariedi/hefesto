@@ -42,6 +42,25 @@ it is what caught the hand-bumped era:
 - **`docs/upgrade.html`, the upgrade runbook as one page** (English or Portuguese, macOS or Linux, chosen at the top
   or by `#pt-linux`-style links): let Claude guide it with `SETUP.md`, or the installer by hand, what to do depending
   on the version you start from, and what to do when something goes wrong. Open it rendered through raw.githack.com.
+- **Single-lane mode runs a driver script instead of prose** (HEF-59; `hooks/lane-driver.sh`,
+  `commands/hef.orchestrate.md`, `docs/quickstart.md`). `lane-driver.sh run [--once] [--interval <s>] [--dry-run]`
+  reaps dead claims (`ledger.sh reap`), then launches plan and build runs — chaining verify after a build, sending a
+  FAIL to rework — while the host and the stage have room, and stops when nothing is runnable without the person. It
+  writes no entry and runs no person-only command; one driver per ledger (a lock: a second one exits 75). On stop it
+  prints `⏸ <id> · <kind>`, `▷ <id> · awaiting deploy (PR <url>)`, `✖ <id> · exit <rc> — <first stderr line>` or
+  `idle`, and exits 0, 1 (an error, or only `✖` left) or 75. The orchestrator's step 3 runs it in the background when
+  no stage lane is open, in place of the plan and build launches and of the 10-minute unowned-verify rule; deploy
+  stays the orchestrator's. `ledger.sh next` exits 3 for nothing to dispatch, so 1 is always an error, and takes
+  `--skip <id>,…`; plan and verify claims stall at the 4th attempt (`.role_attempts`). `hefesto-setup.sh` allows and
+  sandbox-excludes the driver beside `session-launch.sh` (and `--remove` takes it out); re-run setup after upgrading.
+- **`orchestrate.tests`: the project's test suite before the verifier** (HEF-59; opt-in, off by default;
+  `docs/quickstart.md`). A one-line command from the board config (never the branch) that every headless verify
+  launch runs first, in the verifier's folder, under `orchestrate.tests_timeout_min` (1–240, default 30) with the
+  worker environment: a red or timed-out suite is gate `tests` FAIL and a rework round with no verifier session spent.
+  It runs the branch's code outside the worker sandbox as your user, so the worker sandbox no longer bounds the
+  builder in that project; while it runs it holds a `max_concurrent_runs` slot.
+  In a set-up project a lane's launch runs only the command `hefesto-setup.sh` pinned (`HEFESTO_TESTS_SHA`): after
+  setting or changing `tests`, re-run setup to accept it — `--check` names a stale pin.
 
 ### Changed
 

@@ -91,6 +91,22 @@ first `/hefesto:hef.orchestrate` creates the board (a `tasks/` folder, `docs/rfc
 5. **Merge** the pull request on GitHub with **Create a merge commit**, then run `/hefesto:hef.orchestrate` once: it
    records the merge.
 
+**The lane driver.** In a single lane, the plan and build stages run through one script, `hooks/lane-driver.sh`.
+The orchestrator pass starts it in the background (`lane-driver.sh run`); you can also run it yourself in a terminal
+from the project's main folder: `bash ~/.claude-framework/hooks/lane-driver.sh run` (`--once` for one pass,
+`--interval <s>` for the wait between passes, default 60, `--dry-run` to see what it would launch). It plans, builds,
+verifies and sends a failed verify back to the builder by itself, and stops when nothing is left to do without you.
+It never merges and never answers for you. When it stops it prints one line per item: `⏸ <id> · <what it waits
+for>`, `▷ <id> · awaiting deploy (PR <url>)`, `✖ <id> · exit <code> — <first error line>`, or `idle`. Its exit code
+says why it stopped:
+- **0** — it ran out of work: the orchestrator asks you what the `⏸` lines wait for, then starts it again.
+- **1** — an error, or only failed (`✖`) items are left: read the message; it is not restarted.
+- **75** — another driver already runs for this project: nothing was done.
+Deploy stays with the orchestrator, one babysitter pass per orchestrator pass. To stop the driver, stop its process
+(Ctrl-C in a terminal); the runs it launched keep going, and the next driver picks up from the ledger. On a host
+with neither `systemd-run` nor `setsid` (stock macOS) the runs are attached to the driver: stopping it stops them too,
+each recording exit 143 and releasing its claim, and the next driver launches them again.
+
 ## 6. Four lanes
 
 1. **Set the project up once** — in a terminal, in the project's main folder:
@@ -137,7 +153,24 @@ keys under `orchestrate` keep the runs from starving the host:
   0 turns it off), and while memory pressure is over 50 %.
 
 A launch refused by either exits **75**: busy, nothing claimed or recorded, retried on the next pass. A verifier
-refused that way is relaunched once its build has waited 10 minutes in phase `verify` with no owner.
+refused that way is relaunched once its build has waited 10 minutes in phase `verify` with no owner (in a single
+lane, the driver retries it on its next pass).
+
+**Running the project's tests before the verifier** (opt-in, off by default). Two more keys under `orchestrate`:
+- `"tests": "make check"` — one line, your test command. Every background verify runs it first, in the item's
+  worktree (or its app folder); a red or timed-out suite is a failed verify that goes back to the builder with the
+  end of its output, and no verifier session is spent on it. The command comes from the board config on your main
+  folder, never from the branch. In a project set up with `hefesto-setup.sh`, setup records the command it saw, and a
+  lane's launch runs only that one: after you set or change `tests`, run `hefesto-setup.sh` again to accept it (a
+  sandboxed session can edit the board config, so until then its verify launch is refused, naming this).
+- `"tests_timeout_min": 30` — how long the suite may run (1–240 minutes, default 30).
+
+Know what you accept by setting `tests`: the suite runs **outside the worker sandbox, as your user**, on code a build
+worker wrote. That code can then reach what you can — hefesto's ledger files, your credentials — so in that project
+the worker sandbox no longer bounds the builder. Any session able to call the launcher runs it. Set it only where you
+would run that branch's tests in your own terminal anyway. While the suite runs, its verify holds one of the
+`max_concurrent_runs` slots, for up to `tests_timeout_min`: with the default of 2, a long suite halves how much runs at
+once.
 
 ## Day to day
 
