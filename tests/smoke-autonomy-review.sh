@@ -86,7 +86,18 @@ kind 3|FR-005|git push origin HEAD
 kind 3|FR-005|git push origin +HEAD
 kind 3|FR-005|git push origin head
 kind 3|FR-005|git push origin HEAD:feature/x
+kind 3|FR-005|git push origin @
+kind 3|FR-005|git push origin +@
+kind 3|FR-005|git push origin @:feature/x
+kind 3|FR-005|git push origin --force
+kind 3|FR-005|git push origin -f
+kind 3|FR-005|git push origin --all
+kind 3|FR-005|git push origin --mirror
+kind 3|FR-005|git push origin -o ci.skip
+kind 3|FR-005|git push origin --all feature/x
 delegable:reversible|FR-005|git push origin feature/x
+delegable:reversible|FR-005|git push origin --force feature/x
+delegable:reversible|FR-005|git push origin -o ci.skip feature/x
 delegable:reversible|FR-005|make deploy qa
 EOF
 AU_PLOOP='/^au_token_guarded()/,/^}/s/^    while IFS= read -r g; do .*$/    :/'
@@ -94,10 +105,17 @@ AU_PMAIN='s/ + \["main", "master"\]//'
 au_bmut "$AU_PLOOP" 'make deploy release/1.2' "the protected-glob loop removed, yet make deploy release/1.2 was still kind 3 (FR-005)"
 au_bmut "$AU_PLOOP; $AU_PMAIN" 'make deploy origin/master' "the protected globs and the main/master names removed, yet origin/master was still kind 3 (FR-005)"
 au_bmut "$AU_PLOOP; $AU_PMAIN" 'git push origin main' "the protected globs and the main/master names removed, yet git push origin main was still kind 3 (FR-005)"
-au_bmut '/^au_token_guarded()/,/^}/s/^  \[ "\$(au_lower "\${1#+}")" = head \] && return 0/  :/' 'git push origin HEAD' "HEAD no longer guarded, yet git push origin HEAD was still kind 3 (FR-005)"
-au_bmut '/^au_token_guarded()/,/^}/s/^  \[ "\$(au_lower "\${1#+}")" = head \] && return 0/  :/' 'git push origin +HEAD' "HEAD no longer guarded, yet git push origin +HEAD was still kind 3 (FR-005)"
+AU_PHEAD='/^au_token_guarded()/,/^}/s/^  case "\$(au_lower "\${1#+}")" in head|@) return 0 ;; esac/  :/'
+au_bmut "$AU_PHEAD" 'git push origin HEAD' "HEAD no longer guarded, yet git push origin HEAD was still kind 3 (FR-005)"
+au_bmut "$AU_PHEAD" 'git push origin +HEAD' "HEAD no longer guarded, yet git push origin +HEAD was still kind 3 (FR-005)"
+au_bmut "$AU_PHEAD" 'git push origin @' "HEAD and @ no longer guarded, yet git push origin @ was still kind 3 (FR-005)"
+AU_PIMPL='s/^  au_push_implicit "\$1" && return 0$/  :/'
+au_bmut "$AU_PIMPL" 'git push origin --force' "the no-refspec push check removed, yet git push origin --force was still kind 3 (FR-005)"
+au_bmut "$AU_PIMPL" 'git push origin --all' "the no-refspec push check removed, yet git push origin --all was still kind 3 (FR-005)"
+au_bmut '/^au_push_implicit()/,/^}/s/^      --all|--mirror) return 0 ;;$/      --all|--mirror) ;;/' 'git push origin --all feature/x' "--all/--mirror no longer guarded, yet git push origin --all feature/x was still kind 3 (FR-005)"
+au_bmut '/^au_push_implicit()/,/^}/s/ skip=1 ;;/ ;;/' 'git push origin -o ci.skip' "the option-value skip removed, yet git push origin -o ci.skip was still kind 3 (FR-005)"
 AU_LG=""; au_cfg "$AU_POL"; au_grant
-[ "$au_fail" -eq 0 ] && ok "release/1.2 and refs/heads/release/1.0 under protected release/*, origin/master and main (no environment), HEAD, +HEAD, head and HEAD:<x> are kind 3; feature/x and qa stay reversible; $au_mc mutations caught — the protected-glob loop, the main/master names (with the loop: branches_model protects main too), HEAD (autonomy-policy/FR-005)"
+[ "$au_fail" -eq 0 ] && ok "release/1.2 and refs/heads/release/1.0 under protected release/*, origin/master and main (no environment), HEAD, +HEAD, head, HEAD:<x>, @, +@, @:<x>, a push naming no branch (--force, -f, -o <v>) and --all/--mirror are kind 3; feature/x (forced or with -o) and qa stay reversible; $au_mc mutations caught — the protected-glob loop, the main/master names (with the loop: branches_model protects main too), HEAD and @, the no-refspec check, --all/--mirror, the option-value skip (autonomy-policy/FR-005)"
 
 # --- F27: the grant's --sha is 12 to 64 hex digits of the preview's sha256 --------------------------------------------
 # autonomy-policy/FR-002

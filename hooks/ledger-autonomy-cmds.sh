@@ -190,8 +190,9 @@ au_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 au_token_guarded() { # $1 a token, $2 the branch names (one per line), $3 the protected globs → 0 when it names one (D4)
   local n g part i; local -a parts
   # HEAD names no branch: `git push origin HEAD`, `+HEAD` or `HEAD:<x>` (split on :) pushes the CURRENT branch, which
-  # may be guarded — so HEAD counts as guarded, in any letter case: a delegated push of HEAD is asked (conservative)
-  [ "$(au_lower "${1#+}")" = head ] && return 0
+  # may be guarded — so HEAD counts as guarded, in any letter case: a delegated push of HEAD is asked (conservative).
+  # git's @ is HEAD by another name (quality gate, HEF-61): `git push origin @` passed as delegable:reversible
+  case "$(au_lower "${1#+}")" in head|@) return 0 ;; esac
   # a leading + is a force refspec (+main is main), and names compare in any letter case (Main, PROD) — code review F2, F8
   IFS=/ read -r -a parts <<<"$(au_lower "${1#+}")"
   while IFS= read -r n; do
@@ -207,8 +208,27 @@ au_token_guarded() { # $1 a token, $2 the branch names (one per line), $3 the pr
   done
   return 1
 }
+au_push_implicit() { # $1 a command → 0 when it is a git push that names no branch (no refspec after the remote) or every
+  # branch (--all, --mirror): such a push moves the current branch or all of them, which may be guarded — so it is asked,
+  # like HEAD. Found by the quality gate (HEF-61): `git push origin --force` and `--all` were delegable:reversible.
+  local w seen=0 skip=0 npos=0; local -a ws
+  read -r -a ws <<<"$1"
+  [ "${ws[0]:-}" = git ] || return 1
+  for w in "${ws[@]:1}"; do
+    if [ "$seen" = 0 ]; then [ "$w" = push ] && seen=1; continue; fi
+    if [ "$skip" = 1 ]; then skip=0; continue; fi
+    case "$w" in
+      --all|--mirror) return 0 ;;
+      -o|--push-option|--receive-pack|--exec|--repo) skip=1 ;;   # the option's value is the next word, not the remote
+      -*) ;;
+      *) npos=$((npos + 1)) ;;
+    esac
+  done
+  [ "$seen" = 1 ] && [ "$npos" -lt 2 ]
+}
 au_names_guarded_branch() { # $1 a command, $2 the scope policy → 0 when a token names final, an environment, main/master or a protected glob
   local names prot t
+  au_push_implicit "$1" && return 0
   names=$(jq -r '.names[]' <<<"$2") && prot=$(jq -r '.protected[]' <<<"$2") || return 0   # unreadable: treated as guarded
   # tokens split on space, : and = — so deploy-dev is not dev, while HEAD:dev and --branch=dev are
   while IFS= read -r t; do
