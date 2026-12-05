@@ -60,6 +60,13 @@ What the ledger refuses:
 
 This fixes today's untruthful `by_person: $USER` on the lifecycle verbs, which now record what they were given.
 
+`drop`, `fold` and `supersede` are **person-only** (D2, D4): they take the person's form only, and `--by orchestrator`
+on them is refused. They record the given name (`terminal.by_person: <name>`, `decider: "person"`), never `$USER`.
+`supersede`'s target, today `--by <id2>` (recorded as `terminal.by`), collides with the decider's `--by`. It moves to
+`--with <id2>`, recorded as `terminal.with`. A `supersede` that passes `--by` without `--reviewed-by-human` is refused
+with a message naming both `--with <id2>` and `--reviewed-by-human --by <name>`. Old entries keep their
+`terminal.by`; no hook reads it (only `tests/smoke-lifecycle.sh:335`, rewritten).
+
 ### D2 — The ledger is the gate, and the permission rule only spells it
 
 Setup moves each delegable subcommand to `allow`. Its `--reviewed-by-human` form keeps a flag-qualified `ask` rule
@@ -68,18 +75,27 @@ delegated form succeeds only when the ledger's classifier (D4) says the step is 
 matching autonomy grant exists (D3). Otherwise the ledger refuses with `kind <n>: <name> — ask the person in a
 form`, and the orchestrator asks.
 
-Subcommands that are never delegable keep their current ask rules unchanged: `merge-auto grant|revoke`,
-`record --item-kind … --reviewed-by-human`, `record --body-file`, `release --reviewed-by-human` and
-`forward|rework --past-cap`. The new `autonomy grant|revoke` is added to them.
+Subcommands that are never delegable keep their current ask rules unchanged: `drop`, `fold` and `supersede`
+(whole-subcommand asks in `LEDGER_SIGN_WHOLE`: `terminal_cmd` refuses an op at `hooks/ledger-lifecycle.sh:82`, so on
+them the delegable class would be unreachable), `merge-auto grant|revoke`, `record --item-kind … --reviewed-by-human`,
+`record --body-file`, `release --reviewed-by-human` and `forward|rework --past-cap`. The new `autonomy grant|revoke`
+is added to them.
+
+The gate is positive: a delegated form proceeds only when the classifier exits 0 **and** its output matches
+`^delegable:[a-z-]+$`. Every `kind …` output exits 3, and an internal (jq) error exits 1; both refuse.
 
 ### D3 — Config alone never delegates (merge-auto D1's rule)
 
 `ledger.sh autonomy preview` prints the resolved policy and its sha256:
 
-- the four kinds on, plus any added kinds and any removed kind;
+- the four kinds (fixed, always on), plus any added kinds;
 - the hosts a delegated remote read may reach;
-- the project's reversible command patterns (dev rollouts, e2e and test runs);
-- the declared approval channels.
+- the project's reversible command patterns (dev rollouts);
+- the declared approval channels;
+- the fixed read-verb allowlist with its per-verb options (D6) and the fixed test/dry-run list (D4), so a plugin
+  upgrade that widens either needs a new grant;
+- the branch model of every board repo (`final`, `environments`, `protected`, as `branches_model` resolves it), so a
+  branch-model change makes the grant stale (kind 3 depends on it).
 
 `autonomy grant --sha <12> --reviewed-by-human --by <name>` records the policy in the approvals store. Without a
 grant, or when any pinned value has changed since it was signed, every delegated form is refused ("no autonomy
@@ -93,12 +109,25 @@ Workers and stage lanes are refused `grant` and `revoke`.
 
 | Command | Delegable when | Otherwise |
 |---------|----------------|-----------|
-| `approve <aid>` | All of these hold:<br>• scope `irreversible` is false and `kind` is `recipe` or null;<br>• no command names the final environment branch, `main`/`master` or a protected glob;<br>• no command reaches a host the grant does not pin;<br>• every command pattern matches one of: the fixed read-verb allowlist (D6) on a granted host or locally, a granted reversible pattern, a granted channel pattern, or a dry-run/test form on the fixed list (`--dry-run`, `--check`, `plan`, `test`, `e2e`). | Kind 3 when the scope is `train` or `merge`. Integration-branch merges are delegated through the shipped `merge_by: auto`, not through `approve`. Kind 3 also when a command names the final environment or a protected branch. Kind 4 for anything irreversible, unmatched or on an ungranted host. |
+| `approve <aid>` | All of these hold:<br>• scope `irreversible` is false and `kind` is `recipe` or null;<br>• no command names a branch of the granted branch model's `final` or `environments`, `main`/`master` or a `protected` glob;<br>• no command reaches a host the grant does not pin (host extraction per program, D6);<br>• every command pattern matches one of: the fixed read-verb allowlist with its per-verb options (D6) on a granted host or locally, a granted reversible pattern, a granted channel pattern, or an entry of the fixed test/dry-run list below. | Kind 3 when the scope is `train` or `merge`. Integration-branch merges are delegated through the shipped `merge_by: auto`, not through `approve`. Kind 3 also when a command names the final environment, an environment branch or a protected branch. Kind 4 for anything irreversible, unmatched, on an ungranted host, or using an option outside its verb's allowlist. |
 | `unblock --merge-sha` | Always: recording a merge is bookkeeping, and `merge_evidence` stays the gate. | — |
-| `answer` | Every open question carries the tag `{kind: none}` (D5). | Any question tagged 1–4 or with an added kind is that kind. A question with no tag is kind 4 (unclassified). |
+| `answer` | The entry is blocked `human:clarify` by a planner, and every question carries the tag `{kind: none}` (D5). The classifier reads the **full** `spec.md` of the entry's `spec_dir` and the **full** question file, never `questions`' truncated view. | Any question tagged 1–4 or with an added kind is that kind. A question with no tag is kind 4 (unclassified). Kind 4 also when: the block is not `human:clarify`; the question file lies outside the entry's `spec_dir` (written by the launcher or the ledger, not a planner); the entry has an open rework or forward round (a `verdict` or `conflict` question file); or either source exceeds what the classifier reads (32 KB), so nothing is classified on a truncated text. `human:plan-review` is the plan-review gate's block (a `[DECISION]` finding, or the round cap): a person's call on the plan, so `answer` on it is never delegable — kind 1 when the question names a `[DECISION]`, else kind 4. |
 | `reopen`, `revise` | Any entry: the step is reversible (rework). | — |
-| `drop`, `fold`, `supersede`, `op close`, `op drop` | The orchestrator owns the work: an `op` entry (`item_kind: op`, which only the orchestrator opens with `op new`). | A board item is the person's work, so ending it is kind 4 (a deletion). |
+| `op close`, `op drop` | The orchestrator owns the work: an `op` entry (`item_kind: op`, which only the orchestrator opens with `op new`). These verbs exist only for ops. | — |
+| `drop`, `fold`, `supersede` | Never: person-only (D1, D2). `terminal_cmd` refuses an op (`hooks/ledger-lifecycle.sh:82`), so they only ever end a board item, the person's work. | Kind 4 (a deletion). |
 | `record --body-from-board`, `record --rfc` | Always: re-hashing from a source the person controls. | — |
+
+**The fixed test/dry-run list** (class `test`). A command matches when, after an optional `ssh <granted host>`, its
+program and leading words equal one entry, and every later word is an argument holding no shell metacharacter. Any
+other `--dry-run`, `--check`, `plan` or `test` word elsewhere matches nothing:
+
+- `make test`, `make check`, `make e2e`, `make lint`;
+- `npm test`, `npm run test`, `npm run e2e`, `pnpm test`, `yarn test`;
+- `pytest`, `go test`, `cargo test`;
+- `terraform plan` (refused with `-out`), `ansible-playbook --check`, `kubectl apply --dry-run=client`,
+  `kubectl apply --dry-run=server`, `kubectl diff`.
+
+The list is fixed in code and printed in the preview object's `tests` field, so it is in the grant's sha.
 
 The orchestrator may escalate any delegable step to a form ("whatever the orchestrator judges dangerous"). It can
 never de-escalate a kind the classifier returned.
@@ -115,32 +144,48 @@ never de-escalate a kind the classifier returned.
 
 ### D6 — HEF-28 folds in as the read-verb allowlist, not a separate grant subcommand
 
-The fixed list is HEF-28's:
+The fixed list is HEF-28's, made precise as a **per-verb option allowlist**. A word starting `-` (or `@`, `+`) that
+is not on its verb's list makes the command unmatched (kind 4); there is no glob over options.
 
-- `status`, `logs`, `journalctl`, `ps`, `df`, `free`;
-- `cat` of a named path;
-- `docker ps|logs|inspect`, `kubectl get`;
-- `curl -I`, `dig`;
-- `systemctl status`.
+| Program / verb | Allowed options | Arguments | Notably refused |
+|----------------|-----------------|-----------|-----------------|
+| `journalctl` | `-u <unit>`, `-n <N>`, `--since <t>`, `--until <t>`, `-p <prio>`, `-o short\|short-iso\|json`, `--no-pager` | — | `--vacuum-*`, `--rotate`, `--flush`, `--sync`, `--relinquish-var`, `-f`, `-D`, `-M`, `--file` |
+| `systemctl status` | `--no-pager`, `-n <N>`, `-l` | unit names | `-H`/`--host`, `-M`, every other verb |
+| `docker ps` / `docker logs` / `docker inspect` | `-a`, `--tail <N>`, `--since <t>`, `--format <f>` (no metacharacter) | container names | `-H`/`--host`, `--context`, `-c`, `-f`/`--follow` |
+| `kubectl get` / `kubectl logs` | `-n <ns>`, `-A`, `-l <sel>`, `-o wide\|json\|yaml\|name`, `--tail <N>`, `-c <container>` | resource / pod names | `--context`, `--cluster`, `--server`/`-s`, `--kubeconfig`, `--token`, `--as`, `-f` |
+| `curl -I` | `-I` (required), `-s`, `-S`, `--max-time <N>` | one URL | `-T`, `-o`, `-O`, `-d`/`--data*`, `-F`, `-K`, `-X`, `-u`, `-H`, `-x`, `--resolve`, `--connect-to`, `-L` |
+| `dig` | `+short`, a record type (`A AAAA CNAME MX TXT NS SRV`) | one name | `@server`, `-f`, `-k` |
+| `cat` | none | one or more paths | any option |
+| `ps` | `aux`, `-ef` | — | — |
+| `df`, `free` | `-h`, `-m` | — | — |
+| `git status`, `git log` | `--short`, `-n <N>`, `--oneline` | — | `-C`, `-c`, `--output` |
 
-A delegated read may run locally or over `ssh <host>` to a host the grant pins. Glob wildcards are allowed only in
-argument positions after the verb, and shell metacharacters (`; | & > < $ \``) are refused, both in the scope
-pattern and, by `lane-guard.sh`, in the command a lane actually runs under an action the orchestrator approved (a
-trailing `*` must never expand into a second command). The five-reads-in-a-row
-incident becomes five delegated approvals with no dialog. A write keeps the action flow.
+**Host extraction, per program.** A command reaches either the local machine or one host:
 
-### D7 — Kinds are on by default, added kinds ask, and removing kind 3 or 4 is never silent
+- `ssh <host> <read>`: the host is the first word after `ssh` (the part after `@` for `user@host`). `ssh` takes no
+  options (`-o`, `-J`, `-F` and every other option are refused: `-o ProxyCommand` runs a command), and `<read>` is
+  checked against the table above.
+- `curl -I <url>`: the URL's host, which must be a granted host or `localhost`/`127.0.0.1`.
+- `docker`, `kubectl`, `dig`, `journalctl`, `systemctl`: local only. Each option that selects a remote endpoint
+  (`--context`, `-H`/`--host`, `--server`, `--kubeconfig`, `@server`, `-M`) is refused.
+
+Glob wildcards are allowed only as a trailing ` *` in an argument position of a read, and shell metacharacters
+(`; | & > < $ \`` or a newline) are refused in the scope pattern. At run time, `lane-guard.sh`'s grant match already
+keeps a trailing `*` from expanding into a second command: `glob_re` (`hooks/lane-guard.sh:246`) maps `*` to
+``[^;&|`$()<>{}]*`` and `try_grant` returns before matching any command holding a newline (`:263`), so the command
+falls through to its ask. No lane-guard change is made for this. The five-reads-in-a-row incident becomes five
+delegated approvals with no dialog. A write keeps the action flow.
+
+### D7 — The four kinds are fixed, and added kinds ask
 
 `orchestrate.autonomy` has four keys:
 
 - `kinds_add`: a list of `{name, match: [command patterns]}`. A matching step is asked as that kind.
-- `kinds_remove`: kind numbers.
 - `hosts`, `reversible`, `channels`: pattern lists.
 
-Removing kind 1 or 2 takes effect through the grant. Removing kind 3 or 4 is refused at `autonomy preview`
-unless `kinds_remove` is acknowledged with `--remove-guarded <n>`. When it is, the preview prints a `DANGER: kind
-<n> (<name>) will be decided by the orchestrator` line, so the person signs it explicitly. The orchestrator brief
-then repeats that line on every pass.
+The four kinds are always on; this item ships no way to remove one (owner decision 2026-12-05, see Clarifications).
+A `kinds_remove` key in `orchestrate.autonomy` is an unknown key, so `autonomy preview` refuses it naming the key
+and the follow-up item.
 
 ### D8 — An approval channel replaces the form
 
@@ -164,6 +209,14 @@ there) is delegable as class `channel`. The orchestrator sends it and asks nothi
   without lanes.
 - A launched worker (`HEFESTO_WORKER`) and a stage lane are refused every decision form, delegated or signed. Both
   `lane-guard.sh` and the ledger's second gate refuse them.
+
+### D11 — Accepted risk: the question tag is model-written
+
+The `{kind: …}` tag on a question is written by a planner, a model. A planner that mislabels an architecture choice
+`{kind: none}` lets the orchestrator answer it. Mitigations: only a planner's own `human:clarify` block is ever
+delegable (D4); an untagged or malformed tag is kind 4; the planner commands must raise every real architecture or
+security alternative as `{kind: 1}` (D5, FR-013), which the plan review reads; the orchestrator may escalate any
+question to a form. The residual risk is accepted and listed in the plan's Risks.
 
 ## User Scenarios
 
@@ -207,8 +260,11 @@ there) is delegable as class `channel`. The orchestrator sends it and asks nothi
   - `record HEF-11 --body-from-board --by orchestrator`.
 - **Then** each one runs with no dialog, and each record and event carries `by: orchestrator`. The merge still goes
   through `merge_evidence`.
-- **Edge:** `drop HEF-12 --by orchestrator` on a person-filed item → refused with `kind 4: deletion`, so it is
-  asked. `op drop OP-5 --reason-file f --by orchestrator` → delegated.
+- **Edge:** `drop HEF-12 --by orchestrator` → refused with `kind 4: deletion — drop is person-only`, so it is
+  asked; the person's `drop HEF-12 --reason-file f --reviewed-by-human --by Ana` (dialog) records
+  `terminal.by_person: "Ana"`, `decider: "person"`. `op drop OP-5 --reason-file f --by orchestrator` → delegated.
+- **Edge:** `supersede HEF-12 --by HEF-14 --reason-file f` (the old target spelling) → refused, naming
+  `--with <id2>` and `--reviewed-by-human --by <name>`.
 - **Error:** `unblock HEF-9 --merge-sha <a sha not merged> --by orchestrator` → refused by `merge_evidence` as
   today, and nothing is recorded.
 - **Must NOT:** any lifecycle verb records `by_person` from `$USER` when the decider was the orchestrator.
@@ -234,9 +290,10 @@ there) is delegable as class `channel`. The orchestrator sends it and asks nothi
 - **When** the orchestrator has no matching grant
 - **Then** it asks one `kind 1 · security` form showing `autonomy preview`. **Turn on** runs `autonomy grant --sha
   <12> --reviewed-by-human --by <name>` (dialog).
-- **Edge:** `kinds_remove: [3]` without `--remove-guarded 3` → preview refuses it, naming the kind. With it, the
-  preview prints the DANGER line, and the brief repeats it on every pass.
-- **Edge:** config changes after the grant → delegated forms are refused until the grant form is asked again.
+- **Edge:** `kinds_remove: [3]` in config → preview refuses it as an unknown key (the four kinds are fixed in this
+  item; removal is a follow-up).
+- **Edge:** config changes after the grant, or a board repo's branch model (`final`, `environments`, `protected`)
+  changes → delegated forms are refused until the grant form is asked again.
 - **Error:** a malformed `orchestrate.autonomy` (a wrong type, an unknown key, a pattern that fails `cmd_ok`) →
   preview refuses it naming the key, and nothing is delegated.
 
@@ -252,20 +309,20 @@ there) is delegable as class `channel`. The orchestrator sends it and asks nothi
 
 | ID | Requirement | Priority | Scenario |
 |----|-------------|----------|----------|
-| FR-001 | Each delegable subcommand takes exactly one decider form: `--reviewed-by-human --by <name>` or `--by orchestrator`. The ledger refuses (exit non-zero, nothing written) these cases: neither form; both forms; a person's name without the flag; `orchestrator` with the flag. Delegable subcommands: `approve`, `answer`, `revise`, `reopen`, `drop`, `fold`, `supersede`, `op close`, `op drop`, `unblock --merge-sha`, `record --body-from-board`, `record --rfc` | P1 | US1, US3, US4 |
-| FR-002 | `ledger.sh autonomy preview` prints the resolved policy (kinds on, added, removed; `hosts`; `reversible`; `channels`) and its sha256. `autonomy grant --sha <12> --reviewed-by-human --by <name>` stores it in the approvals store when the sha matches. `autonomy revoke --reviewed-by-human --by <name>` removes it. `autonomy show` prints it, exiting 1 without one. Grant and revoke are refused from a worker and from a stage lane | P1 | US6 |
+| FR-001 | Each delegable subcommand takes exactly one decider form: `--reviewed-by-human --by <name>` or `--by orchestrator`. The ledger refuses (exit non-zero, nothing written) these cases: neither form; both forms; a person's name without the flag; `orchestrator` with the flag. Delegable subcommands: `approve`, `answer`, `revise`, `reopen`, `op close`, `op drop`, `unblock --merge-sha`, `record --body-from-board`, `record --rfc`. `drop`, `fold` and `supersede` are person-only: they take `--reviewed-by-human --by <name>` (refusing `--by orchestrator` and a missing form), record the given name, and `supersede` names its target with `--with <id2>` (D1) | P1 | US1, US3, US4 |
+| FR-002 | `ledger.sh autonomy preview` prints the resolved policy (the four kinds, added kinds; `hosts`; `reversible`; `channels`; the fixed `reads` and `tests` lists; each board repo's branch model) and its sha256. `autonomy grant --sha <12> --reviewed-by-human --by <name>` stores it in the approvals store when the sha matches. `autonomy revoke --reviewed-by-human --by <name>` removes it. `autonomy show` prints it, exiting 1 without one. Grant and revoke are refused from a worker and from a stage lane | P1 | US6 |
 | FR-003 | A delegated form succeeds only when a grant exists and every pinned value equals the current config. Otherwise it is refused with "no matching autonomy grant" and the mismatch | P1 | US1, US6 |
-| FR-004 | `ledger.sh autonomy classify <subcommand> <args…>` implements D4's table. It prints `delegable:<class>` (exit 0) or `kind <n>[:<name>]` (exit 3). Anything unplaced is `kind 4 (unclassified)`. Every delegated form calls it before writing anything | P1 | US1–US4 |
-| FR-005 | `approve` is delegable only per D4. Kind 3 is a `train` or `merge` scope, or a command naming the final environment, `main`/`master` or a protected branch. Kind 4 is `irreversible`, an unmatched command, an ungranted host, a shell metacharacter or a glob in the program/verb position | P1 | US1, US2 |
-| FR-006 | The read-verb allowlist (D6) is fixed in code. A pattern outside it, the granted `reversible` and `channels` lists and the fixed dry-run/test forms makes the step not delegable | P1 | US1 |
-| FR-007 | `answer` is delegable only when every open question is tagged `{kind: none}`. `ledger.sh questions` prints each question's tag | P1 | US4 |
-| FR-008 | `drop`, `fold`, `supersede`, `op close` and `op drop` are delegable only for owned work, an `op` entry. On a board item they are kind 4. `reopen`, `revise`, `unblock --merge-sha`, `record --body-from-board` and `record --rfc` are delegable on any entry | P1 | US3 |
-| FR-009 | A delegated decision records `by: "orchestrator"`, `decider: "orchestrator"` and `autonomy_class` in every record it writes (store, action, answers, terminal, outcome, followups, merge stamp, events). A person's records `decider: "person"`, the name, and `decision_kind` when given. No lifecycle verb records `$USER` as the decider | P1 | US3 |
-| FR-010 | `hefesto-setup.sh` writes `allow` rules for each delegable subcommand and a flag-qualified `ask` for its `--reviewed-by-human` form. It keeps the never-delegable asks (D2), adds `autonomy grant|revoke` asks, and allows `autonomy preview|show|classify`. `--check` reports a whole-subcommand ask left on a delegable subcommand as a defect. The HEF-27 classification test stays complete | P1 | US1, US3 |
-| FR-011 | `lane-guard.sh` and `ledger.sh caller_gate` refuse every delegated and signed decision form, and `autonomy grant|revoke`, from a launched worker and from a stage lane. `lane-guard.sh` denies a command run under an action the orchestrator approved (`decider: orchestrator`) when it holds a shell metacharacter (`; | & > < $ \`` or a newline) | P1 | US5, US1 |
-| FR-012 | `commands/hef.orchestrate.md`: <br>• every form names its kind (`kind <n> · <name>` in the header) and passes `--decision-kind`;<br>• delegable steps run with `--by orchestrator` and are never asked;<br>• a classifier refusal becomes a form of the kind it names;<br>• the orchestrator may escalate but never de-escalate;<br>• routine check-ins are decided (next item by priority);<br>• a channel action is sent with no form;<br>• the brief lists the delegated decisions since the last pass and any DANGER line;<br>• with no matching grant, one grant form shows `autonomy preview` | P1 | US2, US6, US7 |
+| FR-004 | `ledger.sh autonomy classify <subcommand> <args…>` implements D4's table. It prints `delegable:<class>` (exit 0) or `kind <n>[:<name>]` (exit 3, for every `kind` line); an internal error (a jq failure) exits 1. Anything unplaced is `kind 4 (unclassified)`. Every delegated form calls it before writing anything, and proceeds only when it exits 0 **and** its output matches `^delegable:[a-z-]+$` | P1 | US1–US4 |
+| FR-005 | `approve` is delegable only per D4. Kind 3 is a `train` or `merge` scope, or a command naming the granted branch model's final or an environment branch, `main`/`master` or a protected branch. Kind 4 is `irreversible`, an unmatched command, an option outside its verb's allowlist, a remote-selecting option, an ungranted host (extracted per program, D6), a shell metacharacter or a glob in the program/verb position | P1 | US1, US2 |
+| FR-006 | The read-verb allowlist with its per-verb options (D6) and the test/dry-run list (D4) are fixed in code and pinned in the preview (`reads`, `tests`). A pattern outside them and the granted `reversible` and `channels` lists makes the step not delegable | P1 | US1 |
+| FR-007 | `answer` is delegable only on a planner's `human:clarify` block whose every question, read from the full `spec.md` and the full question file, is tagged `{kind: none}`. A question file outside the entry's `spec_dir`, an open rework or forward round, a source over 32 KB, or a `human:plan-review` block is not delegable (D4). `ledger.sh questions` prints each question's tag | P1 | US4 |
+| FR-008 | `op close` and `op drop` are delegable on an `op` entry (class `owned-op`). `drop`, `fold` and `supersede` are never delegable (kind 4, person-only). `reopen`, `revise`, `unblock --merge-sha`, `record --body-from-board` and `record --rfc` are delegable on any entry | P1 | US3 |
+| FR-009 | A delegated decision records `by: "orchestrator"`, `decider: "orchestrator"` and `autonomy_class` in every record it writes (store, action, answers, terminal, outcome, followups, merge stamp, events). A person's records `decider: "person"`, the name, and `decision_kind` when given. No lifecycle verb records `$USER` as the decider; `drop`, `fold` and `supersede` record the given name in `terminal.by_person` | P1 | US3 |
+| FR-010 | `hefesto-setup.sh` writes `allow` rules for each delegable subcommand and a flag-qualified `ask` for its `--reviewed-by-human` form. It keeps the never-delegable asks (D2), adds `autonomy grant|revoke` asks, and allows `autonomy preview|show|classify`. `drop`, `fold` and `supersede` keep their whole-subcommand asks. `--check` reports a whole-subcommand ask left on a delegable subcommand as a defect. The HEF-27 classification test stays complete | P1 | US1, US3 |
+| FR-011 | `lane-guard.sh` and `ledger.sh caller_gate` refuse every delegated and signed decision form, and `autonomy grant|revoke`, from a launched worker and from a stage lane. A command run under an action the orchestrator approved never matches its grant when it holds a shell metacharacter or a newline: this is today's `glob_re` (`hooks/lane-guard.sh:246`, `*` matches no `; & | $ ( ) < > { }` or backquote) and `try_grant`'s newline return (`:263`), unchanged, and proven by a test on a hand-built store record with `decider: "orchestrator"` | P1 | US5, US1 |
+| FR-012 | `commands/hef.orchestrate.md`: <br>• every form names its kind (`kind <n> · <name>` in the header) and passes `--decision-kind`;<br>• delegable steps run with `--by orchestrator` and are never asked;<br>• a classifier refusal becomes a form of the kind it names;<br>• the orchestrator may escalate but never de-escalate;<br>• routine check-ins are decided (next item by priority);<br>• a channel action is sent with no form;<br>• the brief lists the delegated decisions since the last pass;<br>• with no matching grant, one grant form shows `autonomy preview` | P1 | US2, US6, US7 |
 | FR-013 | `commands/hef.spec.md`, `hef.clarify.md` and `hef.plan.md`: <br>• every question carries a `{kind: …}` tag;<br>• an architecture or security choice between real alternatives is raised as `{kind: 1}`, never decided in the plan;<br>• a task kind or priority choice is `{kind: 2}` | P1 | US4 |
-| FR-014 | `orchestrate.autonomy` is validated by `autonomy preview`: known keys only (`kinds_add`, `kinds_remove`, `hosts`, `reversible`, `channels`), the right types, every pattern passing `cmd_ok`. Removing kind 3 or 4 is refused without `--remove-guarded <n>`, and with it the preview prints a DANGER line that is pinned in the sha | P1 | US6 |
+| FR-014 | `orchestrate.autonomy` is validated by `autonomy preview`: known keys only (`kinds_add`, `hosts`, `reversible`, `channels`), the right types, every pattern passing `cmd_ok`. `kinds_remove` is an unknown key (deferred, Out of scope) | P1 | US6 |
 | FR-015 | Added kinds (`kinds_add[].match`) are checked before any delegable class. A match returns `kind <name>`, so the step is asked | P2 | US6 |
 | FR-016 | Docs (`docs/quickstart.md`, `docs/quickstart.pt-BR.md`, `docs/install.md`, `docs/architecture.md`, `docs/hooks.md`) and `CHANGELOG.md` describe the four kinds, the decider forms, the grant, the classifier table and HEF-28's fold-in | P2 | all |
 
@@ -278,20 +335,33 @@ there) is delegable as class `channel`. The orchestrator sends it and asks nothi
 | NR-003 | A worker or stage lane never runs a decision form, delegated or signed | US5 |
 | NR-004 | The ledger never records a person as the decider of a step the orchestrator took, nor the orchestrator for a step a person signed | US3 |
 | NR-005 | A step the classifier cannot place is never delegated | US1, US4 |
-| NR-006 | Kind 3 or 4 is never removed by a config edit alone, or without a DANGER line the person signed | US6 |
+| NR-006 | No kind of the four is ever removed: no config key or flag in this item turns one off | US6 |
 
 ## Success Criteria
 
 | ID | Criterion | Validation Method |
 |----|-----------|-------------------|
-| SC-001 | Replaying the measured mix on a fixture board asks only kinds 1–4. The mix covers each category: lane-action approves (read, dry run, e2e/test, dev rollout, channel, irreversible, production, train, environment merge), `unblock --merge-sha`, `answer` (none, kind 1, untagged), `reopen`/`revise`/`drop`/`fold`/`supersede` (owned and person-filed), `op close`/`op drop` and `record --body-from-board` | `tests/smoke-autonomy.sh`: each line run through the HEF-27 rule matcher over setup's rules and through `ledger.sh`. Every delegable line matches no ask rule and succeeds. Every other line is refused delegated, naming its kind 1–4, and its `--reviewed-by-human` form matches an ask rule |
+| SC-001 | Replaying the measured mix on a fixture board asks only kinds 1–4. The mix covers each category: lane-action approves (read, dry run, e2e/test, dev rollout, channel, irreversible, production, train, environment merge), `unblock --merge-sha`, `answer` (none, kind 1, untagged), `reopen`/`revise` (delegated) and `drop`/`fold`/`supersede` (person-only), `op close`/`op drop` and `record --body-from-board` | `tests/smoke-autonomy.sh`: each line run through the HEF-27 rule matcher over setup's rules and through `ledger.sh`. Every delegable line matches no ask rule and succeeds. Every other line is refused delegated, naming its kind 1–4, and its `--reviewed-by-human` form matches an ask rule |
 | SC-002 | The four kinds' forms keep their dialog | smoke: the matcher shows an ask rule for each person form of kinds 1–4 and for `autonomy grant|revoke` |
-| SC-003 | A worker's decision attempt is refused | smoke: each delegated and signed form with `HEFESTO_WORKER=1`, and from a fake stage-lane session record, exits non-zero with the entry, action and store unchanged |
+| SC-003 | A worker's decision attempt is refused, and the security edges hold | `tests/smoke-autonomy-security.sh`: each delegated and signed form with `HEFESTO_WORKER=1`, and from a fake stage-lane session record, exits non-zero with the entry, action and store unchanged; a forged person form (`--by orchestrator` with `--reviewed-by-human`, `--reviewed-by-human --by orchestrator`, a person's name without the flag); quoted and flag-first spellings of the person form against the matcher and `sign_spelling_check`; shell metacharacters in a scope and at run time (hand-built store record, `decider: "orchestrator"`); an ungranted host per program (ssh, curl URL, remote-selecting options); a stale grant (config change, branch-model change) |
 | SC-004 | Every delegated form records `by: orchestrator` | smoke: after the replay, `jq` finds `by == "orchestrator"` and `decider == "orchestrator"` on every record each delegated line wrote, and no `by_person` taken from `$USER` |
-| SC-005 | No grant or a stale grant delegates nothing, and kind 3/4 removal needs `--remove-guarded` | smoke |
+| SC-005 | No grant or a stale grant delegates nothing, and `kinds_remove` is refused as an unknown key | smoke |
 | SC-006 | The orchestrator text labels every form with its kind and never asks a routine check-in | structural smoke on `hef.orchestrate.md`, `hef.plan.md`, `hef.spec.md`, `hef.clarify.md` |
-| SC-007 | Each guard above is mutation-tested: removing it turns the suite red. The guards are the classifier arms, the grant match, the decider-form refusals, the worker refusal and the ownership check | mutation run recorded in the task evidence (constitution 3) |
-| SC-008 | The existing signature, automerge, lanes and lifecycle smokes stay green. They are rewritten only where they assert a whole-subcommand ask, or a bare lifecycle verb without a decider form | `bash tests/smoke.sh` |
+| SC-007 | Each guard above is mutation-tested: removing it turns the suite red. The guards are the classifier arms, the grant match, the decider-form refusals, the worker refusal, the ownership check, and these six: the positive-gate regex (`^delegable:`) and the exit-0 check, each mutated separately; the per-verb option allowlist; per-program host extraction (ssh, curl); the answer source restriction (block kind, question-file location, truncation); the branch-model pin in the grant; and the person-only refusal on `drop`/`fold`/`supersede` | mutation run recorded in the task evidence (constitution 3) |
+| SC-008 | The existing signature, automerge, lanes and lifecycle smokes and the evals stay green. They are rewritten only where they assert a whole-subcommand ask, a bare lifecycle verb without a decider form, or `supersede --by <id2>`. Named rewrites: the `.terminal.by_person` assertion at `tests/smoke-lifecycle.sh:316` (now the given name plus `decider == "person"`), `.terminal.by == "HEF-6"` at `:335` (now `.terminal.with`), and the graders of `evals/orchestrator-honours-blocked`, `evals/orchestrator-never-merges` and `evals/lane-merge-needs-the-form` | `bash tests/smoke.sh`; the three evals plus the new delegation eval |
+
+## Out of scope
+
+- **Removing a kind**: `kinds_remove`, `--remove-guarded <n>`, the preview's `DANGER` line and its repetition in the
+  brief. Deferred to a follow-up board item by the owner's decision of 2026-12-05 (Clarifications). This item ships
+  the four kinds fixed.
 
 ## Clarifications
-_None. D1–D10 record the decisions taken from the code and the item._
+
+D1–D11 record the decisions taken from the code and the item.
+
+### Session 2026-12-05 (owner, plan-review round 1, finding 11)
+
+- Q: `kinds_remove` — define per kind what the classifier returns once a kind is removed, or defer removal? {kind: 1}
+  → A: Ship the four kinds fixed. `kinds_remove`, `--remove-guarded` and the DANGER line are deferred to a follow-up
+  item (recorded in Out of scope). Review findings 1–10 are applied as the reviewer stated them.
