@@ -314,8 +314,11 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
    (`<n>`: the kind the form's header named.) It prints back what it recorded between `<<<recorded-begin` and
    `recorded-end>>>`: show the person that text (it is
    their own; it may itself contain those markers — the last `recorded-end>>>` closes it, and the sha256 is the anchor).
-   `revise` is delegated — `ledger.sh revise <id> --by orchestrator --notes-file <f>` with the person's change notes
-   from the plan-approval form (the rework is reversible; the plan comes back for approval). Write only what the person
+   **Request changes** on the plan-approval form is the person's choice, recorded in their form:
+   `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh revise <id> --reviewed-by-human --by "<name>" --notes-file <f> --decision-kind 1`
+   with their notes (it needs no grant, and records decider person). `revise` is delegated only for a rework you decide
+   yourself — `ledger.sh revise <id> --by orchestrator --notes-file <f>` (reversible; the plan comes back for approval,
+   and the review rounds keep their cap) — never with the person's notes. Write only what the person
    answered — never an answer they did not give, never text taken from the questions. A delegated answer (every
    question `{kind: none}`) is yours: `ledger.sh answer <id> --by orchestrator --file <f>`, the best-practice answer to
    each question, and the brief lists it.

@@ -95,9 +95,11 @@ kind 3|FR-005|git push origin --all
 kind 3|FR-005|git push origin --mirror
 kind 3|FR-005|git push origin -o ci.skip
 kind 3|FR-005|git push origin --all feature/x
+kind 3|FR-005|git push origin --force feature/x
+kind 3|FR-005|git push origin -o ci.skip feature/x
+kind 3|FR-005|make deploy ENV=stg
+kind 3|FR-005|make deploy --branch=dev
 delegable:reversible|FR-005|git push origin feature/x
-delegable:reversible|FR-005|git push origin --force feature/x
-delegable:reversible|FR-005|git push origin -o ci.skip feature/x
 delegable:reversible|FR-005|make deploy qa
 EOF
 AU_PLOOP='/^au_token_guarded()/,/^}/s/^    while IFS= read -r g; do .*$/    :/'
@@ -107,15 +109,17 @@ au_bmut "$AU_PLOOP; $AU_PMAIN" 'make deploy origin/master' "the protected globs 
 au_bmut "$AU_PLOOP; $AU_PMAIN" 'git push origin main' "the protected globs and the main/master names removed, yet git push origin main was still kind 3 (FR-005)"
 AU_PHEAD='/^au_token_guarded()/,/^}/s/^  case "\$(au_lower "\${1#+}")" in head|@) return 0 ;; esac/  :/'
 au_bmut "$AU_PHEAD" 'git push origin HEAD' "HEAD no longer guarded, yet git push origin HEAD was still kind 3 (FR-005)"
-au_bmut "$AU_PHEAD" 'git push origin +HEAD' "HEAD no longer guarded, yet git push origin +HEAD was still kind 3 (FR-005)"
+au_bmut "$AU_PHEAD" 'make deploy +HEAD' "HEAD no longer guarded, yet make deploy +HEAD was still kind 3 (FR-005)"   # a push of +HEAD is outside the push grammar anyway
 au_bmut "$AU_PHEAD" 'git push origin @' "HEAD and @ no longer guarded, yet git push origin @ was still kind 3 (FR-005)"
-AU_PIMPL='s/^  au_push_implicit "\$1" && return 0$/  :/'
-au_bmut "$AU_PIMPL" 'git push origin --force' "the no-refspec push check removed, yet git push origin --force was still kind 3 (FR-005)"
-au_bmut "$AU_PIMPL" 'git push origin --all' "the no-refspec push check removed, yet git push origin --all was still kind 3 (FR-005)"
-au_bmut '/^au_push_implicit()/,/^}/s/^      --all|--mirror) return 0 ;;$/      --all|--mirror) ;;/' 'git push origin --all feature/x' "--all/--mirror no longer guarded, yet git push origin --all feature/x was still kind 3 (FR-005)"
-au_bmut '/^au_push_implicit()/,/^}/s/ skip=1 ;;/ ;;/' 'git push origin -o ci.skip' "the option-value skip removed, yet git push origin -o ci.skip was still kind 3 (FR-005)"
+AU_PGRAM='s/^    au_push_outside_grammar "\$c" && .*$/    :/'
+au_bmut "$AU_PGRAM" 'git push origin --force' "the push grammar removed, yet git push origin --force was still kind 3 (FR-005)"
+au_bmut "$AU_PGRAM" 'git push origin --all feature/x' "the push grammar removed, yet git push origin --all feature/x was still kind 3 (FR-005)"
+au_bmut "$AU_PGRAM" 'git push origin -o ci.skip feature/x' "the push grammar removed, yet a push option was still kind 3 (FR-005)"
+# F29 (round 2): a guarded branch after = — the token split on = is what makes ENV=stg and --branch=dev promotions
+au_bmut 's/ :=\\t/ :\\t/' 'make deploy ENV=stg' "= dropped from the token split, yet make deploy ENV=stg was still kind 3 (FR-005)"
+au_bmut 's/ :=\\t/ :\\t/' 'make deploy --branch=dev' "= dropped from the token split, yet make deploy --branch=dev was still kind 3 (FR-005)"
 AU_LG=""; au_cfg "$AU_POL"; au_grant
-[ "$au_fail" -eq 0 ] && ok "release/1.2 and refs/heads/release/1.0 under protected release/*, origin/master and main (no environment), HEAD, +HEAD, head, HEAD:<x>, @, +@, @:<x>, a push naming no branch (--force, -f, -o <v>) and --all/--mirror are kind 3; feature/x (forced or with -o) and qa stay reversible; $au_mc mutations caught — the protected-glob loop, the main/master names (with the loop: branches_model protects main too), HEAD and @, the no-refspec check, --all/--mirror, the option-value skip (autonomy-policy/FR-005)"
+[ "$au_fail" -eq 0 ] && ok "release/1.2 and refs/heads/release/1.0 under protected release/*, origin/master and main (no environment), HEAD, +HEAD, head, HEAD:<x>, @, +@, @:<x>, a push naming no branch, --all/--mirror, any push option and ENV=stg / --branch=dev are kind 3; git push origin feature/x and qa stay reversible; $au_mc mutations caught — the protected-glob loop, the main/master names, HEAD and @, the push grammar, the = in the token split (autonomy-policy/FR-005)"
 
 # --- F27: the grant's --sha is 12 to 64 hex digits of the preview's sha256 --------------------------------------------
 # autonomy-policy/FR-002
@@ -135,6 +139,199 @@ au_kill "$(au_passes "${au_sl[2]}")" "the --sha pattern relaxed to {0,64}, yet a
 AU_LG=""; rm -rf -- "${au_md:?}"
 au_ledger_ok "autonomy revoke --reviewed-by-human --by Ana" "the revoke of the mutant's grant"
 [ "$au_fail" -eq 0 ] && ok "autonomy grant with no --sha, an empty --sha, an 11-digit prefix or a non-hex --sha is refused and stores nothing; $au_mc mutations caught — the {12,64} pattern (autonomy-policy/FR-002)"
+
+# --- code review round 2 (Amendment A1, T027): one regression row per cause, each with a mutant ------------------------
+# Unit rows run au_classify_action over the real hooks (or a mutated copy of ledger-autonomy-cmds.sh) with a grant the
+# fixture board cannot build: api guards dev/stg/release/*, ssh to app1 and three reversible patterns are granted.
+AU_UG='{"kinds_add": [], "hosts": ["app1"], "reversible": ["git push origin *", "ssh * systemctl restart *", "/usr/local/bin/docker restart *"],
+  "channels": [], "read_paths": [], "excluded": {"api": ["docker"]}, "branches": {"api": {"final": "main", "environments": ["dev", "stg"], "protected": ["release/*"]}}}'
+# shellcheck disable=SC2154  # au_t is part 21's fixture root (sourced before this part)
+git init -q -b main "$au_t/clean"   # the default repository the push-remap check reads: no push config of its own
+au_ucls() { # au_ucls <cmds file> <command> [dir to run in] → au_classify_action's line
+  # shellcheck disable=SC1090  # the real ledger-autonomy-cmds.sh or a mutated copy of it
+  ( cd "${3:-$au_t/clean}" && . "$REPO/hooks/ledger-autonomy.sh" && . "$1" \
+    && au_classify_action "$(jq -nc --arg c "$2" '{scope: {irreversible: false, kind: null, repo: null, commands: [$c]}}')" "$AU_UG" ) 2>&1
+}
+au_urow() { # au_urow <want prefix> <command> [dir]
+  local o; o="$(au_ucls "$REPO/hooks/ledger-autonomy-cmds.sh" "$2" "${3:-}")"
+  [ "${o#"$1"}" != "$o" ] || { bad "approve scope '$2' must classify as '$1' — got: $(head -c 200 <<<"$o") (autonomy-policy/FR-005)"; au_fail=1; }
+}
+au_umut() { # au_umut <sed program> <command> <what> [dir] — the real classifier asks; the mutant delegates
+  local m="$au_t/umut-cmds.sh" o
+  sed "$1" "$REPO/hooks/ledger-autonomy-cmds.sh" > "$m"
+  cmp -s "$m" "$REPO/hooks/ledger-autonomy-cmds.sh" && { bad "autonomy mutation did not apply (ledger-autonomy-cmds.sh): $1"; au_fail=1; return; }
+  o="$(au_ucls "$REPO/hooks/ledger-autonomy-cmds.sh" "$2" "${4:-}")"
+  case "$o" in kind*) ;; *) bad "control: '$2' must be asked — got: $(head -c 200 <<<"$o")"; au_fail=1; return ;; esac
+  o="$(au_ucls "$m" "$2" "${4:-}")"
+  case "$o" in delegable:*) au_mc=$((au_mc + 1)) ;; *) bad "mutation survived: $3"; au_fail=1 ;; esac
+}
+
+# autonomy-policy/FR-005
+head_ "Autonomy review round 2: git push is an allow-grammar; ssh's host before any pattern; exclusions by prefix form and path (HEF-61, F1 F2 F3 F4 F5 F10)"
+au_fail=0; au_mc=0
+for au_c in 'git push origin' 'git push origin --recurse-submodules no' 'git push origin --exe git-receive-pack' 'git push origin --push-opt ci.skip' \
+  'git push origin :' 'git push origin +:' 'git push origin feature :' 'git push origin feature/x -o merge_request.create -o merge_request.merge_when_pipeline_succeeds' \
+  'git -C . push origin feature/x' 'git push upstream feature/x' 'git push origin feature/x feature/y'; do au_urow "kind 3" "$au_c"; done
+au_urow "kind 4" 'ssh evil.example systemctl restart api'; au_urow "kind 4" 'ssh root@10.0.0.9 systemctl restart api'
+au_urow "kind 4" '/usr/local/bin/docker restart api'
+au_urow delegable:reversible 'git push origin feature/x'; au_urow delegable:reversible 'ssh app1 systemctl restart api'
+# F3: a repo whose push.default (or remote.origin.push) remaps a branch — the one delegable form is asked there
+au_n=0
+for au_k in "push.default upstream" "push.default tracking" "remote.origin.push refs/heads/*:refs/heads/dev"; do
+  au_n=$((au_n + 1)); au_rp="$au_t/remap-$au_n"; git init -q -b main "$au_rp"
+  # shellcheck disable=SC2086  # the key and its value, two words
+  git -C "$au_rp" config $au_k
+  au_urow "kind 3" 'git push origin feature/x' "$au_rp"
+done
+au_umut 's/^  au_push_remapped$/  return 1/' 'git push origin feature/x' "the remap check removed, yet push.default upstream still asked the push (FR-005)" "$au_t/remap-1"
+au_umut 's/\[ "\${#ws\[@\]}" -eq 4 \]/[ "${#ws[@]}" -ge 4 ]/' 'git push origin feature/x -o merge_request.create' "the four-word form relaxed, yet a trailing push option was still kind 3 (FR-005)"
+au_umut 's/ && \[\[ "\${ws\[3\]}" =~ \$AU_PLAIN_REF_RE \]\]//' 'git push origin :' "the plain-ref check removed, yet the matching refspec : was still kind 3 (FR-005)"
+au_umut 's/^  if \[ "\${w\[0\]}" = ssh \]; then .*$/  :/' 'ssh evil.example systemctl restart api' "ssh's host check before the patterns removed, yet ssh to an ungranted host was still kind 4 (FR-005)"
+au_umut 's/ || au_in "\${w\[0\]##\*\/}" excluded "\$2"//' '/usr/local/bin/docker restart api' "the excluded check by a path's last component removed, yet /usr/local/bin/docker was still kind 4 (FR-005)"
+# F5: the preview's excluded names, from the prefix form and a path entry
+au_xd="$au_t/excl"; mkdir -p "$au_xd/.claude" "$au_t/excl-profile"
+printf '{"sandbox": {"excludedCommands": ["docker:*", "kubectl", "/opt/bin/helm *"]}}\n' > "$au_xd/.claude/settings.json"
+# shellcheck disable=SC1090,SC2034  # the real ledger-autonomy.sh or a mutated copy; HERE is read by its au_excluded_of
+au_xof() { ( HERE="$REPO/hooks"; CLAUDE_CONFIG_DIR="$au_t/excl-profile"; . "$1" && au_excluded_of "$au_xd" ) 2>&1; }
+au_o="$(au_xof "$REPO/hooks/ledger-autonomy.sh")"
+[ "$(jq -c . <<<"$au_o" 2>/dev/null)" = '["/opt/bin/helm","docker","helm","kubectl"]' ] \
+  || { bad "au_excluded_of must read docker:* as docker and /opt/bin/helm as helm too (autonomy-policy/FR-005) — got: $(head -c 200 <<<"$au_o")"; au_fail=1; }
+sed 's/ | split(":")\[0\] | select(length > 0) | ., (split("\/") | last) | select(length > 0)\]/]/' "$REPO/hooks/ledger-autonomy.sh" > "$au_t/umut-au.sh"
+if cmp -s "$au_t/umut-au.sh" "$REPO/hooks/ledger-autonomy.sh"; then bad "autonomy mutation did not apply (ledger-autonomy.sh): the prefix-form split"; au_fail=1
+elif jq -e 'any(.[]; . == "docker")' <<<"$(au_xof "$au_t/umut-au.sh")" >/dev/null 2>&1; then bad "mutation survived: the prefix-form split removed, yet docker:* still excluded docker (FR-005)"; au_fail=1
+else au_mc=$((au_mc + 1)); fi
+[ "$au_fail" -eq 0 ] && ok "round 2 approve: only git push origin <plain ref> delegates — no refspec, an option or its abbreviation, : and +:, push options, git -C, another remote, two refspecs, and a push.default upstream|tracking or remote.origin.push repo are kind 3; ssh to an ungranted host is kind 4 under a granted ssh pattern; an excluded program by path is kind 4; docker:* and a path entry exclude their program; $au_mc mutations caught (autonomy-policy/FR-005)"
+
+# autonomy-policy/FR-007
+head_ "Autonomy review round 2: answer — a <!-- in prose hides nothing; heading, numbered and table questions; an answered CLR record; untagged rows (HEF-61, F6 F9 F18 F28)"
+au_fail=0; au_mc=0; AU_LG=""; au_grant
+au_spec HEF-320 "$AU_NONE"$'\n''Note: keep the template marker <!-- where it is.'$'\n'"$AU_NC plaintext tokens or KMS? {kind: 1}]"$'\n''<!-- end of clarifications -->'
+au_qentry HEF-320 human:clarify "$AU_SD" ""; au_ans 3 "kind 1: architecture/security" HEF-320
+while IFS='^' read -r au_id au_q; do
+  au_spec "$au_id" "$AU_NONE" "Q1: a best-practice question {kind: none}"$'\n'"$au_q"; au_qentry "$au_id" human:clarify "$AU_SD" "$AU_QP"
+  au_ans 3 "kind 4: unclassified" "$au_id"
+done <<'EOF'
+HEF-321^## Q2: Postgres or SQLite for the store?
+HEF-322^1. Q3: OAuth or API keys?
+HEF-323^| Q4: | encrypt at rest? |
+HEF-324^Q2: plaintext tokens or KMS?
+HEF-325^- [Needs clarification: plaintext tokens or KMS?]
+EOF
+au_spec HEF-326 "$AU_NONE"$'\n\n''## Clarifications'$'\n\n''### CLR-001: session store [Architecture] {kind: 1}'$'\n''**Decision**: the existing Postgres table'
+au_qentry HEF-326 human:clarify "$AU_SD" ""; au_ans 0 "delegable:answer" HEF-326
+au_amut HEF-320 's/ } else { o = o s; s = "" } } }/ } else { o = o substr(s, 1, i - 1); s = ""; inc = 1 } } }/' "an unclosed mid-line <!-- opened a comment, yet the <!-- in prose still hid nothing (FR-007)"
+AU_QMK='s/(\[-\*>#|\]+|\[0-9\]+\[.)\])/[-*>]+/'
+au_amut HEF-321 "$AU_QMK" "the heading/numbered/table markup removed, yet ## Q2: was still a question (FR-007)"
+au_amut HEF-322 "$AU_QMK" "the heading/numbered/table markup removed, yet 1. Q3: was still a question (FR-007)"
+au_amut HEF-323 "$AU_QMK" "the heading/numbered/table markup removed, yet | Q4: | was still a question (FR-007)"
+au_amut HEF-324 's/)\*q\[0-9\]+/)*qq[0-9]+/' "the Q<n> marker removed, yet an untagged Q2: was still a question (FR-007, F28)"
+au_amut HEF-325 's/l ~ \/needs clarification\//$0 ~ \/NEEDS CLARIFICATION\//' "NEEDS CLARIFICATION made case-sensitive, yet an untagged lower-case marker was still a question (FR-007, F28)"
+au_mut ledger-autonomy.sh 's/clr-\[0-9\]+\/ { next }/clr-[0-9]+\/ { }/'
+au_kill "$(au_passes "autonomy classify answer HEF-326" >/dev/null || echo caught)" "the CLR skip removed, yet an answered CLR-001 {kind: 1} still let the all-none block be delegated (FR-007)"
+# shellcheck disable=SC2034  # AU_LG is read by part 21's au_lg (sourced): empty means the real ledger again
+AU_LG=""
+[ "$au_fail" -eq 0 ] && ok "answer: a <!-- in prose hides no later {kind: 1}; an untagged ## Q2:, 1. Q3:, | Q4: |, Q2: and lower-case marker are each kind 4 beside a {kind: none}; an answered ### CLR-001 {kind: 1} is no open question; $au_mc mutations caught (autonomy-policy/FR-007)"
+
+# autonomy-policy/FR-001 autonomy-policy/FR-009 autonomy-policy/FR-008
+head_ "Autonomy review round 2: no delegated RFC re-pin after plan approval; one --by per call; the intake clear and withdrawn actions carry the decider (HEF-61, F7 F23 F24 F25)"
+au_fail=0; au_mc=0; AU_LG=""
+au_entry HEF-11 '.phase = "tasks" | .reviewed = [{kind: "human:plan-approval", by: "Ana", decider: "person"}]'
+au_row "kind 1" "record HEF-11 --rfc --by orchestrator"
+au_entry HEF-21 '.phase = "plan"'; au_row delegable "record HEF-21 --rfc --by orchestrator"
+au_entry OP-30 '.item_kind = "op" | .phase = "queued"'
+au_refused "both decider forms, the person's last (autonomy-policy/FR-001)" - "op close OP-30 --outcome-file $RF --by orchestrator --reviewed-by-human --by Ana" "$AU_LD/OP-30.json"
+au_refused "two --by, orchestrator last (autonomy-policy/FR-001)" - "op close OP-30 --outcome-file $RF --by Ana --by orchestrator" "$AU_LD/OP-30.json"
+au_draft OP-31 --to deployer --commands 'df -h' && au_a31="$AU_AID"
+au_ledger_ok "op close OP-31 --outcome-file $RF --by orchestrator" "a delegated op close withdrawing a pending action"
+jq -e '.status == "withdrawn" and .withdrawn.by == "orchestrator" and .withdrawn.decider == "orchestrator" and .withdrawn.autonomy_class == "owned-op"' "$AU_LD/actions/${au_a31:-none}.json" >/dev/null 2>&1 \
+  || { bad "the action a delegated op close withdraws must carry by, decider orchestrator and autonomy_class owned-op (autonomy-policy/FR-009) — got: $(jq -c .withdrawn "$AU_LD/actions/${au_a31:-none}.json" 2>&1 | head -c 200)"; au_fail=1; }
+au_intake() { au_entry "$1" ".phase = \"intake\" | $(au_block human:intake)"; }
+au_intake_ok() { jq -e '.reviewed[-1] | .kind == "human:intake" and .by == "Ana" and .decider == "person" and .decision_kind == "1"' "$AU_LD/$1.json" >/dev/null 2>&1; }
+au_intake HEF-330; au_ledger_ok "unblock HEF-330 --reviewed-by-human --by Ana --decision-kind 1" "the intake clear"
+au_intake_ok HEF-330 || { bad "the intake clear must record decider person and decision_kind 1 (autonomy-policy/FR-009) — got: $(jq -c '.reviewed' "$AU_LD/HEF-330.json" 2>&1 | head -c 200)"; au_fail=1; }
+au_intake HEF-331; au_ledger_fails "unblock HEF-331 --reviewed-by-human --by Ana --decision-kind 9x" "--decision-kind must be" "a malformed --decision-kind on the intake clear"
+au_mut ledger-autonomy.sh 's/\.kind == "human:plan-approval")/.kind == "no-such-kind")/'
+au_kill "$(au_passes "record HEF-11 --rfc --by orchestrator")" "the plan-approval check removed, yet a delegated re-pin after the person's approval was still refused (D4)"
+au_entry OP-32 '.item_kind = "op" | .phase = "queued"'
+au_mut ledger-autonomy.sh 's/^  \[ -z "\$AU_BY_SET" \] || die .*$/  :/'
+au_kill "$(au_passes "op close OP-32 --outcome-file $RF --by Ana --by orchestrator")" "the one---by check removed, yet --by Ana --by orchestrator was still refused (FR-001)"
+AU_LG=""; au_draft OP-33 --to deployer --commands 'df -h' && au_a33="$AU_AID"
+au_mut ledger-actions.sh 's/({by: \$by} + \$d + {at/({by: $by} + {at/'
+au_lg op close OP-33 --outcome-file "$RF" --by orchestrator >/dev/null 2>&1
+jq -e '.withdrawn.decider == "orchestrator"' "$AU_LD/actions/${au_a33:-none}.json" >/dev/null 2>&1 || au_mc=$((au_mc + 1))
+jq -e '.withdrawn.decider == "orchestrator"' "$AU_LD/actions/${au_a33:-none}.json" >/dev/null 2>&1 && { bad "mutation survived: the decider dropped from the withdrawn record, yet it still carried decider orchestrator (FR-009)"; au_fail=1; }
+au_mut ledger.sh 's/^        au_person_form "\$KIND" unblock ;;$/        ;;/'
+au_intake HEF-332; au_lg unblock HEF-332 --reviewed-by-human --by Ana --decision-kind 1 >/dev/null 2>&1
+if au_intake_ok HEF-332; then bad "mutation survived: the intake clear's person form removed, yet its record still named decider person (FR-009)"; au_fail=1; else au_mc=$((au_mc + 1)); fi
+# shellcheck disable=SC2034  # AU_LG is read by part 21's au_lg (sourced): empty means the real ledger again
+AU_LG=""
+[ "$au_fail" -eq 0 ] && ok "record --rfc --by orchestrator after a person's plan approval is kind 1, before it delegated; two --by (either order, with or without the flag) are refused, nothing written; a withdrawn action and the intake clear carry the decider (and decision_kind); $au_mc mutations caught (autonomy-policy/FR-001, FR-008, FR-009)"
+
+# autonomy-policy/FR-002 autonomy-policy/FR-010
+head_ "Autonomy review round 2: an external board's own exclusions are pinned; an older root's quoted --merge-sha and --rfc are denied (HEF-61, F8 F17)"
+au_fail=0; au_mc=0; AU_LG=""
+au_xb="$au_t/xb"; mkdir -p "$au_xb/board/.claude" "$au_xb/api"
+for au_r in board api; do git init -q -b main "$au_xb/$au_r" && git -C "$au_xb/$au_r" -c user.email=t@t -c user.name=t commit -q --allow-empty -m i; done
+printf '%s\n' '{"source": "tasks-repo", "root": "tasks", "name": "b", "repos": {"api": "../api"}, "orchestrate": {"autonomy": {"hosts": ["app1"]}}}' > "$au_xb/board/.claude/project-status.json"
+printf '%s\n' '{"sandbox": {"excludedCommands": ["docker *"]}}' > "$au_xb/board/.claude/settings.local.json"
+au_xprev() { (cd "$au_xb/board" && env -u HEFESTO_TRUSTED_TOP -u HEFESTO_TRUSTED_BOARD -u HEFESTO_WORKER -u HEFESTO_LEDGER_DIR CLAUDE_CONFIG_DIR="$AU_CFGDIR" \
+  bash "$1" autonomy preview </dev/null 2>&1 | sed '/^sha256: /d'); }
+au_p="$(au_xprev "$REPO/hooks/ledger.sh")"
+jq -e '.excluded["(board)"] | any(.[]; . == "docker")' <<<"$au_p" >/dev/null 2>&1 \
+  || { bad "an external board's preview must pin the board project's own exclusions under (board) (autonomy-policy/FR-002) — got: $(jq -c .excluded <<<"$au_p" 2>&1 | head -c 200)"; au_fail=1; }
+au_o="$( (. "$REPO/hooks/ledger-autonomy.sh" && . "$REPO/hooks/ledger-autonomy-cmds.sh" && au_classify_action '{"scope": {"kind": null, "irreversible": false, "commands": ["docker ps"]}}' "$au_p") 2>&1)"
+[ "${au_o#kind 4}" != "$au_o" ] || { bad "docker ps, excluded in the board's settings, must be kind 4 under that preview (autonomy-policy/FR-005) — got: $au_o"; au_fail=1; }
+au_mut ledger-autonomy.sh 's/^  if is_external; then x=\$(au_board_excluded) .*$/  :/'
+jq -e '.excluded["(board)"]' <<<"$(au_xprev "$AU_LG")" >/dev/null 2>&1 || au_mc=$((au_mc + 1))
+jq -e '.excluded["(board)"]' <<<"$(au_xprev "$AU_LG")" >/dev/null 2>&1 && { bad "mutation survived: the board's exclusions dropped, yet the preview still had them (FR-002)"; au_fail=1; }
+AU_LG=""
+# F17: a session whose excluded helper is an older root's ledger (no ledger-autonomy.sh beside it)
+au_old="$au_t/oldroot"; mkdir -p "$au_old/hooks"; printf '#!/bin/bash\n' > "$au_old/hooks/ledger.sh"
+jq -nc --arg l "$AU_LD" --arg x "$au_old/hooks/ledger.sh *" '{title: "r-orchestrator", role: "orchestrator", name: "orchestrator", lanes: true, worker: false, ledger: $l, excluded: [$x]}' \
+  > "$HOME/.cache/hefesto/sessions/sid-au-old-0001.json"
+au_ogdec() { jq -nc --arg c "$2" --arg d "$AU_W" '{tool_name: "Bash", tool_input: {command: $c}, session_id: "sid-au-old-0001", cwd: $d}' \
+  | bash "$1" 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision // "none"' 2>/dev/null; }
+for au_f in merge-sha rfc; do
+  [ "$(au_ogdec "$REPO/hooks/lane-guard.sh" "$au_old/hooks/ledger.sh unblock HEF-1 \"--$au_f\" abc")" = deny ] \
+    || { bad "lane-guard must deny a quoted \"--$au_f\" on an older root's ledger, whose asks still name it (autonomy-policy/FR-010)"; au_fail=1; }
+done
+au_mut lane-guard.sh 's/|| flags+=(--merge-sha --rfc)/|| :/'
+[ "$(au_ogdec "$au_md/lane-guard.sh" "$au_old/hooks/ledger.sh unblock HEF-1 \"--merge-sha\" abc")" = deny ] \
+  && { bad "mutation survived: the older root's flags dropped, yet a quoted --merge-sha was still denied (FR-010)"; au_fail=1; } || au_mc=$((au_mc + 1))
+AU_LG=""; rm -f "$HOME/.cache/hefesto/sessions/sid-au-old-0001.json"
+[ "$au_fail" -eq 0 ] && ok "an external board pins its own exclusions under (board), so docker ps excluded there is kind 4; an older root's quoted --merge-sha and --rfc are denied; $au_mc mutations caught (autonomy-policy/FR-002, FR-005, FR-010)"
+
+# autonomy-policy/FR-009 autonomy-policy/FR-007
+head_ "Autonomy review round 2: the plan launcher tells the planner who answered — a delegated answer is never the person's (HEF-61, F16)"
+au_fail=0; au_mc=0
+au_f16() { # au_f16 <hooks dir of session-launch.sh> → the dry-run plan prompt after an answer recorded --by orchestrator
+  local T="$au_t/f16" W="$au_t/f16/w"
+  rm -rf -- "$T"; mkdir -p "$T/home" "$T/profile"
+  ( export HOME="$T/home" CLAUDE_CONFIG_DIR="$T/profile" HEFESTO_GH_BIN="$T/no-gh"
+    unset CLAUDE_CODE_SESSION_ID HEFESTO_WORKER HEFESTO_LAUNCHER HEFESTO_TRUSTED_TOP HEFESTO_TRUSTED_BOARD HEFESTO_LANE_MAP HEFESTO_LANES
+    git init -q -b main "$W" && mkdir -p "$W/.claude" "$W/tasks" "$W/specs/x" || exit 1
+    printf '# TODO\n\n## HEF-13 — a feature\nbody\n' > "$W/tasks/TODO.md"; for c in DOING DONE BACKLOG; do printf '# %s\n' "$c" > "$W/tasks/$c.md"; done
+    printf '%s' '{"source":"tasks-repo","root":"tasks","name":"app","branches":{"integration":"dev","environments":["dev","main"]},"orchestrate":{"autonomy":{}}}' > "$W/.claude/project-status.json"
+    printf '# Spec\n\n- [NEEDS CLARIFICATION: log level? {kind: none}]\n' > "$W/specs/x/spec.md"
+    git -C "$W" add -A && git -C "$W" -c user.email=t@t -c user.name=t commit -q -m init && git -C "$W" branch dev || exit 1
+    L() { (cd "$W" && bash "$REPO/hooks/ledger.sh" "$@" </dev/null); }
+    LD="$(L dir)"; mkdir -p "$LD"
+    S="$(L autonomy preview | sed -n 's/^sha256: //p')"; L autonomy grant --sha "$S" --reviewed-by-human --by Ana >/dev/null || exit 1
+    jq -n --arg w "$W" '{id: "HEF-13", item_kind: "feature", phase: "intake", owner: null, branch: "main", worktree: $w, spec_dir: "specs/x", pr: null, prs: [], verdicts: [],
+      blocked_on: {kind: "human:clarify", question_path: null}, events: [], runs: [], attempts: 0, source: {kind: "tasks-repo", ref: "TODO#HEF-13", url: null, body_sha256: null}}' > "$LD/HEF-13.json"
+    printf 'info level\n' > "$T/a.md"; L answer HEF-13 --file "$T/a.md" --by orchestrator >/dev/null || exit 1
+    cd "$W" && bash "$1/session-launch.sh" plan HEF-13 --dry-run 2>&1 ) || :
+}
+au_o="$(au_f16 "$REPO/hooks")"
+grep -qF 'The orchestrator answered the open questions below' <<<"$au_o" && ! grep -qF 'The person who owns this item answered' <<<"$au_o" \
+  && ! grep -qF 'plan-review-round --person-input answer' <<<"$au_o" \
+  || { bad "a delegated answer must reach the planner as the orchestrator's, with no person's-answer rule and no --person-input segment (autonomy-policy/FR-009) — got: $(grep -oE 'The (orchestrator|person)[^.]{0,60}|person-input [a-z]+' <<<"$au_o" | head -3 | tr '\n' ' ')"; au_fail=1; }
+au_mut session-launch.sh 's|answer}" person)|answer}")|'
+grep -qF 'The person who owns this item answered' <<<"$(au_f16 "$au_md")" && au_mc=$((au_mc + 1)) \
+  || { bad "mutation survived: the person filter dropped, yet the delegated answer still never read as the person's (FR-009)"; au_fail=1; }
+# shellcheck disable=SC2034  # AU_LG is read by part 21's au_lg (sourced): empty means the real ledger again
+AU_LG=""; rm -rf -- "${au_md:?}"
+[ "$au_fail" -eq 0 ] && ok "the plan prompt after an answer recorded --by orchestrator says the orchestrator answered, never the person, opens no --person-input segment; $au_mc mutations caught (autonomy-policy/FR-009)"
 
 rm -f "$HOME/.cache/hefesto/sessions/sid-au-deployer-0001.json" "$HOME/.cache/hefesto/sessions/sid-au-orchestrator-0001.json"
 rm -rf -- "${au_t:?}"

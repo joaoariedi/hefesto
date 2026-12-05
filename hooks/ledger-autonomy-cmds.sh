@@ -157,6 +157,8 @@ au_cmd_class() { # $1 a command, $2 the scope policy → prints read|test|revers
   local cls; local -a w
   au_words_plain "$1" || return 1   # before any table and before a reversible/channels match (D6)
   read -r -a w <<<"$1"
+  # ssh's host is checked before any pattern: a granted `ssh * systemctl restart *` let ssh reach any host (round 2 F4)
+  if [ "${w[0]}" = ssh ]; then [ "${#w[@]}" -ge 3 ] && au_ssh_host_ok "${w[1]}" "$2" || return 1; fi
   if au_glob_any "$1" reversible "$2"; then cls=reversible   # the whole command as written, never after stripping ssh
   elif au_glob_any "$1" channels "$2"; then cls=channel
   elif [ "${w[0]}" = ssh ]; then   # ssh <granted host> <read>: only the reads table applies behind ssh
@@ -166,13 +168,15 @@ au_cmd_class() { # $1 a command, $2 the scope policy → prints read|test|revers
   elif au_read_ok "$2" "${w[@]}"; then cls='read'
   elif au_test_ok "${w[@]}"; then cls='test'
   else return 1; fi
-  au_in "${w[0]}" excluded "$2" && return 1   # in sandbox.excludedCommands: it would run outside the lane's sandbox (D4)
+  # in sandbox.excludedCommands: it would run outside the lane's sandbox (D4) — named, or by a path to it
+  { au_in "${w[0]}" excluded "$2" || au_in "${w[0]##*/}" excluded "$2"; } && return 1
   echo "$cls"
 }
 au_class_rank() { case "$1" in read) echo 1 ;; test) echo 2 ;; channel) echo 3 ;; reversible) echo 4 ;; *) echo 9 ;; esac; }
 au_max_class() { # $1 the class so far (or empty), $2 the next command's → the more consequential: read < test < channel < reversible
   if [ -n "$1" ] && [ "$(au_class_rank "$1")" -ge "$(au_class_rank "$2")" ]; then echo "$1"; else echo "$2"; fi
 }
+au_shown() { printf '%s' "${1:0:120}" | LC_ALL=C tr -d '\000-\037\177'; }   # a command in a message: no ESC or BEL reaches the terminal (round 2 F14)
 au_cmd_classes() { # $1 JSON array of commands, $2 the scope policy → one line; every command must classify (Sketch 2)
   local cmd c cls="" n
   n=$(jq 'length' <<<"$1") || return 1
@@ -181,7 +185,7 @@ au_cmd_classes() { # $1 JSON array of commands, $2 the scope policy → one line
   # NUL-joined in a bash variable, where bash drops the NULs and two commands become one (Sketch 2)
   while IFS= read -r cmd; do
     c=$(au_cmd_class "$cmd" "$2") && [ -n "$c" ] \
-      || { au_line "kind 4: dangerous — '${cmd:0:120}' is not an exact, plain, delegable command (a read from the fixed table with its options, the fixed tests list under its grammar, or a granted reversible or channel pattern; granted hosts only; nothing excluded from the sandbox)"; return; }
+      || { au_line "kind 4: dangerous — '$(au_shown "$cmd")' is not an exact, plain, delegable command (a read from the fixed table with its options, the fixed tests list under its grammar, or a granted reversible or channel pattern; granted hosts only; nothing excluded from the sandbox)"; return; }
     cls=$(au_max_class "$cls" "$c")
   done < <(jq -r '.[]' <<<"$1")
   au_line "delegable:$cls"
@@ -208,27 +212,39 @@ au_token_guarded() { # $1 a token, $2 the branch names (one per line), $3 the pr
   done
   return 1
 }
-au_push_implicit() { # $1 a command → 0 when it is a git push that names no branch (no refspec after the remote) or every
-  # branch (--all, --mirror): such a push moves the current branch or all of them, which may be guarded — so it is asked,
-  # like HEAD. Found by the quality gate (HEF-61): `git push origin --force` and `--all` were delegable:reversible.
-  local w seen=0 skip=0 npos=0; local -a ws
-  read -r -a ws <<<"$1"
-  [ "${ws[0]:-}" = git ] || return 1
-  for w in "${ws[@]:1}"; do
-    if [ "$seen" = 0 ]; then [ "$w" = push ] && seen=1; continue; fi
-    if [ "$skip" = 1 ]; then skip=0; continue; fi
-    case "$w" in
-      --all|--mirror) return 0 ;;
-      -o|--push-option|--receive-pack|--exec|--repo) skip=1 ;;   # the option's value is the next word, not the remote
-      -*) ;;
-      *) npos=$((npos + 1)) ;;
-    esac
-  done
-  [ "$seen" = 1 ] && [ "$npos" -lt 2 ]
+# A git push is an allow-grammar, never a deny-list (code review round 2, Amendment A1 group A). The deny-list before
+# this (no refspec, --all/--mirror — the quality gate's `git push origin --force`) missed one spelling per round: an
+# option whose value read as the refspec (--recurse-submodules <v>, an abbreviation like --exe <v>), the matching
+# refspec `:` (every matching branch), a push option that merges on the forge (GitLab's
+# -o merge_request.merge_when_pipeline_succeeds) — round 2 F1 F2 F10. The only delegable push is `git push origin
+# <branch>`: exactly four words, <branch> a plain ref (the shared class below) naming no guarded branch
+# (au_names_guarded_branch, HEAD and @ included). Every other push — an option, a : refspec, no refspec, two — is kind 3.
+AU_PLAIN_REF_RE='^[A-Za-z0-9._/,@%][A-Za-z0-9._/+,=@%-]*$'   # a pinned copy of HEF_PLAIN_REF_RE (ledger-lifecycle.sh, HEF-60 D4)
+au_push_repo_paths() { # → each board repo's path where the ledger is loaded (au_repos); else the current repository
+  if declare -F is_external >/dev/null && [ -n "${BCTX:-}" ]; then au_repos | cut -f2; else git rev-parse --show-toplevel 2>/dev/null || pwd; fi
+}
+au_push_remapped() { # → 0 when a board repo's git config sends `git push origin <b>` somewhere other than <b> (round 2 F3):
+  # push.default upstream (or its old name, tracking) maps the branch to its upstream and remote.origin.push maps it by
+  # a refspec — `git push origin feature` moved dev. Four words cannot say "no remap", so where either is set the push
+  # is asked: the grammar never depends on push.default; it refuses wherever push.default would change the target
+  local p v
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    v=$(git -C "$p" config --get push.default 2>/dev/null) || v=""
+    case "$(au_lower "$v")" in upstream|tracking) return 0 ;; esac
+    [ -z "$(git -C "$p" config --get-all remote.origin.push 2>/dev/null)" ] || return 0
+  done < <(au_push_repo_paths)
+  return 1
+}
+au_push_outside_grammar() { # $1 a command → 0 when it is a git push (a push word anywhere after git) other than the one
+  # delegable form, or that form where a repo's config remaps it; 1 for no push, and for `git push origin <plain ref>`
+  local -a ws; read -r -a ws <<<"$1"
+  [ "${ws[0]:-}" = git ] && au_has push "${ws[@]:1}" || return 1
+  [ "${#ws[@]}" -eq 4 ] && [ "${ws[1]}" = push ] && [ "${ws[2]}" = origin ] && [[ "${ws[3]}" =~ $AU_PLAIN_REF_RE ]] || return 0
+  au_push_remapped
 }
 au_names_guarded_branch() { # $1 a command, $2 the scope policy → 0 when a token names final, an environment, main/master or a protected glob
   local names prot t
-  au_push_implicit "$1" && return 0
   names=$(jq -r '.names[]' <<<"$2") && prot=$(jq -r '.protected[]' <<<"$2") || return 0   # unreadable: treated as guarded
   # tokens split on space, : and = — so deploy-dev is not dev, while HEAD:dev and --branch=dev are
   while IFS= read -r t; do
@@ -260,7 +276,8 @@ au_classify_action() { # $1 action JSON, $2 the grant → one line; rc 0 delegab
     train|merge) au_line "kind 3: promotion — a $(jq -r .scope.kind <<<"$1") scope (integration-branch merges go through merge_by: auto)"; return ;;
   esac
   while IFS= read -r c; do
-    au_names_guarded_branch "$c" "$pol" && { au_line "kind 3: promotion — '${c:0:120}' names the final, an environment, main/master or a protected branch"; return; }
+    au_push_outside_grammar "$c" && { au_line "kind 3: promotion — '$(au_shown "$c")' is a git push outside the one delegable form (git push origin <branch>: a plain ref, no option, no : refspec; where push.default upstream or remote.origin.push remaps it, asked too)"; return; }
+    au_names_guarded_branch "$c" "$pol" && { au_line "kind 3: promotion — '$(au_shown "$c")' names the final, an environment, main/master or a protected branch"; return; }
   done < <(jq -r '.[]' <<<"$cs")
   # 3. kind 4: irreversible; then 4. each command against the delegable classes, the charset first (au_cmd_class)
   [ "$(jq -r '.scope.irreversible // false' <<<"$1")" != true ] || { au_line "kind 4: dangerous — the scope is irreversible"; return; }

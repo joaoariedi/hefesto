@@ -81,7 +81,7 @@ terminal_cmd() {
   # shellcheck disable=SC2034  # DKIND, as above
   while [ $# -gt 0 ]; do case "$1" in --reason-file) rfile="${2:-}"; shift ;;
     --into|--with) [ "$1" = "$flag" ] || die "ledger $verb $id: unexpected $1 (${flag:-drop takes no target}${flag:+ names the target})"; other="${2:-}"; shift ;;
-    --reviewed-by-human) REVIEWED=1 ;; --by) RBY="${2:-}"; shift ;; --decision-kind) DKIND="${2:-}"; shift ;;
+    --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; --decision-kind) DKIND="${2:-}"; shift ;;
     *) die "ledger $verb $id: unexpected '$1'" ;; esac; shift; done
   # the old target spelling is a --by with neither --with nor the flag; `--with X --by orchestrator` is the delegated
   # form, refused below as kind 4 by the person-only gate (a --by beside --with named the target twice otherwise)
@@ -156,7 +156,7 @@ reopen_cmd() {   # reopen <id> --reason-file <f> --reviewed-by-human --by <name>
   DKIND="" ID="$id"
   # shellcheck disable=SC2034  # DKIND, as above
   while [ $# -gt 0 ]; do case "$1" in --reason-file) rfile="${2:-}"; shift ;;
-    --reviewed-by-human) REVIEWED=1 ;; --by) RBY="${2:-}"; shift ;; --decision-kind) DKIND="${2:-}"; shift ;;
+    --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; --decision-kind) DKIND="${2:-}"; shift ;;
     *) die "ledger reopen $id: unexpected '$1'" ;; esac; shift; done
   e=$(entry "$id") || exit 1; ph=$(jq -r '.phase // ""' <<<"$e")
   { [ "$ph" = merged ] && ! is_terminal_entry "$e"; } \

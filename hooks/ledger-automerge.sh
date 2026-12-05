@@ -210,7 +210,7 @@ am_person_only() { # $1 verb — a person's decision: never a worker, never a la
 merge_auto_cmd() {
   local verb="${1:-}" sha="" p h g; [ $# -eq 0 ] || shift
   REVIEWED=0; RBY=""
-  while [ $# -gt 0 ]; do case "$1" in --sha) sha="${2:-}"; shift ;; --reviewed-by-human) REVIEWED=1 ;; --by) RBY="${2:-}"; shift ;; *) usage ;; esac; shift; done
+  while [ $# -gt 0 ]; do case "$1" in --sha) sha="${2:-}"; shift ;; --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; *) usage ;; esac; shift; done
   case "$verb" in
     preview) p=$(automerge_preview) || exit 1; jq . <<<"$p"; echo "sha256: $(am_sha "$p")"
              echo "note: these checks run outside the sandbox, in each repo's path; a bare program (npm, make) reads that repo's own files" >&2 ;;

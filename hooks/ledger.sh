@@ -669,7 +669,7 @@ case "$SUB" in
 
   unblock)
     ID="${1:-}"; [ -n "$ID" ] || usage; shift; REVIEWED=0; RBY=""; MSHA=""; DKIND=""; VARGS=("$@")
-    while [ $# -gt 0 ]; do case "$1" in --reviewed-by-human) REVIEWED=1 ;; --by) RBY="${2:-}"; shift ;; --merge-sha) MSHA="${2:-}"; shift ;;
+    while [ $# -gt 0 ]; do case "$1" in --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; --merge-sha) MSHA="${2:-}"; shift ;;
       --decision-kind) DKIND="${2:-}"; shift ;; *) usage ;; esac; shift; done
     E=$(entry "$ID") || exit 1
     KIND=$(jq -r '.blocked_on.kind // empty' <<<"$E"); [ -n "$KIND" ] || die "ledger unblock $ID: not blocked"
@@ -712,7 +712,10 @@ case "$SUB" in
         # Compatibility: from a real terminal, --reviewed-by-human alone still works (as before 7.9.1), recording the login.
         [ -z "$RBY" ] && [ "$REVIEWED" = 1 ] && [ -t 0 ] && RBY="${USER:-$(id -un 2>/dev/null)}"
         [ "$REVIEWED" = 1 ] && au_person_name_ok "$RBY" \
-          || die "ledger unblock $ID: $KIND needs --reviewed-by-human --by <your name> — a person read the item text (status-board.sh --item $ID) and answers the permission prompt for this command; never allowlist the --reviewed-by-human form" ;;
+          || die "ledger unblock $ID: $KIND needs --reviewed-by-human --by <your name> — a person read the item text (status-board.sh --item $ID) and answers the permission prompt for this command; never allowlist the --reviewed-by-human form"
+        # the intake clear is a person's decision like the plan-approval clear: its record names decider person and the
+        # --decision-kind the form passed — it kept {kind, by} alone and took a malformed --decision-kind (round 2 F23)
+        au_person_form "$KIND" unblock ;;
     esac
     if [ "$KIND" = human:merge ] && [ -n "${MERGED_VIA:-}" ]; then
       jq --arg m "$MERGED_VIA" --arg v "$MERGED_VER" '.blocked_on = null | .pr.merge_sha = $m
@@ -725,7 +728,7 @@ case "$SUB" in
         else echo "UNVERIFIED (no PR is recorded; the merge commit was not checked against one)"; fi
       fi
     elif [ "$KIND" = human:intake ]; then
-      jq --arg by "$RBY" '.blocked_on = null | .attempts = 0 | .role_attempts = {} | .reviewed = ((.reviewed // []) + [{kind: "human:intake", by: $by, at: (now | todate)}])' <<<"$E" | write_entry "$ID" || exit 1
+      jq --argjson d "$(decider_json)" '.blocked_on = null | .attempts = 0 | .role_attempts = {} | .reviewed = ((.reviewed // []) + [{kind: "human:intake"} + $d + {at: (now | todate)}])' <<<"$E" | write_entry "$ID" || exit 1
       echo "$ID unblocked ($KIND, reviewed by $RBY)"
     else
       jq ".blocked_on = null | $RESET" <<<"$E" | { if [ "$KIND" = human:merge ]; then pr_stamp_merged branch "" false "$(decider_json)"; else cat; fi; } \
@@ -768,7 +771,7 @@ case "$SUB" in
       --spec-dir) spec_dir_set "${2:-}"; shift ;;      # ledger-lanes.sh: relative to the worktree, no '..'
       --spec-root) spec_root_set "${2:-}"; shift ;;    # a declared app or . (the top), until spec_dir is recorded
       --item-kind) NEWKIND="${2:-}"; HAVE_KIND=1; shift ;;   # item_kind_set below: the signature may come after it
-      --reviewed-by-human) REVIEWED=1; HAVE_SIG=1 ;; --by) RBY="${2:-}"; HAVE_SIG=1; shift ;; --decision-kind) DKIND="${2:-}"; shift ;;
+      --reviewed-by-human) REVIEWED=1; HAVE_SIG=1 ;; --by) au_by "${2:-}"; HAVE_SIG=1; shift ;; --decision-kind) DKIND="${2:-}"; shift ;;
       --body-from-board)   # the person's re-hash after reading the item: the board's raw text, no temp file
         RBODY=1; BR=$("$HERE/status-board.sh" --item-raw "$ID" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64) && [ ${#BR} -eq 64 ] \
           || die "ledger record $ID: cannot read the item's raw text from the board"; setf '.source.body_sha256 = $v' "$BR" ;;
@@ -794,7 +797,7 @@ case "$SUB" in
   spec-roots) ID="${1:-}"; [ -n "$ID" ] || usage; E=$(entry "$ID") || exit 1; spec_roots_of_entry ;;   # the app form's inputs
   answer|revise)   # lanes-v3 FR-013/014 — a decider form (HEF-61): the person's form asks, --by orchestrator is classified
     VERB="$SUB"; ID="${1:-}"; [ -n "$ID" ] || usage; shift; REVIEWED=0; RBY=""; TXT=""; DKIND=""; VARGS=("$@")
-    while [ $# -gt 0 ]; do case "$1" in --reviewed-by-human) REVIEWED=1 ;; --by) RBY="${2:-}"; shift ;; --file|--notes-file) TXT="${2:-}"; shift ;;
+    while [ $# -gt 0 ]; do case "$1" in --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; --file|--notes-file) TXT="${2:-}"; shift ;;
       --decision-kind) DKIND="${2:-}"; shift ;; *) usage ;; esac; shift; done
     E=$(entry "$ID") || exit 1
     if [ "$VERB" = answer ]; then answer_item "$TXT"; else revise_item "$TXT"; fi ;;
@@ -812,7 +815,7 @@ case "$SUB" in
     AID="${1:-}"; [ -n "$AID" ] || usage; shift; SHA=""; ATO=""; ATITLE=""; IRREV=0; REVIEWED=0; RBY=""; DKIND=""
     # shellcheck disable=SC2034 # read by ledger-actions.sh (a directive covers one command: this loop assigns them)
     while [ $# -gt 0 ]; do case "$1" in --sha) SHA="${2:-}"; shift ;; --to) ATO="${2:-}"; shift ;; --title) ATITLE="${2:-}"; shift ;;
-      --irreversible-confirmed) IRREV=1 ;; --reviewed-by-human) REVIEWED=1 ;; --by) RBY="${2:-}"; shift ;; --decision-kind) DKIND="${2:-}"; shift ;; *) usage ;; esac; shift; done
+      --irreversible-confirmed) IRREV=1 ;; --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; --decision-kind) DKIND="${2:-}"; shift ;; *) usage ;; esac; shift; done
     approve_action ;;
   action) [ $# -ge 2 ] || usage; VERB="$1"; AID="$2"; shift 2; action_cmd "$VERB" "$@" ;;
   actions) actions_list "$@" ;;
@@ -843,7 +846,7 @@ case "$SUB" in
     E=$(entry "$ID") || exit 1; note_item "$F" ;;
   park) [ "${1:-}" = --all ] || usage; park_all ;;
   release) ID="${1:-}"; [ -n "$ID" ] || usage; shift; REVIEWED=0; RBY=""
-    while [ $# -gt 0 ]; do case "$1" in --reviewed-by-human) REVIEWED=1 ;; --by) RBY="${2:-}"; shift ;; *) usage ;; esac; shift; done
+    while [ $# -gt 0 ]; do case "$1" in --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; *) usage ;; esac; shift; done
     E=$(entry "$ID") || exit 1; release_item ;;
   lanes) lanes_print "$@" ;;
   register)

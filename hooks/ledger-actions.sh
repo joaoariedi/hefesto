@@ -276,8 +276,9 @@ op_withdraw_pending() { # $1 op id, $2 its end phase, $3 by → marks each pendi
   for f in "$DIR"/actions/"$1"-A*.json; do
     [ -f "$f" ] || continue; a=$(cat "$f")
     [ "$(jq -r .status <<<"$a")" = pending ] || continue
-    jq --arg by "$3" --arg why "op $1 ended $2 before the person decided" \
-      '.status = "withdrawn" | .withdrawn = {by: $by, at: (now | todate), reason: $why}' <<<"$a" | action_put "$(jq -r .aid <<<"$a")" || exit 1
+    # the decision that ended the op is on this record too (round 2 F24, FR-009): {by, decider[, autonomy_class]}
+    jq --arg by "$3" --arg why "op $1 ended $2 before the person decided" --argjson d "$(decider_json)" \
+      '.status = "withdrawn" | .withdrawn = ({by: $by} + $d + {at: (now | todate), reason: $why})' <<<"$a" | action_put "$(jq -r .aid <<<"$a")" || exit 1
     out="${out:+$out, }$(jq -r .aid <<<"$a")"
   done
   printf '%s\n' "$out"
@@ -305,7 +306,7 @@ op_end() { # op close <OP-n> --outcome-file <f> | op drop <OP-n> --reason-file <
   while [ $# -gt 0 ]; do case "$1" in
     "$want") f="${2:-}"; shift 2 || shift ;;
     --reviewed-by-human) REVIEWED=1; shift ;;
-    --by) RBY="${2:-}"; shift 2 || shift ;;
+    --by) au_by "${2:-}"; shift 2 || shift ;;
     --decision-kind) DKIND="${2:-}"; shift 2 || shift ;;
     *) die "ledger op $verb $id: unexpected '$1' (op $verb takes $want <f> and a decider form: --reviewed-by-human --by <name>, or --by orchestrator)" ;;
   esac; done

@@ -110,6 +110,13 @@ it is what caught the hand-bumped era:
 - **A delegated scope is exact and plain** (HEF-61). For `approve … --by orchestrator`, every command of the scope is
   words joined by single spaces, each in `[A-Za-z0-9_./:=@%+,-]` (the fixed `docker inspect --format` literals the one
   exception): no quotes, no `*`, no tab, no shell metacharacter. Anything else is kind 4 and asked.
+  The one delegable `git push` is `git push origin <branch>` — four words, a plain ref naming no guarded branch;
+  any option, `:` refspec, other remote, or a repo whose `push.default upstream` / `remote.origin.push` remaps it is
+  kind 3. An `ssh` host is checked before any granted pattern, and `sandbox.excludedCommands` entries in the prefix
+  form (`docker:*`) and an external board's own settings are pinned.
+- **A planner's questions are written under the spec folder** (HEF-61). The plan launcher writes a blocked planner's
+  question file to `<spec_dir>/.questions/`, so an all-`{kind: none}` block can be answered `--by orchestrator`;
+  an answer or revise recorded that way reaches the planner as the orchestrator's, never the person's.
 - **`SETUP.md` guides an upgrade to the end, not only the wizard run.** Step 1 also lists the wizard's last
   backups (`backup: … hefesto=<version>`), so after the restart Claude still knows the version the engineer came
   from. A new Step 3b relays only the CHANGELOG's Upgrade, Upgrading, Breaking and Migration notes between that

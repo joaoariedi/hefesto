@@ -204,7 +204,11 @@ sign_spelling_check() {
       || deny "pr-watch.sh $verb writes to GitHub and asks the person: spell it plain — pr-watch.sh $verb …, unquoted, one space — so its permission dialog matches"
   fi
   [[ "$read_" =~ (^|[[:space:]/])(ledger|pr-watch)\.sh([[:space:]]|$) ]] || return 0
-  for f in "${SIGN_FLAGS[@]}"; do
+  # an older root's ledger (no ledger-autonomy.sh beside it) has no decider gate: setup keeps its `unblock * --merge-sha*`
+  # and `record * --rfc*` asks, so their quoted spellings are denied there as before HEF-61 (round 2 F17)
+  local -a flags=("${SIGN_FLAGS[@]}")
+  case "$EXCL_HIT" in */ledger.sh) [ -f "${EXCL_HIT%/ledger.sh}/ledger-autonomy.sh" ] || flags+=(--merge-sha --rfc) ;; esac
+  for f in "${flags[@]}"; do
     [[ "$read_" =~ (^|[[:space:]])${f}([[:space:]=]|$) ]] || continue
     [[ "$text" =~ \ ${f}([[:space:]=]|$) ]] \
       || deny "$f is a person's signature and asks for a dialog: spell it plain — ' $f', unquoted and unescaped, after a single space — so the ask rule matches; this command quotes, escapes or tab-separates it"

@@ -233,7 +233,7 @@ done <<'EOF'
 0|delegable:merge-record|unblock HEF-9 --merge-sha abc1234 --by orchestrator
 3|kind 4|unblock HEF-9 --by orchestrator
 3|kind 4|unblock HEF-9 --merge-sha abc1234 --branch x --by orchestrator
-0|delegable:rfc|record HEF-11 --rfc --by orchestrator
+3|kind 4: unclassified — no entry|record HEF-11 --rfc --by orchestrator
 3|kind 4|record HEF-11 --rfc --item-kind incident --by orchestrator
 3|person-only|record HEF-11 --rfc --body-file f --by orchestrator
 3|person-only|record HEF-11 --body-from-board --by orchestrator

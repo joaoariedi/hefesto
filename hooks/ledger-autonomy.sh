@@ -52,6 +52,13 @@ AU_TESTS='[
 AU_HELPER_RE='/hooks/(session-launch|lane-driver|ledger|pr-watch|status-board)[.]sh$'
 # no decider until a gate names one: an inherited DECIDER=person in the environment must never reach decider_json (code review)
 DECIDER=""; AU_CLASS=""
+# nor an inherited --decision-kind (round 2 F20), nor a --by seen before this call's own (au_by)
+DKIND=""; AU_BY_SET=""
+au_by() { # $1 the --by value — the one --by of a call: a second is refused, never "the last one wins" (round 2 F25,
+  # FR-001): `--by orchestrator --reviewed-by-human --by Ana` recorded the person, `--by Ana --by orchestrator` delegated
+  [ -z "$AU_BY_SET" ] || die "ledger: --by given twice — one decider per decision: --reviewed-by-human --by <your name> (a dialog), or --by orchestrator alone (delegated)"
+  RBY="$1"; AU_BY_SET=1
+}
 
 # --- the preview a grant pins (D3, FR-002, FR-014) ----------------------------------------------------------------------
 au_config() { # → orchestrate.autonomy as one JSON line ({} when absent); dies when the config file is not JSON
@@ -98,6 +105,8 @@ au_branches_of() { # $1 repo name, $2 path → {final, environments, protected} 
   jq -c '{final, environments, protected}' <<<"$bm"
 }
 au_excluded_of() { # $1 repo path → its sandbox.excludedCommands program names (first word), hefesto's helpers dropped
+  # An entry in the prefix form (`docker:*`, `docker *`) names the program before the `:` — kept as the word itself
+  # compared for equality, `docker:*` excluded nothing (round 2 F5); a path entry adds its last component too
   local f
   # each step ends 0: ledger.sh runs under pipefail, so a last file that is absent (`[ -f ] && …` → 1) failed the whole
   # pipeline and au_policy exited 1 with no message (first smoke run, 2026-12-05); an unreadable file is skipped
@@ -105,7 +114,14 @@ au_excluded_of() { # $1 repo path → its sandbox.excludedCommands program names
       [ ! -f "$f" ] || jq -c . "$f" 2>/dev/null || :; done; } \
     | jq -sc --arg re "$AU_HELPER_RE" --arg r1 "$(dirname "$HERE")/" --arg r2 "$HOME/.claude-framework/hooks/" '
         [.[] | objects | .sandbox.excludedCommands // [] | .[] | strings | split(" ")[0] | select(length > 0)
-         | select((test($re) or startswith($r1) or startswith($r2)) | not)] | unique'
+         | select((test($re) or startswith($r1) or startswith($r2)) | not)
+         | split(":")[0] | select(length > 0) | ., (split("/") | last) | select(length > 0)] | unique'
+}
+au_board_excluded() { # → on an external board, the board project's own exclusions (where setup writes the lanes'), as
+  # one more key of `excluded`: au_repos lists the code repos only, so an excluded program there classified (round 2 F8)
+  local bt; is_external || return 0
+  bt=$(jq -r '.board_top // empty' <<<"$BCTX") && [ -n "$bt" ] || die "ledger autonomy preview: the board context names no board_top"
+  au_excluded_of "$bt"
 }
 au_policy() { # → the preview object as one line, or dies naming the bad key or repo
   local pol rs name path br="{}" ex="{}" b x
@@ -116,6 +132,8 @@ au_policy() { # → the preview object as one line, or dies naming the bad key o
     b=$(au_branches_of "$name" "$path") || exit 1; x=$(au_excluded_of "$path") || exit 1
     br=$(jq -c --arg n "$name" --argjson b "$b" '. + {($n): $b}' <<<"$br"); ex=$(jq -c --arg n "$name" --argjson x "$x" '. + {($n): $x}' <<<"$ex")
   done <<<"$rs"
+  # the board's key, "(board)": a repo name never has parentheses (the repos map's names are plain words)
+  if is_external; then x=$(au_board_excluded) || exit 1; ex=$(jq -c --argjson x "$x" '. + {"(board)": $x}' <<<"$ex"); fi
   jq -c --argjson r "$AU_READS" --argjson t "$AU_TESTS" --argjson b "$br" --argjson x "$ex" \
     '{kinds: [1, 2, 3, 4]} + . + {reads: $r, tests: $t, branches: $b, excluded: $x}' <<<"$pol"
 }
@@ -150,7 +168,8 @@ au_person_form() { # $1 kind, $2 the command — the person's form: --reviewed-b
 decider_gate_person_only() { # $1 kind, $2 the command — drop|fold|supersede|reopen, plan approval, autonomy grant|revoke
   REVIEWED="${REVIEWED:-0}"; RBY="${RBY:-}"   # the caller's parsed form (set -u: a caller that parsed neither still gets a refusal)
   am_not_worker "$2"; au_lane_ok "$2"
-  [ "$REVIEWED" = 1 ] || [ "$RBY" != orchestrator ] || die "ledger $2 ${ID:-}: kind 4: $2 is person-only — ask the person in a form (--reviewed-by-human --by <their name>)"
+  local k4="$2 is person-only"; [ "$2" != drop ] || k4="deletion — drop is person-only"   # US3's wording (round 2 F26)
+  [ "$REVIEWED" = 1 ] || [ "$RBY" != orchestrator ] || die "ledger $2 ${ID:-}: kind 4: $k4 — ask the person in a form (--reviewed-by-human --by <their name>)"
   [ "$REVIEWED" = 1 ] || die "ledger $2 ${ID:-}: $1 needs --reviewed-by-human --by <your name> — a person answers its permission prompt (person-only: --by orchestrator is refused)"
   au_person_form "$1" "$2"
 }
@@ -201,6 +220,13 @@ au_classify_record() { # <id> --rfc → rfc; --item-kind / --body-file / --body-
   if au_has --body-file "$@" || au_has --body-from-board "$@"; then au_line "kind 4: re-hashing edited item text is person-only (record --body-file|--body-from-board)"; return; fi
   au_has --item-kind "$@" && { au_line "kind 4: a kind change (record --item-kind) is person-only"; return; }
   [ $# -eq 2 ] && [ "$2" = --rfc ] || { au_line "kind 4: a delegated record is <id> --rfc alone (re-pinning the RFC)"; return; }
+  # never after a person approved the plan (round 2 F7): the re-pin took the changed RFC with no dialog, so rfc_drifted
+  # (launch-item.sh) never fired and no plan approval followed — the RFC a person approved a plan for is theirs
+  local e
+  [[ "$1" =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] && [ -f "$DIR/$1.json" ] || { au_line "kind 4: unclassified — no entry '${1:0:80}' to read the plan approval from"; return; }
+  e=$(entry "$1") || return 1
+  [ "$(jq -r 'any((.reviewed // [])[]; .kind == "human:plan-approval")' <<<"$e")" = false ] \
+    || { au_line "kind 1: architecture/security — a person approved the plan for the pinned RFC; re-pinning a changed RFC after that is theirs (and the plan approval is asked again)"; return; }
   au_line delegable:rfc
 }
 au_classify_revise() { # <id> [--file|--notes-file <f>] → rework (reversible: the plan goes back to the planner)
@@ -226,9 +252,9 @@ au_classify_op() { # close|drop <id> [--outcome-file|--reason-file <f>] → owne
 # --- answer: a planner's questions, by their tags (D4, D5, FR-007; plan Approach 4, Sketch 4) ---------------------------
 # Delegated only on a planner's human:clarify block whose every question is tagged {kind: none}, read from the FULL
 # spec.md and the FULL question file (never `questions`' 40-line view). Every source restriction is a kind-4 refusal,
-# so nothing is classified on a text the classifier did not fully read or that a planner did not write. Known limit
-# (spec as written): the plan launcher writes a planner's question file into the ledger folder, outside spec_dir, so
-# today only spec.md's [NEEDS CLARIFICATION] markers can be delegated — a question file there is always kind 4.
+# so nothing is classified on a text the classifier did not fully read or that a planner did not write. The plan
+# launcher writes a planner's questions (its summary) under the spec folder (`.questions/`, the owner's decision (c) on
+# code review F14, Amendment A1 group H); a question file anywhere else (the ledger folder) is still kind 4.
 AU_PLAN_PHASES=" queued intake spec plan plan-review tasks "   # a planner's block: the entry has not reached the build
 au_realpath() { # $1 an existing file or folder → its physical path: realpath (macOS 13+), else cd … && pwd -P
   local d
@@ -249,10 +275,18 @@ au_strip_comments() { # $1 a file → its text with every <!-- … --> removed, 
   # `--` as a range start and deleted the lines after it — a later {kind: 1} question was never read. Here a `--`
   # inside a comment is text; only `-->` ends it. An unterminated comment prints a question line with no tag at the
   # end, so the hidden rest of the file is asked (unclassified, kind 4) rather than silently dropped.
+  # A comment spans lines only where a line's text starts with `<!--` (after blanks, or right after a comment that
+  # closed on that line); a `<!--` later in a line is a comment only when its `-->` is on that line too. A `<!--` in
+  # prose or a code span (`keep the marker <!-- where it is`) opened one and hid the {kind: 1} question after it, up to
+  # the next `-->` (round 2 F6) — while an inline `<!-- {kind: none} -->` stays hidden, so a tag no reader sees never counts.
   awk '{ s = $0; o = ""
          while (s != "") {
            if (inc) { i = index(s, "-->"); if (!i) s = ""; else { s = substr(s, i + 3); inc = 0 } }
-           else { i = index(s, "<!--"); if (!i) { o = o s; s = "" } else { o = o substr(s, 1, i - 1); s = substr(s, i + 4); inc = 1 } }
+           else { i = index(s, "<!--")
+                  if (!i) { o = o s; s = "" }
+                  else if ((o substr(s, 1, i - 1)) ~ /^[[:space:]]*$/) { o = o substr(s, 1, i - 1); s = substr(s, i + 4); inc = 1 }
+                  else { j = index(substr(s, i + 4), "-->")
+                         if (j) { o = o substr(s, 1, i - 1); s = substr(s, i + 4 + j + 2) } else { o = o s; s = "" } } }
          }
          print o }
        END { if (inc) print "NEEDS CLARIFICATION: an unterminated <!-- comment hides the rest of the file" }' "$1"
@@ -265,9 +299,14 @@ au_question_tags() { # $1 spec.md or "", $2 the question file or "", $3 the gran
   # (- * > **) ending in : . or ); or ANY line carrying a {kind: …} tag (the word kind in any case) — so a tagged line is
   # never dropped while a sibling {kind: none} decides the block. The tag value keeps its case (None is no `none`).
   # [{] and [}] rather than \{ \}: a brace after an atom is an interval in some awks; match() takes two arguments (POSIX).
+  # Round 2: the leading markup also takes a heading (## Q2:), a numbered item (1. Q3:) and a table cell (| Q4: |) —
+  # each dropped an untagged question while a sibling {kind: none} decided the block (F9). An answered clarification,
+  # hef.clarify's `### CLR-<n>: … {kind: <v>}` record, is no open question: it made every later all-none block that
+  # stale kind (F18), so a CLR heading line is skipped before the question test.
   { [ -z "$1" ] || [ ! -f "$1" ] || au_strip_comments "$1"; [ -z "$2" ] || [ ! -f "$2" ] || au_strip_comments "$2"; } | awk -v added=" $3 " '
     { l = tolower($0) }
-    l ~ /needs clarification/ || l ~ /^[[:space:]]*([-*>]+[[:space:]]*)*q[0-9]+[*]*[:.)]/ || l ~ /[{][[:space:]]*kind[[:space:]]*:/ {
+    l ~ /^[[:space:]]*#+[[:space:]]*clr-[0-9]+/ { next }
+    l ~ /needs clarification/ || l ~ /^[[:space:]]*(([-*>#|]+|[0-9]+[.)])[[:space:]]*)*q[0-9]+[*]*[:.)]/ || l ~ /[{][[:space:]]*kind[[:space:]]*:/ {
       q++; s = $0; c = 0; t = ""
       while (match(tolower(s), /[{][[:space:]]*kind[[:space:]]*:[^}]*[}]/)) { c++; t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) }
       if (c != 1) { print q, "unclassified"; next }
@@ -380,7 +419,7 @@ autonomy_cmd() {
   local verb="${1:-}" sha="" p; [ $# -eq 0 ] || shift
   if [ "$verb" = classify ]; then [ $# -ge 1 ] || usage; au_classify "$@"; return $?; fi
   REVIEWED=0; RBY=""; DKIND=""
-  while [ $# -gt 0 ]; do case "$1" in --sha) sha="${2:-}"; shift ;; --reviewed-by-human) REVIEWED=1 ;; --by) RBY="${2:-}"; shift ;;
+  while [ $# -gt 0 ]; do case "$1" in --sha) sha="${2:-}"; shift ;; --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;;
     --decision-kind) DKIND="${2:-}"; shift ;; *) usage ;; esac; shift; done
   case "$verb" in
     preview) p=$(au_policy) || exit 1; jq . <<<"$p"; echo "sha256: $(am_sha "$p")" ;;

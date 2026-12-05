@@ -2046,7 +2046,7 @@ cp "$LG" "$lg_md2/ledger.sh"; sed_i 's/\[ -z "\${HEFESTO_WORKER:-}" \] || \[ "\$
 cmp -s "$LG" "$lg_md2/ledger.sh" && { bad "intake mutation (worker refusal) did not apply"; lg_fail=1; }
 (cd "$lg_t" && HEFESTO_WORKER=1 bash "$lg_md2/ledger.sh" unblock HEF-10 --reviewed-by-human --by Ana) >/dev/null 2>&1 || { bad "mutation survived: intake worker refusal removed, a worker still refused"; lg_fail=1; }
 lg block HEF-10 --kind human:intake >/dev/null 2>&1
-cp "$LG" "$lg_md2/ledger.sh"; sed_i 's/\[ "\$REVIEWED" = 1 \] \&\& au_person_name_ok "\$RBY"/[ "$REVIEWED" = 1 ] || au_person_name_ok "$RBY"/' "$lg_md2/ledger.sh"   # HEF-61: the name check is au_person_name_ok
+cp "$LG" "$lg_md2/ledger.sh"; sed_i 's/\[ "\$REVIEWED" = 1 \] \&\& au_person_name_ok "\$RBY"/[ "$REVIEWED" = 1 ] || au_person_name_ok "$RBY"/; s/^        au_person_form "\$KIND" unblock ;;$/        ;;/' "$lg_md2/ledger.sh"   # HEF-61: the name check is au_person_name_ok, and (round 2 F23) au_person_form after it refuses no name too — both go
 cmp -s "$LG" "$lg_md2/ledger.sh" && { bad "intake mutation (--by required) did not apply"; lg_fail=1; }
 (cd "$lg_t" && bash "$lg_md2/ledger.sh" unblock HEF-10 --reviewed-by-human </dev/null) >/dev/null 2>&1 || { bad "mutation survived: --by no longer required, a nameless clear still refused"; lg_fail=1; }
 # 7.9.2 (security review): a worker cannot REPLACE an intake block (block ci, then clear ci freely); malformed

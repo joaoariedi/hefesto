@@ -348,7 +348,7 @@ au_bmut 's/^    format) au_has --format "\$@" ;;/    format) true ;;/' 'docker i
 au_bmut '/^au_cat_path_ok()/,/^}/s/^  case "\$f" in \.env\*|\*\.key|\*\.pem|id_\*|credentials\*|secrets\*) return 1 ;; esac$/  :/' 'cat /var/log/app/id_rsa' "the secret file names removed, yet cat of an id_rsa under read_paths was still refused (FR-005)"
 au_bmut 's|\[ "\${p#"\$pre"/}" != "\$p" \]|[ "${p#"$pre"}" != "$p" ]|' 'cat /var/log/appx/y' "the read_paths prefix no longer whole-component, yet /var/log/appx was still refused (FR-005)"
 au_bmut 's#^  case "\$p/" in \*//\*|\*/\./\*|\*/\.\./\*) return 1 ;; esac#  :#' 'cat /var/log/app/../../etc/passwd' "the . .. // component refusal removed, yet a .. path was still refused (FR-005)"
-au_mrow 'git push origin feat:refs/heads/stg'   # feat: not HEAD, which is guarded by itself (it pushes the current branch)
+au_mrow 'make deploy-dev refs/heads/stg'   # not a push: a push with a : refspec is outside the push grammar (kind 3) by itself
 [ -z "$(au_unnamed "autonomy classify approve $AU_MA" 'kind 3')" ] || { bad "control: refs/heads/stg names the environment stg — kind 3 (autonomy-policy/FR-005)"; au_fail=1; }
 au_mut ledger-autonomy-cmds.sh '/^au_token_guarded()/,/^}/s/IFS=\/ read -r -a parts/IFS= read -r -a parts/'
 au_kill "$(au_unnamed "autonomy classify approve $AU_MA" 'kind 3')" "the /-separated parts no longer matched, yet refs/heads/stg still named a guarded branch (kind 3) (FR-005)"
@@ -360,7 +360,7 @@ au_kill "$(au_passes "autonomy classify approve $AU_MA" >/dev/null || echo caugh
 AU_LG=""
 # excluded, and the host check in its ssh exception — with ssh and docker excluded from the repo's sandbox
 printf '{"sandbox": {"excludedCommands": ["ssh *", "docker *"]}}\n' > "$AU_W/.claude/settings.json"; au_grant
-au_bmut 's/^  au_in "\${w\[0\]}" excluded "\$2" && return 1/  false/' 'docker ps' "the excluded check removed, yet docker ps (excluded) was still refused (FR-005)"
+au_bmut 's/^  { au_in "\${w\[0\]}" excluded "\$2" || .*$/  false/' 'docker ps' "the excluded check removed, yet docker ps (excluded) was still refused (FR-005)"
 au_bmut '/^au_ssh_host_ok()/,/^}/s/^  au_in "\${h##\*@}" hosts "\$2"$/  true/' 'ssh app2 df -h' "the ssh exception's host check removed, yet ssh to an ungranted host was still refused (FR-005)"
 # shellcheck disable=SC2034  # AU_LG is read by part 21's au_lg (sourced): empty means the real ledger again
 rm -f "$AU_W/.claude/settings.json"; AU_LG=""; au_grant; rm -rf -- "${au_md:?}"
