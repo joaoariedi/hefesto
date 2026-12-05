@@ -1,5 +1,38 @@
 # Plan: autonomy-policy
 
+## Amendment A2 (owner, 2026-12-05) — the trust model; read before everything below
+
+**The orchestrator session is trusted as the person's agent.** It judges kinds 1 and 2 (architecture, security,
+priority, kind) and classifies questions and actions. A hostile orchestrator session is **out of scope**, so a review
+finding that assumes one is not a blocker. Question tags (`{kind: N}`), `blocked_on.question_path` and every other
+model-written classification are **hints the orchestrator reads, not a security boundary**. The ledger does not
+refuse a delegated answer because of a tag. It records `by: orchestrator` with the sha256 of the question text, for
+audit.
+
+**Workers and stage lanes stay untrusted:** they are refused every decision form.
+
+**Hard, mechanical guards stay**, because these checks are mechanical, not judgment:
+- promotions to environment, protected or final branches (a merge or push to a guarded branch);
+- hosts outside the grant;
+- any git push outside the allow-grammar (Amendment A1);
+- the fixed list of deletion and irreversible verbs;
+- the person-only forms: body edit, `reopen`, `drop`, `fold`, `supersede`.
+
+**Round-3 findings by this model.**
+
+Fix:
+- **F1**: the unsandboxed launcher writes `.questions` through a planted symlink. Refuse symlinked paths.
+- **F3**: check `push.default` when the lane runs the push, not only at approval.
+- **F15**: the push grammar applies to git by program basename and over ssh.
+- **F12**: a delegated answer or revise does not reset the stall attempts.
+- **F16**: a worker is refused `record --body-file`/`--body-from-board`.
+- **F22–F24, F26, F27**: the test gaps.
+
+Out of scope, recorded under Risks with this amendment as the reason:
+- **F2, F4, F5, F9, F25**: model-written tags and question markups.
+- **F17**: `record --rfc` under `plan_review: "agent"`, where the agent review is the approval by the owner's choice.
+
+
 ## Amendment A1 (owner, 2026-12-05) — read before the sections below
 
 Code review round 2 found 20 reproduced blockers, recipes in the worktree's `.hef61-review-report-r2.md`. Fix the

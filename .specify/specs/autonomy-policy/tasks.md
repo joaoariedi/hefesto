@@ -137,5 +137,7 @@
 
 - [x] T027 **Amendment A1** (owner, 2026-12-05): code review round 2's 20 blockers fixed by cause, groups A–I as plan.md's Amendment A1 states (git push as an allow-grammar, F14 (c) applied), each with a regression test and a mutant; then code review round 3 and /hefesto:hef.pr.
 
+- [ ] T028 **Amendment A2** (owner, 2026-12-05): the trust model — the orchestrator is the person's agent, tags are hints, and a delegated answer is recorded with the question's sha256; fix round-3 F1, F3, F15, F12, F16 and the test gaps (F22–F24, F26, F27), each with a regression test and a mutant; move F2/F4/F5/F9/F25/F17 under Risks; then code review round 4 (the brief cites Amendment A2) and /hefesto:hef.pr.
+
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
