@@ -72,7 +72,7 @@ item_kind_signer() { # → "launcher", the --by name, or nothing (unsigned); die
 }
 item_kind_set() { # $1 1 when --item-kind was given, $2 the kind — updates E (record's entry); every refusal before the write
   local cur by
-  [ "$1" = 1 ] || die "ledger record $ID: --reviewed-by-human / --by sign a kind change only — add --item-kind <k> (nothing else reads the signature)"
+  [ "$1" = 1 ] || die "ledger record $ID: --reviewed-by-human / --by sign a kind change or an RFC pin only — add --item-kind <k> or --rfc (nothing else reads the signature)"
   in_list "$2" "feature incident vulnerability" || die "ledger record $ID: --item-kind must be feature, incident or vulnerability (got '$2')"
   by=$(item_kind_signer) || exit 1
   cur=$(jq -r '.item_kind // "feature"' <<<"$E")
@@ -82,9 +82,10 @@ item_kind_set() { # $1 1 when --item-kind was given, $2 the kind — updates E (
   fi
   # signed or the launcher's: a re-intake of the kind — both fields, and an event whenever either one changes (D5)
   # shellcheck disable=SC2016  # a jq program
-  E=$(jq --arg v "$2" --arg by "$by" '(.item_kind // "feature") as $ci | (.intake_kind // $ci) as $ii
+  # HEF-61 FR-009: a signed change also records decider "person" (decider_json; {} for the launcher's)
+  E=$(jq --arg v "$2" --arg by "$by" --argjson dz "$(decider_json)" '(.item_kind // "feature") as $ci | (.intake_kind // $ci) as $ii
       | (if .item_kind == $v and .intake_kind == $v then . else .events = ((.events // []) + [{kind: "item-kind-changed", by: $by,
-          at: (now | todate), note: "item_kind \($ci) → \($v); intake_kind \($ii) → \($v)"}]) end)
+          at: (now | todate), note: "item_kind \($ci) → \($v); intake_kind \($ii) → \($v)"} + ($dz | del(.by))]) end)
       | .item_kind = $v | .intake_kind = $v' <<<"$E") && [ -n "$E" ] || die "ledger record $ID: cannot set the item kind"
 }
 

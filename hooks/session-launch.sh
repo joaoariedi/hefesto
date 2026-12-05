@@ -480,7 +480,7 @@ case "$ROLE" in
 
     if rfc_drifted; then
       [ "$DRY" = 1 ] || "$LEDGER" block "$ID" --kind human:plan-approval >/dev/null || exit 1
-      die "session-launch implement $ID: its RFC ($(jq -r .source.rfc.path <<<"$E")) changed since the plan was made from it — blocked on human:plan-approval: bring spec, plan and tasks in line with it, re-pin (ledger.sh record $ID --rfc) and approve again"
+      die "session-launch implement $ID: its RFC ($(jq -r .source.rfc.path <<<"$E")) changed since the plan was made from it — blocked on human:plan-approval: bring spec, plan and tasks in line with it, re-pin (ledger.sh record $ID --rfc --by orchestrator) and approve again"
     fi
     # merge-forward FR-009: an open forward row → the merge-forward prompt instead; HEF-57 FR-008: else an open rework row → the rework prompt (D8: forward wins)
     FWP="$(forward_prompt)" || exit 1; RWP=""; [ -n "$FWP" ] || { RWP="$(rework_prompt)" || exit 1; }

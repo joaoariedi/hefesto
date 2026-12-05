@@ -59,13 +59,31 @@ The goal of this phase is to compress verifiable truth about the codebase into a
    - <pattern observed in the code (error handling, DI, logging), with a file:line citation>
 
    ## Open Questions
-   - <Questions that cannot be answered from the code alone — become `[NEEDS CLARIFICATION]` in the spec>
+   - <Questions that cannot be answered from the code alone — become `[NEEDS CLARIFICATION]` in the spec, each with one `{kind: …}` tag (step 3)>
    ```
 
 3. **Resolve any `[NEEDS CLARIFICATION]` markers** while building the Truth Map:
    - Research the codebase using Grep/Glob/Read to find answers
    - If questions can be answered from code, resolve them inline in research.md
    - If questions require user input, use AskUserQuestion and record the resolution
+
+   **Every question carries its kind** (HEF-61: the orchestrator answers what is none of the four kinds, the person
+   the rest). Every `[NEEDS CLARIFICATION: …]` marker and every `Q<n>:` question line carries **exactly one** tag
+   `{kind: <v>}` on that line:
+   - `{kind: 1}` — architecture or security: a choice between real alternatives with no best-practice answer (a
+     storage engine, an auth model, a trust boundary, a public contract, a new runtime dependency). **Never decided
+     in the plan** — not in Implementation Approach, not in a sketch, not under `plan_review: "agent"`: raise it as a
+     `{kind: 1}` question with the alternatives and your recommendation, and plan only what does not depend on it.
+   - `{kind: 2}` — task kind or priority: feature, bug, incident or vulnerability; what goes first; a scope cut.
+   - `{kind: 3}` — a promotion to an environment branch; `{kind: 4}` — a dangerous step (irreversible, production,
+     credentials, a deletion).
+   - `{kind: <name>}` — a kind the project added in `orchestrate.autonomy.kinds_add`, when the question is that kind.
+   - `{kind: none}` — anything with a best-practice answer, which the orchestrator may answer itself.
+
+   No tag, two tags on one line, or any other value makes the question unclassified, so the person is asked anyway; in
+   doubt between `none` and a kind, use the kind. A headless `plan` role that must ask stops with outcome `blocked`,
+   `blocked_on human:clarify`, and its summary lists each question on its own line as `Q<n>: <question> {kind: <v>}`
+   (example: `Q1: Keep the session store in the existing Postgres table, or add Redis? {kind: 1}`).
 
 **Why this matters:** research.md is the input agents should read before Phase 1. After it is written, the user can `/clear` (or run the session's own `/compact` prompt) and resume with research.md as the sole source of truth — no re-exploration, no context pollution from intermediate search results. Every claim in the Truth Map MUST carry a `file:line` citation so downstream agents can verify it without re-grepping the repo.
 
@@ -118,7 +136,8 @@ vendors (HEF-13, below).
    unverified = the Unverified entries. `speckit-helper.sh arena-metrics` reads this back and refuses
    a footer whose `disagreements=` differs from the entries listed.
 5. **A disagreement that bears on a functional requirement** becomes a marker in `spec.md` —
-   `[NEEDS CLARIFICATION: <FR> — <reading A (path:line)> vs <reading B (path:line)>]` — while the
+   `[NEEDS CLARIFICATION: <FR> — <reading A (path:line)> vs <reading B (path:line)> {kind: <v>}]` (the kind tag rule in
+   step 3; a disagreement over what the code does is usually `{kind: none}`, one over which design to follow `{kind: 1}`) — while the
    spec holds fewer than three markers; beyond three it stays in the Arena section.
 6. **Resolve the markers the arena added** exactly as step 3 above resolves any marker: research
    first, then AskUserQuestion. A headless `plan` role cannot ask: it stops with outcome `blocked`,
@@ -237,6 +256,7 @@ vendors (HEF-13, below).
    - Key design decisions
    - Code sketches (count + one-line intent each)
    - Any constitution compliance concerns
+   - Every `{kind: 1}` question raised and left open for the person (step 3), with its alternatives
    - Suggest next step: `/hefesto:hef.tasks`
 
 9. **End plan phase**: after `plan.md` is written and the summary is presented, clear the write-block marker so downstream commands can edit code:

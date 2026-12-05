@@ -172,7 +172,7 @@ if [ -d "$LDIR" ]; then
       m="$(jq -r '.permissions.defaultMode // empty' "$sf" 2>/dev/null)"; [ -n "$m" ] && PMODE="$m"
     done
     case "$PMODE" in auto|bypassPermissions|dontAsk)
-      echo "hefesto WARNING: a $GKINDS block is open and this session's permission mode (from the settings files; best effort) is '$PMODE' — no dialog will ask you before 'ledger.sh unblock' clears it (--reviewed-by-human for intake, --merge-sha for merge); clear human gates from a pane in default mode (docs/install.md §7)" ;;
+      echo "hefesto WARNING: a $GKINDS block is open and this session's permission mode (from the settings files; best effort) is '$PMODE' — no dialog will ask you before 'ledger.sh unblock' clears it (--reviewed-by-human for intake, --merge-sha with a decider form for merge: --reviewed-by-human --by <name> asks, --by orchestrator is delegated under the autonomy grant); clear human gates from a pane in default mode (docs/install.md §7)" ;;
     esac
   fi
 fi

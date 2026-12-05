@@ -83,11 +83,26 @@ Run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/hooks/speckit-helper.sh detect-st
    | SC-002 | <measurable criterion> | <how to verify> |
 
    ## Clarifications
-   <!-- Max 3 [NEEDS CLARIFICATION] markers allowed -->
+   <!-- Max 3 [NEEDS CLARIFICATION] markers allowed, each tagged with exactly one {kind: …} (step 5) -->
    _None yet._
    ```
 
-5. **Limit `[NEEDS CLARIFICATION]` markers** to a maximum of 3. For anything beyond that, make a reasonable decision and document it in the spec.
+5. **Limit `[NEEDS CLARIFICATION]` markers** to a maximum of 3. For anything beyond that, make a reasonable decision and document it in the spec — except a `{kind: 1}` choice, which is never decided for the person (below).
+
+   **Every marker carries its kind** (HEF-61: the orchestrator answers what is none of the four kinds, the person the
+   rest). Each `[NEEDS CLARIFICATION: …]` line carries **exactly one** tag `{kind: <v>}`, on the same line:
+   - `{kind: 1}` — architecture or security: a choice between real alternatives with no best-practice answer (a
+     storage engine, an auth model, a trust boundary, a public contract). Always raised as a question, never decided
+     in the spec or the plan, not even under `plan_review: "agent"`.
+   - `{kind: 2}` — task kind or priority: feature, bug, incident or vulnerability; what goes first; a scope cut.
+   - `{kind: 3}` — a promotion to an environment branch; `{kind: 4}` — a dangerous step (irreversible, production,
+     credentials, a deletion).
+   - `{kind: <name>}` — a kind the project added in `orchestrate.autonomy.kinds_add`, when the question is that kind.
+   - `{kind: none}` — anything else: a question with a best-practice answer, which the orchestrator may answer itself.
+
+   Example: `[NEEDS CLARIFICATION: session store — the existing Postgres table or a new Redis? {kind: 1}]`. No tag, two
+   tags on one line, or any other value makes the question unclassified, so the person is asked anyway. In doubt
+   between `none` and a kind, use the kind.
 
 6. **Auto-generate `checklists/requirements.md`** in the spec branch directory:
    ```markdown
@@ -107,6 +122,6 @@ Run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/hooks/speckit-helper.sh detect-st
 
 8. **Present summary** to user:
    - Number of user scenarios, functional requirements, success criteria
-   - Any `[NEEDS CLARIFICATION]` items
+   - Any `[NEEDS CLARIFICATION]` items, each with its `{kind: …}` tag
    - Proposed branch name
    - Suggest next step: `/hefesto:hef.plan` or `/hefesto:hef.clarify` if there are open questions
