@@ -135,5 +135,7 @@
 
   `tests/smoke.sh`
 
+- [ ] T027 **Amendment A1** (owner, 2026-12-05): code review round 2's 20 blockers fixed by cause, groups A–I as plan.md's Amendment A1 states (git push as an allow-grammar, F14 (c) applied), each with a regression test and a mutant; then code review round 3 and /hefesto:hef.pr.
+
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
