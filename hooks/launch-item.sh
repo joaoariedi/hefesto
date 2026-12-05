@@ -27,7 +27,8 @@ item_as_data() {
 rfc_pin_record() { # after the launcher's claim: record the RFC pin rfc_as_data left in $RFC_PIN (HEF-25 verify B1)
   [ -s "${RFC_PIN:-}" ] || { rm -f "${RFC_PIN:-}"; return 0; }
   # returns, never exits: the --prepare caller undoes its claim on a failure (verify 2026-11-16, review)
-  [ "$DRY" = 1 ] || "$LEDGER" record "$ID" --rfc-snapshot "$RFC_PIN" >/dev/null || { rm -f "$RFC_PIN"; return 1; }
+  # marked: --rfc-snapshot is the launcher's own record (HEF-61 — its ask is gone, so the ledger checks the marker)
+  [ "$DRY" = 1 ] || HEFESTO_LAUNCHER=1 "$LEDGER" record "$ID" --rfc-snapshot "$RFC_PIN" >/dev/null || { rm -f "$RFC_PIN"; return 1; }
   rm -f "$RFC_PIN"
 }
 rfc_as_data() { # → the delimited RFC block, its pin left in $RFC_PIN for rfc_pin_record; nothing when the item names no RFC

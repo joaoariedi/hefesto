@@ -214,8 +214,8 @@ rm -rf -- "${lc_t:?}"
 # --- Docs: the lifecycle commands and the board branch model are documented (T014; US1, US6, plan note 14) --------
 head_ "Lifecycle: docs"
 x_fail=0
-for lc_w in '`drop <id> --reason-file <f>`' '`fold <id> --into <id2> --reason-file <f>`' '`supersede <id> --by <id2> --reason-file <f>`' \
-  '`reopen <id> --reason-file <f>`' '`deployed <id> --env <env> --commit <sha>`' '`op close <OP-n> --outcome-file <f>`' \
+for lc_w in '`drop <id> --reason-file <f> --reviewed-by-human --by <name>`' '`fold <id> --into <id2> --reason-file <f> --reviewed-by-human --by <name>`' \
+  '`supersede <id> --with <id2> --reason-file <f> --reviewed-by-human --by <name>`' '`reopen <id> --reason-file <f> --reviewed-by-human --by <name>`' '`deployed <id> --env <env> --commit <sha>`' '`op close <OP-n> --outcome-file <f>`' \
   'each call runs `board_ctx` once'; do
   grep -qF -- "$lc_w" "$REPO/docs/hooks.md" || { bad "docs/hooks.md must document $lc_w (US1, US6)"; x_fail=1; }
 done

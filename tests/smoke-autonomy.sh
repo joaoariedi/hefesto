@@ -126,7 +126,8 @@ au_asks() { local r; while IFS= read -r r; do au_rule_match "$r" "$1" && return 
 au_row() { # au_row <delegable | kind N> '<ledger args>' — SC-001's three checks: the rule matcher, the ledger, the record
   local want="$1" line="$2" id f s0 cmd
   au_args "$line"; cmd="$REPO/hooks/ledger.sh ${AU_ARGS[*]}"; id="${AU_ARGS[1]}"; [ "${AU_ARGS[0]}" != op ] || id="${AU_ARGS[2]}"
-  f="$AU_LD/$id.json"; s0="$(au_sums "$f")"
+  f="$AU_LD/$id.json"; [ "${AU_ARGS[0]}" != approve ] || f="$AU_ST/$id.json"   # approve: its record is the approval in the store
+  s0="$(au_sums "$f")"
   if [ "$want" = delegable ]; then
     ! au_asks "$cmd" || { bad "$line: a delegated form must match no ask rule — no dialog (SC-001, autonomy-policy/FR-010)"; au_fail=1; }
     au_ledger_ok "$line" "$line (delegated, autonomy-policy/FR-008)" || return 0
@@ -251,7 +252,7 @@ au_o="$(au_lg autonomy classify op close OP-9 --outcome-file f 2>&1)"; au_r=$?
 [ "$au_r" = 1 ] || { bad "a classifier arm that cannot read its input must exit 1, never 0 or 3 — got $au_r: $(head -c 200 <<<"$au_o") (autonomy-policy/FR-004)"; au_fail=1; }
 au_lg autonomy classify >/dev/null 2>&1; [ $? = 2 ] || { bad "autonomy classify with no subcommand is a usage error, exit 2 (autonomy-policy/FR-004)"; au_fail=1; }
 rm -f "$AU_LD/OP-9.json"
-[ "$au_fail" -eq 0 ] && ok "classify: merge-record, rfc, rework and owned-op exit 0; the person-only verbs, approve and answer (until their classifier), a stray flag or an item for op exit 3; an unreadable input exits 1 (autonomy-policy/FR-004, FR-008)"
+[ "$au_fail" -eq 0 ] && ok "classify: merge-record, rfc, rework and owned-op exit 0; the person-only verbs, approve of an action that does not exist, answer (until its classifier), a stray flag or an item for op exit 3; an unreadable input exits 1 (autonomy-policy/FR-004, FR-008)"
 
 # --- call sites (T006–T009, T011): the measured mix, delegated and person-only ------------------------------------------
 # autonomy-policy/FR-001 autonomy-policy/FR-008 autonomy-policy/FR-009 autonomy-policy/FR-010
@@ -280,6 +281,45 @@ jq -e '.revisions[-1] | .by == "orchestrator" and .decider == "orchestrator" and
 jq -e '.outcome | .by == "orchestrator" and .decider == "orchestrator" and (has("by_person") | not)' "$AU_LD/OP-5.json" >/dev/null 2>&1 \
   || { bad "a delegated op drop records by and decider orchestrator, never by_person (autonomy-policy/FR-009) — got $(jq -c .outcome "$AU_LD/OP-5.json" 2>&1)"; au_fail=1; }
 [ "$au_fail" -eq 0 ] && ok "the mix: revise, op close|drop, unblock --merge-sha and record --rfc delegated with no dialog, recorded by and decider orchestrator; drop, reopen and record --body-from-board refused naming kind 4, their person forms asked (autonomy-policy/FR-008, FR-009, FR-010)"
+
+# --- FR-005 / FR-006 / FR-015: the approve mix (plan Sketch 9) — each scope drafted by the real ledger, then approved
+# with --by orchestrator through it, and checked three times by au_row (the rule matcher, the ledger, the record) -------
+# autonomy-policy/FR-005 autonomy-policy/FR-006 autonomy-policy/FR-015 autonomy-policy/FR-009 autonomy-policy/FR-010
+head_ "Autonomy: the approve mix — read, test, reversible and channel scopes delegated with no dialog; promotions kind 3; irreversible, unmatched and added kinds asked (HEF-61, Sketch 9)"
+au_fail=0; au_mn=0
+au_amix() { # au_amix <delegable:<class> | kind …> <au_draft options…> — a fresh op and action, approved --by orchestrator via au_row
+  local want="$1" cls=""; shift; au_mn=$((au_mn + 1))
+  au_draft "OP-$((60 + au_mn))" --to deployer "$@" || return 0
+  case "$want" in delegable:*) cls="${want#delegable:}"; want=delegable ;; esac
+  au_row "$want" "approve $AU_AID --sha $AU_S --to deployer --title readlogs --by orchestrator"
+  [ -z "$cls" ] || jq -e --arg c "$cls" '.autonomy_class == $c and .decider == "orchestrator" and .by == "orchestrator"' "$AU_ST/$AU_AID.json" >/dev/null 2>&1 \
+    || { bad "approve [$*]: the approval records autonomy_class $cls, by and decider orchestrator (autonomy-policy/FR-009) — got $(head -c 300 "$AU_ST/$AU_AID.json" 2>&1)"; au_fail=1; }
+  [ -z "$cls" ] || jq -e --arg c "$cls" '.status == "approved" and .approved_by == "orchestrator" and .decider == "orchestrator" and .autonomy_class == $c' "$AU_LD/actions/$AU_AID.json" >/dev/null 2>&1 \
+    || { bad "approve [$*]: the action is approved, approved_by and decider orchestrator, autonomy_class $cls (autonomy-policy/FR-009)"; au_fail=1; }
+}
+au_grant
+au_amix delegable:read --commands 'journalctl -u api -n 200'
+au_amix delegable:read --commands 'docker inspect --format {{.State.Status}} api'
+au_amix delegable:read --commands 'cat /var/log/app/x.log'
+au_amix delegable:test --commands 'make test'
+au_amix delegable:reversible --commands 'make deploy-dev'                         # environment dev, by whole token: deploy-dev is not dev
+au_amix delegable:channel --commands 'tg-queue send release-notes-42'
+au_amix delegable:reversible --commands 'df -h' --commands 'make deploy-dev'      # every command classified; the most consequential class
+au_amix "kind 3" --kind train --commands 'df -h'
+au_amix "kind 3" --kind merge --commands 'df -h'
+au_amix "kind 3" --commands 'git push origin dev'
+au_amix "kind 3" --commands 'git push origin HEAD:refs/heads/stg'
+au_amix "kind 4" --irreversible --commands 'df -h'
+au_amix "kind 4" --commands 'df -h' --commands 'systemctl restart api'           # the second command is not delegable
+au_amix "kind 4: unclassified"                                                    # prose steps alone, no command
+au_amix "kind 4" --commands 'journalctl -u api -n *'                             # a * in a delegated scope (D6)
+# FR-015: an added kind is checked first — before the reversible class make deploy-dev would otherwise have
+au_cfg '{"kinds_add": [{"name": "billing", "match": ["stripe *", "make deploy-dev"]}], "hosts": ["app1"], "reversible": ["make deploy-dev"], "channels": ["tg-queue send *"], "read_paths": ["/var/log/app"]}'
+au_grant
+au_amix "kind billing" --commands 'stripe refund 42'
+au_amix "kind billing" --commands 'make deploy-dev'
+au_cfg "$AU_POL"; au_grant
+[ "$au_fail" -eq 0 ] && ok "approve: read, test, reversible and channel scopes delegated with no dialog and recorded with their class; train, merge and a guarded branch by whole token kind 3; irreversible, a non-delegable second command, no command and a * kind 4; an added kind first (autonomy-policy/FR-005, FR-006, FR-009, FR-015)"
 
 # autonomy-policy/FR-001 autonomy-policy/FR-009
 head_ "Autonomy: the person-only verbs take the person's form and record the given name (HEF-61, call sites)"
@@ -344,6 +384,130 @@ au_ledger_ok "revise HEF-26 --file $RF --reviewed-by-human --by Ana" "revise wit
   && { jq -e '.revisions[-1] | .by == "Ana" and .decider == "person"' "$AU_LD/HEF-26.json" >/dev/null 2>&1 \
     || { bad "the person's revise records the name and decider person (autonomy-policy/FR-009)"; au_fail=1; }; }
 [ "$au_fail" -eq 0 ] && ok "neither form, both forms, a name without the flag and --decision-kind on the delegated form are refused; with no grant the delegated form is refused, the person's form still works (autonomy-policy/FR-001, FR-003)"
+
+# --- FR-007: answer by tag (tasks.md T017, plan Sketch 4) — each entry blocked with its spec folder; part 21s reuses these --
+au_spec() { # au_spec <id> <spec.md text | -> [question text] → AU_SD (the item's spec folder, no spec.md for -), AU_QP (a question file in it, or "")
+  AU_SD="$AU_W/.specify/specs/$1"; AU_QP=""; mkdir -p "$AU_SD"
+  [ "$2" = - ] || printf '%s\n' "$2" > "$AU_SD/spec.md"
+  [ -z "${3:-}" ] || { AU_QP="$AU_SD/questions.md"; printf '%s\n' "$3" > "$AU_QP"; }
+}
+au_qentry() { # au_qentry <id> <block kind> <spec_dir> <question_path> [phase] [jq filter] — an entry blocked with its questions
+  au_entry "$1" "${6:-.}"
+  jq --arg k "$2" --arg sd "$3" --arg qp "$4" --arg ph "${5:-plan}" '.phase = $ph | .spec_dir = $sd
+    | .blocked_on = {kind: $k, since: "2026-12-05T00:00:00Z", question_path: (if $qp == "" then null else $qp end)}' "$AU_LD/$1.json" > "$AU_LD/$1.tmp" \
+    && mv "$AU_LD/$1.tmp" "$AU_LD/$1.json"
+}
+au_ans() { # au_ans <exit> <text the line names> <id> — autonomy classify answer <id>: one line naming it, that exit code
+  local o r; o="$(au_lg autonomy classify answer "$3" 2>&1)"; r=$?
+  [ "$r" = "$1" ] && grep -qF -- "$2" <<<"$o" && [ "$(wc -l <<<"$o" | tr -d ' ')" = 1 ] \
+    || { bad "autonomy classify answer $3 must print one line naming '$2' and exit $1 — got $r: $(head -c 300 <<<"$o") (autonomy-policy/FR-007)"; au_fail=1; }
+}
+AU_NC='[NEEDS CLARIFICATION:'; AU_NONE="$AU_NC a best-practice question {kind: none}]"
+# autonomy-policy/FR-007 autonomy-policy/FR-008
+head_ "Autonomy: answer is delegated only when every planner question is tagged {kind: none}, read from the full sources (HEF-61, FR-007)"
+au_fail=0
+au_cfg '{"kinds_add": [{"name": "billing", "match": ["stripe *"]}], "hosts": ["app1"], "reversible": ["make deploy-dev"], "channels": ["tg-queue send *"], "read_paths": ["/var/log/app"]}'
+au_grant
+au_spec HEF-80 "$AU_NONE"$'\n'"$AU_NC another {kind: none}]" "Q1: a third {kind: none}"; au_qentry HEF-80 human:clarify "$AU_SD" "$AU_QP"
+au_spec HEF-85 "$AU_NONE"$'\n'"$AU_NC a priority {kind: 2}]"; au_qentry HEF-85 human:clarify "$AU_SD" ""
+au_spec HEF-89 "$AU_NONE"; au_qentry HEF-89 human:merge "$AU_SD" ""
+au_spec HEF-90 "$AU_NONE"; au_qentry HEF-90 human:clarify "$AU_SD" "" implement
+au_spec HEF-91 "$AU_NONE" "- [DECISION] the queue: Redis or Postgres"; au_qentry HEF-91 human:plan-review "$AU_SD" "$AU_QP"
+au_spec HEF-92 "$AU_NONE" "plan-review cap 3 reached"; au_qentry HEF-92 human:plan-review "$AU_SD" "$AU_QP"
+au_spec HEF-93 "$AU_NONE"; au_qentry HEF-93 human:clarify "" ""
+au_spec HEF-94 -; au_qentry HEF-94 human:clarify "$AU_SD" ""
+au_qentry HEF-74 human:clarify "/nonexistent-hef61/.specify/specs/x" ""
+au_spec HEF-95 "$AU_NONE"; au_qentry HEF-95 human:clarify "$AU_SD" "$AU_SD/gone.md"
+printf 'Q1: a question {kind: none}\n' > "$AU_LD/HEF-96.question-1.md"
+au_spec HEF-96 "$AU_NONE"; au_qentry HEF-96 human:clarify "$AU_SD" "$AU_LD/HEF-96.question-1.md"
+au_spec HEF-97 "$AU_NONE"; ln -s "$AU_LD/HEF-96.question-1.md" "$AU_SD/linked.md"; au_qentry HEF-97 human:clarify "$AU_SD" "$AU_SD/linked.md"
+au_spec HEF-98 "$AU_NONE"; au_qentry HEF-98 human:clarify "$AU_SD" "" plan '.reworks = [{n: 1, consumed: false}]'
+au_spec HEF-99 "$AU_NONE"; au_qentry HEF-99 human:clarify "$AU_SD" "" plan '.forwards = [{n: 1, consumed: false}]'
+au_spec HEF-79 "$AU_NONE"; au_qentry HEF-79 human:clarify "$AU_SD" "" plan '.reworks = [{n: 1, consumed: true}]'
+au_spec HEF-78 -; { printf '%s\n' "$AU_NONE"; head -c 33000 /dev/zero | tr '\0' x; echo; } > "$AU_SD/spec.md"; au_qentry HEF-78 human:clarify "$AU_SD" ""
+# a row is <exit>|<text>|<id>[|<spec.md, one line: a planner's clarify block made here>]
+while IFS='|' read -r au_rc au_need au_id au_st; do
+  [ -z "$au_st" ] || { au_spec "$au_id" "$au_st"; au_qentry "$au_id" human:clarify "$AU_SD" ""; }
+  au_ans "$au_rc" "$au_need" "$au_id"
+done <<'EOF'
+0|delegable:answer|HEF-80
+3|kind 1: architecture/security|HEF-81|[NEEDS CLARIFICATION: the session store {kind: 1}]
+3|kind 4: unclassified|HEF-82|[NEEDS CLARIFICATION: no tag]
+3|kind 4: unclassified|HEF-83|[NEEDS CLARIFICATION: two tags {kind: none} {kind: none}]
+3|kind 4: unclassified|HEF-84|[NEEDS CLARIFICATION: an unknown value {kind: 7}]
+3|kind 2: task kind/priority|HEF-85
+3|kind billing|HEF-86|[NEEDS CLARIFICATION: a refund policy {kind: billing}]
+3|kind 1: architecture/security|HEF-87|[NEEDS CLARIFICATION: tight spacing {kind:1}]
+0|delegable:answer|HEF-88|[NEEDS CLARIFICATION: loose spacing { kind : none }]
+3|kind 4: unclassified|HEF-75|[NEEDS CLARIFICATION: a tag in a comment <!-- {kind: none} -->]
+3|human:clarify block only|HEF-89
+3|not a planner's|HEF-90
+3|kind 1: architecture/security|HEF-91
+3|kind 4: unclassified|HEF-92
+3|no spec_dir|HEF-93
+3|no spec.md|HEF-94
+3|no spec.md|HEF-74
+3|does not resolve|HEF-95
+3|outside the entry's spec folder|HEF-96
+3|outside the entry's spec folder|HEF-97
+3|open rework or merge-forward round|HEF-98
+3|open rework or merge-forward round|HEF-99
+0|delegable:answer|HEF-79
+3|over 32 KB|HEF-78
+3|no entry|HEF-73
+EOF
+grep -qF 7 <<<"$(au_lg autonomy classify answer HEF-84 2>&1)" && { bad "an unknown tag value is never echoed into the refusal (D5, autonomy-policy/FR-007)"; au_fail=1; }
+au_row "kind 1" "answer HEF-81 --file \$RF --by orchestrator"
+au_row delegable "answer HEF-80 --file \$RF --by orchestrator"
+jq -e '.blocked_on == null and (.answers[-1] | .by == "orchestrator" and .decider == "orchestrator" and .autonomy_class == "answer")' "$AU_LD/HEF-80.json" >/dev/null 2>&1 \
+  || { bad "a delegated answer clears the block and records by, decider orchestrator and autonomy_class answer (autonomy-policy/FR-009) — got $(jq -c '{blocked_on, a: .answers[-1:]}' "$AU_LD/HEF-80.json" 2>&1)"; au_fail=1; }
+[ "$au_fail" -eq 0 ] && ok "answer: every question {kind: none} (any spacing, spec.md and a question file in the spec folder) is delegated and recorded; {kind: 1}, 2, an added kind, no tag, two tags, an unknown value (not echoed), a tag in a comment, another block, a builder's block, plan-review with or without [DECISION], no or a missing spec folder, an unresolvable or outside question file (also through a link), an open round and a source over 32 KB are refused naming the kind (autonomy-policy/FR-007)"
+
+# autonomy-policy/FR-007
+head_ "Autonomy: ledger.sh questions prints each question's tag from the full sources — past its 40-line text view (HEF-61, D5)"
+au_fail=0
+au_spec HEF-76 -; for au_i in $(seq 1 44); do printf '%s q%s {kind: none}]\n' "$AU_NC" "$au_i"; done > "$AU_SD/spec.md"
+printf '%s q45 {kind: 1}]\n' "$AU_NC" >> "$AU_SD/spec.md"; au_qentry HEF-76 human:clarify "$AU_SD" ""
+au_o="$(au_lg questions HEF-76 2>&1)"
+{ grep -qxF 'question 45: {kind: 1}' <<<"$au_o" && grep -qxF 'question 44: {kind: none}' <<<"$au_o" && ! grep -qF 'q45 {kind' <<<"$au_o"; } \
+  || { bad "questions must print the 45th question's tag {kind: 1}, which lies past the 40-line view (D5, autonomy-policy/FR-007) — got: $(tail -3 <<<"$au_o")"; au_fail=1; }
+grep -qxF 'question 1: unclassified' <<<"$(au_lg questions HEF-82 2>&1)" || { bad "questions must print an untagged question as unclassified (D5, autonomy-policy/FR-007)"; au_fail=1; }
+grep -qxF 'question 1: {kind: billing}' <<<"$(au_lg questions HEF-86 2>&1)" || { bad "questions must print a granted added kind's tag (D5, autonomy-policy/FR-007)"; au_fail=1; }
+au_ans 3 "kind 1: architecture/security" HEF-76
+au_cfg "$AU_POL"
+[ "$au_fail" -eq 0 ] && ok "questions prints every question's tag read from the full spec.md — a {kind: 1} past the 40-line view shown, an untagged one as unclassified — and the classifier reads the same (autonomy-policy/FR-007)"
+
+# --- SC-006 (tasks.md T022): the orchestrator labels every form with its kind and asks no routine check-in; the planner
+# commands carry the tag rule. Each line is one the text must keep — deleting it (or a table row's label) turns this red --
+# autonomy-policy/FR-012 autonomy-policy/FR-013
+head_ "Autonomy: the orchestrator text labels every form with its kind and asks no routine check-in; the planners carry the tag rule (HEF-61, SC-006)"
+au_fail=0
+# a row is <file>|<FR>|<line> ¦ <line> ¦ … — each a line the text must keep, verbatim
+while IFS='|' read -r au_f au_fr au_txts; do
+  while [ -n "$au_txts" ]; do
+    au_txt="${au_txts%% ¦ *}"; if [ "$au_txt" = "$au_txts" ]; then au_txts=""; else au_txts="${au_txts#* ¦ }"; fi
+    grep -qF -- "$au_txt" "$REPO/commands/$au_f" || { bad "commands/$au_f must keep: $au_txt (SC-006, autonomy-policy/$au_fr)"; au_fail=1; }
+  done
+done <<'EOF'
+hef.orchestrate.md|FR-012|## Who decides (orchestrate.autonomy, HEF-61) ¦ Everything else you decide yourself and run with `--by orchestrator` — never ask it. ¦ **Every form names its kind.** Its header starts `kind <n> · <name>` ¦ `--decision-kind <n>` — except the commands that take none ¦ with no kind label is never asked.
+hef.orchestrate.md|FR-012|**A refusal is a form of the kind it names.** ¦ **Escalate, never de-escalate.** ¦ **No routine check-ins.** Never ask "builder0 is free — next item?", "shall I dispatch?", "continue?" ¦ dispatch the next item by board order and priority ¦ **A channel action is sent, not asked.**
+hef.spec.md|FR-013|Each `[NEEDS CLARIFICATION: …]` line carries **exactly one** tag `{kind: <v>}`, on the same line: ¦ - `{kind: 1}` — architecture or security: a choice between real alternatives with no best-practice answer ¦ Always raised as a question, never decided ¦ - `{kind: 2}` — task kind or priority: feature, bug, incident or vulnerability; what goes first; a scope cut. ¦ tags on one line, or any other value makes the question unclassified, so the person is asked anyway.
+hef.clarify.md|FR-013|Each question carries **exactly one** kind tag `{kind: 1|2|3|4|<added>|none}` ¦ always asked and never decided for ¦ `2` task kind or priority ¦ one tag on the line; no tag, two tags or another value makes it unclassified, so it is asked.
+hef.plan.md|FR-013|marker and every `Q<n>:` question line carries **exactly one** tag ¦ a new runtime dependency). **Never decided ¦ - `{kind: 2}` — task kind or priority: feature, bug, incident or vulnerability ¦ No tag, two tags on one line, or any other value makes the question unclassified ¦ its summary lists each question on its own line as `Q<n>: <question> {kind: <v>}`
+EOF
+au_unlabelled() { # au_unlabelled <orchestrate text> → "<rows> <rows whose Kind (form header) cell names no kind>" of the blocked-entry table
+  local l c n=0 u=0
+  while IFS= read -r l; do
+    c="${l% |}"; c="${c##*| }"; n=$((n + 1))
+    case "$c" in *'`kind '[1-4]' · '*|—) ;; *) u=$((u + 1)) ;; esac   # — : a stall with a reason, which is no form
+  done < <(sed -n '/^   | Block | Show the person | Options → command | Kind (form header) |$/,/^$/p' "$1" | grep '^   | ' | sed '1d')   # the header row; the |---| row has no space after its bar
+  echo "$n $u"
+}
+[ "$(au_unlabelled "$REPO/commands/hef.orchestrate.md")" = "8 0" ] \
+  || { bad "every row of the orchestrator's blocked-entry table names its kind (\`kind <n> · <name>\`) — rows/unlabelled: $(au_unlabelled "$REPO/commands/hef.orchestrate.md") (SC-006, autonomy-policy/FR-012)"; au_fail=1; }
+sed 's/| `kind 2 · priority` (more runs on this item) |/| (more runs on this item) |/' "$REPO/commands/hef.orchestrate.md" > "$au_t/orch-mut.md"
+[ "$(au_unlabelled "$au_t/orch-mut.md")" = "8 1" ] || { bad "mutation survived: a table row's kind label deleted, yet the table check stayed green (SC-006, SC-007)"; au_fail=1; }
+[ "$au_fail" -eq 0 ] && ok "the orchestrator text: Who decides, every form's kind label (8 table rows, a deleted label caught), --decision-kind, escalate never de-escalate, no routine check-ins; spec, clarify and plan: exactly one {kind: …} tag, {kind: 1} never decided, {kind: 2} for kind or priority (autonomy-policy/FR-012, FR-013, SC-006)"
 
 # --- Phase A mutations (tasks.md T013, SC-007): each guard, mutated on a copy beside the real helpers, turns a row red ---
 # autonomy-policy/FR-001 autonomy-policy/FR-002 autonomy-policy/FR-003 autonomy-policy/FR-004 autonomy-policy/FR-011

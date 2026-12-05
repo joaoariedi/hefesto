@@ -125,6 +125,9 @@ else die "ledger: EVAL_GH_BIN=$EVAL_GH_BIN is set but $HERE/lane-lib.sh is missi
 [ -f "$HERE/ledger-autonomy.sh" ] || die "ledger: $HERE/ledger-autonomy.sh not found — the plugin install is incomplete (reinstall it)"
 # shellcheck source=hooks/ledger-autonomy.sh
 . "$HERE/ledger-autonomy.sh"
+[ -f "$HERE/ledger-autonomy-cmds.sh" ] || die "ledger: $HERE/ledger-autonomy-cmds.sh not found — the plugin install is incomplete (reinstall it)"
+# shellcheck source=hooks/ledger-autonomy-cmds.sh
+. "$HERE/ledger-autonomy-cmds.sh"   # approve's classifier, its own part so ledger-autonomy.sh stays under the limit
 # publish_commit: publish commits the marked column on an external board (HEF-16)
 [ -f "$HERE/ledger-publish.sh" ] || die "ledger: $HERE/ledger-publish.sh not found — the plugin install is incomplete (reinstall it)"
 # shellcheck source=hooks/ledger-publish.sh
@@ -778,7 +781,8 @@ case "$SUB" in
       --rework-consumed) rework_consumed_set ;;   # the implement launcher's, on a rework run's pr: rulings stamped, row closed (HEF-57 FR-010); ledger-rework.sh
       --rework-asked) rework_asked_add "${2:-}"; shift ;;   # the launcher's, after it blocks an open rework row (HEF-57 FR-010); ledger-rework.sh
       --rfc) RFC=1 ;;
-      --rfc-snapshot) [ -f "${2:-}" ] || die "ledger record $ID: --rfc-snapshot needs the launcher's copy of the RFC"; rfc_pin "$2"; shift ;;   # the launcher's: no decider form
+      --rfc-snapshot) am_is_launcher || die "ledger record $ID: --rfc-snapshot is the launcher's own record — only session-launch.sh writes it (HEFESTO_LAUNCHER=1, no session id); re-pin with --rfc and a decider form"   # HEF-61: its ask is gone
+        [ -f "${2:-}" ] || die "ledger record $ID: --rfc-snapshot needs the launcher's copy of the RFC"; rfc_pin "$2"; shift ;;   # the launcher's: no decider form
       *) usage ;; esac; shift; done
     record_decider "$RFC" "$HAVE_KIND" "$RBODY" ${VARGS[@]+"${VARGS[@]}"}   # ledger-lanes.sh (HEF-61): before any write
     [ "$RFC" = 0 ] || rfc_pin

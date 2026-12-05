@@ -3,7 +3,7 @@
 # ledger.sh; never run on its own. Kept apart because ledger.sh is past the 500-code-line limit
 # (rules/code-quality.md), the same way board-lib.sh was. Uses ledger.sh's globals: ID, E, DIR, HERE,
 # SPEC_DIR, REVIEWED, RBY, DKIND, VARGS (an arm's arguments as given), HAVE_SIG, and its die / write_entry / is_external;
-# ledger-autonomy.sh's decider_gate, decider_gate_person_only and decider_json (HEF-61).
+# ledger-autonomy.sh's decider_gate, decider_gate_person_only, decider_json and au_tags_print (HEF-61).
 
 lanes_sha256() { { sha256sum 2>/dev/null || shasum -a 256; } < "$1" | cut -c1-64; }
 
@@ -131,6 +131,10 @@ questions_item() {
   [ -n "$body" ] || die "ledger questions $ID: no open question found (spec_dir '${sd:-none}', question file '${qp:-none}') — read the item's folder"
   nonce="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)"
   printf '<<<untrusted-questions-begin %s %s\n%s\nuntrusted-questions-end %s>>>\n' "$ID" "$nonce" "$body" "$nonce"
+  # HEF-61 D5: each planner question's kind tag, read from the full sources as the answer classifier reads them (a tag
+  # past the 40-line view above is still shown); outside the untrusted block — it prints only 1-4, none, a granted
+  # kinds_add name or "unclassified", never the file's own text
+  case "$k" in human:clarify|human:plan-review) au_tags_print "$sd" "$qp" ;; esac
 }
 lanes_take_text() { # $1 file, or "" / "-" for stdin; $2 destination; $3 verb
   if [ -n "$1" ] && [ "$1" != - ]; then [ -f "$1" ] || die "ledger $3 $ID: file not found: '$1'"; cat -- "$1" > "$2"

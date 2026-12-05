@@ -1,0 +1,237 @@
+#!/bin/bash
+# ledger-autonomy-cmds.sh — the approve classifier of who decides (HEF-61, spec autonomy-policy D4, D6). SOURCED by
+# ledger.sh behind `[ -f ] || die`, right after ledger-autonomy.sh; never run on its own. Uses ledger-autonomy.sh's AU_READS, au_line and au_has,
+# and ledger.sh's action_file and store_get. Entry point: au_classify_approve (au_classify's approve arm).
+#
+# --- approve: the action's scope against the GRANT (D4, D6, FR-005, FR-006, FR-015; plan Approach 2–3, Sketch 2) --------
+# The fixed tables at the top of ledger-autonomy.sh are applied here as `case` rows (bash 3.2 has no associative
+# arrays): au_read_row is AU_READS and au_test_ok is AU_TESTS, row for row — widening one means widening the other,
+# which changes the grant's sha. The policy (hosts, patterns, read_paths, branch models, excluded) is read from the grant, never from config.
+AU_WORD_RE='^[A-Za-z0-9_./:=@%+,-]+$'   # D6's positive charset: no quote, backslash, ?, *, ~, $, brace or metacharacter
+AU_URL_RE='^https?://([A-Za-z0-9.-]+)(:[0-9]+)?(/[^ @]*)?$'   # curl -I's one URL: no userinfo (user@), so @ ends the host
+# a granted pattern → an anchored regex over the whole command; its * is glob_re's class (hooks/lane-guard.sh:248)
+# shellcheck disable=SC2016  # a jq program
+AU_GLOB_JQ='def glob_rx: "^" + (split("*") | map(gsub("(?<c>[.^$+?(){}\\[\\]|\\\\])"; "\\\(.c)")) | join("[^;|&<>$`\n]*")) + "$";'
+au_format_literal() { # $1 a word → 0 when it is one of AU_READS' docker inspect --format values, as a whole word
+  jq -e --arg w "$1" 'any(.[] | select(.cmd == "docker inspect") | .format[]; . == $w)' <<<"$AU_READS" >/dev/null 2>&1
+}
+au_words_plain() { # $1 a command → 0 when it is words joined by single spaces, each in AU_WORD_RE (D6, checked first) —
+  # the one exception: a fixed --format literal, as the word right after --format in a docker inspect command
+  local w prev=""; local -a ws
+  case "$1" in ""|" "*|*" "|*"  "*) return 1 ;; esac
+  [ -z "$(printf '%s' "$1" | LC_ALL=C tr -d ' -~')" ] || return 1   # a tab, a newline, any byte outside printable ASCII
+  IFS=' ' read -r -a ws <<<"$1"
+  for w in "${ws[@]}"; do
+    if [[ "$w" =~ $AU_WORD_RE ]]; then :
+    elif [ "$prev" = --format ] && [[ " $1 " == *" docker inspect "* ]] && au_format_literal "$w"; then :
+    else return 1; fi
+    prev="$w"
+  done
+}
+au_in() { jq -e --arg v "$1" --arg k "$2" 'any(.[$k][]; . == $v)' <<<"$3" >/dev/null 2>&1; }   # $1 value, $2 policy key, $3 policy
+au_glob_any() { # $1 a command, $2 reversible|channels, $3 the scope policy → 0 when a granted pattern matches the WHOLE command
+  jq -e --arg c "$1" --arg k "$2" "$AU_GLOB_JQ"'any(.[$k][]; . as $p | $c | test($p | glob_rx))' <<<"$3" >/dev/null 2>&1
+}
+# Option specs, one word per option: NAME (a flag), NAME:T (its value is the next word), NAME=:T (joined, NAME=value).
+# T is v (a value not starting - @ +), N (digits), F (a --format literal) or a|b|c (exactly one of those).
+au_spec_type() { local t="${1#* "$2":}"; [ "$t" != "$1" ] || return 1; AU_VT="${t%% *}"; }   # $1 " spec ", $2 option → AU_VT
+au_value_ok() { # $1 a value type, $2 the value
+  case "$1" in
+    v) [ -n "$2" ] && case "$2" in -*|@*|+*) false ;; *) true ;; esac ;;
+    N) [[ "$2" =~ ^[0-9]+$ ]] ;;
+    F) au_format_literal "$2" ;;
+    *) [ -n "$2" ] && case "|$1|" in *"|$2|"*) true ;; *) false ;; esac ;;
+  esac
+}
+au_walk() { # $1 an option spec, then words → AU_POS: the arguments (words not starting - @ +); 1 on any option outside the spec
+  local spec=" $1 " w; shift; AU_POS=()
+  while [ $# -gt 0 ]; do
+    w="$1"; shift
+    case "$w" in -*|@*|+*) ;; *) AU_POS+=("$w"); continue ;; esac
+    case "$w" in *:*) return 1 ;; esac   # a raw spec entry (-u:v, -count=:N) is never a flag (code review)
+    case "$spec" in *" $w "*) continue ;; esac   # a listed flag
+    if [ "${w#-*=}" != "$w" ]; then au_spec_type "$spec" "${w%%=*}=" && au_value_ok "$AU_VT" "${w#*=}" || return 1; continue; fi
+    au_spec_type "$spec" "$w" && [ $# -gt 0 ] && au_value_ok "$AU_VT" "$1" || return 1
+    shift
+  done
+}
+au_read_row() { # $1 a program [and verb] → AU_SPEC (its options) and AU_ARGM (what its arguments may be) — AU_READS as rows
+  case "$1" in
+    journalctl) AU_SPEC='-u:v -n:N --since:v --until:v -p:v -o:short|short-iso|json --no-pager'; AU_ARGM=none ;;
+    "systemctl status") AU_SPEC='--no-pager -n:N -l'; AU_ARGM=names ;;
+    "docker ps"|"docker logs") AU_SPEC='-a --tail:N --since:v'; AU_ARGM=names ;;
+    "docker inspect") AU_SPEC='--format:F'; AU_ARGM=format ;;
+    "kubectl get") AU_SPEC='-n:v -A -l:v -o:wide|json|yaml|name --tail:N -c:v'; AU_ARGM=nosecret ;;
+    "kubectl logs") AU_SPEC='-n:v -A -l:v -o:wide|json|yaml|name --tail:N -c:v'; AU_ARGM=names ;;
+    curl) AU_SPEC='-I -s -S --max-time:N'; AU_ARGM=url ;;
+    dig) AU_SPEC='+short'; AU_ARGM=dig ;;
+    cat) AU_SPEC=''; AU_ARGM='cat' ;;
+    ps) AU_SPEC='-ef'; AU_ARGM=aux ;;
+    df|free) AU_SPEC='-h -m'; AU_ARGM=none ;;
+    "git status"|"git log") AU_SPEC='--short -n:N --oneline'; AU_ARGM=none ;;
+    *) return 1 ;;
+  esac
+}
+au_secret_resource() { # $1 a kubectl get argument → 0 when it names a secret resource, in any letter case, alone or in a comma list
+  local r
+  while IFS= read -r r; do
+    case "$r" in secret|secrets|secret/*|secrets/*|secret.*|secrets.*) return 0 ;; esac
+  done < <(printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]' | tr ',' '\n')
+  return 1
+}
+au_url_ok() { # $1 curl's URL, $2 the scope policy → 0 for http(s)://<granted host|localhost|127.0.0.1>[:<port>][/<path>]
+  [[ "$1" =~ $AU_URL_RE ]] || return 1
+  case "${BASH_REMATCH[1]}" in localhost|127.0.0.1) return 0 ;; esac
+  au_in "${BASH_REMATCH[1]}" hosts "$2"
+}
+au_dig_ok() { # $1 the scope policy, then dig's arguments → 0 for record types and one name: a granted host or a subdomain of one
+  local p="$1" a n="" h; shift
+  for a in "$@"; do case "$a" in A|AAAA|CNAME|MX|TXT|NS|SRV) ;; *) [ -z "$n" ] || return 1; n="$a" ;; esac; done
+  [ -n "$n" ] || return 1
+  while IFS= read -r h; do [ -n "$h" ] || continue; [ "$n" = "$h" ] && return 0; case "$n" in *".$h") return 0 ;; esac; done < <(jq -r '.hosts[]' <<<"$p")
+  return 1
+}
+au_cat_path_ok() { # $1 a path, $2 the scope policy → 0 when absolute and plain, under a granted read_paths prefix, not a secret file
+  local p="$1" pre f
+  case "$p" in /*) ;; *) return 1 ;; esac
+  case "$p/" in *//*|*/./*|*/../*) return 1 ;; esac   # an empty, . or .. component (check_path_plain's rule)
+  f=$(printf '%s' "${p##*/}" | tr '[:upper:]' '[:lower:]')
+  case "$f" in .env*|*.key|*.pem|id_*|credentials*|secrets*) return 1 ;; esac
+  while IFS= read -r pre; do
+    [ -n "$pre" ] || continue
+    { [ "$p" = "$pre" ] || [ "${p#"$pre"/}" != "$p" ]; } && return 0   # a whole-component prefix: /var/log/app, never /var/log/appx
+  done < <(jq -r '.read_paths[]' <<<"$2")
+  return 1
+}
+au_read_args() { # $1 the scope policy, then the words after the verb (AU_ARGM, AU_POS set) → 0 when the arguments fit the row
+  local p="$1" a; shift
+  case "$AU_ARGM" in
+    none) [ "${#AU_POS[@]}" -eq 0 ] ;;
+    names) return 0 ;;
+    aux) for a in ${AU_POS[@]+"${AU_POS[@]}"}; do [ "$a" = aux ] || return 1; done ;;
+    format) au_has --format "$@" ;;   # required: an unrestricted docker inspect prints the environment (secrets)
+    nosecret) for a in ${AU_POS[@]+"${AU_POS[@]}"}; do au_secret_resource "$a" && return 1; done; return 0 ;;
+    url) au_has -I "$@" && [ "${#AU_POS[@]}" -eq 1 ] && au_url_ok "${AU_POS[0]}" "$p" ;;
+    dig) au_dig_ok "$p" ${AU_POS[@]+"${AU_POS[@]}"} ;;
+    cat) [ "${#AU_POS[@]}" -ge 1 ] || return 1; for a in "${AU_POS[@]}"; do au_cat_path_ok "$a" "$p" || return 1; done ;;
+    *) return 1 ;;
+  esac
+}
+au_read_ok() { # $1 the scope policy, then a command's words → 0 when they are a row of the fixed reads table (D6)
+  local p="$1"; shift; [ $# -gt 0 ] || return 1
+  if [ $# -ge 2 ] && au_read_row "$1 $2"; then shift 2; elif au_read_row "$1"; then shift; else return 1; fi
+  au_walk "$AU_SPEC" "$@" || return 1
+  au_read_args "$p" "$@"
+}
+au_test_ok() { # a command's words → 0 when they are an entry of the fixed tests list under that entry's grammar (D4)
+  local k2="${1:-} ${2:-}" k3="${1:-} ${2:-} ${3:-}"
+  case "$k2" in "make test"|"make check"|"make e2e"|"make lint"|"npm test"|"pnpm test"|"yarn test") [ $# -eq 2 ]; return ;; esac
+  case "$k3" in
+    "npm run test"|"npm run e2e") [ $# -eq 3 ]; return ;;
+    "kubectl apply --dry-run=client"|"kubectl apply --dry-run=server") shift 3; au_walk '-f:v -k:v -n:v' "$@" && [ "${#AU_POS[@]}" -eq 0 ]; return ;;
+  esac
+  case "$k2" in
+    "kubectl diff") shift 2; au_walk '-f:v -k:v -n:v' "$@" && [ "${#AU_POS[@]}" -eq 0 ]; return ;;
+    "go test") shift 2; au_walk '-v -race -short -count=:N -run:v' "$@"; return ;;
+    "cargo test") shift 2; au_walk '--workspace --all-features --lib --bins -p:v' "$@"; return ;;
+    "terraform plan") shift 2; au_walk '-input=false -no-color -var-file=:v -target=:v' "$@" && [ "${#AU_POS[@]}" -eq 0 ]; return ;;
+    "ansible-playbook --check") shift 2; au_walk '--check --diff -i:v -l:v' "$@" && [ "${#AU_POS[@]}" -eq 1 ]; return ;;
+  esac
+  [ "${1:-}" = pytest ] || return 1; shift; au_walk '-q -v -x -k:v' "$@"
+}
+au_ssh_host_ok() { # $1 the word after ssh, $2 the scope policy → 0 for <host> or <user>@<host>, the host granted (ssh takes no option)
+  local h="$1"
+  case "$h" in ""|-*|@*|*@|*@*@*) return 1 ;; esac
+  au_in "${h##*@}" hosts "$2"
+}
+au_cmd_class() { # $1 a command, $2 the scope policy → prints read|test|reversible|channel; 1 (nothing) when not delegable
+  local cls; local -a w
+  au_words_plain "$1" || return 1   # before any table and before a reversible/channels match (D6)
+  read -r -a w <<<"$1"
+  if au_glob_any "$1" reversible "$2"; then cls=reversible   # the whole command as written, never after stripping ssh
+  elif au_glob_any "$1" channels "$2"; then cls=channel
+  elif [ "${w[0]}" = ssh ]; then   # ssh <granted host> <read>: only the reads table applies behind ssh
+    [ "${#w[@]}" -ge 3 ] && au_ssh_host_ok "${w[1]}" "$2" && au_read_ok "$2" "${w[@]:2}" || return 1
+    au_in "${w[2]}" excluded "$2" && return 1   # ssh itself is the one excluded program a delegated read may start
+    echo read; return 0
+  elif au_read_ok "$2" "${w[@]}"; then cls='read'
+  elif au_test_ok "${w[@]}"; then cls='test'
+  else return 1; fi
+  au_in "${w[0]}" excluded "$2" && return 1   # in sandbox.excludedCommands: it would run outside the lane's sandbox (D4)
+  echo "$cls"
+}
+au_class_rank() { case "$1" in read) echo 1 ;; test) echo 2 ;; channel) echo 3 ;; reversible) echo 4 ;; *) echo 9 ;; esac; }
+au_max_class() { # $1 the class so far (or empty), $2 the next command's → the more consequential: read < test < channel < reversible
+  if [ -n "$1" ] && [ "$(au_class_rank "$1")" -ge "$(au_class_rank "$2")" ]; then echo "$1"; else echo "$2"; fi
+}
+au_cmd_classes() { # $1 JSON array of commands, $2 the scope policy → one line; every command must classify (Sketch 2)
+  local cmd c cls="" n
+  n=$(jq 'length' <<<"$1") || return 1
+  [ "$n" -gt 0 ] || { au_line "kind 4: unclassified — the scope lists no command (prose steps alone are asked)"; return; }
+  # one command per line: a newline inside a command fails cmd_ok at request, so one line is one command — never
+  # NUL-joined in a bash variable, where bash drops the NULs and two commands become one (Sketch 2)
+  while IFS= read -r cmd; do
+    c=$(au_cmd_class "$cmd" "$2") && [ -n "$c" ] \
+      || { au_line "kind 4: dangerous — '${cmd:0:120}' is not an exact, plain, delegable command (a read from the fixed table with its options, the fixed tests list under its grammar, or a granted reversible or channel pattern; granted hosts only; nothing excluded from the sandbox)"; return; }
+    cls=$(au_max_class "$cls" "$c")
+  done < <(jq -r '.[]' <<<"$1")
+  au_line "delegable:$cls"
+}
+au_token_guarded() { # $1 a token, $2 the branch names (one per line), $3 the protected globs → 0 when it names one (D4)
+  local n g part; local -a parts
+  IFS=/ read -r -a parts <<<"$1"
+  while IFS= read -r n; do
+    [ -n "$n" ] || continue
+    for part in ${parts[@]+"${parts[@]}"}; do [ "$part" = "$n" ] && return 0; done   # whole /-parts: origin/dev, refs/heads/dev
+  done <<<"$2"
+  # shellcheck disable=SC2053  # a protected glob, matched as a glob on purpose
+  while IFS= read -r g; do [ -n "$g" ] && [[ $1 == $g ]] && return 0; done <<<"$3"
+  return 1
+}
+au_names_guarded_branch() { # $1 a command, $2 the scope policy → 0 when a token names final, an environment, main/master or a protected glob
+  local names prot t
+  names=$(jq -r '.names[]' <<<"$2") && prot=$(jq -r '.protected[]' <<<"$2") || return 0   # unreadable: treated as guarded
+  # tokens split on space, : and = — so deploy-dev is not dev, while HEAD:dev and --branch=dev are
+  while IFS= read -r t; do
+    [ -n "$t" ] && au_token_guarded "$t" "$names" "$prot" && return 0
+  done < <(printf '%s\n' "$1" | tr ' :=\t' '\n\n\n\n')
+  return 1
+}
+au_scope_policy() { # $1 action JSON, $2 the grant → the grant's policy for the scope's repo (its own when the grant pins it, else every repo's)
+  # shellcheck disable=SC2016  # a jq program
+  jq -c --argjson g "$2" '(.scope.repo // null) as $r | ($g.branches // {}) as $B | ($g.excluded // {}) as $X
+    | (if $r != null and ($B | has($r)) then [$B[$r]] else [$B[]] end) as $bm
+    | {kinds_add: ($g.kinds_add // []), hosts: ($g.hosts // []), reversible: ($g.reversible // []), channels: ($g.channels // []),
+       read_paths: ($g.read_paths // []),
+       names: ([$bm[] | .final, (.environments // [])[]] + ["main", "master"] | map(strings | select(length > 0)) | unique),
+       protected: ([$bm[] | (.protected // [])[]] | map(strings | select(length > 0)) | unique),
+       excluded: ((if $r != null and ($X | has($r)) then $X[$r] else [$X[][]] end) | map(strings) | unique)}' <<<"$1"
+}
+au_classify_action() { # $1 action JSON, $2 the grant → one line; rc 0 delegable, 3 a kind, 1 an internal error (Sketch 2)
+  local cs pol ka k c
+  cs=$(jq -c '[.scope.commands[]? | if type == "string" then . else .cmd end | strings]' <<<"$1") && [ -n "$cs" ] || return 1
+  pol=$(au_scope_policy "$1" "$2") && [ -n "$pol" ] && ka=$(jq -c '.kinds_add' <<<"$pol") || return 1
+  # 1. added kinds first (FR-015): the person asked for these to be asked, whatever class they would otherwise have
+  # shellcheck disable=SC2016  # a jq program
+  k=$(jq -r --argjson ka "$ka" "$AU_GLOB_JQ"'first(.[] as $c | $ka[] | select(any(.match[]; . as $m | $c | test($m | glob_rx))) | .name) // empty' <<<"$cs") || return 1
+  [ -z "$k" ] || { au_line "kind $k — a command matches the added kind '$k' (orchestrate.autonomy.kinds_add)"; return; }
+  # 2. kind 3: a train or merge scope, or a command naming a guarded branch by whole token
+  case "$(jq -r '.scope.kind // empty' <<<"$1")" in
+    train|merge) au_line "kind 3: promotion — a $(jq -r .scope.kind <<<"$1") scope (integration-branch merges go through merge_by: auto)"; return ;;
+  esac
+  while IFS= read -r c; do
+    au_names_guarded_branch "$c" "$pol" && { au_line "kind 3: promotion — '${c:0:120}' names the final, an environment, main/master or a protected branch"; return; }
+  done < <(jq -r '.[]' <<<"$cs")
+  # 3. kind 4: irreversible; then 4. each command against the delegable classes, the charset first (au_cmd_class)
+  [ "$(jq -r '.scope.irreversible // false' <<<"$1")" != true ] || { au_line "kind 4: dangerous — the scope is irreversible"; return; }
+  au_cmd_classes "$cs" "$pol"
+}
+au_classify_approve() { # <action JSON> (approve_action, through decider_gate) | <aid> [approve's flags] (autonomy classify approve)
+  local a="${1:-}" g
+  if [ "${a:0:1}" != "{" ]; then   # the CLI: the action is loaded from the ledger, as approve loads it
+    [[ "$a" =~ ^[A-Za-z][A-Za-z0-9_-]*-A[0-9]+$ ]] && [ -f "$(action_file "$a")" ] || { au_line "kind 4: unclassified — no action '${a:0:80}'"; return; }
+    a=$(cat "$(action_file "$a")") || return 1
+  fi
+  g=$(store_get autonomy); [ -n "$g" ] || { au_line "kind 4: unclassified — no autonomy grant to classify against"; return; }
+  au_classify_action "$a" "$g"
+}

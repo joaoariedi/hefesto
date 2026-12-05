@@ -12,6 +12,8 @@
 #   autonomy revoke --reviewed-by-human --by <name>                 removes it (person-only)
 #   autonomy show                                                 the grant; exit 1 without one (stderr: matches or not)
 #   autonomy classify <subcommand> <args…>                        "delegable:<class>" (0) | "kind <n>[:<name>] — <why>" (3) | error (1)
+#     (`classify approve <aid> …` loads the action from the ledger as approve does, and reads the grant as it stands:
+#      it does not check that the grant still matches the config — the decider gate does that before it classifies)
 #
 # Why a grant and not the config alone (D3, merge-auto D1's rule): `.claude/project-status.json` is a file a lane can
 # write, so config never delegates by itself. The grant pins the resolved policy — the config keys, the fixed `reads` and
@@ -48,6 +50,8 @@ AU_TESTS='[
 # The program names setup writes into sandbox.excludedCommands for each live hefesto root: dropped from `excluded`, so a
 # helper-path change after an upgrade (a new plugin-cache folder) does not stale the grant.
 AU_HELPER_RE='/hooks/(session-launch|lane-driver|ledger|pr-watch|status-board)[.]sh$'
+# no decider until a gate names one: an inherited DECIDER=person in the environment must never reach decider_json (code review)
+DECIDER=""; AU_CLASS=""
 
 # --- the preview a grant pins (D3, FR-002, FR-014) ----------------------------------------------------------------------
 au_config() { # → orchestrate.autonomy as one JSON line ({} when absent); dies when the config file is not JSON
@@ -207,6 +211,110 @@ au_classify_op() { # close|drop <id> [--outcome-file|--reason-file <f>] → owne
   [ "$k" = op ] || { au_line "kind 4: $2 is not an op entry (item_kind ${k:-none}) — an item is ended by the person (drop, fold, supersede)"; return; }
   au_line delegable:owned-op
 }
+# approve's arm — the scope's commands against the grant (au_classify_approve and the per-verb tables) — lives in its
+# own part, ledger-autonomy-cmds.sh, so this file stays under the length limit; ledger.sh sources it right after this
+# one, behind the same install check as the other parts
+
+# --- answer: a planner's questions, by their tags (D4, D5, FR-007; plan Approach 4, Sketch 4) ---------------------------
+# Delegated only on a planner's human:clarify block whose every question is tagged {kind: none}, read from the FULL
+# spec.md and the FULL question file (never `questions`' 40-line view). Every source restriction is a kind-4 refusal,
+# so nothing is classified on a text the classifier did not fully read or that a planner did not write. Known limit
+# (spec as written): the plan launcher writes a planner's question file into the ledger folder, outside spec_dir, so
+# today only spec.md's [NEEDS CLARIFICATION] markers can be delegated — a question file there is always kind 4.
+AU_PLAN_PHASES=" queued intake spec plan plan-review tasks "   # a planner's block: the entry has not reached the build
+au_realpath() { # $1 an existing file or folder → its physical path: realpath (macOS 13+), else cd … && pwd -P
+  local d
+  [ -e "$1" ] || return 1
+  realpath "$1" 2>/dev/null && return 0
+  if [ -d "$1" ]; then (cd "$1" && pwd -P); return; fi
+  [ ! -L "$1" ] || return 1   # the fallback cannot resolve a linked file: unresolvable, so kind 4
+  d=$(cd "$(dirname "$1")" && pwd -P) || return 1
+  printf '%s/%s\n' "$d" "${1##*/}"
+}
+au_kinds_added() { # → the GRANT's kinds_add names, space-separated (never config's: a lane can write config, D3)
+  local g; g=$(store_get autonomy) || g=""
+  [ -n "$g" ] || return 0
+  jq -r '[.kinds_add[]?.name | strings] | join(" ")' <<<"$g" 2>/dev/null || :
+}
+au_question_tags() { # $1 spec.md or "", $2 the question file or "", $3 the granted kinds_add names → "<n> <tag|unclassified>" per question
+  # D5: every NEEDS CLARIFICATION line and every Q<n>: line is a question; exactly one {kind: <v>} on it (any spacing);
+  # no tag, two or more, or a value outside 1|2|3|4|none|<added> is unclassified — and the value is never echoed (it is
+  # model-written text). Comments are stripped first (lanes_strip), as `questions` strips them; an absent source is skipped.
+  # [{] and [}] rather than \{ \}: a brace after an atom is an interval in some awks; match() takes two arguments (POSIX).
+  { [ -z "$1" ] || [ ! -f "$1" ] || lanes_strip < "$1"; [ -z "$2" ] || [ ! -f "$2" ] || lanes_strip < "$2"; } | awk -v added=" $3 " '
+    /NEEDS CLARIFICATION|^[[:space:]]*Q[0-9]+:/ {
+      q++; s = $0; c = 0; t = ""
+      while (match(s, /[{][[:space:]]*kind[[:space:]]*:[^}]*[}]/)) { c++; t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) }
+      if (c != 1) { print q, "unclassified"; next }
+      sub(/^[{][[:space:]]*kind[[:space:]]*:/, "", t); sub(/[}]$/, "", t); gsub(/[[:space:]]/, "", t)
+      if (t ~ /^(1|2|3|4|none)$/ || (t != "" && index(added, " " t " "))) print q, t
+      else print q, "unclassified" }'
+}
+au_tags_verdict() { # stdin: au_question_tags' lines → one line: delegable:answer when every question is none; else the first other kind
+  awk '
+    function nm(t) { return t == "1" ? "1: architecture/security" : t == "2" ? "2: task kind/priority" : t == "3" ? "3: promotion" : t == "4" ? "4: dangerous" : t " — a question tagged with the added kind (orchestrate.autonomy.kinds_add)" }
+    { n++; if ($2 != "none" && first == "") first = $2 }
+    END { if (!n) print "kind 4: unclassified — the block names no question (no NEEDS CLARIFICATION or Q<n>: line)"
+          else if (first == "unclassified") print "kind 4: unclassified — a question carries no single known {kind: …} tag (D5)"
+          else if (first != "") print "kind " nm(first)
+          else print "delegable:answer" }'
+}
+au_answer_entry() { # $1 entry JSON (answer_item, through decider_gate) or an id (autonomy classify answer <id> …) → AU_AE
+  case "${1:-}" in "{"*) AU_AE="$1"; return 0 ;; esac
+  [[ "${1:-}" =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] && [ -f "$DIR/$1.json" ] || return 1
+  AU_AE=$(cat "$DIR/$1.json")
+}
+au_open_round() { # $1 entry JSON → 0 when a rework or merge-forward round is open (an unconsumed reworks[]/forwards[] row);
+  # an unreadable entry counts as open (fail closed)
+  [ "$(jq -r '[((.reworks // [])[], (.forwards // [])[]) | select(.consumed != true)] | length > 0' <<<"$1" 2>/dev/null)" != false ]
+}
+au_plan_review_kind() { # $1 the question file or "" — the plan-review gate's block is the person's call on the plan, never delegated
+  if [ -n "$1" ] && [ -f "$1" ] && grep -qF '[DECISION]' "$1" 2>/dev/null; then
+    au_line "kind 1: architecture/security — a plan-review [DECISION] is the person's call on the plan"
+  else au_line "kind 4: unclassified — the plan-review gate's block (its round cap) is the person's call on the plan"; fi
+}
+au_under_32k() { # the sources → 1 when one is over 32 KB, or unreadable; an absent one is the spec.md check's, not this one's
+  local f; for f in "$@"; do [ -z "$f" ] || [ ! -e "$f" ] || [ "$(wc -c < "$f" | tr -d ' ')" -le 32768 ] 2>/dev/null || return 1; done
+}
+au_answer_sources() { # $1 entry JSON → AU_RSD (the spec folder, resolved), AU_RQP (the question file, resolved, or ""); 1 with AU_WHY
+  local sd qp; AU_RSD=""; AU_RQP=""; AU_WHY=""
+  sd=$(entry_spec_dir "$1" 2>/dev/null) || sd=""
+  qp=$(jq -r '.blocked_on.question_path // empty' <<<"$1" 2>/dev/null) || { AU_WHY="kind 4: unclassified — the entry's block is unreadable"; return 1; }
+  [ -n "$sd" ] || { AU_WHY="kind 4: unclassified — the entry has no spec_dir, so there is no spec.md to read"; return 1; }
+  [ -f "$sd/spec.md" ] || { AU_WHY="kind 4: unclassified — the spec folder has no spec.md (spec_dir ${sd:0:200})"; return 1; }
+  AU_RSD=$(au_realpath "$sd") && [ -n "$AU_RSD" ] || { AU_WHY="kind 4: unclassified — the spec folder does not resolve"; return 1; }
+  [ -n "$qp" ] || return 0
+  { [ -f "$qp" ] && AU_RQP=$(au_realpath "$qp") && [ -n "$AU_RQP" ]; } || { AU_WHY="kind 4: unclassified — the question file does not resolve"; return 1; }
+  case "$AU_RQP" in "$AU_RSD"/*) ;; *) AU_WHY="kind 4: unclassified — the question file lies outside the entry's spec folder (the launcher or the ledger wrote it, not a planner)"; return 1 ;; esac
+}
+au_classify_answer() { # <entry JSON> | <id> [answer's flags] → one line; rc 0 delegable:answer, 3 a kind, 1 an internal error (Sketch 4)
+  # every line goes through au_line, so the positive gate's two halves are tested on this arm too (Phase A mutations)
+  local e k ph l
+  au_answer_entry "${1:-}" || { au_line "kind 4: unclassified — no entry '${1:0:80}'"; return; }
+  e="$AU_AE"
+  k=$(jq -r '.blocked_on.kind // empty' <<<"$e") && ph=$(jq -r '.phase // empty' <<<"$e") || return 1
+  case "$k" in
+    human:clarify) ;;
+    human:plan-review) au_plan_review_kind "$(jq -r '.blocked_on.question_path // empty' <<<"$e")"; return ;;
+    *) au_line "kind 4: unclassified — answer is delegated on a planner's human:clarify block only (this one: ${k:-none})"; return ;;
+  esac
+  case "$AU_PLAN_PHASES" in *" $ph "*) ;; *) au_line "kind 4: unclassified — a human:clarify block at phase ${ph:-none} is not a planner's"; return ;; esac
+  ! au_open_round "$e" || { au_line "kind 4: unclassified — an open rework or merge-forward round: its question is not a planner's"; return; }
+  au_answer_sources "$e" || { au_line "$AU_WHY"; return; }
+  au_under_32k "$AU_RSD/spec.md" "$AU_RQP" || { au_line "kind 4: unclassified — spec.md or the question file is over 32 KB: nothing is classified on a text not fully read"; return; }
+  # a command substitution, not a pipe into { …; return; }: this function's own return code is the one the gate sees
+  l=$(au_question_tags "$AU_RSD/spec.md" "$AU_RQP" "$(au_kinds_added)" | au_tags_verdict)
+  au_line "${l:-kind 4: unclassified}"
+}
+au_tags_print() { # $1 the spec folder or "", $2 the question file or "" → `ledger.sh questions`' tag column (D5): the
+  # tags the classifier reads, from the FULL sources — never from the truncated text view printed above it
+  local f="" l; [ -z "$1" ] || f="$1/spec.md"
+  l=$(au_question_tags "$f" "$2" "$(au_kinds_added)") || :
+  [ -n "$l" ] || return 0
+  echo "question tags (from the full spec.md and question file, as the classifier reads them):"
+  awk '{ if ($2 == "unclassified") print "question " $1 ": unclassified"; else print "question " $1 ": {kind: " $2 "}" }' <<<"$l"
+}
+
 au_classify() { # $1 the subcommand ("op close" may come as one word), then its arguments → one line; rc 0 / 3 / 1
   local sub="${1:-}"; [ $# -eq 0 ] || shift
   case "$sub" in "op close"|"op drop") set -- "${sub#op }" "$@"; sub=op ;; esac
@@ -215,7 +323,8 @@ au_classify() { # $1 the subcommand ("op close" may come as one word), then its 
     record) au_classify_record "$@" ;;
     revise) au_classify_revise "$@" ;;
     op) au_classify_op "$@" ;;
-    approve|answer) au_line "kind 4: unclassified — $sub is asked until its classifier lands" ;;   # phase B (FR-005..FR-007)
+    approve) au_classify_approve "$@" ;;
+    answer) au_classify_answer "$@" ;;
     drop) au_line "kind 4: deletion — drop is person-only" ;;
     fold|supersede|reopen) au_line "kind 4: $sub is person-only" ;;
     *) au_line "kind 4: unclassified" ;;

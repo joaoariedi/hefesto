@@ -144,7 +144,8 @@ approve_action() { # globals: AID SHA ATO ATITLE IRREV REVIEWED RBY DKIND
   local a h dz
   a=$(action_get "$AID") || exit 1; ID=$(jq -r .entry <<<"$a")
   op_closed_refuse "$ID" "approve $AID"
-  # HEF-61: the person's form or the delegated one; the classifier reads the action itself (asked until phase B)
+  # HEF-61: the person's form or the delegated one; the classifier reads the action itself against the grant
+  # (au_classify_approve, ledger-autonomy-cmds.sh)
   decider_gate human:action approve "$a"
   [ "$(jq -r .status <<<"$a")" = pending ] || die "ledger approve $AID: it is $(jq -r .status <<<"$a") — only a pending action is approved"
   merge_exclusive "$(jq -c .scope <<<"$a")" "$AID" "approve $AID"   # FR-022, re-checked at approve
