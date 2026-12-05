@@ -541,3 +541,72 @@ and tier 1 still reported 647 passed, 0 failed; a "command not found" (exit 127)
 Done when: each is fixed with a
 test that fails before the fix and a mutant caught, and the two vacuous checks are shown to fail when their guard is
 removed.
+
+## HEF-61 — autonomy policy: the orchestrator decides everything but the person's four kinds of decision
+
+Owner decision 2026-12-05; absorbs HEF-28. Measured on the production four-lane board over 10 days, 8 orchestrator
+sessions in auto mode: about 2,250 interruptions of the person.
+- **986 permission dialogs** on ledger signature forms: 547 `approve` (lane actions), 195 `unblock --merge-sha`,
+  72 `answer`, 51 `unblock --reviewed-by-human`, 54 `reopen|revise|drop|fold|supersede` and 43 `op close|drop`.
+- **1,259 form questions in 721 forms**: about 300 integration-branch merges, each asked twice (the merge, then
+  "irreversible, confirm?"); 200 prod; 123 stg or train; 123 plans. The rest were routine check-ins ("builder0 is
+  free, next item?").
+
+That board now runs the shipped `merge_by: "auto"` and `plan_review: "agent"`; this item covers the rest.
+
+**The person decides only these four kinds:**
+1. **Architecture and security choices.** Always a form with the options and a recommendation. The planner raises
+   every such choice as a question, so under `plan_review: "agent"` none is decided silently inside a plan.
+2. **Task category (kind) and priority.**
+3. **Promotions** to environment branches (stg, prod or main).
+4. **Dangerous steps**: production actions, deletions and anything irreversible. A fixed list, plus whatever the
+   orchestrator judges dangerous.
+
+A message that has its own approval channel (a Telegram queue the person approves there) goes to that channel,
+with no terminal form.
+
+**The orchestrator decides everything else**, and records itself as the decider (`--by orchestrator`, never
+`--reviewed-by-human`):
+- **Reversible non-production lane actions**: reads, dry runs, e2e and test runs, dev rollouts. HEF-28's standing
+  read-only grants fold in here.
+- **Ledger bookkeeping**:
+  - recording a merge with its evidence;
+  - answering a question that is none of the four kinds;
+  - `reopen`, `revise`, `drop`, `fold`, `supersede` and `op close` of work it owns;
+  - re-hashing an item's body.
+
+Setup moves those forms from `ask` to `allow`, and the four kinds keep their dialog. The policy lives in
+`orchestrate.autonomy`. The four kinds are on by default. A project may add kinds, and may never silently remove
+kind 3 or 4.
+
+**Invariants:**
+- Workers stay refused every decision form.
+- The ledger records truthfully who decided each step, the orchestrator or the person.
+- Every form the orchestrator asks names which of the four kinds it is.
+- A step the orchestrator cannot classify is asked.
+
+**Done when:**
+- Replaying the measured mix on a fixture board asks only kinds 1–4.
+- The four kinds' forms keep their dialog.
+- A worker's decision attempt is refused.
+- Every delegated form records `by: orchestrator`.
+
+## HEF-62 — HEF-59 follow-ups: six reproduced findings shipped in the single-lane driver
+
+Owner decision 2026-12-04: #235 was merged over its third verify. These six findings are on `main` and unreleased.
+
+**Security (one class).** `hooks/lane-driver.sh` relays a ledger or launcher call's stderr raw in three places:
+- `:79`, at start-up;
+- `:182`, where `fail_add` strips only CR;
+- `:232`, a ledger call failing mid-run.
+
+A crafted value can forge a report line (`⏸ <id> · human:merge`). Fix the root cause: one sanitiser that every relay
+goes through (control characters stripped, length cut, a fixed prefix), reusing `relay_err` and `cfg_q`. Patching
+each spot is how this class came back in three review rounds.
+
+**Tests:**
+- FR-006 `busy_young` has no guard (`tests/smoke-lane-driver.sh:366`).
+- The FR-001 `live_runs` clause (`hooks/lane-driver.sh:251`) is untested.
+- The heartbeat case at `tests/smoke-lane-driver-security.sh:254` is untested.
+
+**Done when:** each finding has a regression test that fails before the fix, and a mutant that is caught.
