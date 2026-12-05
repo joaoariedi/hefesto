@@ -2046,7 +2046,7 @@ cp "$LG" "$lg_md2/ledger.sh"; sed_i 's/\[ -z "\${HEFESTO_WORKER:-}" \] || \[ "\$
 cmp -s "$LG" "$lg_md2/ledger.sh" && { bad "intake mutation (worker refusal) did not apply"; lg_fail=1; }
 (cd "$lg_t" && HEFESTO_WORKER=1 bash "$lg_md2/ledger.sh" unblock HEF-10 --reviewed-by-human --by Ana) >/dev/null 2>&1 || { bad "mutation survived: intake worker refusal removed, a worker still refused"; lg_fail=1; }
 lg block HEF-10 --kind human:intake >/dev/null 2>&1
-cp "$LG" "$lg_md2/ledger.sh"; sed_i 's/\[ "\$REVIEWED" = 1 \] \&\& \[\[ "\$RBY" =~/[ "$REVIEWED" = 1 ] || [[ "$RBY" =~/' "$lg_md2/ledger.sh"
+cp "$LG" "$lg_md2/ledger.sh"; sed_i 's/\[ "\$REVIEWED" = 1 \] \&\& au_person_name_ok "\$RBY"/[ "$REVIEWED" = 1 ] || au_person_name_ok "$RBY"/' "$lg_md2/ledger.sh"   # HEF-61: the name check is au_person_name_ok
 cmp -s "$LG" "$lg_md2/ledger.sh" && { bad "intake mutation (--by required) did not apply"; lg_fail=1; }
 (cd "$lg_t" && bash "$lg_md2/ledger.sh" unblock HEF-10 --reviewed-by-human </dev/null) >/dev/null 2>&1 || { bad "mutation survived: --by no longer required, a nameless clear still refused"; lg_fail=1; }
 # 7.9.2 (security review): a worker cannot REPLACE an intake block (block ci, then clear ci freely); malformed
@@ -7144,6 +7144,7 @@ if [ "$sm_drv_s" -le 330 ]; then ok "SC-018: the three driver parts took ${sm_dr
 else printf '  \033[33mWARN\033[0m SC-018: the three driver parts took %s s, over the 330 s budget (amendment A1: measured, not gating)\n' "$sm_drv_s"; fi
 . "$REPO/tests/smoke-autonomy.sh"            # part 21: who decides — the decider forms, the autonomy grant, the classifier (HEF-61 autonomy-policy)
 . "$REPO/tests/smoke-autonomy-security.sh"   # part 21s: workers, stage lanes, forged forms, a stale grant (HEF-61 autonomy-policy)
+. "$REPO/tests/smoke-autonomy-review.sh"     # part 21r: the review's test-integrity rows — flag-first person forms, one target, guarded names, the grant's sha (HEF-61)
 cnf_selftest                                   # HEF-60 item 8: the command-not-found scan proven on fixture parts (merge-forward-fixes FR-012)
 
 # 9.3.0: a plugin command resolves only as /hefesto:hef.<name> (code.claude.com/docs/en/plugins/components.md), so a

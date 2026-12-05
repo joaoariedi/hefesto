@@ -127,13 +127,16 @@ au_row() { # au_row <delegable | kind N> '<ledger args>' — SC-001's three chec
   local want="$1" line="$2" id f s0 cmd
   au_args "$line"; cmd="$REPO/hooks/ledger.sh ${AU_ARGS[*]}"; id="${AU_ARGS[1]}"; [ "${AU_ARGS[0]}" != op ] || id="${AU_ARGS[2]}"
   f="$AU_LD/$id.json"; [ "${AU_ARGS[0]}" != approve ] || f="$AU_ST/$id.json"   # approve: its record is the approval in the store
-  s0="$(au_sums "$f")"
+  s0="$(au_sums "$f")"; { cat "$f" 2>/dev/null || echo null; } > "$au_t/row0.json"   # the file before: what the call wrote is what changed
   if [ "$want" = delegable ]; then
     ! au_asks "$cmd" || { bad "$line: a delegated form must match no ask rule — no dialog (SC-001, autonomy-policy/FR-010)"; au_fail=1; }
     au_ledger_ok "$line" "$line (delegated, autonomy-policy/FR-008)" || return 0
-    jq -e --arg u "${USER:-$(id -un 2>/dev/null)}" '([.. | objects | select(.by? == "orchestrator" and .decider? == "orchestrator")] | length > 0)
-      and ([.. | objects | select(.by_person? == $u)] | length == 0)' "$f" >/dev/null 2>&1 \
-      || { bad "$line: the record must carry by and decider orchestrator, and no by_person from \$USER (SC-004, autonomy-policy/FR-009) — got $(jq -c '.events[-1:]' "$f" 2>&1 | head -c 300)"; au_fail=1; }
+    # SC-004 on EVERY record the call wrote (code review F23: "any one" let an event with no decider pass) — each object,
+    # the file's root included, that is new or changed and carries at or sha256: the answers/revisions row, outcome, the
+    # merge stamps, the events it appended, source.rfc, the approval in the store
+    jq -e --arg u "${USER:-$(id -un 2>/dev/null)}" --slurpfile b "$au_t/row0.json" '. as $a | [path(.. | objects) as $p | $a | getpath($p) | select((has("at") or has("sha256")) and . != (try ($b[0] | getpath($p)) catch null))] as $w
+      | ($w | length > 0) and all($w[]; .by? == "orchestrator" and .decider? == "orchestrator") and ([.. | objects | select(.by_person? == $u)] | length == 0)' "$f" >/dev/null 2>&1 \
+      || { bad "$line: every record it wrote must carry by and decider orchestrator, and no by_person from \$USER (SC-004, autonomy-policy/FR-009) — got $(jq -c '[.. | objects | select(has("at") or has("sha256"))] | .[-3:]' "$f" 2>&1 | head -c 400)"; au_fail=1; }
   else
     au_asks "${cmd/--by orchestrator/--reviewed-by-human --by Ana}" || { bad "$line: the person's form must match an ask rule — a dialog (SC-002, autonomy-policy/FR-010)"; au_fail=1; }
     au_ledger_fails "$line" "$want" "$line (refused delegated, autonomy-policy/FR-001)" || return 0
@@ -260,7 +263,10 @@ head_ "Autonomy: the bookkeeping mix — delegated with no dialog and recorded a
 au_fail=0
 au_entry HEF-12; au_entry HEF-13 ".phase = \"plan-review\" | $(au_block human:plan-approval)"
 au_entry OP-5 '.item_kind = "op" | .phase = "queued"'; au_entry OP-4 '.item_kind = "op" | .phase = "queued"'
-au_entry HEF-9 ".phase = \"pr\" | .branch = \"feat\" | $(au_block human:merge)"; au_entry HEF-11
+# HEF-9: a recorded PR that gh (a fake: MERGED, head feat, dev's merge commit) verifies — a delegated merge-record on an
+# unverified merge is kind 3 since code review F11 (tests/smoke-autonomy-security.sh has that row)
+au_entry HEF-9 ".phase = \"pr\" | .branch = \"feat\" | .pr = {url: \"https://github.com/acme/app/pull/9\"} | .prs = [.pr] | $(au_block human:merge)"; au_entry HEF-11
+printf '#!/bin/sh\necho "MERGED feat %s"\n' "$AU_M" > "$au_t/gh-merged"; chmod +x "$au_t/gh-merged"; AU_ENV="HEFESTO_GH_BIN=$au_t/gh-merged"
 # HEF-10: a merged item whose recorded merge commit is dev's (reopen's merge evidence)
 jq -n --arg m "$AU_M" '{id: "HEF-10", item_kind: "feature", phase: "merged", owner: null, branch: "feat", worktree: null,
   pr: {url: null, merge_sha: $m}, prs: [{url: null, merge_sha: $m}], verdicts: [], blocked_on: null, events: [], runs: [], attempts: 0,
@@ -276,6 +282,7 @@ delegable|unblock HEF-9 --merge-sha $AU_M --by orchestrator
 delegable|record HEF-11 --rfc --by orchestrator
 kind 4|record HEF-11 --body-from-board --by orchestrator
 EOF
+AU_ENV=""
 jq -e '.revisions[-1] | .by == "orchestrator" and .decider == "orchestrator" and .autonomy_class == "rework"' "$AU_LD/HEF-13.json" >/dev/null 2>&1 \
   || { bad "a delegated revise records by, decider orchestrator and autonomy_class rework (autonomy-policy/FR-009) — got $(jq -c '.revisions[-1:]' "$AU_LD/HEF-13.json" 2>&1)"; au_fail=1; }
 jq -e '.outcome | .by == "orchestrator" and .decider == "orchestrator" and (has("by_person") | not)' "$AU_LD/OP-5.json" >/dev/null 2>&1 \
@@ -308,7 +315,7 @@ au_amix delegable:reversible --commands 'df -h' --commands 'make deploy-dev'    
 au_amix "kind 3" --kind train --commands 'df -h'
 au_amix "kind 3" --kind merge --commands 'df -h'
 au_amix "kind 3" --commands 'git push origin dev'
-au_amix "kind 3" --commands 'git push origin HEAD:refs/heads/stg'
+au_amix "kind 3" --commands 'git push origin feat:refs/heads/stg'
 au_amix "kind 4" --irreversible --commands 'df -h'
 au_amix "kind 4" --commands 'df -h' --commands 'systemctl restart api'           # the second command is not delegable
 au_amix "kind 4: unclassified"                                                    # prose steps alone, no command

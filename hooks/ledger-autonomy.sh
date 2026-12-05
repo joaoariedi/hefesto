@@ -138,8 +138,9 @@ au_lane_ok() { # $1 the command — a decision runs only in the orchestrator lan
   [ -z "$role" ] || [ "$role" = orchestrator ] || die "ledger $1 ${ID:-}: a decision, so it runs only in the orchestrator lane (this session is a $role lane)"
 }
 au_person_form() { # $1 kind, $2 the command — the person's form: --reviewed-by-human and a person's name; sets DECIDER
-  # compatibility (as person_gate): from a real terminal, --reviewed-by-human alone records the login
-  [ -z "$RBY" ] && [ "$REVIEWED" = 1 ] && [ -t 0 ] && RBY="${USER:-$(id -un 2>/dev/null)}"
+  # no terminal fallback to the login ($USER): a decision records the name it was given, never one it guessed — the
+  # person_gate compatibility path recorded `by_person: <login>` with no --by (code review F15, FR-001, FR-009)
+  [ -n "$RBY" ] || die "ledger $2 ${ID:-}: name the decider — --reviewed-by-human --by <your name> (a dialog), or --by orchestrator (delegated, where the verb allows it); --reviewed-by-human alone records nobody"
   [ "$(printf '%s' "$RBY" | tr '[:upper:]' '[:lower:]')" != orchestrator ] \
     || die "ledger $2 ${ID:-}: 'orchestrator' is not a person's name — the person's form is --reviewed-by-human --by <your name>; the delegated form is --by orchestrator alone"
   au_person_name_ok "$RBY" || die "ledger $2 ${ID:-}: $1 needs --reviewed-by-human --by <your name> — a person answers its permission prompt; never allowlist the --reviewed-by-human form"
@@ -165,6 +166,13 @@ decider_gate() { # $1 block/decision kind, $2 the command, then the classify inp
   [ "$rc" -eq 0 ] && [[ "$c" =~ ^delegable:[a-z-]+$ ]] \
     || die "ledger $2 ${ID:-}: ${c:-kind 4: unclassified (classifier exit $rc)} — ask the person in a form"
   DECIDER=orchestrator; AU_CLASS="${c#delegable:}"
+}
+au_unverified_merge_refuse() { # $1 merge_evidence's verdict (verified|unverified|"") — unblock --merge-sha, after the gate
+  # merge_evidence accepts a sha in the integration branch as "unverified" when no PR is recorded or gh is absent: any
+  # commit there passed, though the item's branch was never merged. The person's form keeps that path (they vouch for
+  # it, UNVERIFIED printed); the delegated form is refused before any write (code review F11, D4)
+  [ "${DECIDER:-}" = orchestrator ] && [ "$1" = unverified ] || return 0
+  die "ledger unblock ${ID:-}: kind 3: promotion — a merge the ledger could not verify (no PR recorded, or gh absent or unable to read it) is the person's: ask them (--reviewed-by-human --by <their name>)"
 }
 decider_json() { # → {by, decider[, autonomy_class][, decision_kind]} of the gate that ran, or {} when none did (FR-009)
   # one shape for every record a decision writes (answers, revisions, terminal, outcome, followups, the merge stamp,
@@ -236,17 +244,34 @@ au_kinds_added() { # → the GRANT's kinds_add names, space-separated (never con
   [ -n "$g" ] || return 0
   jq -r '[.kinds_add[]?.name | strings] | join(" ")' <<<"$g" 2>/dev/null || :
 }
+au_strip_comments() { # $1 a file → its text with every <!-- … --> removed, on one line or across lines (code review F3)
+  # Its own stateful pass, not lanes_strip: that one's line-range sed (`/<!--/,/-->/d`) took a one-line comment holding
+  # `--` as a range start and deleted the lines after it — a later {kind: 1} question was never read. Here a `--`
+  # inside a comment is text; only `-->` ends it. An unterminated comment prints a question line with no tag at the
+  # end, so the hidden rest of the file is asked (unclassified, kind 4) rather than silently dropped.
+  awk '{ s = $0; o = ""
+         while (s != "") {
+           if (inc) { i = index(s, "-->"); if (!i) s = ""; else { s = substr(s, i + 3); inc = 0 } }
+           else { i = index(s, "<!--"); if (!i) { o = o s; s = "" } else { o = o substr(s, 1, i - 1); s = substr(s, i + 4); inc = 1 } }
+         }
+         print o }
+       END { if (inc) print "NEEDS CLARIFICATION: an unterminated <!-- comment hides the rest of the file" }' "$1"
+}
 au_question_tags() { # $1 spec.md or "", $2 the question file or "", $3 the granted kinds_add names → "<n> <tag|unclassified>" per question
   # D5: every NEEDS CLARIFICATION line and every Q<n>: line is a question; exactly one {kind: <v>} on it (any spacing);
   # no tag, two or more, or a value outside 1|2|3|4|none|<added> is unclassified — and the value is never echoed (it is
-  # model-written text). Comments are stripped first (lanes_strip), as `questions` strips them; an absent source is skipped.
+  # model-written text). Comments are stripped first (au_strip_comments); an absent source is skipped.
+  # A question line (code review F4, F6): NEEDS CLARIFICATION in any letter case; a Q<n> marker after leading markup
+  # (- * > **) ending in : . or ); or ANY line carrying a {kind: …} tag (the word kind in any case) — so a tagged line is
+  # never dropped while a sibling {kind: none} decides the block. The tag value keeps its case (None is no `none`).
   # [{] and [}] rather than \{ \}: a brace after an atom is an interval in some awks; match() takes two arguments (POSIX).
-  { [ -z "$1" ] || [ ! -f "$1" ] || lanes_strip < "$1"; [ -z "$2" ] || [ ! -f "$2" ] || lanes_strip < "$2"; } | awk -v added=" $3 " '
-    /NEEDS CLARIFICATION|^[[:space:]]*Q[0-9]+:/ {
+  { [ -z "$1" ] || [ ! -f "$1" ] || au_strip_comments "$1"; [ -z "$2" ] || [ ! -f "$2" ] || au_strip_comments "$2"; } | awk -v added=" $3 " '
+    { l = tolower($0) }
+    l ~ /needs clarification/ || l ~ /^[[:space:]]*([-*>]+[[:space:]]*)*q[0-9]+[*]*[:.)]/ || l ~ /[{][[:space:]]*kind[[:space:]]*:/ {
       q++; s = $0; c = 0; t = ""
-      while (match(s, /[{][[:space:]]*kind[[:space:]]*:[^}]*[}]/)) { c++; t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) }
+      while (match(tolower(s), /[{][[:space:]]*kind[[:space:]]*:[^}]*[}]/)) { c++; t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) }
       if (c != 1) { print q, "unclassified"; next }
-      sub(/^[{][[:space:]]*kind[[:space:]]*:/, "", t); sub(/[}]$/, "", t); gsub(/[[:space:]]/, "", t)
+      sub(/^[{][[:space:]]*[Kk][Ii][Nn][Dd][[:space:]]*:/, "", t); sub(/[}]$/, "", t); gsub(/[[:space:]]/, "", t)
       if (t ~ /^(1|2|3|4|none)$/ || (t != "" && index(added, " " t " "))) print q, t
       else print q, "unclassified" }'
 }

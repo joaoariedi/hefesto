@@ -33,11 +33,20 @@ au_glob_any() { # $1 a command, $2 reversible|channels, $3 the scope policy → 
   jq -e --arg c "$1" --arg k "$2" "$AU_GLOB_JQ"'any(.[$k][]; . as $p | $c | test($p | glob_rx))' <<<"$3" >/dev/null 2>&1
 }
 # Option specs, one word per option: NAME (a flag), NAME:T (its value is the next word), NAME=:T (joined, NAME=value).
-# T is v (a value not starting - @ +), N (digits), F (a --format literal) or a|b|c (exactly one of those).
+# T is v (a value not starting - @ +), p (a local path), N (digits), F (a --format literal) or a|b|c (exactly one of those).
 au_spec_type() { local t="${1#* "$2":}"; [ "$t" != "$1" ] || return 1; AU_VT="${t%% *}"; }   # $1 " spec ", $2 option → AU_VT
+au_local_path() { # $1 a path value → 0 when it is a local path: a test-list file option reached hosts the grant never
+  # pinned (code review F5: kubectl -f https://…, ansible -i host,). No option, URL (://), user@host, host:path or inline
+  # host list, and no host-like first component (github.com/o/r: a kustomize remote needs no scheme) — ./ and ../ pass
+  local first="${1%%/*}"
+  [ -n "$1" ] || return 1
+  case "$1" in -*|*@*|*,*|*:*) return 1 ;; esac
+  [ "$first" = "$1" ] || case "$first" in .|..) ;; *.*) return 1 ;; esac
+}
 au_value_ok() { # $1 a value type, $2 the value
   case "$1" in
     v) [ -n "$2" ] && case "$2" in -*|@*|+*) false ;; *) true ;; esac ;;
+    p) au_local_path "$2" ;;
     N) [[ "$2" =~ ^[0-9]+$ ]] ;;
     F) au_format_literal "$2" ;;
     *) [ -n "$2" ] && case "|$1|" in *"|$2|"*) true ;; *) false ;; esac ;;
@@ -128,14 +137,14 @@ au_test_ok() { # a command's words → 0 when they are an entry of the fixed tes
   case "$k2" in "make test"|"make check"|"make e2e"|"make lint"|"npm test"|"pnpm test"|"yarn test") [ $# -eq 2 ]; return ;; esac
   case "$k3" in
     "npm run test"|"npm run e2e") [ $# -eq 3 ]; return ;;
-    "kubectl apply --dry-run=client"|"kubectl apply --dry-run=server") shift 3; au_walk '-f:v -k:v -n:v' "$@" && [ "${#AU_POS[@]}" -eq 0 ]; return ;;
+    "kubectl apply --dry-run=client"|"kubectl apply --dry-run=server") shift 3; au_walk '-f:p -k:p -n:v' "$@" && [ "${#AU_POS[@]}" -eq 0 ]; return ;;
   esac
   case "$k2" in
-    "kubectl diff") shift 2; au_walk '-f:v -k:v -n:v' "$@" && [ "${#AU_POS[@]}" -eq 0 ]; return ;;
+    "kubectl diff") shift 2; au_walk '-f:p -k:p -n:v' "$@" && [ "${#AU_POS[@]}" -eq 0 ]; return ;;
     "go test") shift 2; au_walk '-v -race -short -count=:N -run:v' "$@"; return ;;
     "cargo test") shift 2; au_walk '--workspace --all-features --lib --bins -p:v' "$@"; return ;;
-    "terraform plan") shift 2; au_walk '-input=false -no-color -var-file=:v -target=:v' "$@" && [ "${#AU_POS[@]}" -eq 0 ]; return ;;
-    "ansible-playbook --check") shift 2; au_walk '--check --diff -i:v -l:v' "$@" && [ "${#AU_POS[@]}" -eq 1 ]; return ;;
+    "terraform plan") shift 2; au_walk '-input=false -no-color -var-file=:p -target=:v' "$@" && [ "${#AU_POS[@]}" -eq 0 ]; return ;;
+    "ansible-playbook --check") shift 2; au_walk '--check --diff -i:p -l:v' "$@" && [ "${#AU_POS[@]}" -eq 1 ] && au_value_ok p "${AU_POS[0]}"; return ;;
   esac
   [ "${1:-}" = pytest ] || return 1; shift; au_walk '-q -v -x -k:v' "$@"
 }
@@ -177,15 +186,25 @@ au_cmd_classes() { # $1 JSON array of commands, $2 the scope policy → one line
   done < <(jq -r '.[]' <<<"$1")
   au_line "delegable:$cls"
 }
+au_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 au_token_guarded() { # $1 a token, $2 the branch names (one per line), $3 the protected globs → 0 when it names one (D4)
-  local n g part; local -a parts
-  IFS=/ read -r -a parts <<<"$1"
+  local n g part i; local -a parts
+  # HEAD names no branch: `git push origin HEAD`, `+HEAD` or `HEAD:<x>` (split on :) pushes the CURRENT branch, which
+  # may be guarded — so HEAD counts as guarded, in any letter case: a delegated push of HEAD is asked (conservative)
+  [ "$(au_lower "${1#+}")" = head ] && return 0
+  # a leading + is a force refspec (+main is main), and names compare in any letter case (Main, PROD) — code review F2, F8
+  IFS=/ read -r -a parts <<<"$(au_lower "${1#+}")"
   while IFS= read -r n; do
     [ -n "$n" ] || continue
     for part in ${parts[@]+"${parts[@]}"}; do [ "$part" = "$n" ] && return 0; done   # whole /-parts: origin/dev, refs/heads/dev
-  done <<<"$2"
-  # shellcheck disable=SC2053  # a protected glob, matched as a glob on purpose
-  while IFS= read -r g; do [ -n "$g" ] && [[ $1 == $g ]] && return 0; done <<<"$3"
+  done <<<"$(au_lower "$2")"
+  # a protected glob against the token and each /-tail of it, built from the same parts: refs/heads/release/1.0 →
+  # heads/release/1.0 → release/1.0 → 1.0 — the glob release/* matched the whole ref alone before (code review F2)
+  for ((i = 0; i < ${#parts[@]}; i++)); do
+    part=$(IFS=/; printf '%s' "${parts[*]:i}")
+    # shellcheck disable=SC2053  # a protected glob, matched as a glob on purpose
+    while IFS= read -r g; do [ -n "$g" ] && [[ $part == $g ]] && return 0; done <<<"$(au_lower "$3")"
+  done
   return 1
 }
 au_names_guarded_branch() { # $1 a command, $2 the scope policy → 0 when a token names final, an environment, main/master or a protected glob
@@ -197,20 +216,21 @@ au_names_guarded_branch() { # $1 a command, $2 the scope policy → 0 when a tok
   done < <(printf '%s\n' "$1" | tr ' :=\t' '\n\n\n\n')
   return 1
 }
-au_scope_policy() { # $1 action JSON, $2 the grant → the grant's policy for the scope's repo (its own when the grant pins it, else every repo's)
+au_scope_policy() { # $1 the grant → its policy for any scope: every board repo's branch names, protected globs and
+  # excluded programs together, the strictest. Never the scope's own .repo: the orchestrator writes it, so naming the
+  # weakest repo made another repo's environment push or excluded program delegable (code review F1, D4, NR-001)
   # shellcheck disable=SC2016  # a jq program
-  jq -c --argjson g "$2" '(.scope.repo // null) as $r | ($g.branches // {}) as $B | ($g.excluded // {}) as $X
-    | (if $r != null and ($B | has($r)) then [$B[$r]] else [$B[]] end) as $bm
+  jq -nc --argjson g "$1" '($g.branches // {}) as $B | ($g.excluded // {}) as $X | [$B[]] as $bm
     | {kinds_add: ($g.kinds_add // []), hosts: ($g.hosts // []), reversible: ($g.reversible // []), channels: ($g.channels // []),
        read_paths: ($g.read_paths // []),
        names: ([$bm[] | .final, (.environments // [])[]] + ["main", "master"] | map(strings | select(length > 0)) | unique),
        protected: ([$bm[] | (.protected // [])[]] | map(strings | select(length > 0)) | unique),
-       excluded: ((if $r != null and ($X | has($r)) then $X[$r] else [$X[][]] end) | map(strings) | unique)}' <<<"$1"
+       excluded: ([$X[][]] | map(strings) | unique)}'
 }
 au_classify_action() { # $1 action JSON, $2 the grant → one line; rc 0 delegable, 3 a kind, 1 an internal error (Sketch 2)
   local cs pol ka k c
   cs=$(jq -c '[.scope.commands[]? | if type == "string" then . else .cmd end | strings]' <<<"$1") && [ -n "$cs" ] || return 1
-  pol=$(au_scope_policy "$1" "$2") && [ -n "$pol" ] && ka=$(jq -c '.kinds_add' <<<"$pol") || return 1
+  pol=$(au_scope_policy "$2") && [ -n "$pol" ] && ka=$(jq -c '.kinds_add' <<<"$pol") || return 1
   # 1. added kinds first (FR-015): the person asked for these to be asked, whatever class they would otherwise have
   # shellcheck disable=SC2016  # a jq program
   k=$(jq -r --argjson ka "$ka" "$AU_GLOB_JQ"'first(.[] as $c | $ka[] | select(any(.match[]; . as $m | $c | test($m | glob_rx))) | .name) // empty' <<<"$cs") || return 1

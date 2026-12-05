@@ -172,24 +172,44 @@ LEDGER_ALLOW=(board list next show metrics register publish escalate questions r
   reap        # releases dead launchers' claims only, refused inside a worker (single-lane-driver FR-003)
   forward     # mechanical routing, git decides (merge-forward D3); its --past-cap form is a signature above
   "${LEDGER_DELEGABLE[@]}" "autonomy classify")   # HEF-61: the ledger's decider gate is the gate; classify only reads
+# An older root (its hooks/ has no ledger-autonomy.sh) runs a ledger with no decider gate: it keeps the signatures of the
+# release before HEF-61 — the delegable verbs ask whole, unblock --merge-sha and record --rfc ask — and gets no allow rule
+# for the delegable verbs or autonomy (old_skip). Code review F10: the new lists dropped those dialogs on such a root.
+LEDGER_OLD_WHOLE=(approve answer revise drop fold supersede reopen "op close" "op drop" "merge-auto grant" "merge-auto revoke")
+LEDGER_OLD_FLAG=("unblock --reviewed-by-human" "unblock --merge-sha" "record --body-file" "record --body-from-board" "record --rfc"
+  "release --reviewed-by-human" "record --reviewed-by-human" "forward --past-cap" "rework --past-cap")
 # nothing below may extend these lists: tests/smoke-signatures.sh:55 evaluates LEDGER_SIGN_WHOLE= … LEDGER_ALLOW_EXACT= only
 LEDGER_ALLOW_EXACT=("park --all" dir "merge-auto preview" "merge-auto show" "autonomy preview" "autonomy show")
 # The signature ask rules for one hooks folder (FR-001): written by setup, looked for by --check. ask outranks allow
 # (D7), so `record:*` in allow and `record * --body-file*` here coexist: the flag anywhere after the id asks.
 # `record * --rfc*` also matched the launcher-only --rfc-snapshot — an over-ask, never an under-ask (that ask is gone
 # since HEF-61: --rfc takes a decider form, and its person's form asks through `record * --reviewed-by-human*`).
-sign_asks() { # $1 hooks folder → one rule per line
-  local s
-  for s in "${LEDGER_SIGN_WHOLE[@]}"; do printf 'Bash(%s/ledger.sh %s:*)\n' "$1" "$s"; done
+old_root() { [ ! -f "$1/ledger-autonomy.sh" ]; }   # $1 hooks folder → 0 when its ledger predates HEF-61 (no decider gate)
+old_skip() { # $1 hooks folder, $2 an allow entry → 0 when an older root must not get it (F10): a delegable verb, autonomy
+  old_root "$1" || return 1
+  case " ${LEDGER_DELEGABLE[*]} " in *" $2 "*) return 0 ;; esac
+  case "$2" in autonomy*) return 0 ;; esac; return 1
+}
+sign_asks() { # $1 hooks folder → one rule per line; an older root gets its own release's lists (LEDGER_OLD_*)
+  local s; local -a wh=("${LEDGER_SIGN_WHOLE[@]}") fl=("${LEDGER_SIGN_FLAG[@]}")
+  if old_root "$1"; then wh=("${LEDGER_OLD_WHOLE[@]}"); fl=("${LEDGER_OLD_FLAG[@]}"); fi
+  for s in "${wh[@]}"; do printf 'Bash(%s/ledger.sh %s:*)\n' "$1" "$s"; done
   # split on the LAST space (HEF-61): "op close --reviewed-by-human" → `op close * --reviewed-by-human*`
-  for s in "${LEDGER_SIGN_FLAG[@]}"; do printf 'Bash(%s/ledger.sh %s * %s*)\n' "$1" "${s% *}" "${s##* }"; done
+  for s in "${fl[@]}"; do printf 'Bash(%s/ledger.sh %s * %s*)\n' "$1" "${s% *}" "${s##* }"; done
   # pr-watch's two verbs that write to GitHub (a reply, a comment) ask — the rest of it reads
   printf 'Bash(%s/pr-watch.sh reply:*)\nBash(%s/pr-watch.sh comment:*)\n' "$1" "$1"
 }
 ask_defects() { # $1 a settings file → each of its ask rules on a hefesto helper that is not a signature, one per line
-  jq -r --argjson w "$(printf '%s\n' "${LEDGER_SIGN_WHOLE[@]}" | jq -R . | jq -sc .)" --argjson fl "$(printf '%s\n' "${LEDGER_SIGN_FLAG[@]}" | jq -R . | jq -sc .)" '
+  # each rule is judged by its own root's lists: the hooks folders it names that lack ledger-autonomy.sh are older (F10;
+  # a folder that no longer exists counts as older — its rules match no command that can run). jarr is defined below.
+  local old; old=$(jq -r '(.permissions.ask // [])[] | strings | capture("^Bash\\((bash )?(?<d>/[^ ]*)/ledger[.]sh[ :)]").d' "$1" 2>/dev/null \
+    | sort -u | while IFS= read -r d; do ! old_root "$d" || printf '%s\n' "$d"; done | jq -R . | jq -sc .) || old='[]'
+  jq -r --argjson nw "$(jarr "${LEDGER_SIGN_WHOLE[@]}")" --argjson nfl "$(jarr "${LEDGER_SIGN_FLAG[@]}")" --argjson old "${old:-[]}" \
+    --argjson ow "$(jarr "${LEDGER_OLD_WHOLE[@]}")" --argjson ofl "$(jarr "${LEDGER_OLD_FLAG[@]}")" '
     # the strip stops at the first word (the helper path): an argument that holds another /hooks/ path must not swallow it
-    def signature: (sub("^Bash\\((bash )?[^ ]*/hooks/"; "") | rtrimstr(")") | capture("^(?<hp>[a-z-]+[.]sh)(?<rest>.*)$")) as $c
+    def signature: ((capture("^Bash\\((bash )?(?<d>/[^ ]*)/[a-z-]+[.]sh").d // "") as $d
+        | if $old | index([$d]) then [$ow, $ofl] else [$nw, $nfl] end) as [$w, $fl]
+      | (sub("^Bash\\((bash )?[^ ]*/hooks/"; "") | rtrimstr(")") | capture("^(?<hp>[a-z-]+[.]sh)(?<rest>.*)$")) as $c
       | ($c.rest | sub(":\\*$"; "") | split(" ") | map(select(. != ""))) as $a
       | if $c.hp == "pr-watch.sh" then ($a[0] == "reply" or $a[0] == "comment")
         elif $c.hp == "ledger.sh" then ($a[0] | IN("op", "merge-auto", "autonomy")) as $two
@@ -209,8 +229,8 @@ for i in "${!roots[@]}"; do h="$(hooks_of "${roots[$i]}" "${kinds[$i]}")"
   allow+=("Bash($h/status-board.sh)" "Bash($h/status-board.sh --detailed:*)" "Bash($h/status-board.sh --check:*)" "Bash($h/status-board.sh --item:*)"
           "Bash($h/status-board.sh --add:*)" "Bash($h/status-board.sh --list:*)" "Bash($h/status-board.sh --init)" "Bash($h/status-board.sh --detect)" "Bash($h/status-board.sh --item-raw:*)" "Bash($h/hefesto-setup.sh --check)"
           "Bash($h/session-launch.sh:*)" "Bash($h/speckit-helper.sh:*)" "Bash($h/review-repro.sh:*)" "Bash($h/run-follow.sh:*)")
-  for s in "${LEDGER_ALLOW[@]}"; do allow+=("Bash($h/ledger.sh $s:*)"); done
-  for s in "${LEDGER_ALLOW_EXACT[@]}"; do allow+=("Bash($h/ledger.sh $s)"); done
+  for s in "${LEDGER_ALLOW[@]}"; do old_skip "$h" "$s" || allow+=("Bash($h/ledger.sh $s:*)"); done
+  for s in "${LEDGER_ALLOW_EXACT[@]}"; do old_skip "$h" "$s" || allow+=("Bash($h/ledger.sh $s)"); done
   while IFS= read -r s; do ask+=("$s"); done < <(sign_asks "$h")
   # pr-watch: the babysitter's gh calls live in it; status-board: a github-project board is read through gh — both
   # need the API the lanes' sandbox no longer reaches (code review of PR A)

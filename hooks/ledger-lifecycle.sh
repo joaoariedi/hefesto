@@ -263,8 +263,8 @@ forward_url_why() { # $1 entry JSON → a reason on stdout when the recorded URL
 
 forward_by_ok() { # $1 id, $2 past-cap 0|1, $3 by — --past-cap is a person's decision and names them (FR-005)
   if [ "$2" = 0 ]; then [ -z "$3" ] || die "ledger forward $1: --by goes with --past-cap only (a routine forward records no person)"; return 0; fi
-  [[ "$3" =~ ^[A-Za-z0-9]([A-Za-z0-9._@\ -]{0,62}[A-Za-z0-9._@-])?$ ]] \
-    || die "ledger forward $1: --past-cap is a person's decision and needs --by <your name> (got '${3:-<none>}')"
+  au_person_name_ok "$3" \
+    || die "ledger forward $1: --past-cap is a person's decision and needs --by <your name>, never orchestrator (got '${3:-<none>}')"
 }
 
 forward_guards() { # $1 id, $2 entry JSON — the refusals the entry alone decides (FR-003); nothing is written

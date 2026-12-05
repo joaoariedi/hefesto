@@ -30,8 +30,10 @@ sg_project() { # → a fresh git project (a temp folder: its own files are what 
   printf '%s\n' "$p"
 }
 sg_root() { # $1 a folder → a fake installed hefesto root there, with the launcher file setup's badx looks for
-  # lane-driver.sh too: setup writes the driver's exclusion only for a root that has the file (single-lane-driver FR-016)
-  mkdir -p "$1/hooks" && printf '#!/bin/bash\n' > "$1/hooks/session-launch.sh" && printf '#!/bin/bash\n' > "$1/hooks/lane-driver.sh" && printf '%s\n' "$1"
+  # lane-driver.sh too: setup writes the driver's exclusion only for a root that has the file (single-lane-driver FR-016);
+  # ledger-autonomy.sh too: a root without it is an older release and gets that release's signatures (HEF-61 review F10)
+  mkdir -p "$1/hooks" && printf '#!/bin/bash\n' > "$1/hooks/session-launch.sh" && printf '#!/bin/bash\n' > "$1/hooks/lane-driver.sh" \
+    && printf '#!/bin/bash\n' > "$1/hooks/ledger-autonomy.sh" && printf '%s\n' "$1"
 }
 sg_profile() { # $1 a profile (config) folder, then installPaths → its installed_plugins.json, user scope
   local cfg="$1"; shift; mkdir -p "$cfg/plugins"

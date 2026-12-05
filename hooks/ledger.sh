@@ -695,7 +695,8 @@ case "$SUB" in
       human:merge)
         VIA=$(merge_evidence "$E" "$MSHA" flag) || exit 1
         [ -z "$MSHA" ] || decider_gate human:merge unblock "$ID" ${VARGS[@]+"${VARGS[@]}"}   # HEF-61: merge-record, after merge_evidence (still the gate); before any write
-        case "$VIA" in "commit "*) read -r _ MERGED_VIA MERGED_VER MERGED_WHY <<<"$VIA" ;; esac ;;
+        case "$VIA" in "commit "*) read -r _ MERGED_VIA MERGED_VER MERGED_WHY <<<"$VIA" ;; esac
+        au_unverified_merge_refuse "${MERGED_VER:-}" ;;   # HEF-61 code review F11: an unverified merge is the person's, never delegated
       human:intake)
         # The prompt-injection gate. It used to test `-t 0`, which the Bash tool never has, so a person
         # who had read the item in an interactive session still had to copy the line into a terminal
@@ -710,7 +711,7 @@ case "$SUB" in
           || die "ledger unblock $ID: $KIND is never cleared from inside a launched worker — a person reads the item and runs it from their own session"
         # Compatibility: from a real terminal, --reviewed-by-human alone still works (as before 7.9.1), recording the login.
         [ -z "$RBY" ] && [ "$REVIEWED" = 1 ] && [ -t 0 ] && RBY="${USER:-$(id -un 2>/dev/null)}"
-        [ "$REVIEWED" = 1 ] && [[ "$RBY" =~ ^[A-Za-z0-9]([A-Za-z0-9._@\ -]{0,62}[A-Za-z0-9._@-])?$ ]] \
+        [ "$REVIEWED" = 1 ] && au_person_name_ok "$RBY" \
           || die "ledger unblock $ID: $KIND needs --reviewed-by-human --by <your name> — a person read the item text (status-board.sh --item $ID) and answers the permission prompt for this command; never allowlist the --reviewed-by-human form" ;;
     esac
     if [ "$KIND" = human:merge ] && [ -n "${MERGED_VIA:-}" ]; then

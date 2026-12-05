@@ -20,6 +20,7 @@
 # unsandboxed, so a `timeout`/`gtimeout` a lane wrote earlier on PATH would run with the launcher's rights. It also
 # stands in for macOS, which ships no timeout(1); same contract (the command's own code, or 124).
 AM_TIMEOUT="$HERE/run-bounded.sh"
+# shellcheck disable=SC2034  # read by ledger-autonomy.sh's au_person_name_ok, the one person-name check (HEF-61)
 AM_NAME_RE='^[A-Za-z0-9]([A-Za-z0-9._@ -]{0,62}[A-Za-z0-9._@-])?$'
 
 am_lane_role() { # → the calling session's lane role when a lanes session asks (empty otherwise: a terminal, the launcher)
@@ -64,8 +65,8 @@ item_kind_signer() { # → "launcher", the --by name, or nothing (unsigned); die
   # reads REVIEWED, RBY, HAVE_SIG (record's loop); the plain unsigned upgrade stays open to a worker (FR-005)
   if am_is_launcher || [ "$HAVE_SIG" = 1 ]; then am_not_worker "record $ID --item-kind"; fi
   if [ "$HAVE_SIG" = 1 ]; then
-    [ "$REVIEWED" = 1 ] && [[ "$RBY" =~ $AM_NAME_RE ]] \
-      || die "ledger record $ID: a signature is --reviewed-by-human --by <name>, both, the name letters, digits, spaces and . _ @ - (got --reviewed-by-human $([ "$REVIEWED" = 1 ] && echo given || echo missing), --by '$RBY')"
+    [ "$REVIEWED" = 1 ] && au_person_name_ok "$RBY" \
+      || die "ledger record $ID: a signature is --reviewed-by-human --by <name>, both, the name letters, digits, spaces and . _ @ -, never orchestrator (got --reviewed-by-human $([ "$REVIEWED" = 1 ] && echo given || echo missing), --by '$RBY')"
     printf '%s\n' "$RBY"; return 0
   fi
   ! am_is_launcher || echo launcher
@@ -202,7 +203,9 @@ am_person_only() { # $1 verb — a person's decision: never a worker, never a la
   am_not_worker "merge-auto $1"
   role=$(am_lane_role)
   [ -z "$role" ] || [ "$role" = orchestrator ] || die "ledger merge-auto $1: a person's decision, so it runs only in the orchestrator lane (this session is a $role lane)"
-  [ "$REVIEWED" = 1 ] && [[ "$RBY" =~ $AM_NAME_RE ]] || die "ledger merge-auto $1: needs --reviewed-by-human --by <your name> — a person answers its permission prompt; never allowlist it"
+  # au_person_name_ok (ledger-autonomy.sh, sourced after this file; resolved at call time): the name shape, and never
+  # 'orchestrator' — the delegated form's name is no person's (code review F16, F22, D1)
+  [ "$REVIEWED" = 1 ] && au_person_name_ok "$RBY" || die "ledger merge-auto $1: needs --reviewed-by-human --by <your name> (never orchestrator) — a person answers its permission prompt; never allowlist it"
 }
 merge_auto_cmd() {
   local verb="${1:-}" sha="" p h g; [ $# -eq 0 ] || shift
