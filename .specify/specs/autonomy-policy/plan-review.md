@@ -47,3 +47,5 @@ decision: yes
 6. Tag parsing: a question line carries exactly one tag; any tag other than `none` wins; two tags make the line unclassified; a value outside `1|2|3|4|none|<kinds_add name>` is kind 4 and is not echoed. Rows and a mutation.
 7. Coverage gaps: make `questions` print the tags from the full sources (or amend FR-007) and test it; add `evals/action-text-is-data` to the eval list; derive the test-file list from a grep of the changed verbs (smoke-forward, smoke-rework, smoke-rework-ruling, smoke-lane-driver, smoke-lane-driver-security).
 8. [DECISION] Delegated `reopen` on any entry, combined with `merge_by: auto`, lets orchestrator-written follow-up text reach a builder and merge with no person and no intake gate. Either keep it as the spec has it and show it in the grant preview, or make `reopen` person-only (or delegable only without a merge-auto grant).
+
+## Segment — person answer — 2026-12-05 — cap 3
