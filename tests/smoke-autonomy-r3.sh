@@ -35,7 +35,11 @@ au_umut 's/\[ "\${ws\[i\]##\*\/}" = git \]/[ "$i" -eq 0 ] \&\& [ "${ws[i]}" = gi
 au_umut 's/ && \[ "\${ws\[0\]}" = git \] && \[ "\${ws\[1\]}" = push \]/ \&\& [ "${ws[1]}" = push ]/' '/usr/bin/git push origin feature/x' \
   "the bare-git first word dropped from the delegable form, yet /usr/bin/git push origin feature/x was still kind 3 (FR-005)"
 AU_UG="$AU_UG0"
-[ "$au_fail" -eq 0 ] && ok "ssh app1 git push origin --all|--force <b>|<b>, /usr/bin/git push origin --mirror|<b> are kind 3 under granted ssh and /usr/bin/git patterns; git push origin <b> stays reversible; $au_mc mutations caught — git by basename and after ssh, the bare-git first word (autonomy-policy/FR-005)"
+# a repo where feature/x is a symbolic ref to main: the delegable form is asked there (round 4 pre-review)
+au_sr="$au_t/symref"; git init -q -b main "$au_sr" && git -C "$au_sr" symbolic-ref refs/heads/feature/x refs/heads/main
+au_urow "kind 3" 'git push origin feature/x' "$au_sr"
+au_umut 's/^  ! au_push_symref "\${ws\[3\]}" || return 0$/  :/' 'git push origin feature/x' "the symbolic-ref check removed, yet a push of a symref to main was still kind 3 (FR-005)" "$au_sr"
+[ "$au_fail" -eq 0 ] && ok "ssh app1 git push origin --all|--force <b>|<b>, /usr/bin/git push origin --mirror|<b> are kind 3 under granted ssh and /usr/bin/git patterns; git push origin <b> stays reversible, except where <b> is a symbolic ref (kind 3); $au_mc mutations caught — git by basename and after ssh, the bare-git first word, the symbolic-ref check (autonomy-policy/FR-005)"
 
 # --- F22: an external board — the remap check reads each board repo the ledger lists (au_repos), not the board -----------
 # autonomy-policy/FR-005
@@ -88,8 +92,16 @@ au_mut lane-guard.sh 's/^      push_remapped_here && continue .*$/      :/'
 git -C "$AU_W" config --unset push.default; git -C "$AU_W" config remote.origin.push 'refs/heads/*:refs/heads/dev'
 au_guard deployer 'git push origin feature/x' noallow
 git -C "$AU_W" config --unset remote.origin.push
+# a symbolic-ref branch: feature/x made a name for main after the approval
+git -C "$AU_W" symbolic-ref refs/heads/feature/x refs/heads/main
+au_guard deployer 'git push origin feature/x' noallow
+au_mut lane-guard.sh 's/^  git -C "\$d" symbolic-ref -q "refs\/heads\/\$w" >\/dev\/null 2>&1$/  false/'
+[ "$(au_lgm "$au_md/lane-guard.sh")" = allow ] && au_mc=$((au_mc + 1)) \
+  || { bad "mutation survived: the run-time symbolic-ref check removed, yet the approved push of a symref to main was still not granted (FR-005)"; au_fail=1; }
+git -C "$AU_W" update-ref -d --no-deref refs/heads/feature/x
+au_guard deployer 'git push origin feature/x' allow   # the config and the ref restored: the approved push is granted again
 AU_LG=""; au_cfg "$AU_POL"; au_grant
-[ "$au_fail" -eq 0 ] && ok "an approved git push origin feature/x runs granted in the deployer lane; after push.default upstream or a remote.origin.push refspec in that repo it gets no grant; $au_mc mutations caught — lane-guard's run-time remap check (autonomy-policy/FR-005, FR-011)"
+[ "$au_fail" -eq 0 ] && ok "an approved git push origin feature/x runs granted in the deployer lane; after push.default upstream, a remote.origin.push refspec or feature/x made a symbolic ref to main in that repo it gets no grant; $au_mc mutations caught — lane-guard's run-time remap and symbolic-ref checks (autonomy-policy/FR-005, FR-011)"
 
 # --- F12 and A2's audit field: a delegated answer or revise keeps the stall counters; the question's sha256 is recorded --
 # autonomy-policy/FR-009 autonomy-policy/FR-007
@@ -148,6 +160,7 @@ au_qw() { # au_qw <spec-root-lib.sh> <case> → the path plan_question_write pri
   rm -rf -- "$T"; mkdir -p "$T/wt/specs/x" "$T/outside" "$T/ld"; printf 'the person signed this\n' > "$T/protected"
   case "$2" in
     dirlink) ln -s "$T/outside" "$T/wt/specs/x/.questions" ;;
+    sdlink) rmdir "$T/wt/specs/x"; ln -s "$T/outside" "$T/wt/specs/x" ;;   # the spec folder itself linked outside
     filelink) mkdir -p "$T/wt/specs/x/.questions"; n=$(date +%s)
       for i in 0 1 2 3 4 5 6 7 8 9; do ln -s "$T/protected" "$T/wt/specs/x/.questions/HEF-2.question-$((n + i)).md"; done ;;
   esac
@@ -157,7 +170,7 @@ au_qw() { # au_qw <spec-root-lib.sh> <case> → the path plan_question_write pri
 au_o="$(au_qw "$REPO/hooks/spec-root-lib.sh" plain)"
 [ "${au_o#"$au_t/q1/wt/specs/x/.questions/"}" != "$au_o" ] && grep -qF 'text the planner chose' "$au_o" 2>/dev/null \
   || { bad "a real .questions folder inside the worktree must get the question file (autonomy-policy/FR-007) — got: $(head -c 200 <<<"$au_o")"; au_fail=1; }
-for au_c in dirlink filelink; do
+for au_c in dirlink filelink sdlink; do
   au_o="$(au_qw "$REPO/hooks/spec-root-lib.sh" "$au_c")"
   [ "${au_o#"$au_t/q1/ld/"}" != "$au_o" ] && [ "$(cat "$au_t/q1/protected")" = 'the person signed this' ] && [ -z "$(ls -A "$au_t/q1/outside")" ] \
     || { bad "$au_c: the question must go to the ledger folder and nothing outside the worktree may change (autonomy-policy/FR-007, NR-001) — got: $(head -c 200 <<<"$au_o"), protected: $(head -c 60 "$au_t/q1/protected")"; au_fail=1; }

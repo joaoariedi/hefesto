@@ -121,11 +121,14 @@ spec_dir_abs() {
 # noclobber, so a planted link at the file name itself (to an existing file, or dangling) is refused too.
 plan_question_write() {
   local sd root qd ts name f; sd="$(spec_dir_abs "$1" "$3")"; root="$(jq -r '.worktree // empty' <<<"$1")"; root="${root:-$3}"
-  ts="$(date +%s)"; name="$(jq -r .id <<<"$1").question-$ts.md"; qd=""
-  if [ -n "$sd" ] && [ -n "$root" ] && [ -d "$sd" ] && [ ! -L "$sd/.questions" ] && mkdir -p "$sd/.questions" 2>/dev/null; then
-    qd="$(cd "$sd/.questions" 2>/dev/null && pwd -P)"; root="$(cd "$root" 2>/dev/null && pwd -P)"
+  ts="$(date +%s)"; name="$(jq -r .id <<<"$1").question-$ts.md"
+  # the spec folder itself is checked against the root before the mkdir, so a spec folder linked outside gets no
+  # .questions directory created there either (round 4 pre-review note)
+  if [ -n "$sd" ] && [ -n "$root" ] && [ -d "$sd" ] && root="$(cd "$root" 2>/dev/null && pwd -P)" && qd="$(cd "$sd" 2>/dev/null && pwd -P)" \
+      && [ -n "$root" ] && [ "${qd#"$root"/}" != "$qd" ] && [ ! -L "$sd/.questions" ] && mkdir -p "$sd/.questions" 2>/dev/null; then
+    qd="$(cd "$sd/.questions" 2>/dev/null && pwd -P)"
     { [ -n "$qd" ] && [ -n "$root" ] && [ ! -L "$sd/.questions" ] && [ "${qd#"$root"/}" != "$qd" ]; } && qd="$sd/.questions" || qd=""
-  fi
+  else qd=""; fi
   for f in ${qd:+"$qd/$name"} "$4/$name"; do
     ( set -C; jq -r '.summary // ""' <<<"$2" > "$f" ) 2>/dev/null && { printf '%s\n' "$f"; return 0; }
   done

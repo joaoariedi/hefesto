@@ -236,6 +236,14 @@ au_push_remapped() { # → 0 when a board repo's git config sends `git push orig
   done < <(au_push_repo_paths)
   return 1
 }
+au_push_symref() { # $1 the pushed branch → 0 when a board repo holds refs/heads/<b> as a symbolic ref (round 4 pre-review):
+  # `git symbolic-ref refs/heads/feature refs/heads/main` gives a guarded branch a harmless name, so the push is asked
+  local p
+  while IFS= read -r p; do
+    [ -n "$p" ] && git -C "$p" symbolic-ref -q "refs/heads/$1" >/dev/null 2>&1 && return 0
+  done < <(au_push_repo_paths)
+  return 1
+}
 au_push_outside_grammar() { # $1 a command → 0 when it is a git push (a push word anywhere after git) other than the one
   # delegable form, or that form where a repo's config remaps it; 1 for no push, and for `git push origin <plain ref>`
   local -a ws; local i; read -r -a ws <<<"$1"
@@ -245,6 +253,7 @@ au_push_outside_grammar() { # $1 a command → 0 when it is a git push (a push w
   for ((i = 0; i < ${#ws[@]}; i++)); do [ "${ws[i]##*/}" = git ] && au_has push "${ws[@]:i+1}" && break; done
   [ "$i" -lt "${#ws[@]}" ] || return 1
   [ "${#ws[@]}" -eq 4 ] && [ "${ws[0]}" = git ] && [ "${ws[1]}" = push ] && [ "${ws[2]}" = origin ] && [[ "${ws[3]}" =~ $AU_PLAIN_REF_RE ]] || return 0
+  ! au_push_symref "${ws[3]}" || return 0
   au_push_remapped
 }
 au_names_guarded_branch() { # $1 a command, $2 the scope policy → 0 when a token names final, an environment, main/master or a protected glob

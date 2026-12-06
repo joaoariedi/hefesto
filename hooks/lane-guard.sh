@@ -274,7 +274,11 @@ push_remapped_here() { # → 0 when CMD is a git push and the cwd's repository c
   d="$(jq -r '.cwd // empty' <<<"$IN")"; [ -n "$d" ] || d=.
   v="$(git -C "$d" config --get push.default 2>/dev/null | tr '[:upper:]' '[:lower:]')"
   case "$v" in upstream|tracking) return 0 ;; esac
-  [ -n "$(git -C "$d" config --get-all remote.origin.push 2>/dev/null)" ]
+  [ -z "$(git -C "$d" config --get-all remote.origin.push 2>/dev/null)" ] || return 0
+  # a branch made a symbolic ref (`git symbolic-ref refs/heads/<b> refs/heads/main`) names another branch's commits
+  # under a harmless name — asked, as at approve time (au_push_symref)
+  w="${ws[${#ws[@]}-1]}"; w="${w#+}"
+  git -C "$d" symbolic-ref -q "refs/heads/$w" >/dev/null 2>&1
 }
 try_grant() { # → allow (and exit) when CMD is a command of an action this lane holds; else return
   local LD a aid st h pat re
