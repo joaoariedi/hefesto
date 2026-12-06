@@ -129,6 +129,13 @@ plan_question_write() {
     qd="$(cd "$sd/.questions" 2>/dev/null && pwd -P)"
     { [ -n "$qd" ] && [ -n "$root" ] && [ ! -L "$sd/.questions" ] && [ "${qd#"$root"/}" != "$qd" ]; } && qd="$sd/.questions" || qd=""
   else qd=""; fi
+  # the folder ignores itself (`*` matches its own .gitignore too): an untracked question file kept `git worktree
+  # remove` from removing the worktree (rc 128) and could ride into the PR on a `git add -A` (verify review F3).
+  # Written with noclobber; a planted .gitignore link is refused, and then the ledger folder is used instead
+  if [ -n "$qd" ] && [ ! -f "$qd/.gitignore" ]; then
+    { [ ! -L "$qd/.gitignore" ] && ( set -C; printf '*\n' > "$qd/.gitignore" ) 2>/dev/null; } || qd=""
+  fi
+  [ -z "$qd" ] || { [ ! -L "$qd/.gitignore" ] && grep -qx '\*' "$qd/.gitignore" 2>/dev/null; } || qd=""
   for f in ${qd:+"$qd/$name"} "$4/$name"; do
     ( set -C; jq -r '.summary // ""' <<<"$2" > "$f" ) 2>/dev/null && { printf '%s\n' "$f"; return 0; }
   done

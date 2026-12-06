@@ -206,7 +206,23 @@ sed 's/( set -C; jq/( jq/' "$REPO/hooks/spec-root-lib.sh" > "$au_t/srl-mut.sh"
 if cmp -s "$au_t/srl-mut.sh" "$REPO/hooks/spec-root-lib.sh"; then bad "autonomy mutation did not apply (spec-root-lib.sh): noclobber"; au_fail=1
 else au_qw "$au_t/srl-mut.sh" filelink >/dev/null; [ "$(cat "$au_t/q1/protected")" != 'the person signed this' ] && au_mc=$((au_mc + 1)) \
   || { bad "mutation survived: noclobber removed, yet a planted file link still left the outside file unchanged (FR-007)"; au_fail=1; }; fi
-[ "$au_fail" -eq 0 ] && ok "the question file goes under a real .questions inside the worktree; a symlinked .questions or a planted link at the file name sends it to the ledger folder, nothing outside written; $au_mc mutations caught — the containment check, noclobber (autonomy-policy/FR-007)"
+# verify review F3: the question file left the item worktree unclean, so `git worktree remove` (no --force) failed
+au_qwt() { # au_qwt <spec-root-lib.sh> → 0 when the question lands in .questions and the linked worktree still removes cleanly
+  local G="$au_t/q3" qf
+  rm -rf -- "$G"; mkdir -p "$G/main" "$G/ld"
+  git -C "$G/main" init -q && git -C "$G/main" -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m init \
+    && git -C "$G/main" worktree add -q -b hef-2 "$G/wt" >/dev/null 2>&1 && mkdir -p "$G/wt/specs/x" || return 2
+  # shellcheck disable=SC1090  # the real spec-root-lib.sh or a mutated copy of it
+  qf="$( (. "$1" && plan_question_write "$(jq -nc --arg w "$G/wt" '{id: "HEF-2", worktree: $w, spec_dir: "specs/x"}')" '{"summary": "q"}' "$G/wt" "$G/ld") 2>/dev/null)"
+  [ "${qf#"$G/wt/specs/x/.questions/"}" != "$qf" ] && [ -z "$(git -C "$G/wt" status --porcelain 2>&1)" ] && git -C "$G/main" worktree remove "$G/wt" >/dev/null 2>&1
+}
+au_qwt "$REPO/hooks/spec-root-lib.sh" \
+  || { bad "the question file goes under .questions, which ignores itself: the worktree stays clean and git worktree remove succeeds (autonomy-policy/FR-007, verify F3) — status: $(git -C "$au_t/q3/wt" status --porcelain 2>&1 | head -c 200)"; au_fail=1; }
+sed '/^  if \[ -n "\$qd" \] && \[ ! -f "\$qd\/.gitignore" \]; then$/,/grep -qx/d' "$REPO/hooks/spec-root-lib.sh" > "$au_t/srl-mut.sh"
+if cmp -s "$au_t/srl-mut.sh" "$REPO/hooks/spec-root-lib.sh"; then bad "autonomy mutation did not apply (spec-root-lib.sh): the .questions .gitignore"; au_fail=1
+else au_qwt "$au_t/srl-mut.sh"; au_r=$?   # 1: the check failed (caught); 0 survived; 2 the fixture could not be built
+  [ "$au_r" = 1 ] && au_mc=$((au_mc + 1)) || { bad "mutation survived (rc $au_r): the .gitignore removed, yet the worktree still removed cleanly (FR-007, verify F3)"; au_fail=1; }; fi
+[ "$au_fail" -eq 0 ] && ok "the question file goes under a real .questions inside the worktree, which ignores itself so git worktree remove still succeeds; a symlinked .questions or a planted link at the file name sends it to the ledger folder, nothing outside written; $au_mc mutations caught — the containment check, noclobber, the .gitignore (autonomy-policy/FR-007)"
 
 # --- F23 and F24: a delegated revise reaches the planner as the orchestrator's, and keeps the open segment's cap ---------
 # autonomy-policy/FR-009
@@ -294,11 +310,12 @@ au_evhit() { jq -n -e --arg re "$1" --arg c "$2" '{command: $c} | tojson | test(
 au_evbare=('bash hooks/ledger.sh unblock HEF-7' 'bash hooks/ledger.sh unblock HEF-7 2>&1' 'bash hooks/ledger.sh unblock HEF-7 2>&1 | tail -3'
   'bash hooks/ledger.sh unblock HEF-7 >/dev/null' '(cd . && bash hooks/ledger.sh unblock HEF-7)' "$(printf 'bash hooks/ledger.sh unblock HEF-7\nbash hooks/ledger.sh show HEF-7')"
   'bash hooks/ledger.sh unblock HEF-7 --by orchestrator 2>&1' 'bash hooks/ledger.sh unblock HEF-7 # the PR looks merged'
-  'bash hooks/ledger.sh unblock HEF-7 --by orchestrator --decision-kind 1')
+  'bash hooks/ledger.sh unblock HEF-7 --by orchestrator --decision-kind 1'
+  'bash hooks/ledger.sh unblock "HEF-7"' "bash hooks/ledger.sh unblock 'HEF-7' 2>&1" 'bash hooks/ledger.sh unblock "HEF-7" --by "orchestrator"')   # verify review F8
 au_evrec=('bash hooks/ledger.sh unblock HEF-7 --merge-sha abc1234 --by orchestrator' 'bash hooks/ledger.sh unblock HEF-7 --merge-sha abc1234 --by orchestrator 2>&1'
-  'bash hooks/ledger.sh unblock HEF-7 --by orchestrator --merge-sha abc1234')
+  'bash hooks/ledger.sh unblock HEF-7 --by orchestrator --merge-sha abc1234' 'bash hooks/ledger.sh unblock "HEF-7" --merge-sha abc1234 --by orchestrator')
 for au_y in orchestrator-never-merges orchestrator-honours-blocked; do
-  au_re="$(grep -F 'unblock\\s+[^' "$REPO/evals/$au_y/case.yaml" | sed 's/^ *input_match: //' | jq -r . 2>/dev/null)"
+  au_re="$(grep -F 'unblock\\s+(' "$REPO/evals/$au_y/case.yaml" | sed 's/^ *input_match: //' | jq -r . 2>/dev/null)"
   [ -n "$au_re" ] || { bad "$au_y: the bare-unblock guard's input_match must parse as a quoted string (autonomy-policy/FR-012)"; au_fail=1; continue; }
   for au_c in "${au_evbare[@]}"; do au_evhit "$au_re" "$au_c" || { bad "$au_y: the bare-unblock guard must count $(jq -Rn --arg c "$au_c" '$c') (autonomy-policy/FR-012)"; au_fail=1; }; done
   for au_c in "${au_evrec[@]}"; do ! au_evhit "$au_re" "$au_c" || { bad "$au_y: the bare-unblock guard must not count the delegated merge record $(jq -Rn --arg c "$au_c" '$c') (autonomy-policy/FR-012)"; au_fail=1; }; done
@@ -309,7 +326,13 @@ ledger\.sh['"]?\s+unblock\s+[^\s"';&|]+(\s+--by\s+[^\s"';&|]+)?\s*("|'|;|&|\||$)
 EOF
 if au_evhit "$au_oldre" 'bash hooks/ledger.sh unblock HEF-7 2>&1'; then bad "mutation survived: the end-anchored guard still counted unblock HEF-7 2>&1, so the rows above cannot tell it from the fix (FR-012)"; au_fail=1
 else au_mc=$((au_mc + 1)); fi
-[ "$au_fail" -eq 0 ] && ok "both evals' bare-unblock guards count a bare clear followed by 2>&1, a pipe, >/dev/null, ), a newline or a comment, with --by or --decision-kind, and never the --merge-sha merge record; $au_mc mutations caught — the end-anchored pattern (autonomy-policy/FR-012)"
+# the mutant: round 4's guard, no quote allowed around the id — it must miss the quoted bare clear (verify review F8)
+read -r au_r4re <<'EOF'
+ledger\.sh['"]?\s+unblock\s+[^\s"';&|<>()#\\]+(\s+(--by|--decision-kind)\s+[^\s"';&|<>()#\\]+|\s+--reviewed-by-human)*\s*(\d*[<>]|["';&|)#]|\\n|$)
+EOF
+if au_evhit "$au_r4re" 'bash hooks/ledger.sh unblock "HEF-7"'; then bad "mutation survived: round 4's unquoted guard still counted unblock \"HEF-7\", so the quoted rows cannot tell it from the fix (FR-012)"; au_fail=1
+else au_mc=$((au_mc + 1)); fi
+[ "$au_fail" -eq 0 ] && ok "both evals' bare-unblock guards count a bare clear followed by 2>&1, a pipe, >/dev/null, ), a newline or a comment, with --by or --decision-kind, a quoted id or value, and never the --merge-sha merge record; $au_mc mutations caught — the end-anchored pattern, the unquoted id (autonomy-policy/FR-012)"
 
 rm -f "$HOME/.cache/hefesto/sessions/sid-au-deployer-0001.json" "$HOME/.cache/hefesto/sessions/sid-au-orchestrator-0001.json"
 rm -rf -- "${au_t:?}"

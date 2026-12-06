@@ -367,6 +367,12 @@ for au_line in "record HEF-22 --body-file $RF --by orchestrator" "record HEF-22 
   au_ledger_fails "$au_line" "person-only" "$au_line (autonomy-policy/FR-001)"
   { grep -qF 'kind 4' <<<"$AU_O" && [ "$(au_sums "$AU_LD/HEF-22.json")" = "$au_s0" ]; } || { bad "$au_line: refused naming kind 4, nothing written (autonomy-policy/FR-001)"; au_fail=1; }
 done
+# verify review F7: the two delegable forms with NO decider form at all — refused naming the decider, nothing written
+for au_line in "record HEF-22 --rfc|$AU_LD/HEF-22.json" "unblock HEF-20 --merge-sha $AU_M|$AU_LD/HEF-20.json"; do
+  au_s0="$(au_sums "${au_line#*|}")"
+  au_ledger_fails "${au_line%|*}" "name the decider" "${au_line%|*} with neither decider form (autonomy-policy/FR-001)"
+  [ "$(au_sums "${au_line#*|}")" = "$au_s0" ] || { bad "${au_line%|*} with neither form must write nothing (autonomy-policy/FR-001)"; au_fail=1; }
+done
 au_ledger_ok "record HEF-21 --rfc --item-kind incident --reviewed-by-human --by Ana" "one person form on record --rfc --item-kind (autonomy-policy/FR-001)" \
   && { jq -e '.item_kind == "incident" and (.source.rfc.sha256 | length) == 64
         and ([.. | objects | select(.by? == "Ana" and .decider? == "person")] | length) >= 2' "$AU_LD/HEF-21.json" >/dev/null 2>&1 \

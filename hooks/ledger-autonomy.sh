@@ -303,16 +303,31 @@ au_question_tags() { # $1 spec.md or "", $2 the question file or "", $3 the gran
   # each dropped an untagged question while a sibling {kind: none} decided the block (F9). An answered clarification,
   # hef.clarify's `### CLR-<n>: … {kind: <v>}` record, is no open question: it made every later all-none block that
   # stale kind (F18), so a CLR heading line is skipped before the question test.
-  { [ -z "$1" ] || [ ! -f "$1" ] || au_strip_comments "$1"; [ -z "$2" ] || [ ! -f "$2" ] || au_strip_comments "$2"; } | awk -v added=" $3 " '
-    { l = tolower($0) }
-    l ~ /^[[:space:]]*#+[[:space:]]*clr-[0-9]+/ { next }
-    l ~ /needs clarification/ || l ~ /^[[:space:]]*(([-*>#|]+|[0-9]+[.)])[[:space:]]*)*q[0-9]+[*]*[:.)]/ || l ~ /[{][[:space:]]*kind[[:space:]]*:/ {
-      q++; s = $0; c = 0; t = ""
+  # Verify review F4: an answered question is no open question either. hef.spec's clarification record is a `- Q: …
+  # {kind: 1}` line whose answer follows as `→ A: …` (this spec's own Clarifications hold three), and it made every
+  # later all-none block kind 1. So a question line is held until the next non-blank line: an answer line (`→ A:`,
+  # `-> A:`, `Answer:`, after list markup) drops it; anything else, or the end, counts it. An answer on the question's
+  # own line (`… {kind: 1} → A: …`) drops it too. A bare `A:` is no answer: it reads as an option (A: Postgres, B:
+  # SQLite) of a question still open. A boundary line between the two sources ends any hold, so a question file's
+  # first line never answers spec.md's last question.
+  { [ -z "$1" ] || [ ! -f "$1" ] || au_strip_comments "$1"; echo '~ source boundary ~'
+    [ -z "$2" ] || [ ! -f "$2" ] || au_strip_comments "$2"; } | awk -v added=" $3 " '
+    function emit(line,   s, c, t) {
+      q++; s = line; c = 0; t = ""
       while (match(tolower(s), /[{][[:space:]]*kind[[:space:]]*:[^}]*[}]/)) { c++; t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) }
-      if (c != 1) { print q, "unclassified"; next }
+      if (c != 1) { print q, "unclassified"; return }
       sub(/^[{][[:space:]]*[Kk][Ii][Nn][Dd][[:space:]]*:/, "", t); sub(/[}]$/, "", t); gsub(/[[:space:]]/, "", t)
       if (t ~ /^(1|2|3|4|none)$/ || (t != "" && index(added, " " t " "))) print q, t
-      else print q, "unclassified" }'
+      else print q, "unclassified" }
+    { l = tolower($0) }
+    held != "" && l ~ /^[[:space:]]*$/ { next }
+    held != "" && l ~ /^[[:space:]]*([-*>]+[[:space:]]*)?((→|->)[[:space:]]*[*]*a|[*]*answer)[*]*[[:space:]]*:/ { held = ""; next }
+    held != "" { emit(held); held = "" }
+    l ~ /^[[:space:]]*#+[[:space:]]*clr-[0-9]+/ { next }
+    l ~ /needs clarification/ || l ~ /^[[:space:]]*(([-*>#|]+|[0-9]+[.)])[[:space:]]*)*q[0-9]+[*]*[:.)]/ || l ~ /[{][[:space:]]*kind[[:space:]]*:/ {
+      if (l ~ /(→|->)[[:space:]]*[*]*a[*]*[[:space:]]*:/) next
+      held = $0 }
+    END { if (held != "") emit(held) }'
 }
 au_tags_verdict() { # stdin: au_question_tags' lines → one line: delegable:answer when every question is none; else the first other kind
   awk '
@@ -345,7 +360,7 @@ au_answer_sources() { # $1 entry JSON → AU_RSD (the spec folder, resolved), AU
   sd=$(entry_spec_dir "$1" 2>/dev/null) || sd=""
   qp=$(jq -r '.blocked_on.question_path // empty' <<<"$1" 2>/dev/null) || { AU_WHY="kind 4: unclassified — the entry's block is unreadable"; return 1; }
   [ -n "$sd" ] || { AU_WHY="kind 4: unclassified — the entry has no spec_dir, so there is no spec.md to read"; return 1; }
-  [ -f "$sd/spec.md" ] || { AU_WHY="kind 4: unclassified — the spec folder has no spec.md (spec_dir ${sd:0:200})"; return 1; }
+  [ -f "$sd/spec.md" ] || { AU_WHY="kind 4: unclassified — the spec folder has no spec.md (spec_dir $(printf '%s' "${sd:0:200}" | LC_ALL=C tr -d '\000-\037\177'))"; return 1; }   # no ESC or BEL reaches the terminal (verify scan)
   AU_RSD=$(au_realpath "$sd") && [ -n "$AU_RSD" ] || { AU_WHY="kind 4: unclassified — the spec folder does not resolve"; return 1; }
   [ -n "$qp" ] || return 0
   { [ -f "$qp" ] && AU_RQP=$(au_realpath "$qp") && [ -n "$AU_RQP" ]; } || { AU_WHY="kind 4: unclassified — the question file does not resolve"; return 1; }

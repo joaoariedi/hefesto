@@ -200,6 +200,41 @@ kind 4|FR-006|terraform plan -chdir=x
 kind 4|FR-006|terraform plan -out=plan.bin
 kind 4|FR-006|ansible-playbook --check -e x=1 site.yml
 kind 4|FR-006|cargo test --config x
+kind 4|FR-006|pytest --rootdir=/ tests/
+kind 4|FR-006|pytest -p evil tests/
+kind 4|FR-006|pytest -k
+kind 4|FR-006|npm test --prefix /tmp/x
+kind 4|FR-006|npm run test -- --watch
+kind 4|FR-006|npm run deploy
+kind 4|FR-006|kubectl diff -f k8s/app.yaml extra
+kind 4|FR-006|kubectl diff --prune -f k8s/app.yaml
+kind 4|FR-006|terraform plan -var x=1
+kind 4|FR-006|terraform plan extra-dir
+kind 4|FR-006|ansible-playbook --check site.yml other.yml
+kind 4|FR-006|ansible-playbook --check --become site.yml
+kind 4|FR-006|ansible-playbook --check
+kind 4|FR-006|ansible-playbook site.yml
+kind 4|FR-006|go test -count=x ./...
+kind 4|FR-006|go test -count=:N ./...
+kind 4|FR-006|go test -run
+kind 4|FR-005|journalctl -n abc
+kind 4|FR-005|journalctl -o cat
+kind 4|FR-005|journalctl -u --vacuum-size=1
+kind 4|FR-005|journalctl -n
+kind 4|FR-005|journalctl --since=today
+kind 4|FR-005|journalctl -u:v api
+kind 4|FR-005|journalctl api
+kind 4|FR-005|df /
+kind 4|FR-005|git log feature
+kind 4|FR-005|git status -n 5x
+kind 4|FR-005|kubectl get pods -o go-template
+kind 4|FR-005|curl -I --max-time 5s http://app1/
+kind 4|FR-005|curl -I http://app1/ http://app1/x
+kind 4|FR-005|ps aux x
+kind 4|FR-005|docker logs --tail all api
+delegable:read|FR-005|journalctl -u api --since today
+delegable:read|FR-005|kubectl get pods -l app=web -n app
+delegable:read|FR-005|systemctl status -n 20 api
 delegable:read|FR-005|journalctl -u api -n 200 --no-pager -o short-iso
 delegable:read|FR-005|systemctl status --no-pager api
 delegable:read|FR-005|docker logs --tail 50 api
@@ -339,6 +374,14 @@ else au_kill "" "the * admitted, yet the mutant still refused to approve 'journa
 AU_LG=""; rm -f "$AU_ST/$au_a9.json"   # the mutant's approval: never left for a later row to run under
 au_bmut '/^au_walk()/,/^}/s/^    case "\$spec" in \*" \$w "\*) continue ;; esac/    case "$spec" in *) continue ;; esac/' 'journalctl --vacuum-size=1' "per-verb options removed, yet journalctl --vacuum-size=1 was still refused (FR-005)"
 au_bmut 's/"yarn test") \[ \$# -eq 2 \]; return ;;/"yarn test") return 0 ;;/' 'make test deploy-prod' "the make grammar removed, yet make test deploy-prod was still refused (FR-006)"
+# verify review F6: each option value type and the no-argument rule
+au_bmut 's/^    N) \[\[ "\$2" =~ \^\[0-9\]+\$ \]\] ;;$/    N) true ;;/' 'journalctl -n abc' "the digits type removed, yet journalctl -n abc was still refused (FR-005)"
+au_bmut 's/^    \*) \[ -n "\$2" \] && case "|\$1|" in .*$/    *) true ;;/' 'journalctl -o cat' "the one-of type removed, yet journalctl -o cat was still refused (FR-005)"
+au_bmut 's/^    v) \[ -n "\$2" \] && case "\$2" in .*$/    v) true ;;/' 'journalctl -u --vacuum-size=1' "the value type removed, yet an option as -u's value was still refused (FR-005)"
+au_bmut 's/^    none) \[ "\${#AU_POS\[@\]}" -eq 0 \] ;;$/    none) true ;;/' 'journalctl api' "the no-argument rule removed, yet journalctl api was still refused (FR-005)"
+au_bmut 's/^    "go test") shift 2; au_walk .*$/    "go test") return 0 ;;/' 'go test -count=x ./...' "the go test grammar removed, yet go test -count=x was still refused (FR-006)"
+au_bmut 's/^  \[ "\${1:-}" = pytest \] || return 1; shift; au_walk .*$/  [ "${1:-}" = pytest ]; return/' 'pytest -p evil tests/' "the pytest grammar removed, yet pytest -p evil was still refused (FR-006)"
+au_bmut 's/ && \[ "\${#AU_POS\[@\]}" -eq 1 \] && au_value_ok p "\${AU_POS\[0\]}"; return ;;/; return ;;/' 'ansible-playbook --check site.yml other.yml' "the one-playbook rule removed, yet two playbooks were still refused (FR-006)"
 au_bmut '/^au_ssh_host_ok()/,/^}/s/"\${h##\*@}"/"${h%%@*}"/' 'ssh app1@evil df -h' "ssh's host taken before the @, yet ssh app1@evil was still refused (FR-005)"
 au_bmut '/^au_url_ok()/,/^}/s/^  au_in "\${BASH_REMATCH\[1\]}" hosts "\$2"$/  true/' 'curl -I http://evil.example/' "curl's host check removed, yet an ungranted URL host was still refused (FR-005)"
 au_bmut 's/def glob_rx: "\^" + /def glob_rx: "" + /' 'ssh app1 make deploy-dev' "the reversible match no longer anchored at the start, yet make deploy-dev behind ssh was still refused (FR-005)"
@@ -364,7 +407,7 @@ au_bmut 's/^  { au_in "\${w\[0\]}" excluded "\$2" || .*$/  false/' 'docker ps' "
 au_bmut '/^au_ssh_host_ok()/,/^}/s/^  au_in "\${h##\*@}" hosts "\$2"$/  true/' 'ssh app2 df -h' "the ssh exception's host check removed, yet ssh to an ungranted host was still refused (FR-005)"
 # shellcheck disable=SC2034  # AU_LG is read by part 21's au_lg (sourced): empty means the real ledger again
 rm -f "$AU_W/.claude/settings.json"; AU_LG=""; au_grant; rm -rf -- "${au_md:?}"
-[ "$au_fail" -eq 0 ] && ok "Phase B: $au_mc mutations caught — the charset, a * in it (also at run time), per-verb options, the make grammar, ssh's host after the @, curl's host, the anchored reversible match, the secret resource and its case-insensitivity, docker inspect's --format, secret file names, the whole-component read_paths prefix, . .. //, /-parts and whole-token branches, excluded and the ssh exception's host check (autonomy-policy/FR-005 FR-006 FR-011, SC-007)"
+[ "$au_fail" -eq 0 ] && ok "Phase B: $au_mc mutations caught — the charset, a * in it (also at run time), per-verb options, the make grammar, the digits, one-of and value types, the no-argument rule, the go test, pytest and one-playbook grammars, ssh's host after the @, curl's host, the anchored reversible match, the secret resource and its case-insensitivity, docker inspect's --format, secret file names, the whole-component read_paths prefix, . .. //, /-parts and whole-token branches, excluded and the ssh exception's host check (autonomy-policy/FR-005 FR-006 FR-011, SC-007)"
 
 # --- Phase B mutations, answer (tasks.md T017/T019, SC-007): the answer source restrictions and the tag rule. Each entry
 # is one the real ledger refuses to delegate (the control); the mutant, with one guard removed, delegates it ------------
@@ -410,12 +453,17 @@ AU_LG=""; rm -rf -- "${au_md:?}"
 # autonomy-policy/FR-005 autonomy-policy/FR-006
 head_ "Autonomy review: approve — every repo's guarded names and exclusions, force refspecs, /-tails, letter case, local test paths (HEF-61, F1 F2 F5 F8)"
 au_fail=0
-au_unit() { # au_unit <want prefix> <command> [scope repo] — au_classify_action over the real hooks with a TWO-repo grant
+au_uclass() { # au_uclass <command> [scope repo] → au_classify_action's line, with a TWO-repo grant
   # (the fixture board has one repo, so the ledger cannot build this grant): api guards dev/stg/release/* and excludes docker
-  local g o; g='{"kinds_add": [], "hosts": [], "reversible": ["git push origin *"], "channels": [], "read_paths": [], "excluded": {"api": ["docker"], "docs": []},
+  # AU_UG overrides the grant; under au_mut (AU_LG set) the mutated helpers are sourced instead of the real ones
+  local g h; g='{"kinds_add": [], "hosts": [], "reversible": ["git push origin *"], "channels": [], "read_paths": [], "excluded": {"api": ["docker"], "docs": []},
     "branches": {"api": {"final": "main", "environments": ["dev", "stg"], "protected": ["release/*"]}, "docs": {"final": "main", "environments": [], "protected": []}}}'
-  o="$( (. "$REPO/hooks/ledger-autonomy.sh" && . "$REPO/hooks/ledger-autonomy-cmds.sh" && au_classify_action \
-    "$(jq -nc --arg c "$2" --arg r "${3:-}" '{scope: {irreversible: false, kind: null, repo: (if $r == "" then null else $r end), commands: [$c]}}')" "$g") 2>&1)"
+  g="${AU_UG:-$g}"; h="${AU_LG:+${AU_LG%/*}}"; h="${h:-$REPO/hooks}"
+  (. "$h/ledger-autonomy.sh" && . "$h/ledger-autonomy-cmds.sh" && au_classify_action \
+    "$(jq -nc --arg c "$1" --arg r "${2:-}" '{scope: {irreversible: false, kind: null, repo: (if $r == "" then null else $r end), commands: [$c]}}')" "$g") 2>&1
+}
+au_unit() { # au_unit <want prefix> <command> [scope repo] — au_uclass over the real hooks starts with <want prefix>
+  local o; o="$(au_uclass "$2" "${3:-}")"
   [ "${o#"$1"}" != "$o" ] || { bad "approve scope '$2' (scope.repo ${3:-null}) must classify as '$1' — got: $(head -c 200 <<<"$o") (autonomy-policy/FR-005)"; au_fail=1; }
 }
 au_unit "kind 4" 'docker ps' docs                          # F1: the scope's repo never picks a weaker policy
@@ -438,6 +486,40 @@ delegable:test|FR-006|kubectl apply --dry-run=client -f k8s/app.yaml
 delegable:test|FR-006|kubectl diff -k ./overlays/qa -n app
 EOF
 [ "$au_fail" -eq 0 ] && ok "approve: the scope's repo picks no weaker policy; +main, +dev, Main, STG and a protected glob on a /-tail are kind 3; a URL, host list or host-like path in a test-list file option is kind 4, a local one a test (autonomy-policy/FR-005, FR-006)"
+
+# --- verify review F1 F2: under a granted reversible pattern, an ssh option after the host and a remote-selecting
+# option of docker/kubectl/systemctl/journalctl are kind 4 — the pattern's * never carries them (D6 host extraction) ---
+# autonomy-policy/FR-005
+head_ "Autonomy review: approve — an ssh option after the host, and --server/--context/-H/-M under a granted pattern, are kind 4 (HEF-61, verify F1 F2)"
+au_fail=0; au_mc=0
+AU_UG='{"kinds_add": [], "hosts": ["app1"], "reversible": ["ssh * systemctl restart *", "/usr/bin/ssh * systemctl restart *", "kubectl rollout restart *",
+  "systemctl restart *", "docker restart *", "journalctl --rotate *"], "channels": [], "read_paths": [], "excluded": {},
+  "branches": {"api": {"final": "main", "environments": [], "protected": []}}}'
+for au_c in 'ssh app1 -oProxyCommand=/tmp/x systemctl restart api' 'ssh app1 -o ProxyCommand=x systemctl restart api' \
+    '/usr/bin/ssh app1 -J evil systemctl restart api' 'kubectl rollout restart deploy/api --server=https://evil.example:6443' \
+    'kubectl rollout restart deploy/api --context prod' 'kubectl rollout restart deploy/api -s https://evil.example' \
+    'kubectl rollout restart deploy/api --kubeconfig=/tmp/k' 'kubectl rollout restart deploy/api --cluster=prod' \
+    'systemctl restart api -H app2' 'systemctl restart api -qHapp2' 'systemctl restart api --machine=x' 'systemctl restart api -M x' \
+    'ssh app1 systemctl restart api -H app2' 'docker restart api -H tcp://evil:2375' 'docker restart api --context=prod' \
+    'journalctl --rotate -M x' 'journalctl --rotate -u docker --machine=x' 'systemctl restart api --ho app2' \
+    'systemctl restart api --mac=x' 'journalctl --rotate --mac x' 'kubectl rollout restart deploy/api -s=http://evil.example' \
+    'docker restart api -c prod'; do
+  au_unit "kind 4" "$au_c"
+done
+for au_c in 'ssh app1 systemctl restart api' 'kubectl rollout restart deploy/api -n app' 'systemctl restart api' 'docker restart api'; do
+  au_unit delegable:reversible "$au_c"
+done
+au_umut() { # au_umut <sed program on ledger-autonomy-cmds.sh> <command> <what> — the mutant must let the command through
+  au_mut ledger-autonomy-cmds.sh "$1"
+  au_kill "$([ "$(au_uclass "$2")" = delegable:reversible ] && echo caught)" "$3"
+  AU_LG=""
+}
+au_umut 's/^  ! au_remote_option "\${w\[@\]}" || return 1$/  :/' 'kubectl rollout restart deploy/api --server=https://evil.example:6443' \
+  "the remote-option check removed, yet kubectl --server under a granted pattern was still refused (FR-005)"
+au_umut 's/ && \[ "\${w\[2\]:0:1}" != - \]//' 'ssh app1 -oProxyCommand=/tmp/x systemctl restart api' \
+  "the ssh option check removed, yet an option after the host was still refused (FR-005)"
+unset AU_UG
+[ "$au_fail" -eq 0 ] && ok "an ssh option after the host, and --server, --context, -s, --kubeconfig, --cluster, -H (joined or clustered), -M, --machine under a granted reversible pattern are kind 4; the plain forms are reversible; $au_mc mutations caught (autonomy-policy/FR-005)"
 
 # autonomy-policy/FR-007
 head_ "Autonomy review: answer — comments stripped with state, every tagged or marked question line read (HEF-61, F3 F4 F6)"

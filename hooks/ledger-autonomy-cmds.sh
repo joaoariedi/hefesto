@@ -148,18 +148,43 @@ au_test_ok() { # a command's words → 0 when they are an entry of the fixed tes
   esac
   [ "${1:-}" = pytest ] || return 1; shift; au_walk '-q -v -x -k:v' "$@"
 }
-au_ssh_host_ok() { # $1 the word after ssh, $2 the scope policy → 0 for <host> or <user>@<host>, the host granted (ssh takes no option)
+au_ssh_host_ok() { # $1 the word after ssh, $2 the scope policy → 0 for <host> or <user>@<host>, the host granted (ssh takes no option; the word after the host is au_cmd_class's check)
   local h="$1"
   case "$h" in ""|-*|@*|*@|*@*@*) return 1 ;; esac
   au_in "${h##*@}" hosts "$2"
+}
+au_remote_option() { # a command's words → 0 when docker, kubectl, journalctl or systemctl (by basename, anywhere in the
+  # command, behind ssh too) is followed by an option that selects a remote endpoint (D6 host extraction: local only).
+  # Checked before any granted pattern (verify review F2): a granted `kubectl rollout restart *` let its * carry
+  # --server=https://evil…, and `systemctl restart *` carry -H app2. Joined values (--server=x, -Happ2) and a short
+  # cluster holding the letter (-qH, pflag's combined shorthands) count; conservative, never a deny-list of values
+  # every program seen so far applies, so a later word naming another one (journalctl -u docker -M x) drops none.
+  # systemd parses with getopt_long, which takes any unique prefix (--ho, --mac): so every --h* / --m* long option of
+  # systemctl and journalctl is refused; pflag (kubectl, docker) takes no abbreviation
+  local w prog progs=""
+  for w in "$@"; do
+    case "${w##*/}" in docker|kubectl|journalctl|systemctl) progs="$progs ${w##*/}"; continue ;; esac
+    for prog in $progs; do
+      case "$prog:$w" in
+        kubectl:--context*|kubectl:--cluster*|kubectl:--server*|kubectl:--kubeconfig*|kubectl:-s*|kubectl:-[!-]*s*) return 0 ;;
+        docker:--host*|docker:--context*|docker:--config*|docker:-H*|docker:-[!-]*H*|docker:-c*|docker:-[!-]*c*) return 0 ;;
+        systemctl:--h*|systemctl:--m*|systemctl:-H*|systemctl:-[!-]*H*|systemctl:-M*|systemctl:-[!-]*M*) return 0 ;;
+        journalctl:--m*|journalctl:-M*|journalctl:-[!-]*M*) return 0 ;;
+      esac
+    done
+  done
+  return 1
 }
 au_cmd_class() { # $1 a command, $2 the scope policy → prints read|test|reversible|channel; 1 (nothing) when not delegable
   local cls; local -a w
   au_words_plain "$1" || return 1   # before any table and before a reversible/channels match (D6)
   read -r -a w <<<"$1"
+  ! au_remote_option "${w[@]}" || return 1
   # ssh's host is checked before any pattern: a granted `ssh * systemctl restart *` let ssh reach any host (round 2 F4)
-  # by its basename (round 4 F4, as git got in round 3 F15): a granted `/usr/bin/ssh * …` reached any host
-  if [ "${w[0]##*/}" = ssh ]; then [ "${#w[@]}" -ge 3 ] && au_ssh_host_ok "${w[1]}" "$2" || return 1; fi
+  # by its basename (round 4 F4, as git got in round 3 F15): a granted `/usr/bin/ssh * …` reached any host.
+  # ssh takes no option (D6), after the host either: OpenSSH parses options again there, so a granted
+  # `ssh * systemctl restart *` ran `ssh app1 -oProxyCommand=/tmp/x …` — a local program (verify review F1)
+  if [ "${w[0]##*/}" = ssh ]; then [ "${#w[@]}" -ge 3 ] && [ "${w[2]:0:1}" != - ] && au_ssh_host_ok "${w[1]}" "$2" || return 1; fi
   if au_glob_any "$1" reversible "$2"; then cls=reversible   # the whole command as written, never after stripping ssh
   elif au_glob_any "$1" channels "$2"; then cls=channel
   elif [ "${w[0]}" = ssh ]; then   # ssh <granted host> <read>: only the reads table applies behind ssh

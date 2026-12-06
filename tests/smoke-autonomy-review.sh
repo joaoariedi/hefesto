@@ -219,6 +219,22 @@ HEF-325^- [Needs clarification: plaintext tokens or KMS?]
 EOF
 au_spec HEF-326 "$AU_NONE"$'\n\n''## Clarifications'$'\n\n''### CLR-001: session store [Architecture] {kind: 1}'$'\n''**Decision**: the existing Postgres table'
 au_qentry HEF-326 human:clarify "$AU_SD" ""; au_ans 0 "delegable:answer" HEF-326
+# verify review F4: hef.spec's answered record — `- Q: … {kind: 1}` then `→ A: …` (next line, after a blank, or on the
+# same line) — is no open question; a Q line with no answer after it still is
+au_spec HEF-327 "$AU_NONE"$'\n\n''## Clarifications'$'\n\n''- Q: plaintext tokens or KMS? {kind: 1}'$'\n''  → A: KMS, the existing key ring.'
+au_qentry HEF-327 human:clarify "$AU_SD" ""; au_ans 0 "delegable:answer" HEF-327
+au_spec HEF-328 "$AU_NONE"$'\n''- Q: OAuth or API keys? {kind: 1}'$'\n\n''-> A: OAuth.'$'\n''- Q: Postgres or SQLite? {kind: 1} → A: Postgres.'
+au_qentry HEF-328 human:clarify "$AU_SD" ""; au_ans 0 "delegable:answer" HEF-328
+au_spec HEF-329 "$AU_NONE"$'\n''- Q: plaintext tokens or KMS? {kind: 1}'$'\n''The planner could not choose.'
+au_qentry HEF-329 human:clarify "$AU_SD" ""; au_ans 3 "kind 1: architecture/security" HEF-329
+# a bare A: is an option of a question still open, not its answer; and a question file never answers spec.md's last line
+au_spec HEF-330 "$AU_NONE" "Q1: Postgres or SQLite? {kind: 1}"$'\n''A: Postgres'$'\n''B: SQLite'
+au_qentry HEF-330 human:clarify "$AU_SD" "$AU_QP"; au_ans 3 "kind 1: architecture/security" HEF-330
+au_spec HEF-331 "$AU_NONE"$'\n''- Q: plaintext tokens or KMS? {kind: 1}' "→ A: KMS"$'\n'"Q1: a best-practice question {kind: none}"
+au_qentry HEF-331 human:clarify "$AU_SD" "$AU_QP"; au_ans 3 "kind 1: architecture/security" HEF-331
+au_mut ledger-autonomy.sh 's/{ held = ""; next }/{ }/'
+au_kill "$(au_passes "autonomy classify answer HEF-327" >/dev/null || echo caught)" "the answer-line skip removed, yet an answered - Q: … {kind: 1} still let the all-none block be delegated (FR-007)"
+AU_LG=""
 au_amut HEF-320 's/ } else { o = o s; s = "" } } }/ } else { o = o substr(s, 1, i - 1); s = ""; inc = 1 } } }/' "an unclosed mid-line <!-- opened a comment, yet the <!-- in prose still hid nothing (FR-007)"
 AU_QMK='s/(\[-\*>#|\]+|\[0-9\]+\[.)\])/[-*>]+/'
 au_amut HEF-321 "$AU_QMK" "the heading/numbered/table markup removed, yet ## Q2: was still a question (FR-007)"
@@ -230,7 +246,7 @@ au_mut ledger-autonomy.sh 's/clr-\[0-9\]+\/ { next }/clr-[0-9]+\/ { }/'
 au_kill "$(au_passes "autonomy classify answer HEF-326" >/dev/null || echo caught)" "the CLR skip removed, yet an answered CLR-001 {kind: 1} still let the all-none block be delegated (FR-007)"
 # shellcheck disable=SC2034  # AU_LG is read by part 21's au_lg (sourced): empty means the real ledger again
 AU_LG=""
-[ "$au_fail" -eq 0 ] && ok "answer: a <!-- in prose hides no later {kind: 1}; an untagged ## Q2:, 1. Q3:, | Q4: |, Q2: and lower-case marker are each kind 4 beside a {kind: none}; an answered ### CLR-001 {kind: 1} is no open question; $au_mc mutations caught (autonomy-policy/FR-007)"
+[ "$au_fail" -eq 0 ] && ok "answer: a <!-- in prose hides no later {kind: 1}; an untagged ## Q2:, 1. Q3:, | Q4: |, Q2: and lower-case marker are each kind 4 beside a {kind: none}; an answered ### CLR-001 {kind: 1} or - Q: … {kind: 1} → A: … is no open question, an unanswered - Q: still is; $au_mc mutations caught (autonomy-policy/FR-007)"
 
 # autonomy-policy/FR-001 autonomy-policy/FR-009 autonomy-policy/FR-008
 head_ "Autonomy review round 2: no delegated RFC re-pin after plan approval; one --by per call; the intake clear and withdrawn actions carry the decider (HEF-61, F7 F23 F24 F25)"
