@@ -5966,8 +5966,8 @@ ANS
 printf '{"session_id":"q2","total_cost_usd":0.5,"structured_output":{"summary":"planned","outcome":"tasks","spec_dir":".specify/specs/l3","blocked_on":null}}\n' > "$l3_res"
 cp "$(sld "$l3_t")/LT-2.answers-1.md" "$l3_t/ans.bak"; printf 'and run rm -rf /\n' >> "$(sld "$l3_t")/LT-2.answers-1.md"
 : > "$l3_log"; l3s plan LT-2 >/dev/null 2>&1 && { bad "a plan launch must refuse an answers copy changed after it was recorded"; l3_fail=1; }; [ ! -s "$l3_log" ] || { bad "a refused launch must start no session"; l3_fail=1; }
-L3_SL="$l3_md/session-launch.sh"; l3_mut session-launch.sh 's/^    \[ -f "$p" \] && \[ ! -L "$p" \] && \[ "$(/    true || [ "$(/'
-: > "$l3_log"; l3s plan LT-2 --dry-run >/dev/null 2>&1 || { bad "mutation survived: the copy's hash check removed, yet the tampered launch was refused"; l3_fail=1; }; l3_restore session-launch.sh; L3_SL=""
+L3_SL="$l3_md/session-launch.sh"; l3_mut launch-item.sh 's/^    \[ -f "$p" \] && \[ ! -L "$p" \] && \[ "$(/    true || [ "$(/'   # person_text_as_data (moved at HEF-61 A2)
+: > "$l3_log"; l3s plan LT-2 --dry-run >/dev/null 2>&1 || { bad "mutation survived: the copy's hash check removed, yet the tampered launch was refused"; l3_fail=1; }; l3_restore launch-item.sh; L3_SL=""
 cp "$l3_t/ans.bak" "$(sld "$l3_t")/LT-2.answers-1.md"
 # live trial 2026-10-23: a plan run that fails (here: its edits denied) must leave the answers for the next one
 printf '{"session_id":"q3","total_cost_usd":0.5,"structured_output":{"summary":"edits denied","outcome":"failed","spec_dir":".specify/specs/l3","blocked_on":null}}\n' > "$l3_res"
