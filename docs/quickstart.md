@@ -193,6 +193,9 @@ once.
   (its dialog); change any of those and it is asked again; `ledger.sh autonomy revoke` turns it off, and every step
   is asked as before. This replaces the standing read-only grants planned in HEF-28. A command in a delegated action
   is exact and plain — single spaces, no quotes, no `*`, no `; | & $ < >` — or it is asked as kind 4.
+  **Branch protection is required for delegated pushes.** Protect the integration, environment and final branches
+  on the forge (no direct pushes): a lane can change its repo's git state after a push is approved, and the forge's
+  protection, not `lane-guard.sh`, is what keeps an approved push off those branches.
 - **RFCs** live in `docs/rfcs/<ID>.md`, one per item, linked by an `rfc:` line. If an RFC changes after its
   plan was approved, the builder stops and the orchestrator asks you to bring the plan in line.
 - **The status line** keeps your own (profile, model, folder…) and adds `ctx 45% · 90k/200k` (context used,

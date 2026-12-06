@@ -1,5 +1,19 @@
 # Spec: autonomy-policy
 
+## Amendment A3 (owner, 2026-12-06) — read before Amendment A2
+
+- **Delegated `git push`: the residual risk is accepted.** After an approved `git push origin <branch>`, a lane can
+  change the repository's own git state so that the push moves a guarded branch. Code review round 4 found four ways:
+  a symbolic ref under `refs/tags`, a legacy `.git/remotes/origin` file, `push.pushOption`, and a
+  `core.hooksPath` pre-push hook. `lane-guard.sh` is a text gate, so adding one check per trick is a deny-list. The
+  boundary is the forge's **branch protection** (no direct pushes to the integration, environment or final branches),
+  plus the sandbox. Branch protection on those branches is **required** for delegated pushes, and the docs say so.
+  A code review finding of this class is not a blocker.
+- **Kind-1 tags stay strict.** A question the planner tagged `{kind: 1}` is always refused for the orchestrator's
+  form and reaches the person, as FR-007 and its tests have it. This narrows A2's sentence "the ledger does not refuse
+  a delegated answer because of a tag": a kind-1 tag does refuse it. An absent or other tag is a hint only.
+
+
 ## Amendment A2 (owner, 2026-12-05) — the trust model; read before everything below
 
 **The orchestrator session is trusted as the person's agent.** It judges kinds 1 and 2 (architecture, security,

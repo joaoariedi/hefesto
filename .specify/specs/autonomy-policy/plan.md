@@ -1,5 +1,19 @@
 # Plan: autonomy-policy
 
+## Amendment A3 (owner, 2026-12-06) — read before Amendment A2
+
+- **Delegated `git push`: the residual risk is accepted.** After an approved `git push origin <branch>`, a lane can
+  change the repository's own git state so that the push moves a guarded branch. Code review round 4 found four ways:
+  a symbolic ref under `refs/tags`, a legacy `.git/remotes/origin` file, `push.pushOption`, and a
+  `core.hooksPath` pre-push hook. `lane-guard.sh` is a text gate, so adding one check per trick is a deny-list. The
+  boundary is the forge's **branch protection** (no direct pushes to the integration, environment or final branches),
+  plus the sandbox. Branch protection on those branches is **required** for delegated pushes, and the docs say so.
+  A code review finding of this class is not a blocker.
+- **Kind-1 tags stay strict.** A question the planner tagged `{kind: 1}` is always refused for the orchestrator's
+  form and reaches the person, as FR-007 and its tests have it. This narrows A2's sentence "the ledger does not refuse
+  a delegated answer because of a tag": a kind-1 tag does refuse it. An absent or other tag is a hint only.
+
+
 ## Amendment A2 (owner, 2026-12-05) — the trust model; read before everything below
 
 **The orchestrator session is trusted as the person's agent.** It judges kinds 1 and 2 (architecture, security,
@@ -555,6 +569,7 @@ for the person form), by the ledger's exit code and kind text, and by `jq` on th
 ## Risks & Mitigations
 | Risk | Impact | Mitigation |
 |------|--------|------------|
+| A lane changes git state after a push is approved (symref under refs/tags, `.git/remotes/origin`, `push.pushOption`, a pre-push hook) | An approved `git push origin <b>` moves a guarded branch | Accepted residual risk (Amendment A3): branch protection on the integration, environment and final branches is required for delegated pushes and documented; the sandbox limits what a lane can plant |
 | A prompt-injected orchestrator self-approves a harmful action | Commands run off-dialog | The ledger, not the model, classifies, from the signed grant. Only reads with allowlisted options, the fixed test list, granted reversible patterns and granted channels pass. Every word must pass a positive charset before any table is read, so quoting, escaping and globbing tricks never reach a table; metacharacters never match at run time either (`glob_re`). `reopen` stays person-only, so orchestrator-written follow-up text never reaches a builder (and, under `merge_by: auto`, a merge) without a person. Hosts come from the grant only, extracted per program; remote-selecting options are refused |
 | The question tag is model-written: a planner tags an architecture choice `{kind: none}` | The orchestrator answers a kind-1 question | Accepted residual risk (spec D11). Only a planner's own `human:clarify` block is delegable; untagged → kind 4; planner commands must raise real alternatives as `{kind: 1}`; the plan review reads them; the orchestrator may escalate |
 | The person's `approve` dialog now rests on the flag ask `approve * --reviewed-by-human*` plus `sign_spelling_check`, not a whole-subcommand ask | A spelling that dodges the flag glob (flag before the id, a quoted flag) runs the person form with no dialog | `sign_spelling_check` (`hooks/lane-guard.sh:188`) refuses flag-first and quoted spellings; the ledger's positional id parsing refuses a flag before the id; `tests/smoke-autonomy-security.sh` runs the quoted and flag-first spellings of every delegable verb's person form through the matcher and the guard |

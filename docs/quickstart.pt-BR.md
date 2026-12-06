@@ -201,6 +201,9 @@ qualquer jeito. Enquanto a suíte roda, o verify dela ocupa uma das vagas de `ma
   pergunta volta; `ledger.sh autonomy revoke` desliga, e todo passo volta a ser perguntado. Isso substitui as
   autorizações permanentes de leitura planejadas no HEF-28. Um comando numa ação delegada é exato e simples —
   espaços simples, sem aspas, sem `*`, sem `; | & $ < >` — ou é perguntado como tipo 4.
+  **A proteção de branch é obrigatória para pushes delegados.** Proteja na forja as branches de integração, de
+  ambiente e final (sem push direto): uma sessão pode mudar o estado git do repo depois que um push foi aprovado, e é
+  a proteção da forja, não o `lane-guard.sh`, que mantém um push aprovado fora dessas branches.
 - **RFCs** ficam em `docs/rfcs/<ID>.md`, uma por item, ligadas por uma linha `rfc:`. Se uma RFC muda depois
   que o plano foi aprovado, a builder para e a orchestrator pede que você alinhe o plano.
 - **A linha de status** mantém a sua (perfil, modelo, pasta…) e acrescenta `ctx 45% · 90k/200k` (o contexto
