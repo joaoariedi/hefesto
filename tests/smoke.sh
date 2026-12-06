@@ -6005,7 +6005,7 @@ printf 'x\n' | l3l answer LT-2 --reviewed-by-human >/dev/null 2>&1 || { bad "mut
 # build again, and Retry on its stall re-stalled it at the next claim. A worker never clears a stall.
 cp "$(sld "$l3_t")/LT-2.json" "$l3_t/lt2-before-reset.bak"
 l3set LT-2 '.phase = "intake" | .attempts = 2 | .blocked_on = {kind: "human:clarify", since: "2026-01-01T00:00:00Z", question_path: null}'
-L3_LG="$l3_md/ledger.sh"; l3_mut ledger-lanes.sh 's/\.blocked_on = null | \.attempts = 0 | \.answers/.blocked_on = null | .answers/'
+L3_LG="$l3_md/ledger.sh"; l3_mut ledger-lanes.sh 's/then \. else \.role_attempts = {} | \.attempts = 0 end)/then . else . end)/'
 printf 'x\n' | l3l answer LT-2 --reviewed-by-human --by Ana >/dev/null 2>&1; l3j LT-2 '.attempts == 0' && { bad "mutation survived: the reset on answer removed, yet the count went back to 0"; l3_fail=1; }; l3_restore ledger-lanes.sh; L3_LG=""
 l3set LT-2 '.phase = "implement" | .owner = null | .attempts = 3 | .blocked_on = {kind: "stall", since: "2026-01-01T00:00:00Z", question_path: null}'; cp "$(sld "$l3_t")/LT-2.json" "$l3_t/stall.bak"
 (cd "$l3_t" && HEFESTO_WORKER=1 bash "$LG" unblock LT-2) >/dev/null 2>&1 && { bad "a launched worker must never clear a stall"; l3_fail=1; }
@@ -7145,6 +7145,7 @@ else printf '  \033[33mWARN\033[0m SC-018: the three driver parts took %s s, ove
 . "$REPO/tests/smoke-autonomy.sh"            # part 21: who decides — the decider forms, the autonomy grant, the classifier (HEF-61 autonomy-policy)
 . "$REPO/tests/smoke-autonomy-security.sh"   # part 21s: workers, stage lanes, forged forms, a stale grant (HEF-61 autonomy-policy)
 . "$REPO/tests/smoke-autonomy-review.sh"     # part 21r: the review's test-integrity rows — flag-first person forms, one target, guarded names, the grant's sha (HEF-61)
+. "$REPO/tests/smoke-autonomy-r3.sh"         # part 21r3: review round 3 under Amendment A2 — push by basename, run-time remap, stall counters, symlinked questions (HEF-61)
 cnf_selftest                                   # HEF-60 item 8: the command-not-found scan proven on fixture parts (merge-forward-fixes FR-012)
 
 # 9.3.0: a plugin command resolves only as /hefesto:hef.<name> (code.claude.com/docs/en/plugins/components.md), so a

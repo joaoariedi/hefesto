@@ -263,6 +263,19 @@ granted_cmds() { # action JSON on stdin → the command patterns grantable now, 
     | if type == "string" then {cmd: ., after_step: null} else . end
     | select(.after_step as $k | $k == null or all(range(1; $k + 1); . as $i | $done | index($i) != null)) | .cmd // empty | strings'
 }
+# Round 3 F3 (Amendment A2): the approve classifier asks a push wherever push.default upstream|tracking or
+# remote.origin.push remaps it, but it reads the config once, at approve time. The lane holding an approved
+# `git push origin <b>` could set push.default and an upstream afterwards and run the exact approved text, moving a
+# guarded branch — so the same check runs here, in the directory the command runs in, and a remapped push gets no grant.
+push_remapped_here() { # → 0 when CMD is a git push and the cwd's repository config would send it elsewhere
+  local d v w; local -a ws; read -r -a ws <<<"$CMD"
+  for w in ${ws[@]+"${ws[@]}"}; do [ "${w##*/}" = git ] && break; done
+  [ "${w##*/}" = git ] && [[ " $CMD " == *" push "* ]] || return 1
+  d="$(jq -r '.cwd // empty' <<<"$IN")"; [ -n "$d" ] || d=.
+  v="$(git -C "$d" config --get push.default 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+  case "$v" in upstream|tracking) return 0 ;; esac
+  [ -n "$(git -C "$d" config --get-all remote.origin.push 2>/dev/null)" ]
+}
 try_grant() { # → allow (and exit) when CMD is a command of an action this lane holds; else return
   local LD a aid st h pat re
   [ -n "$NAME" ] || return 0
@@ -279,7 +292,9 @@ try_grant() { # → allow (and exit) when CMD is a command of an action this lan
     fi
     while IFS= read -r pat; do
       [ -n "$pat" ] || continue; re="$(glob_re "$pat")"
-      [[ "$CMD" =~ $re ]] && allow "approved action $aid ($(jq -r .scope.title <<<"$a" | cut -c1-80)), approved by $(jq -r .by <<<"$st")"
+      [[ "$CMD" =~ $re ]] || continue
+      push_remapped_here && continue   # round 3 F3: the remap is read again at run time, not only at approve time
+      allow "approved action $aid ($(jq -r .scope.title <<<"$a" | cut -c1-80)), approved by $(jq -r .by <<<"$st")"
     done < <(granted_cmds <<<"$a")
   done < <(jq -c --arg n "$NAME" 'select(.to == $n and .status == "taken")' "$@" 2>/dev/null)
   return 0

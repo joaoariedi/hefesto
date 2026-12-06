@@ -113,6 +113,25 @@ spec_dir_abs() {
          elif (.worktree // "") != "" then .worktree + "/" + .spec_dir elif $top != "" then $top + "/" + .spec_dir else empty end' <<<"$1"
 }
 
+# plan_question_write <entry JSON> <outcome JSON> <repo top> <ledger dir> → writes the planner's summary as the block's
+# question file and prints its path. Under <spec folder>/.questions (HEF-61, Amendment A1 group H) only when that folder
+# is a real directory inside the item's worktree (or the top) — round 3 F1 (Amendment A2): the launcher runs unsandboxed,
+# and a planner that linked .questions, or the next file names, outside its sandbox had the launcher write there. A
+# symlinked .questions or one resolving outside the root falls back to the ledger folder; the file is created with
+# noclobber, so a planted link at the file name itself (to an existing file, or dangling) is refused too.
+plan_question_write() {
+  local sd root qd ts name f; sd="$(spec_dir_abs "$1" "$3")"; root="$(jq -r '.worktree // empty' <<<"$1")"; root="${root:-$3}"
+  ts="$(date +%s)"; name="$(jq -r .id <<<"$1").question-$ts.md"; qd=""
+  if [ -n "$sd" ] && [ -n "$root" ] && [ -d "$sd" ] && [ ! -L "$sd/.questions" ] && mkdir -p "$sd/.questions" 2>/dev/null; then
+    qd="$(cd "$sd/.questions" 2>/dev/null && pwd -P)"; root="$(cd "$root" 2>/dev/null && pwd -P)"
+    { [ -n "$qd" ] && [ -n "$root" ] && [ ! -L "$sd/.questions" ] && [ "${qd#"$root"/}" != "$qd" ]; } && qd="$sd/.questions" || qd=""
+  fi
+  for f in ${qd:+"$qd/$name"} "$4/$name"; do
+    ( set -C; jq -r '.summary // ""' <<<"$2" > "$f" ) 2>/dev/null && { printf '%s\n' "$f"; return 0; }
+  done
+  return 1
+}
+
 # The item's app (FR-008): an `app:` line, parsed like the rfc: line (status-board.sh rfc_lines). Item text is
 # untrusted, so only the shape is checked here; a declared-name check needs the code repository's config, which
 # the ledger and the launcher have and the board (external) does not.

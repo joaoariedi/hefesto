@@ -328,7 +328,7 @@ pr_case_e2e() {
 x_fail=0; pr_case_e2e
 [ "$x_fail" = 0 ] && ok "a fake planner driving the real helper: revise ×3 → approve reaches tasks; a decision and the cap block human:plan-review with the review log in the question (FR-010 a–c, FR-009)"
 pr_mut "FR-009 the question tail dropped from transcribe" session-launch.sh 's/|| prr_append_question_tail "\$QF"/|| : "$QF"/' pr_case_e2e
-pr_mut "autonomy-policy/FR-007 the question file back in the ledger folder" session-launch.sh 's/if \[ -n "\$QSD" \] && \[ -d "\$QSD" \] && mkdir/if false \&\& mkdir/' pr_case_e2e
+pr_mut "autonomy-policy/FR-007 the question file back in the ledger folder" spec-root-lib.sh 's/qd="\$sd\/.questions" || qd=""/qd="" || qd=""/' pr_case_e2e
 
 # --- (h) the question tail's skip paths and its byte budget (FR-009) --------------------------------------------------
 head_ "prr_question_tail: a note for a symlink or an outside spec dir, nothing without a log, inside 8,000 bytes (FR-009)"

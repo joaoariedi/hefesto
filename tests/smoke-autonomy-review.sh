@@ -7,7 +7,7 @@
 # SOURCED by tests/smoke.sh right after tests/smoke-autonomy-security.sh (part 21s), whose helpers it reuses on a fresh
 # fixture board of its own: part 21's au_fixture, au_lg, au_entry, au_block, au_draft, au_refused, au_ledger_ok,
 # au_grant, au_cfg, au_asks, au_mut, au_kill, au_passes, au_no_store, and part 21s's au_cls_rows, au_bmut, au_gdec.
-# It also runs the shared fixture's cleanup (the fake session records and $au_t) at its end.
+# The shared fixture's cleanup (the fake session records and $au_t) runs at the end of part 21r3, which follows it.
 
 if [ -z "${REPO:-}" ] || [ -z "${SMOKE_HOME:-}" ] || [ "$HOME" != "$SMOKE_HOME" ] \
     || ! declare -F ok bad head_ sld au_fixture au_lg au_refused au_grant au_asks au_mut au_cls_rows au_bmut au_gdec >/dev/null; then
@@ -332,6 +332,4 @@ grep -qF 'The person who owns this item answered' <<<"$(au_f16 "$au_md")" && au_
 # shellcheck disable=SC2034  # AU_LG is read by part 21's au_lg (sourced): empty means the real ledger again
 AU_LG=""; rm -rf -- "${au_md:?}"
 [ "$au_fail" -eq 0 ] && ok "the plan prompt after an answer recorded --by orchestrator says the orchestrator answered, never the person, opens no --person-input segment; $au_mc mutations caught (autonomy-policy/FR-009)"
-
-rm -f "$HOME/.cache/hefesto/sessions/sid-au-deployer-0001.json" "$HOME/.cache/hefesto/sessions/sid-au-orchestrator-0001.json"
-rm -rf -- "${au_t:?}"
+# the shared fixture's cleanup runs at the end of tests/smoke-autonomy-r3.sh (part 21r3), which reuses it

@@ -238,9 +238,13 @@ au_push_remapped() { # → 0 when a board repo's git config sends `git push orig
 }
 au_push_outside_grammar() { # $1 a command → 0 when it is a git push (a push word anywhere after git) other than the one
   # delegable form, or that form where a repo's config remaps it; 1 for no push, and for `git push origin <plain ref>`
-  local -a ws; read -r -a ws <<<"$1"
-  [ "${ws[0]:-}" = git ] && au_has push "${ws[@]:1}" || return 1
-  [ "${#ws[@]}" -eq 4 ] && [ "${ws[1]}" = push ] && [ "${ws[2]}" = origin ] && [[ "${ws[3]}" =~ $AU_PLAIN_REF_RE ]] || return 0
+  local -a ws; local i; read -r -a ws <<<"$1"
+  # round 3 F15 (Amendment A2): git by its program basename anywhere in the command — /usr/bin/git, or behind
+  # `ssh <host>` — so `ssh app1 git push origin --all` and `/usr/bin/git push origin --mirror` are pushes too; only a
+  # bare `git` first word can be the delegable form below
+  for ((i = 0; i < ${#ws[@]}; i++)); do [ "${ws[i]##*/}" = git ] && au_has push "${ws[@]:i+1}" && break; done
+  [ "$i" -lt "${#ws[@]}" ] || return 1
+  [ "${#ws[@]}" -eq 4 ] && [ "${ws[0]}" = git ] && [ "${ws[1]}" = push ] && [ "${ws[2]}" = origin ] && [[ "${ws[3]}" =~ $AU_PLAIN_REF_RE ]] || return 0
   au_push_remapped
 }
 au_names_guarded_branch() { # $1 a command, $2 the scope policy → 0 when a token names final, an environment, main/master or a protected glob

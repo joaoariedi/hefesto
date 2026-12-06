@@ -107,6 +107,9 @@ record_decider() { # $1 1 when --rfc, $2 1 when --item-kind, $3 1 when --body-fi
   local rfc="$1" kind="$2" body="$3"; shift 3
   # shellcheck disable=SC2034  # reset for decider_json (ledger-autonomy.sh): no gate ran yet, so a pin records no decider
   DECIDER="" AU_CLASS=""
+  # round 3 F16 (Amendment A2): a re-hash is the person's word on the item text, so a launched worker is refused it in
+  # every project — before, only a --lanes project's ask rule stood between a worker and a re-hash of text it edited
+  [ "$body" = 0 ] || am_not_worker "record $ID --body-file|--body-from-board"
   [ "$REVIEWED" = 1 ] || [ "$RBY" != orchestrator ] || [ "$kind$body" = 00 ] \
     || die "ledger record $ID: kind 4: record --item-kind, --body-file and --body-from-board are person-only — ask the person in a form (--reviewed-by-human --by <their name>)"
   if [ "$kind" = 1 ] && [ "$HAVE_SIG" = 1 ]; then decider_gate_person_only human:record record
@@ -146,6 +149,12 @@ lanes_echo_text() { # $1 the stored copy → printed back delimited, so the pers
   # the --file form's dialog shows a path, not the text)
   printf 'recorded (sha256 %s):\n<<<recorded-begin\n' "$(lanes_sha256 "$1" | cut -c1-12)"; cat -- "$1"; printf '\nrecorded-end>>>\n'
 }
+answer_question_sha() { # → sha256 of the question text an answer clears: the block's question file, else the spec's
+  # open markers (comments stripped, as `ledger questions` shows them); empty when neither exists
+  local qp sd; qp=$(jq -r '.blocked_on.question_path // empty' <<<"$E"); sd=$(entry_spec_dir "$E")
+  if [ -n "$qp" ] && [ -f "$qp" ]; then lanes_sha256 "$qp"
+  elif [ -n "$sd" ] && [ -f "$sd/spec.md" ]; then lanes_strip < "$sd/spec.md" | grep 'NEEDS CLARIFICATION' | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64; fi
+}
 answer_item() { # $1 file|-
   local k n dst
   k=$(jq -r '.blocked_on.kind // empty' <<<"$E")
@@ -156,8 +165,13 @@ answer_item() { # $1 file|-
   lanes_take_text "$1" "$dst" answer
   # question: the file of the block this answer clears — a ruling pairs on it (HEF-57 verify: pairing by count alone
   # let an answer to a swapped-in question rule on a dispute)
-  jq --arg p "$dst" --arg s "$(lanes_sha256 "$dst")" --arg by "$RBY" --arg k "$k" --argjson dz "$(decider_json)" \
-    '(.blocked_on.question_path // null) as $q | .role_attempts = {} | .blocked_on = null | .attempts = 0 | .answers = ((.answers // []) + [{path: $p, sha256: $s, by: $by, kind: $k, question: $q, at: (now | todate)} + $dz])' <<<"$E" | write_entry "$ID" || exit 1
+  # HEF-61 Amendment A2: the question text's sha256 rides on the record (tags are hints; the hash is the audit trail).
+  # Round 3 F12: a delegated answer keeps the stall counters — only the person's clear resets them, so an
+  # orchestrator-planner loop still meets the three-plan-claims cap
+  jq --arg p "$dst" --arg s "$(lanes_sha256 "$dst")" --arg by "$RBY" --arg k "$k" --arg qs "$(answer_question_sha)" --argjson dz "$(decider_json)" \
+    '(.blocked_on.question_path // null) as $q | (if $dz.decider == "orchestrator" then . else .role_attempts = {} | .attempts = 0 end)
+     | .blocked_on = null | .answers = ((.answers // []) + [{path: $p, sha256: $s, by: $by, kind: $k, question: $q,
+       question_sha256: (if $qs == "" then null else $qs end), at: (now | todate)} + $dz])' <<<"$E" | write_entry "$ID" || exit 1
   echo "$ID answered by $RBY ($k cleared) — the planner resumes with the answers on its next pass"
   lanes_echo_text "$dst"
 }
@@ -171,7 +185,7 @@ revise_item() { # $1 file|-
   n=$(( $(jq '.revisions // [] | length' <<<"$E") + 1 )); dst="$DIR/$ID.notes-$n.md"
   lanes_take_text "$1" "$dst" revise
   jq --arg p "$dst" --arg s "$(lanes_sha256 "$dst")" --arg by "$RBY" --argjson dz "$(decider_json)" \
-    '.blocked_on = null | .attempts = 0 | .role_attempts = {} | .phase = "intake" | .revisions = ((.revisions // []) + [{path: $p, sha256: $s, by: $by, at: (now | todate)} + $dz])' <<<"$E" | write_entry "$ID" || exit 1
+    '.blocked_on = null | (if $dz.decider == "orchestrator" then . else .attempts = 0 | .role_attempts = {} end) | .phase = "intake" | .revisions = ((.revisions // []) + [{path: $p, sha256: $s, by: $by, at: (now | todate)} + $dz])' <<<"$E" | write_entry "$ID" || exit 1
   echo "$ID sent back to the planner by $RBY — it revises spec, plan and tasks to the notes, then waits for approval again"
   lanes_echo_text "$dst"
 }

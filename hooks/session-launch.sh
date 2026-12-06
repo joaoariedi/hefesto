@@ -398,10 +398,7 @@ case "$ROLE" in
                # HEF-61 (owner's decision (c) on code review F14, Amendment A1 group H): under the spec folder, so a
                # block whose every question is {kind: none} can be answered by the orchestrator (the classifier reads
                # only a question file inside spec_dir); with no spec folder yet, the ledger folder (always asked)
-               QSD="$(spec_dir_abs "$("$LEDGER" show "$ID")" "$TOP")"
-               if [ -n "$QSD" ] && [ -d "$QSD" ] && mkdir -p "$QSD/.questions"; then QF="$QSD/.questions/$ID.question-$(date +%s).md"
-               else QF="$("$LEDGER" dir)/$ID.question-$(date +%s).md"; fi
-               jq -r '.summary // ""' <<<"$SO" > "$QF" || QF=""
+               QF="$(plan_question_write "$("$LEDGER" show "$ID")" "$SO" "$TOP" "$("$LEDGER" dir)")" || QF=""
                # HEF-21 FR-009: the review rounds and the open findings, inside the 8,000 bytes `ledger.sh questions` shows
                [ -z "$QF" ] || [ "$K" != human:plan-review ] || prr_append_question_tail "$QF" "$WT" "$(spec_dir_abs "$("$LEDGER" show "$ID")" "$TOP")"
                "$LEDGER" block "$ID" --kind "$K" ${QF:+--question "$QF"} >/dev/null || exit 1 ;;

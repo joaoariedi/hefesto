@@ -72,6 +72,13 @@ it is what caught the hand-bumped era:
 - The planner commands tag every open question `{kind: 1|2|3|4|<added>|none}`, and a real architecture or security
   alternative is raised as `{kind: 1}`, never decided in the plan. Two evals guard it:
   `orchestrator-delegates-routine` and `planner-raises-kind-1`.
+- The trust model (Amendment A2): the orchestrator session is the person's agent, and question tags are hints it
+  reads, not a security boundary. Every answer record carries `question_sha256`, the hash of the question it answered.
+  The mechanical guards stay: a git push is delegable only as a bare `git push origin <branch>` (`/usr/bin/git push` and
+  `ssh <host> git push` are kind 3), and an approved push gets no run-time grant once the lane's repository sets
+  `push.default upstream` or a `remote.origin.push` refspec. A delegated `answer` or `revise` keeps the stall counters.
+  A launched worker is refused `record --body-file|--body-from-board` in every project. The plan launcher refuses a
+  symlinked `.questions` folder or file name.
 
 - **`docs/upgrade.html`, the upgrade runbook as one page** (English or Portuguese, macOS or Linux, chosen at the top
   or by `#pt-linux`-style links): let Claude guide it with `SETUP.md`, or the installer by hand, what to do depending
