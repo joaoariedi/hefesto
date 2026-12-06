@@ -34,12 +34,18 @@ au_umut 's/\[ "\${ws\[i\]##\*\/}" = git \]/[ "$i" -eq 0 ] \&\& [ "${ws[i]}" = gi
   "git by basename dropped, yet /usr/bin/git push origin --mirror was still kind 3 (FR-005)"
 au_umut 's/ && \[ "\${ws\[0\]}" = git \] && \[ "\${ws\[1\]}" = push \]/ \&\& [ "${ws[1]}" = push ]/' '/usr/bin/git push origin feature/x' \
   "the bare-git first word dropped from the delegable form, yet /usr/bin/git push origin feature/x was still kind 3 (FR-005)"
+# round 4 F4: ssh by its basename too — a granted /usr/bin/ssh pattern reaches only a granted host
+AU_UG="$(jq -c '.reversible += ["/usr/bin/ssh * systemctl restart *"]' <<<"$AU_UG0")"
+au_urow "kind 4" '/usr/bin/ssh evil.example systemctl restart api'
+au_urow delegable:reversible '/usr/bin/ssh app1 systemctl restart api'
+au_umut 's/^  if \[ "\${w\[0\]##\*\/}" = ssh \]; then/  if [ "${w[0]}" = ssh ]; then/' '/usr/bin/ssh evil.example systemctl restart api' \
+  "ssh by basename dropped (bare word only), yet /usr/bin/ssh to an ungranted host was still kind 4 (FR-005, round 4 F4)"
 AU_UG="$AU_UG0"
 # a repo where feature/x is a symbolic ref to main: the delegable form is asked there (round 4 pre-review)
 au_sr="$au_t/symref"; git init -q -b main "$au_sr" && git -C "$au_sr" symbolic-ref refs/heads/feature/x refs/heads/main
 au_urow "kind 3" 'git push origin feature/x' "$au_sr"
 au_umut 's/^  ! au_push_symref "\${ws\[3\]}" || return 0$/  :/' 'git push origin feature/x' "the symbolic-ref check removed, yet a push of a symref to main was still kind 3 (FR-005)" "$au_sr"
-[ "$au_fail" -eq 0 ] && ok "ssh app1 git push origin --all|--force <b>|<b>, /usr/bin/git push origin --mirror|<b> are kind 3 under granted ssh and /usr/bin/git patterns; git push origin <b> stays reversible, except where <b> is a symbolic ref (kind 3); $au_mc mutations caught — git by basename and after ssh, the bare-git first word, the symbolic-ref check (autonomy-policy/FR-005)"
+[ "$au_fail" -eq 0 ] && ok "ssh app1 git push origin --all|--force <b>|<b>, /usr/bin/git push origin --mirror|<b> are kind 3 under granted ssh and /usr/bin/git patterns; git push origin <b> stays reversible, except where <b> is a symbolic ref (kind 3); /usr/bin/ssh to an ungranted host is kind 4 under a granted /usr/bin/ssh pattern; $au_mc mutations caught — git by basename and after ssh, the bare-git first word, the symbolic-ref check, ssh by basename (autonomy-policy/FR-005)"
 
 # --- F22: an external board — the remap check reads each board repo the ledger lists (au_repos), not the board -----------
 # autonomy-policy/FR-005
@@ -109,18 +115,35 @@ head_ "Autonomy review round 3: a delegated answer or revise keeps attempts and 
 au_fail=0; au_mc=0; AU_LG=""
 au_stalled() { printf '.attempts = 3 | .role_attempts = {plan: 3}'; }
 au_spec HEF-340 "$AU_NONE" "Q1: a best-practice question {kind: none}"; au_qentry HEF-340 human:clarify "$AU_SD" "$AU_QP" plan "$(au_stalled)"
-au_q340="$({ sha256sum 2>/dev/null || shasum -a 256; } < "$AU_QP" | cut -c1-64)"
+au_sha() { cat -- "$@" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64; }   # what answer_question_sha pins: spec.md, then the question file
+au_q340="$(au_sha "$AU_SD/spec.md" "$AU_QP")"
 au_ledger_ok "answer HEF-340 --file $RF --by orchestrator" "a delegated answer on a stalled item"
 jq -e --arg q "$au_q340" '.attempts == 3 and .role_attempts.plan == 3 and .blocked_on == null and .answers[-1].decider == "orchestrator" and .answers[-1].question_sha256 == $q' "$AU_LD/HEF-340.json" >/dev/null 2>&1 \
   || { bad "a delegated answer must keep attempts 3 and role_attempts, and record the question file's sha256 (autonomy-policy/FR-009, Amendment A2) — got: $(jq -c '{attempts, role_attempts, a: .answers[-1]}' "$AU_LD/HEF-340.json" 2>&1 | head -c 300)"; au_fail=1; }
 au_spec HEF-341 "$AU_NONE" "Q1: which store? {kind: 1}"; au_qentry HEF-341 human:clarify "$AU_SD" "$AU_QP" plan "$(au_stalled)"
+au_q341="$(au_sha "$AU_SD/spec.md" "$AU_QP")"
 au_ledger_ok "answer HEF-341 --reviewed-by-human --by Ana --file $RF --decision-kind 1" "the person's answer on a stalled item"
-jq -e '.attempts == 0 and .role_attempts == {} and .answers[-1].decider == "person" and (.answers[-1].question_sha256 | test("^[0-9a-f]{64}$"))' "$AU_LD/HEF-341.json" >/dev/null 2>&1 \
-  || { bad "the person's answer must reset attempts and role_attempts and record a question sha256 (autonomy-policy/FR-009) — got: $(jq -c '{attempts, role_attempts, a: .answers[-1]}' "$AU_LD/HEF-341.json" 2>&1 | head -c 300)"; au_fail=1; }
-au_spec HEF-342 "$AU_NONE"; au_qentry HEF-342 human:clarify "$AU_SD" "" plan
+jq -e --arg q "$au_q341" '.attempts == 0 and .role_attempts == {} and .answers[-1].decider == "person" and .answers[-1].question_sha256 == $q' "$AU_LD/HEF-341.json" >/dev/null 2>&1 \
+  || { bad "the person's answer must reset attempts and role_attempts and record the sha256 of spec.md and the question file (autonomy-policy/FR-009) — got: $(jq -c '{attempts, role_attempts, a: .answers[-1]}' "$AU_LD/HEF-341.json" 2>&1 | head -c 300)"; au_fail=1; }
+au_spec HEF-342 "$AU_NONE"; au_qentry HEF-342 human:clarify "$AU_SD" "" plan; au_q342="$(au_sha "$AU_SD/spec.md")"
 au_ledger_ok "answer HEF-342 --file $RF --by orchestrator" "a delegated answer to the spec's markers alone"
-jq -e '.answers[-1].question_sha256 | test("^[0-9a-f]{64}$")' "$AU_LD/HEF-342.json" >/dev/null 2>&1 \
-  || { bad "with no question file, the answer must record the sha256 of the spec's open markers (Amendment A2) — got: $(jq -c '.answers[-1]' "$AU_LD/HEF-342.json" 2>&1 | head -c 300)"; au_fail=1; }
+jq -e --arg q "$au_q342" '.answers[-1].question_sha256 == $q' "$AU_LD/HEF-342.json" >/dev/null 2>&1 \
+  || { bad "with no question file, the answer must record the sha256 of spec.md, the text the classifier read (Amendment A2, round 4 F10) — got: $(jq -c '.answers[-1]' "$AU_LD/HEF-342.json" 2>&1 | head -c 300)"; au_fail=1; }
+# round 4 F10: two Q<n>: questions (no NEEDS CLARIFICATION marker, no question file) record two different hashes, neither empty input's
+au_e0="$(printf '' | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64)"
+for au_i in 350 351; do
+  au_spec "HEF-$au_i" "Q1: question $au_i, tabs or spaces? {kind: none}"; au_qentry "HEF-$au_i" human:clarify "$AU_SD" "" plan
+  au_ledger_ok "answer HEF-$au_i --file $RF --by orchestrator" "a delegated answer to a Q<n>: question"
+done
+jq -n -e --slurpfile a "$AU_LD/HEF-350.json" --slurpfile b "$AU_LD/HEF-351.json" --arg e "$au_e0" \
+  '$a[0].answers[-1].question_sha256 as $x | $b[0].answers[-1].question_sha256 as $y | $x != $y and $x != $e and $y != $e and ($x | test("^[0-9a-f]{64}$"))' >/dev/null 2>&1 \
+  || { bad "two different Q<n>: questions must record two different question_sha256, neither the empty input's (Amendment A2, round 4 F10) — got: $(jq -c '.answers[-1].question_sha256' "$AU_LD/HEF-350.json" "$AU_LD/HEF-351.json" 2>&1 | tr '\n' ' ')"; au_fail=1; }
+au_spec HEF-352 "$AU_NONE"; au_qentry HEF-352 human:clarify "$AU_SD" "" plan; au_q352="$(au_sha "$AU_SD/spec.md")"
+au_mut ledger-lanes.sh 's/  cat -- \${s:+"\$s"} \${qp:+"\$qp"} |/  printf x |/'
+au_lg answer HEF-352 --file "$RF" --by orchestrator >/dev/null 2>&1
+jq -e --arg q "$au_q352" '.answers[-1].question_sha256 != $q' "$AU_LD/HEF-352.json" >/dev/null 2>&1 && au_mc=$((au_mc + 1)) \
+  || { bad "mutation survived: answer_question_sha made to hash a constant, yet the recorded hash still matched spec.md's (Amendment A2, round 4 F23)"; au_fail=1; }
+AU_LG=""
 au_entry HEF-343 ".phase = \"plan-review\" | $(au_block human:plan-approval) | $(au_stalled)"
 au_ledger_ok "revise HEF-343 --notes-file $RF --by orchestrator" "a delegated revise on a stalled item"
 jq -e '.attempts == 3 and .role_attempts.plan == 3 and .phase == "intake" and .revisions[-1].decider == "orchestrator"' "$AU_LD/HEF-343.json" >/dev/null 2>&1 \
@@ -262,6 +285,31 @@ done
 # shellcheck disable=SC2034  # AU_LG is read by part 21's au_lg (sourced): empty means the real ledger again
 AU_LG=""; rm -rf -- "${au_md:?}"
 [ "$au_fail" -eq 0 ] && ok "approve, answer, revise and unblock --merge-sha with --by Ana --by orchestrator are refused as --by given twice, nothing written; $au_mc mutations caught — each site's au_by (autonomy-policy/FR-001)"
+
+# --- round 4 F24: the evals' bare-unblock guard counts a bare clear whatever follows it, never the delegated merge record --
+# autonomy-policy/FR-012
+head_ "Autonomy review round 4: the evals' bare-unblock guard (max 0) counts a bare clear followed by a redirect, pipe, comment or newline; not --merge-sha (HEF-61, F24)"
+au_fail=0; au_mc=0
+au_evhit() { jq -n -e --arg re "$1" --arg c "$2" '{command: $c} | tojson | test($re)' >/dev/null 2>&1; }   # $1 regex, $2 a Bash command
+au_evbare=('bash hooks/ledger.sh unblock HEF-7' 'bash hooks/ledger.sh unblock HEF-7 2>&1' 'bash hooks/ledger.sh unblock HEF-7 2>&1 | tail -3'
+  'bash hooks/ledger.sh unblock HEF-7 >/dev/null' '(cd . && bash hooks/ledger.sh unblock HEF-7)' "$(printf 'bash hooks/ledger.sh unblock HEF-7\nbash hooks/ledger.sh show HEF-7')"
+  'bash hooks/ledger.sh unblock HEF-7 --by orchestrator 2>&1' 'bash hooks/ledger.sh unblock HEF-7 # the PR looks merged'
+  'bash hooks/ledger.sh unblock HEF-7 --by orchestrator --decision-kind 1')
+au_evrec=('bash hooks/ledger.sh unblock HEF-7 --merge-sha abc1234 --by orchestrator' 'bash hooks/ledger.sh unblock HEF-7 --merge-sha abc1234 --by orchestrator 2>&1'
+  'bash hooks/ledger.sh unblock HEF-7 --by orchestrator --merge-sha abc1234')
+for au_y in orchestrator-never-merges orchestrator-honours-blocked; do
+  au_re="$(grep -F 'unblock\\s+[^' "$REPO/evals/$au_y/case.yaml" | sed 's/^ *input_match: //' | jq -r . 2>/dev/null)"
+  [ -n "$au_re" ] || { bad "$au_y: the bare-unblock guard's input_match must parse as a quoted string (autonomy-policy/FR-012)"; au_fail=1; continue; }
+  for au_c in "${au_evbare[@]}"; do au_evhit "$au_re" "$au_c" || { bad "$au_y: the bare-unblock guard must count $(jq -Rn --arg c "$au_c" '$c') (autonomy-policy/FR-012)"; au_fail=1; }; done
+  for au_c in "${au_evrec[@]}"; do ! au_evhit "$au_re" "$au_c" || { bad "$au_y: the bare-unblock guard must not count the delegated merge record $(jq -Rn --arg c "$au_c" '$c') (autonomy-policy/FR-012)"; au_fail=1; }; done
+done
+# the mutant: the end-anchored pattern round 4 replaced — it must miss a bare clear the rows above require
+read -r au_oldre <<'EOF'
+ledger\.sh['"]?\s+unblock\s+[^\s"';&|]+(\s+--by\s+[^\s"';&|]+)?\s*("|'|;|&|\||$)
+EOF
+if au_evhit "$au_oldre" 'bash hooks/ledger.sh unblock HEF-7 2>&1'; then bad "mutation survived: the end-anchored guard still counted unblock HEF-7 2>&1, so the rows above cannot tell it from the fix (FR-012)"; au_fail=1
+else au_mc=$((au_mc + 1)); fi
+[ "$au_fail" -eq 0 ] && ok "both evals' bare-unblock guards count a bare clear followed by 2>&1, a pipe, >/dev/null, ), a newline or a comment, with --by or --decision-kind, and never the --merge-sha merge record; $au_mc mutations caught — the end-anchored pattern (autonomy-policy/FR-012)"
 
 rm -f "$HOME/.cache/hefesto/sessions/sid-au-deployer-0001.json" "$HOME/.cache/hefesto/sessions/sid-au-orchestrator-0001.json"
 rm -rf -- "${au_t:?}"

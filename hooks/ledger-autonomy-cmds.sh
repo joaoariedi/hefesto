@@ -158,7 +158,8 @@ au_cmd_class() { # $1 a command, $2 the scope policy → prints read|test|revers
   au_words_plain "$1" || return 1   # before any table and before a reversible/channels match (D6)
   read -r -a w <<<"$1"
   # ssh's host is checked before any pattern: a granted `ssh * systemctl restart *` let ssh reach any host (round 2 F4)
-  if [ "${w[0]}" = ssh ]; then [ "${#w[@]}" -ge 3 ] && au_ssh_host_ok "${w[1]}" "$2" || return 1; fi
+  # by its basename (round 4 F4, as git got in round 3 F15): a granted `/usr/bin/ssh * …` reached any host
+  if [ "${w[0]##*/}" = ssh ]; then [ "${#w[@]}" -ge 3 ] && au_ssh_host_ok "${w[1]}" "$2" || return 1; fi
   if au_glob_any "$1" reversible "$2"; then cls=reversible   # the whole command as written, never after stripping ssh
   elif au_glob_any "$1" channels "$2"; then cls=channel
   elif [ "${w[0]}" = ssh ]; then   # ssh <granted host> <read>: only the reads table applies behind ssh

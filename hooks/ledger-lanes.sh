@@ -149,11 +149,14 @@ lanes_echo_text() { # $1 the stored copy → printed back delimited, so the pers
   # the --file form's dialog shows a path, not the text)
   printf 'recorded (sha256 %s):\n<<<recorded-begin\n' "$(lanes_sha256 "$1" | cut -c1-12)"; cat -- "$1"; printf '\nrecorded-end>>>\n'
 }
-answer_question_sha() { # → sha256 of the question text an answer clears: the block's question file, else the spec's
-  # open markers (comments stripped, as `ledger questions` shows them); empty when neither exists
-  local qp sd; qp=$(jq -r '.blocked_on.question_path // empty' <<<"$E"); sd=$(entry_spec_dir "$E")
-  if [ -n "$qp" ] && [ -f "$qp" ]; then lanes_sha256 "$qp"
-  elif [ -n "$sd" ] && [ -f "$sd/spec.md" ]; then lanes_strip < "$sd/spec.md" | grep 'NEEDS CLARIFICATION' | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64; fi
+answer_question_sha() { # → sha256 of the text the answer classifier read for this block: spec.md, then the question
+  # file, byte for byte; empty (recorded null) when neither exists. Code review round 4 F10: hashing the upper-case
+  # markers alone, or the question file alone, recorded the empty string's hash for Q<n>: questions and one hash for
+  # two different spec questions — the whole sources are what au_question_tags reads, so they are what is pinned
+  local qp sd s=""; qp=$(jq -r '.blocked_on.question_path // empty' <<<"$E"); sd=$(entry_spec_dir "$E")
+  [ -n "$sd" ] && [ -f "$sd/spec.md" ] && s="$sd/spec.md"; [ -n "$qp" ] && [ -f "$qp" ] || qp=""
+  [ -n "$s$qp" ] || return 0
+  cat -- ${s:+"$s"} ${qp:+"$qp"} | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64
 }
 answer_item() { # $1 file|-
   local k n dst

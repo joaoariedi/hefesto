@@ -186,7 +186,7 @@ done
 au_umut 's/^  au_push_remapped$/  return 1/' 'git push origin feature/x' "the remap check removed, yet push.default upstream still asked the push (FR-005)" "$au_t/remap-1"
 au_umut 's/\[ "\${#ws\[@\]}" -eq 4 \]/[ "${#ws[@]}" -ge 4 ]/' 'git push origin feature/x -o merge_request.create' "the four-word form relaxed, yet a trailing push option was still kind 3 (FR-005)"
 au_umut 's/ && \[\[ "\${ws\[3\]}" =~ \$AU_PLAIN_REF_RE \]\]//' 'git push origin :' "the plain-ref check removed, yet the matching refspec : was still kind 3 (FR-005)"
-au_umut 's/^  if \[ "\${w\[0\]}" = ssh \]; then .*$/  :/' 'ssh evil.example systemctl restart api' "ssh's host check before the patterns removed, yet ssh to an ungranted host was still kind 4 (FR-005)"
+au_umut 's/^  if \[ "\${w\[0\]##\*\/}" = ssh \]; then .*$/  :/' 'ssh evil.example systemctl restart api' "ssh's host check before the patterns removed, yet ssh to an ungranted host was still kind 4 (FR-005)"
 au_umut 's/ || au_in "\${w\[0\]##\*\/}" excluded "\$2"//' '/usr/local/bin/docker restart api' "the excluded check by a path's last component removed, yet /usr/local/bin/docker was still kind 4 (FR-005)"
 # F5: the preview's excluded names, from the prefix form and a path entry
 au_xd="$au_t/excl"; mkdir -p "$au_xd/.claude" "$au_t/excl-profile"
