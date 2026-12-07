@@ -1,5 +1,27 @@
 # Spec: autonomy-policy
 
+## Amendment A4 (owner, 2026-12-07) — read before Amendment A3
+
+The Opus verify, rework 2, found the deny-list class again: kubectl's `--as` and `--token` were not refused, and a
+granted `ssh <host> *` let any remote program through. Close the class:
+
+1. **Each program gets an allowlist of options.** A delegated command's options must all be on its program's list,
+   and anything else is kind 4. Never keep a list of refused options:
+   - `kubectl`: only `get` or `describe` with resource names, `-n`/`--namespace`, `-o`/`--output`, `-l`/`--selector`;
+   - the same discipline for `docker`, `systemctl`, `journalctl`, `curl`, `dig` and `git`.
+2. **Granted `reversible` and `channels` commands are exact.** No `*` after an ssh host, and no glob that can stand
+   for a program or an option. A glob is allowed only as a single non-option argument word where the grant says so.
+3. **The question file is written only to a regular file.** No symlink and no FIFO: open it without following links,
+   check that it is a regular file, and refuse anything else.
+4. **The rest of the review:**
+   - a kind-1 question followed by an `Answer:` or `-> A:` line stays counted;
+   - control bytes are stripped from `au_validate`'s error;
+   - the eval's empty `--merge-sha` is guarded;
+   - `au_read_args` is split under CCN 10, and `questions_item` is checked against lizard's count.
+
+Each change gets a regression test and a mutant. Task T030 implements this.
+
+
 ## Amendment A3 (owner, 2026-12-06) — read before Amendment A2
 
 - **Delegated `git push`: the residual risk is accepted.** After an approved `git push origin <branch>`, a lane can
