@@ -293,9 +293,11 @@ au_pq() { # au_pq <spec-root-lib.sh> <case> [tail] [outcome JSON] → what plan_
     od() { [ "$c" != od ] || return 1; command od "$@"; }
     cd() { # swap: .questions is a link to outside/q for the pinning cd alone, the real folder back right after
       if [ "$c" = swap ] && [ "${FUNCNAME[1]}" = plan_regular_place ]; then
-        local r; mv "$Q" "$Q.real"; command ln -s "$T/outside/q" "$Q"; builtin cd "$@"; r=$?; rm -f "$Q"; mv "$Q.real" "$Q"; return "$r"
+        local r=0; mv "$Q" "$Q.real"; command ln -s "$T/outside/q" "$Q"
+        if builtin cd "$@"; then r=0; else r=$?; fi   # cd's own status is the shim's return value
+        rm -f "$Q"; mv "$Q.real" "$Q"; return "$r"
       fi
-      builtin cd "$@"
+      builtin cd "$@" || return   # the shim returns cd's own status
     }
     . "$1" && plan_question_write "$(jq -nc --arg w "$T/wt" '{id: "HEF-2", worktree: $w, spec_dir: "specs/x"}')" \
       "$so" "$T/wt" "$T/ld" "${3:-}" ) 2>&1
