@@ -46,7 +46,8 @@ lq_board() { # → a fresh tasks-repo board in interactive lane mode, HEF-1..HEF
 
 head_ "Lane questions: a blocked implement finish on human:clarify leaves its question in the ledger, read by ledger.sh questions (#184)"
 x_fail=0
-lq_case_implement() { # #184 acceptance: after any lane's blocked finish, ledger.sh questions <id> prints the question, exit 0
+# one case per kind, so each mutant re-runs only the launcher finish that catches it (the suite's time budget)
+lq_case_clarify() { # #184 acceptance: after any lane's blocked finish, ledger.sh questions <id> prints the question, exit 0
   local t o rc qp
   t="$(lq_board)"
   lq_finish "$t" HEF-1 '{"summary":"the fix route needs a decision. Question for the person: keep the stray star directory or drop it?","route":"fix","outcome":"blocked","blocked_on":"human:clarify"}'
@@ -57,7 +58,11 @@ lq_case_implement() { # #184 acceptance: after any lane's blocked finish, ledger
   rc=0; o="$(lq_l "$t" questions HEF-1)" || rc=$?
   { [ "$rc" = 0 ] && grep -qF 'keep the stray star directory or drop it?' <<<"$o"; } \
     || { bad "#184 ledger.sh questions after a blocked implement finish must print the lane's question, exit 0 (rc=$rc): $(head -c 400 <<<"$o")"; x_fail=1; }
-  # every human:* kind, not only human:clarify: blocked with no kind is human:intake, and its summary is the reason a person reads
+  return 0
+}
+lq_case_intake() { # every human:* kind, not only human:clarify: blocked with no kind is human:intake, its summary the reason a person reads
+  local t o rc qp
+  t="$(lq_board)"
   lq_finish "$t" HEF-2 '{"summary":"the item contradicts the spec: which one wins?","route":"light","outcome":"blocked","blocked_on":null}'
   qp="$(lq_l "$t" show HEF-2 | jq -r '.blocked_on.question_path // empty')"
   { [ "$lq_rc" = 0 ] && lq_l "$t" show HEF-2 | jq -e '.blocked_on.kind == "human:intake"' >/dev/null && [ -n "$qp" ] && grep -qF 'which one wins?' "$qp" 2>/dev/null; } \
@@ -65,16 +70,20 @@ lq_case_implement() { # #184 acceptance: after any lane's blocked finish, ledger
   rc=0; o="$(lq_l "$t" questions HEF-2)" || rc=$?
   { [ "$rc" = 0 ] && grep -qF 'which one wins?' <<<"$o"; } \
     || { bad "#184 ledger.sh questions on a human:intake block with a question file must print it, exit 0 (rc=$rc): $(head -c 400 <<<"$o")"; x_fail=1; }
-  # a block that is not a person's (ci) carries no question file
+  return 0
+}
+lq_case_ci() { # a block that is not a person's (ci) carries no question file
+  local t
+  t="$(lq_board)"
   lq_finish "$t" HEF-3 '{"summary":"checks are red","route":"fix","outcome":"blocked","blocked_on":"ci"}'
   lq_l "$t" show HEF-3 | jq -e '.blocked_on.kind == "ci" and .blocked_on.question_path == null' >/dev/null \
     || { bad "#184 a blocked implement finish on ci writes no question file (rc=$lq_rc): $(lq_l "$t" show HEF-3 | jq -c '.blocked_on')"; x_fail=1; }
   return 0
 }
-lq_case_implement
+lq_case_clarify; lq_case_intake; lq_case_ci
 lq_hmut "the question file only on a merge-forward or rework run again (#184)" session-launch-forward.sh \
-  's/^  case "\$1" in human:\*) ;; \*) return 0 ;; esac$/  [ -n "${FWR:-}${RWR:-}" ] \&\& [ "$1" = human:clarify ] || return 0/' lq_case_implement
+  's/^  case "\$1" in human:\*) ;; \*) return 0 ;; esac$/  [ -n "${FWR:-}${RWR:-}" ] \&\& [ "$1" = human:clarify ] || return 0/' lq_case_clarify
 lq_hmut "the question file on every kind, ci too (#184)" session-launch-forward.sh \
-  's/^  case "\$1" in human:\*) ;; \*) return 0 ;; esac$/  :/' lq_case_implement
+  's/^  case "\$1" in human:\*) ;; \*) return 0 ;; esac$/  :/' lq_case_ci
 [ "$x_fail" -eq 0 ] && ok "lane questions: a blocked implement finish on human:clarify or human:intake writes <id>.question-<n>.md, sets question_path, and ledger.sh questions prints it, exit 0; a ci block writes none; 2 mutations caught (#184)"
 rm -rf -- "${lq_t:?}"

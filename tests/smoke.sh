@@ -3587,7 +3587,8 @@ stub pip-audit "echo '{\"dependencies\":[]}'; exit 0"; stub govulncheck "printf 
 dp_out="$(cd "$dp_t" && HEFESTO_DEPS_DIR="$DPD" PATH="$dp_bin:$PATH" bash "$HELPER" deps-audit 2>&1)"; dp_rc=$?
 { [ "$dp_rc" -eq 1 ] && grep -qE '^npm-audit exit 1 findings unknown ' <<<"$dp_out" && grep -qE '^osv-scanner exit 128 findings unknown ' <<<"$dp_out"; } \
   || { bad "an ENOLOCK document and an osv-scanner exit 128 must read unknown, never clean (rc=$dp_rc): $(tr '\n' '|' <<<"$dp_out")"; dp_afail=1; }
-rm -f "$dp_bin/osv-scanner"; stub npm "echo '{\"metadata\":{\"vulnerabilities\":{\"total\":0}}}'; exit 0"
+# a clean osv-scanner stub, never a removed one: a real osv-scanner further down the PATH would scan the fixture (#184 suite)
+stub osv-scanner "echo '{\"results\":[]}'; exit 0"; stub npm "echo '{\"metadata\":{\"vulnerabilities\":{\"total\":0}}}'; exit 0"
 dp_out="$(cd "$dp_t" && HEFESTO_DEPS_DIR="$DPD" PATH="$dp_bin:$PATH" bash "$HELPER" deps-audit 2>&1)"; dp_rc=$?
 [ "$dp_rc" -eq 0 ] || { bad "deps-audit with every auditor clean must exit 0 (rc=$dp_rc): $(tr '\n' '|' <<<"$dp_out")"; dp_afail=1; }
 dp_lone="$(mktemp -d)"; ( cd "$dp_lone" && git init -q . && printf 'module y\n' > go.mod )
@@ -3633,7 +3634,7 @@ stub osv-scanner "echo '{\"results\":[]}'; exit 128"
 dpmut 's/if \[\[ " \$valid " == \*" \$rc "\* \]\]; then/if true; then/'
 dp_out="$(cd "$dp_t" && HEFESTO_DEPS_DIR="$DPD" PATH="$dp_bin:$PATH" bash "$dp_mut" deps-audit 2>&1)"; grep -qE '^osv-scanner exit 128 findings unknown' <<<"$dp_out" && { bad "mutation survived: the valid-exit gate removed, osv-scanner 128 still unknown"; dp_mfail=1; }
 # the numbers check: a count field that is not a number is unknown, never a value
-stub npm "echo '{\"metadata\":{\"vulnerabilities\":{\"total\":\"some\"}}}'; exit 0"; rm -f "$dp_bin/osv-scanner"
+stub npm "echo '{\"metadata\":{\"vulnerabilities\":{\"total\":\"some\"}}}'; exit 0"; stub osv-scanner "echo '{\"results\":[]}'; exit 0"
 dp_out="$(cd "$dp_t" && HEFESTO_DEPS_DIR="$DPD" PATH="$dp_bin:$PATH" bash "$HELPER" deps-audit 2>&1)"; grep -qE '^npm-audit exit 0 findings unknown' <<<"$dp_out" || { bad "a non-numeric count must read unknown: $(grep npm-audit <<<"$dp_out")"; dp_mfail=1; }
 dpmut 's/ | numbers | select(. == floor and . >= 0)"/"/g; s/\[\[ "\$n" =~ \^\[0-9\]+\$ \]\] || n=unknown/true/'
 dp_out="$(cd "$dp_t" && HEFESTO_DEPS_DIR="$DPD" PATH="$dp_bin:$PATH" bash "$dp_mut" deps-audit 2>&1)"; grep -qE '^npm-audit exit 0 findings unknown' <<<"$dp_out" && { bad "mutation survived: the numbers check removed, a string count still unknown"; dp_mfail=1; }
