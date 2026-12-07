@@ -7134,6 +7134,7 @@ sm_drv_t0=$SECONDS   # SC-018 (amendment A1): the three driver parts are timed a
 sm_drv_s=$((SECONDS - sm_drv_t0))
 if [ "$sm_drv_s" -le 330 ]; then ok "SC-018: the three driver parts took ${sm_drv_s} s (budget 330 s, amendment A1)"
 else printf '  \033[33mWARN\033[0m SC-018: the three driver parts took %s s, over the 330 s budget (amendment A1: measured, not gating)\n' "$sm_drv_s"; fi
+. "$REPO/tests/smoke-lane-questions.sh"         # part 21: a lane's blocked human:* finish leaves its question in the ledger (#184)
 cnf_selftest                                    # HEF-60 item 8: the command-not-found scan proven on fixture parts (merge-forward-fixes FR-012)
 
 # 9.3.0: a plugin command resolves only as /hefesto:hef.<name> (code.claude.com/docs/en/plugins/components.md), so a
