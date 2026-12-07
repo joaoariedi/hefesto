@@ -79,6 +79,8 @@ it is what caught the hand-bumped era:
   its question (or summary) to `<ledger>/<id>.question-<n>.md` and sets `blocked_on.question_path`, as the planner
   already did. Only merge-forward and rework runs did it: a plain run recorded `question_path: null`,
   `ledger.sh questions <id>` exited 1, and the orchestrator had to read the builder session's scratchpad.
+  `ledger.sh questions <id>` (`hooks/ledger-lanes.sh`) now serves any `human:*` block but `human:merge`, so a
+  `human:intake` question prints too.
 
 ## [9.6.1] - 2026-11-30
 

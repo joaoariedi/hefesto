@@ -62,6 +62,9 @@ lq_case_implement() { # #184 acceptance: after any lane's blocked finish, ledger
   qp="$(lq_l "$t" show HEF-2 | jq -r '.blocked_on.question_path // empty')"
   { [ "$lq_rc" = 0 ] && lq_l "$t" show HEF-2 | jq -e '.blocked_on.kind == "human:intake"' >/dev/null && [ -n "$qp" ] && grep -qF 'which one wins?' "$qp" 2>/dev/null; } \
     || { bad "#184 a blocked implement finish on human:intake must keep its summary as the question file too (rc=$lq_rc): $(lq_l "$t" show HEF-2 | jq -c '.blocked_on')"; x_fail=1; }
+  rc=0; o="$(lq_l "$t" questions HEF-2)" || rc=$?
+  { [ "$rc" = 0 ] && grep -qF 'which one wins?' <<<"$o"; } \
+    || { bad "#184 ledger.sh questions on a human:intake block with a question file must print it, exit 0 (rc=$rc): $(head -c 400 <<<"$o")"; x_fail=1; }
   # a block that is not a person's (ci) carries no question file
   lq_finish "$t" HEF-3 '{"summary":"checks are red","route":"fix","outcome":"blocked","blocked_on":"ci"}'
   lq_l "$t" show HEF-3 | jq -e '.blocked_on.kind == "ci" and .blocked_on.question_path == null' >/dev/null \

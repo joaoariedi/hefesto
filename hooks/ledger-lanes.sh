@@ -111,7 +111,9 @@ questions_item() {
   k=$(jq -r '.blocked_on.kind // empty' <<<"$E"); qp=$(jq -r '.blocked_on.question_path // empty' <<<"$E")
   # merge-forward FR-005a/FR-015: a conflict block `forward` wrote carries its reason as a question file; a legacy one has none
   # verify-fix-loop FR-006 (HEF-57): so does the verdict block `rework` writes at the cap — its open findings
-  { { [ "$k" = conflict ] || [ "$k" = verdict ]; } && [ -n "$qp" ]; } || case "$k" in human:clarify|human:plan-review) ;; *) die "ledger questions $ID: it waits on ${k:-nothing} — questions come with human:clarify or human:plan-review" ;; esac
+  # #184: any person's block (human:*) carries the lane's question file (implement_question_file, the plan finish); a
+  # merge waits on a person's merge, never on a question
+  { { [ "$k" = conflict ] || [ "$k" = verdict ]; } && [ -n "$qp" ]; } || case "$k" in human:merge) die "ledger questions $ID: it waits on human:merge — a merge is no question" ;; human:*) ;; *) die "ledger questions $ID: it waits on ${k:-nothing} — questions come with a human:* block (or a conflict/verdict block with its question file)" ;; esac
   sd=$(entry_spec_dir "$E")
   # the spec's markers belong to a planner's question, never to a ledger-written block's reason
   case "$k" in conflict|verdict) ;; *) [ -n "$sd" ] && [ -f "$sd/spec.md" ] && body="$(lanes_strip < "$sd/spec.md" | grep -n 'NEEDS CLARIFICATION' | head -40)" ;; esac
