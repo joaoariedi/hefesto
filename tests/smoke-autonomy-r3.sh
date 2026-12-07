@@ -26,7 +26,7 @@ au_fail=0; au_mc=0
 AU_UG0="$AU_UG"
 # exact grants (Amendment A4: nothing after an ssh host is a glob; git's options are its allowlist's): a mutant that
 # stops reading these as pushes must let them through as reversible
-AU_UG="$(jq -c '.reversible += ["ssh app1 git push origin feature/x", "/usr/bin/git push origin *"]' <<<"$AU_UG0")"
+AU_UG="$(jq -c '.reversible += ["ssh app1 git push origin feature/x", "/usr/bin/git push origin feature/x"]' <<<"$AU_UG0")"
 for au_c in 'ssh app1 git push origin --all' 'ssh app1 git push origin --force feature/x' '/usr/bin/git push origin --mirror' \
   '/usr/bin/git push origin feature/x' 'ssh app1 git push origin feature/x'; do au_urow "kind 3" "$au_c"; done
 au_urow delegable:reversible 'git push origin feature/x'
@@ -37,10 +37,11 @@ au_umut 's/\[ "\${ws\[i\]##\*\/}" = git \]/[ "$i" -eq 0 ] \&\& [ "${ws[i]}" = gi
 au_umut 's/ && \[ "\${ws\[0\]}" = git \] && \[ "\${ws\[1\]}" = push \]/ \&\& [ "${ws[1]}" = push ]/' '/usr/bin/git push origin feature/x' \
   "the bare-git first word dropped from the delegable form, yet /usr/bin/git push origin feature/x was still kind 3 (FR-005)"
 # round 4 F4: ssh by its basename too — a granted /usr/bin/ssh pattern reaches only a granted host
-AU_UG="$(jq -c '.reversible += ["/usr/bin/ssh * systemctl restart api"]' <<<"$AU_UG0")"
+AU_UG="$(jq -c '.reversible += ["/usr/bin/ssh evil.example systemctl restart api", "/usr/bin/ssh app1 systemctl restart api"]' <<<"$AU_UG0")"
 au_urow "kind 4" '/usr/bin/ssh evil.example systemctl restart api'
 au_urow delegable:reversible '/usr/bin/ssh app1 systemctl restart api'
-au_umut 's/^  if \[ "\${w\[0\]##\*\/}" = ssh \]; then/  if [ "${w[0]}" = ssh ]; then/' '/usr/bin/ssh evil.example systemctl restart api' \
+# (both places read ssh by its basename since Amendment A5.3: the first word, and every word of a granted command)
+au_umut 's/^  if \[ "\${w\[0\]##\*\/}" = ssh \]; then/  if [ "${w[0]}" = ssh ]; then/; s/^    case "\${w\[i\]##\*\/}" in$/    case "${w[i]}" in/' '/usr/bin/ssh evil.example systemctl restart api' \
   "ssh by basename dropped (bare word only), yet /usr/bin/ssh to an ungranted host was still kind 4 (FR-005, round 4 F4)"
 AU_UG="$AU_UG0"
 # a repo where feature/x is a symbolic ref to main: the delegable form is asked there (round 4 pre-review)
@@ -54,7 +55,7 @@ au_umut 's/^  ! au_push_symref "\${ws\[3\]}" || return 0$/  :/' 'git push origin
 head_ "Autonomy review round 3: an external board whose code repo remaps git push origin <b> is kind 3 through the ledger (HEF-61, F22)"
 au_fail=0; au_mc=0; AU_LG=""
 # shellcheck disable=SC2154  # au_xb is part 21r's external board (sourced before this part)
-printf '%s\n' '{"source": "tasks-repo", "root": "tasks", "name": "b", "repos": {"api": "../api"}, "orchestrate": {"autonomy": {"hosts": ["app1"], "reversible": ["git push origin *"]}}}' \
+printf '%s\n' '{"source": "tasks-repo", "root": "tasks", "name": "b", "repos": {"api": "../api"}, "orchestrate": {"autonomy": {"hosts": ["app1"], "reversible": ["git push origin feature/x"]}}}' \
   > "$au_xb/board/.claude/project-status.json"
 mkdir -p "$au_xb/board/tasks"; printf '# TODO\n' > "$au_xb/board/tasks/TODO.md"
 for au_c in DOING DONE BACKLOG; do printf '# %s\n' "$au_c" > "$au_xb/board/tasks/$au_c.md"; done
@@ -85,7 +86,7 @@ AU_LG=""; git -C "$au_xb/api" config --unset push.default
 # autonomy-policy/FR-005 autonomy-policy/FR-011
 head_ "Autonomy review round 3: an approved git push origin <b> gets no grant once the lane's repo remaps it (HEF-61, F3)"
 au_fail=0; au_mc=0; AU_LG=""
-au_cfg '{"hosts": ["app1"], "reversible": ["git push origin *"], "channels": [], "read_paths": []}'; au_grant
+au_cfg '{"hosts": ["app1"], "reversible": ["git push origin feature/x"], "channels": [], "read_paths": []}'; au_grant
 au_draft OP-50 --to deployer --commands 'git push origin feature/x'; au_a50="$AU_AID"
 au_ledger_ok "approve $au_a50 --sha $AU_S --to deployer --title readlogs --by orchestrator" "the push, approved --by orchestrator with no remap (autonomy-policy/FR-005)" \
   && au_take "$au_a50" deployer
@@ -219,7 +220,7 @@ if cmp -s "$au_t/srl-mut.sh" "$REPO/hooks/spec-root-lib.sh"; then bad "autonomy 
 else au_qw "$au_t/srl-mut.sh" dirlink >/dev/null; [ -n "$(ls -A "$au_t/q1/outside")" ] && au_mc=$((au_mc + 1)) \
   || { bad "mutation survived: the containment check removed, yet a symlinked .questions still wrote nothing outside (FR-007)"; au_fail=1; }; fi
 # the placement by hard link (Amendment A4): a mutant that writes to the name instead writes through a planted link
-sed 's/^  ln -n "\$1" "\$2" 2>\/dev\/null &&/  cat "$1" > "$2" 2>\/dev\/null \&\&/' "$REPO/hooks/spec-root-lib.sh" > "$au_t/srl-mut.sh"
+sed 's/^  if ! ln -n "\$1" "\$2" 2>\/dev\/null; then$/  if ! cat "$1" > "$2" 2>\/dev\/null; then/' "$REPO/hooks/spec-root-lib.sh" > "$au_t/srl-mut.sh"
 if cmp -s "$au_t/srl-mut.sh" "$REPO/hooks/spec-root-lib.sh"; then bad "autonomy mutation did not apply (spec-root-lib.sh): the hard-link placement"; au_fail=1
 else
   au_qw "$au_t/srl-mut.sh" filelink >/dev/null; [ "$(cat "$au_t/q1/protected")" != 'the person signed this' ] && au_mc=$((au_mc + 1)) \
@@ -231,6 +232,22 @@ sed 's/^  \[ -z "\$qd" \] || { \[ -f "\$qd\/.gitignore" \] && /  [ -z "$qd" ] ||
 if cmp -s "$au_t/srl-mut.sh" "$REPO/hooks/spec-root-lib.sh"; then bad "autonomy mutation did not apply (spec-root-lib.sh): the regular .gitignore check"; au_fail=1
 else au_o="$(au_qw "$au_t/srl-mut.sh" gitfifo)"; [ "${au_o#"$au_t/q1/ld/"}" = "$au_o" ] && au_mc=$((au_mc + 1)) \
   || { bad "mutation survived: the regular-file check on .gitignore removed, yet a FIFO .gitignore still sent the question to the ledger folder (FR-007, A4)"; au_fail=1; }; fi
+# verify of rework 3 F5: across filesystems link(2) fails (EXDEV) — the question still lands under .questions, a
+# regular file, with no staged copy left behind. An ln that refuses every link out of the ledger folder stands in for it
+au_xdev() { # au_xdev <spec-root-lib.sh> → the path plan_question_write printed
+  local T="$au_t/q5"; rm -rf -- "$T"; mkdir -p "$T/wt/specs/x" "$T/ld"
+  # shellcheck disable=SC1090  # the real spec-root-lib.sh or a mutated copy of it
+  ( ln() { case "${2:-}" in "$T/ld"/*) return 1 ;; esac; command ln "$@"; }
+    . "$1" && plan_question_write "$(jq -nc --arg w "$T/wt" '{id: "HEF-2", worktree: $w, spec_dir: "specs/x"}')" '{"summary": "text the planner chose"}' "$T/wt" "$T/ld" ) 2>&1
+}
+au_o="$(au_xdev "$REPO/hooks/spec-root-lib.sh")"
+[ "${au_o#"$au_t/q5/wt/specs/x/.questions/"}" != "$au_o" ] && [ -f "$au_o" ] && [ ! -L "$au_o" ] && grep -qF 'text the planner chose' "$au_o" \
+  && [ "$(find "$au_t/q5/wt/specs/x/.questions" -mindepth 1 | wc -l | tr -d ' ')" = 2 ] && [ -z "$(ls -A "$au_t/q5/ld")" ] \
+  || { bad "across filesystems the question file must still land under .questions beside its .gitignore, no staged copy left (autonomy-policy/FR-007, verify of rework 3 F5) — got: $(head -c 200 <<<"$au_o"); .questions: $(ls -A "$au_t/q5/wt/specs/x/.questions" 2>&1 | tr '\n' ' ')"; au_fail=1; }
+sed 's/^    \[ ! -e "\$2" \] && \[ ! -L "\$2" \] || return 1$/    return 1/' "$REPO/hooks/spec-root-lib.sh" > "$au_t/srl-mut.sh"
+if cmp -s "$au_t/srl-mut.sh" "$REPO/hooks/spec-root-lib.sh"; then bad "autonomy mutation did not apply (spec-root-lib.sh): the cross-filesystem copy"; au_fail=1
+else au_o="$(au_xdev "$au_t/srl-mut.sh")"; [ "${au_o#"$au_t/q5/wt/specs/x/.questions/"}" = "$au_o" ] && au_mc=$((au_mc + 1)) \
+  || { bad "mutation survived: the cross-filesystem copy removed, yet the question still reached .questions (FR-007, F5)"; au_fail=1; }; fi
 # verify review F3: the question file left the item worktree unclean, so `git worktree remove` (no --force) failed
 au_qwt() { # au_qwt <spec-root-lib.sh> → 0 when the question lands in .questions and the linked worktree still removes cleanly
   local G="$au_t/q3" qf
@@ -247,7 +264,7 @@ sed '/^  if \[ -n "\$qd" \] && \[ ! -e "\$qd\/.gitignore" \] && \[ ! -L "\$qd\/.
 if cmp -s "$au_t/srl-mut.sh" "$REPO/hooks/spec-root-lib.sh"; then bad "autonomy mutation did not apply (spec-root-lib.sh): the .questions .gitignore"; au_fail=1
 else au_qwt "$au_t/srl-mut.sh"; au_r=$?   # 1: the check failed (caught); 0 survived; 2 the fixture could not be built
   [ "$au_r" = 1 ] && au_mc=$((au_mc + 1)) || { bad "mutation survived (rc $au_r): the .gitignore removed, yet the worktree still removed cleanly (FR-007, verify F3)"; au_fail=1; }; fi
-[ "$au_fail" -eq 0 ] && ok "the question file goes under a real .questions inside the worktree, which ignores itself so git worktree remove still succeeds; a symlinked .questions, a planted link at the file name, a link to a FIFO or a FIFO .gitignore sends it to the ledger folder, nothing written outside or through a FIFO; $au_mc mutations caught — the containment check, the hard-link placement (link and FIFO), the regular .gitignore check, the .gitignore (autonomy-policy/FR-007)"
+[ "$au_fail" -eq 0 ] && ok "the question file goes under a real .questions inside the worktree, which ignores itself so git worktree remove still succeeds; a symlinked .questions, a planted link at the file name, a link to a FIFO or a FIFO .gitignore sends it to the ledger folder, nothing written outside or through a FIFO; across filesystems it still lands under .questions; $au_mc mutations caught — the containment check, the hard-link placement (link and FIFO), the regular .gitignore check, the cross-filesystem copy, the .gitignore (autonomy-policy/FR-007)"
 
 # --- F23 and F24: a delegated revise reaches the planner as the orchestrator's, and keeps the open segment's cap ---------
 # autonomy-policy/FR-009

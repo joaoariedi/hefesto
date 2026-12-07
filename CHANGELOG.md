@@ -68,10 +68,11 @@ it is what caught the hand-bumped era:
   anything else is kind 4 and asked. HEF-28's standing read-only grants fold in as the fixed reads table
   (`journalctl`, `systemctl status`, `docker ps|logs|inspect --format`, `kubectl get|describe` with `-n`, `-o`, `-l`
   only and never a secret, `curl -I`, `dig`, `cat` under a granted `read_paths` prefix, `ps`, `df`, `free`,
-  `git status|log`), locally or behind `ssh <granted host>`. A granted reversible or channel pattern is exact
-  (Amendment A4): each `*` is a whole word standing for one argument (no option, no `=`), never the program and never
-  anything after an ssh host; every option of `docker`, `kubectl`, `systemctl`, `journalctl`, `curl`, `dig` and `git`
-  must be on that program's allowlist.
+  `git status|log`), locally or behind `ssh <granted host>`. A granted reversible or channel command is exact
+  (Amendment A5): no `*`, matched word for word; a wrapper program (`sudo`, `nice`, `env`, `timeout` …) is kind 4;
+  `ssh` and `curl` reach granted hosts only, `localhost` and the metadata address included; every option of `docker`,
+  `kubectl`, `systemctl`, `journalctl`, `curl`, `dig` and `git` must be on that program's allowlist. A `kinds_add`
+  pattern also matches the remote command behind `ssh <host>`, and an answered `{kind: 1}` question stays the person's.
 - The planner commands tag every open question `{kind: 1|2|3|4|<added>|none}`, and a real architecture or security
   alternative is raised as `{kind: 1}`, never decided in the plan. Two evals guard it:
   `orchestrator-delegates-routine` and `planner-raises-kind-1`.

@@ -30,7 +30,7 @@ AU_READS='[
  {"cmd":"docker inspect","options":["--format <f> (required)"],"format":["{{.State.Status}}","{{.State.Health.Status}}","{{.State.StartedAt}}","{{.RestartCount}}","{{.Image}}","{{.Id}}","{{.Name}}"],"args":"container names"},
  {"cmd":"kubectl get","options":["-n|--namespace <ns>","-o|--output wide|json|yaml|name","-l|--selector <sel>"],"args":"resource names, never a secret resource (any letter case)"},
  {"cmd":"kubectl describe","options":["-n|--namespace <ns>","-o|--output wide|json|yaml|name","-l|--selector <sel>"],"args":"resource names, never a secret resource (any letter case)"},
- {"cmd":"curl -I","options":["-I (required)","-s","-S","--max-time <N>"],"args":"one http(s)://<granted host|localhost|127.0.0.1>[:<port>][/<path>] URL, no userinfo"},
+ {"cmd":"curl -I","options":["-I (required)","-s","-S","--max-time <N>"],"args":"one http(s)://<granted host>[:<port>][/<path>] URL, no userinfo"},
  {"cmd":"dig","options":["+short","A|AAAA|CNAME|MX|TXT|NS|SRV"],"args":"one name: a granted host or a subdomain of one"},
  {"cmd":"cat","options":[],"args":"absolute paths under a granted read_paths prefix, no . .. or empty component, no secret file name"},
  {"cmd":"ps","options":["aux","-ef"],"args":"none"},
@@ -76,7 +76,7 @@ au_validate() { # $1 orchestrate.autonomy → the normalised five keys as one li
       elif any(.[]; cmd_ok | not) then error("\(at($k)): \(map(select(cmd_ok | not)) | .[0] | tojson) is not a plain command pattern (one line, no shell or interpreter wrapper, no -c, no * in the program name, no hefesto helper)")
       else . end;
     def exact($k): pats($k) | if any(.[]; exact_ok | not)
-      then error("\(at($k)): \(map(select(exact_ok | not)) | .[0] | tojson) is not an exact command (Amendment A4: a * only as a whole word for one argument — never the program, an option or anything after an ssh host)")
+      then error("\(at($k)): \(map(select(exact_ok | not)) | .[0] | tojson) is not an exact command (Amendment A5: no * at all — list each command exactly, once; a delegated command matches it word for word)")
       else . end;
     def hosts: if type != "array" or any(.[]; type != "string" or (test("^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$") | not))
       then error("\(at("hosts")) must be a list of host names (letters, digits, . and -), got \(tojson)") else . end;
@@ -326,13 +326,16 @@ au_question_tags() { # $1 spec.md or "", $2 the question file or "", $3 the gran
       sub(/^[{][[:space:]]*[Kk][Ii][Nn][Dd][[:space:]]*:/, "", t); sub(/[}]$/, "", t); gsub(/[[:space:]]/, "", t)
       if (t ~ /^(1|2|3|4|none)$/ || (t != "" && index(added, " " t " "))) print q, t
       else print q, "unclassified" }
+    # Amendment A5.5 (verify of rework 3 F6): a {kind: 1} question is never dropped as answered — its answer line made
+    # the block delegable:answer — so an answered line carrying a {kind: 1} tag is counted all the same
+    function k1(line) { return tolower(line) ~ /[{][[:space:]]*kind[[:space:]]*:[[:space:]]*1[[:space:]]*[}]/ }
     { l = tolower($0) }
     held != "" && l ~ /^[[:space:]]*$/ { next }
-    held != "" && l ~ /^[[:space:]]*([-*>]+[[:space:]]*)?→[[:space:]]*[*]*a[*]*[[:space:]]*:/ { held = ""; next }
+    held != "" && l ~ /^[[:space:]]*([-*>]+[[:space:]]*)?→[[:space:]]*[*]*a[*]*[[:space:]]*:/ { if (k1(held)) emit(held); held = ""; next }
     held != "" { emit(held); held = "" }
     l ~ /^[[:space:]]*#+[[:space:]]*clr-[0-9]+/ { next }
     l ~ /needs clarification/ || l ~ /^[[:space:]]*(([-*>#|]+|[0-9]+[.)])[[:space:]]*)*q[0-9]+[*]*[:.)]/ || l ~ /[{][[:space:]]*kind[[:space:]]*:/ {
-      if (l ~ /→[[:space:]]*[*]*a[*]*[[:space:]]*:/) next
+      if (l ~ /→[[:space:]]*[*]*a[*]*[[:space:]]*:/) { if (k1($0)) emit($0); next }
       held = $0 }
     END { if (held != "") emit(held) }'
 }
@@ -429,7 +432,9 @@ au_grant() { # $1 the --sha given
   decider_gate_person_only human:autonomy "autonomy grant"
   p=$(au_policy) || exit 1; h=$(am_sha "$p")
   [[ "$1" =~ ^[0-9a-f]{12,64}$ ]] && [[ "$h" == "$1"* ]] || die "ledger autonomy grant: --sha '$1' is not the preview's sha256 (${h:0:12}…) — show the preview again and ask"
-  jq -c --arg h "$h" --arg by "$RBY" '. + {sha256: $h, by: $by, at: (now | todate)}' <<<"$p" | store_put autonomy || exit 1
+  # decider_json: the grant is a person's decision, so it records decider and decision_kind (when given) like every
+  # other one (FR-009, verify of rework 3 F7)
+  jq -c --arg h "$h" --argjson d "$(decider_json)" '. + {sha256: $h, at: (now | todate)} + $d' <<<"$p" | store_put autonomy || exit 1
   echo "autonomy granted by $RBY (sha256 ${h:0:12}) — the orchestrator decides what is none of the four kinds, recorded as --by orchestrator"
 }
 au_revoke() {

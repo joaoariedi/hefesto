@@ -23,7 +23,7 @@ fi
 
 # --- the fixture -------------------------------------------------------------------------------------------------------
 au_t="$(cd "$(mktemp -d)" && pwd -P)"
-AU_POL='{"hosts": ["app1"], "reversible": ["make deploy-dev"], "channels": ["tg-queue send *"], "read_paths": ["/var/log/app"]}'
+AU_POL='{"hosts": ["app1"], "reversible": ["make deploy-dev"], "channels": ["tg-queue send release-notes-42"], "read_paths": ["/var/log/app"]}'
 AU_BR='{"integration": "dev", "environments": ["dev", "stg", "main"]}'
 AU_CFGDIR="$au_t/profile"; mkdir -p "$AU_CFGDIR"   # CLAUDE_CONFIG_DIR: the user-level settings au_policy reads — never the person's
 AU_ENV=""   # NAME=value words for the next ledger call: a worker (HEFESTO_WORKER=1) or a lane (CLAUDE_CODE_SESSION_ID=…)
@@ -152,7 +152,7 @@ head_ "Autonomy: the preview pins the policy, the fixed tables, the branch model
 au_fail=0
 AU_O="$(au_lg autonomy preview 2>&1)"; au_pj="$(sed '/^sha256: /d' <<<"$AU_O")"
 { jq -e '.kinds == [1, 2, 3, 4] and .kinds_add == [] and .hosts == ["app1"] and .reversible == ["make deploy-dev"]
-    and .channels == ["tg-queue send *"] and .read_paths == ["/var/log/app"] and (.reads | length) > 0 and (.tests | length) > 0
+    and .channels == ["tg-queue send release-notes-42"] and .read_paths == ["/var/log/app"] and (.reads | length) > 0 and (.tests | length) > 0
     and .branches["."].final == "main" and .branches["."].environments == ["dev", "stg", "main"]
     and (.branches["."].protected | any(. == "main") and any(. == "stg")) and .excluded["."] == []' <<<"$au_pj" >/dev/null 2>&1 \
   && grep -qE '^sha256: [0-9a-f]{64}$' <<<"$AU_O"; } \
@@ -205,9 +205,10 @@ au_ledger_fails "autonomy grant --sha $AU_S12 --reviewed-by-human --by orchestra
 au_ledger_fails "autonomy grant --sha $AU_S12 --by Ana" "--reviewed-by-human" "autonomy grant with a name and no flag (autonomy-policy/FR-001)"
 au_ledger_fails "autonomy grant --sha $AU_S12" "--reviewed-by-human" "autonomy grant with neither form (autonomy-policy/FR-001)"
 au_no_store autonomy
-au_ledger_ok "autonomy grant --sha $AU_S12 --reviewed-by-human --by Ana" "the person's grant (autonomy-policy/FR-002)"
-jq -e --arg s "$au_s" '.sha256 == $s and .by == "Ana" and .hosts == ["app1"] and (.branches | has(".")) and (.at | length) > 0' "$AU_ST/autonomy.json" >/dev/null 2>&1 \
-  || { bad "the grant must store the preview with its sha256, the name and the time (autonomy-policy/FR-002) — got $(head -c 300 "$AU_ST/autonomy.json" 2>&1)"; au_fail=1; }
+au_ledger_ok "autonomy grant --sha $AU_S12 --reviewed-by-human --by Ana --decision-kind 1" "the person's grant (autonomy-policy/FR-002)"
+# verify of rework 3 F7: the grant is a decision, so it records decider person and the decision_kind given (FR-009)
+jq -e --arg s "$au_s" '.sha256 == $s and .by == "Ana" and .decider == "person" and .decision_kind == "1" and .hosts == ["app1"] and (.branches | has(".")) and (.at | length) > 0' "$AU_ST/autonomy.json" >/dev/null 2>&1 \
+  || { bad "the grant must store the preview with its sha256, the name, decider person, the decision_kind and the time (autonomy-policy/FR-002, FR-009) — got $(head -c 300 "$AU_ST/autonomy.json" 2>&1)"; au_fail=1; }
 au_o="$(au_lg autonomy show 2>&1)"
 { grep -qF '"by": "Ana"' <<<"$au_o" && grep -qF 'matches the current policy' <<<"$au_o"; } \
   || { bad "autonomy show must print the grant and say it matches (autonomy-policy/FR-002, FR-003) — got: $(head -c 300 <<<"$au_o")"; au_fail=1; }
@@ -321,8 +322,7 @@ au_amix "kind 4" --commands 'df -h' --commands 'systemctl restart api'          
 au_amix "kind 4: unclassified"                                                    # prose steps alone, no command
 au_amix "kind 4" --commands 'journalctl -u api -n *'                             # a * in a delegated scope (D6)
 # FR-015: an added kind is checked first — before the reversible class make deploy-dev would otherwise have
-au_cfg '{"kinds_add": [{"name": "billing", "match": ["stripe *", "make deploy-dev"]}], "hosts": ["app1"], "reversible": ["make deploy-dev"], "channels": ["tg-queue send *"], "read_paths": ["/var/log/app"]}'
-au_grant
+au_cfg '{"kinds_add": [{"name": "billing", "match": ["stripe *", "make deploy-dev"]}], "hosts": ["app1"], "reversible": ["make deploy-dev"], "channels": ["tg-queue send release-notes-42"], "read_paths": ["/var/log/app"]}'; au_grant
 au_amix "kind billing" --commands 'stripe refund 42'
 au_amix "kind billing" --commands 'make deploy-dev'
 au_cfg "$AU_POL"; au_grant
@@ -356,8 +356,7 @@ au_ledger_ok "drop HEF-25 --reason-file $RF --reviewed-by-human --by Ana --decis
 # autonomy-policy/FR-001 autonomy-policy/FR-008 autonomy-policy/FR-009
 head_ "Autonomy: record and unblock — the decider form belongs to --rfc and --merge-sha alone (HEF-61, call sites)"
 au_fail=0
-au_entry HEF-20 ".phase = \"pr\" | .branch = \"feat\" | $(au_block human:merge)"; au_entry HEF-21; au_entry HEF-22
-au_entry HEF-27 ".phase = \"pr\" | .branch = \"side\" | $(au_block human:merge)"
+au_entry HEF-20 ".phase = \"pr\" | .branch = \"feat\" | $(au_block human:merge)"; au_entry HEF-21; au_entry HEF-22; au_entry HEF-27 ".phase = \"pr\" | .branch = \"side\" | $(au_block human:merge)"
 au_refused "unblock on human:merge with --by orchestrator and no --merge-sha (autonomy-policy/FR-001)" - "unblock HEF-20 --by orchestrator" "$AU_LD/HEF-20.json"
 au_refused "unblock on human:merge with the person's form and no --merge-sha (autonomy-policy/FR-001)" - "unblock HEF-20 --reviewed-by-human --by Ana" "$AU_LD/HEF-20.json"
 au_refused "unblock --merge-sha of a commit in no environment (merge_evidence stays the gate, autonomy-policy/FR-008)" - "unblock HEF-27 --merge-sha $AU_SIDE --by orchestrator" "$AU_LD/HEF-27.json"
@@ -382,8 +381,7 @@ au_ledger_ok "record HEF-21 --rfc --item-kind incident --reviewed-by-human --by 
 # autonomy-policy/FR-001 autonomy-policy/FR-003
 head_ "Autonomy: exactly one decider form, and no grant delegates nothing (HEF-61, call sites)"
 au_fail=0
-for au_i in 23 26; do au_entry "HEF-$au_i" ".phase = \"plan-review\" | $(au_block human:plan-approval)"; done
-au_s0="$(au_sums "$AU_LD/HEF-23.json")"
+for au_i in 23 26; do au_entry "HEF-$au_i" ".phase = \"plan-review\" | $(au_block human:plan-approval)"; done; au_s0="$(au_sums "$AU_LD/HEF-23.json")"
 au_ledger_fails "revise HEF-23 --file $RF" "--by orchestrator" "revise with neither form (autonomy-policy/FR-001)" \
   && { grep -qF -- '--reviewed-by-human' <<<"$AU_O" || { bad "the refusal of neither form names both forms (autonomy-policy/FR-001)"; au_fail=1; }; }
 au_ledger_fails "revise HEF-23 --file $RF --by Ana" "--by orchestrator" "revise with a name and no flag (autonomy-policy/FR-001)"
@@ -419,8 +417,7 @@ AU_NC='[NEEDS CLARIFICATION:'; AU_NONE="$AU_NC a best-practice question {kind: n
 # autonomy-policy/FR-007 autonomy-policy/FR-008
 head_ "Autonomy: answer is delegated only when every planner question is tagged {kind: none}, read from the full sources (HEF-61, FR-007)"
 au_fail=0
-au_cfg '{"kinds_add": [{"name": "billing", "match": ["stripe *"]}], "hosts": ["app1"], "reversible": ["make deploy-dev"], "channels": ["tg-queue send *"], "read_paths": ["/var/log/app"]}'
-au_grant
+au_cfg '{"kinds_add": [{"name": "billing", "match": ["stripe *"]}], "hosts": ["app1"], "reversible": ["make deploy-dev"], "channels": ["tg-queue send release-notes-42"], "read_paths": ["/var/log/app"]}'; au_grant
 au_spec HEF-80 "$AU_NONE"$'\n'"$AU_NC another {kind: none}]" "Q1: a third {kind: none}"; au_qentry HEF-80 human:clarify "$AU_SD" "$AU_QP"
 au_spec HEF-85 "$AU_NONE"$'\n'"$AU_NC a priority {kind: 2}]"; au_qentry HEF-85 human:clarify "$AU_SD" ""
 au_spec HEF-89 "$AU_NONE"; au_qentry HEF-89 human:merge "$AU_SD" ""

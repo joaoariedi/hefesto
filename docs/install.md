@@ -620,17 +620,21 @@ For the short path — install, one lane or four, a new or a running project —
      protected branch, is kind 3; an irreversible scope or a command outside those tables is kind 4.
    - **HEF-28's standing read-only grants are this.** A read is a row of the fixed table, with its own options only:
      `journalctl`, `systemctl status`, `docker ps|logs`, `docker inspect --format` with a fixed literal, `kubectl
-     get|describe` with `-n`, `-o`, `-l` only (never a secret), `curl -I` to a granted host or localhost, `dig` of a
+     get|describe` with `-n`, `-o`, `-l` only (never a secret), `curl -I` to a granted host, `dig` of a
      granted host, `cat` of a path under a granted `read_paths` prefix (never a secret file name), `ps`, `df`, `free`,
      `git status|log` — locally, or behind `ssh <granted host>`. Tests are a fixed list under each entry's grammar
      (`make test`, `npm test`, `pytest`, `go test`, `cargo test`, `terraform plan`, `ansible-playbook --check`,
      `kubectl apply --dry-run=…`, `kubectl diff`). A program in `sandbox.excludedCommands` is never delegated, except
      `ssh` to a granted host.
-   - **Granted `reversible` and `channels` patterns are exact**: a `*` is a whole word that stands for one argument
-     (never an option, a `NAME=value` or a word starting with `@` or `+`), never the program and never anything after
-     an ssh host — `ssh * systemctl restart api` is fine, `ssh * systemctl restart *` is refused at preview. Every
-     option of `docker`, `kubectl`, `systemctl`, `journalctl`, `curl`, `dig` and `git` in such a command must be on
-     that program's allowlist (`kubectl`: `-n`, `-o`, `-l` and their long forms); anything else is kind 4.
+   - **Granted `reversible` and `channels` commands are exact**: no `*` at all — list each command once, as it will
+     run (`ssh app1 systemctl restart api`); a delegated command matches one only when the two are equal word for word,
+     and a pattern with a `*` is refused at preview. A command that starts with a program running another one (`sudo`,
+     `nice`, `env`, `timeout`, `xargs`, `nohup` …), also behind `ssh <host>`, is kind 4 whatever the grant lists. `ssh`
+     and `curl` inside a granted command reach granted hosts only — a loopback, link-local or metadata address
+     (`localhost`, `127.0.0.1`, `169.254.169.254`) is kind 4 unless `hosts` names it. Every option of `docker`,
+     `kubectl`, `systemctl`, `journalctl`, `curl`, `dig` and `git` in such a command must be on that program's
+     allowlist (`kubectl`: `-n`, `-o`, `-l` and their long forms); anything else is kind 4. A `kinds_add` pattern is
+     matched against the whole command and against the remote command behind `ssh <host>`.
    - **A delegated scope is exact and plain**: words joined by single spaces, each made of `A-Z a-z 0-9 _ . / : = @
      % + , -` — no quotes, no `*`, no `~`, `$`, `;`, `|`, `&`, `<`, `>`, tab or second space. Anything else is
      kind 4 and asked.

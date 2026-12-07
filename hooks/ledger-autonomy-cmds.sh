@@ -9,19 +9,20 @@
 # which changes the grant's sha. The policy (hosts, patterns, read_paths, branch models, excluded) is read from the grant, never from config.
 AU_WORD_RE='^[A-Za-z0-9_./:=@%+,-]+$'   # D6's positive charset: no quote, backslash, ?, *, ~, $, brace or metacharacter
 AU_URL_RE='^https?://([A-Za-z0-9.-]+)(:[0-9]+)?(/[^ @]*)?$'   # curl -I's one URL: no userinfo (user@), so @ ends the host
-# a kinds_add pattern → an anchored regex over the whole command; its * is glob_re's class (hooks/lane-guard.sh:248).
-# Broad on purpose: an added kind ASKS, so matching more only asks more.
-# A granted reversible|channels pattern is EXACT (Amendment A4): each * is a whole word and stands for one word that is
-# no option (no leading - + @) and no assignment (no =: `make deploy SHELL=/tmp/x` ran a program); never the program
-# word, and nothing after an ssh host is a glob — the verify of rework 2 found `ssh * systemctl restart *`'s * spanning
-# words (`ssh app1 curl evil… systemctl restart x`) and `kubectl rollout restart *` carrying `-f <url>` and `--as`.
-# An inexact pattern matches nothing (au_validate refuses it at preview too).
+# a kinds_add pattern → a regex anchored at both ends over the whole command (Amendment A5.4) — and over the remote
+# command behind `ssh <host>` (au_kind_views: `ssh app1 cat …` escaped an added `cat …`, verify of rework 3 F3); its *
+# is glob_re's class (hooks/lane-guard.sh:248). Broad on purpose: an added kind ASKS, so matching more only asks more.
+# A granted reversible|channels command is EXACT (Amendment A5.1): no * at all, and a delegated command matches it only
+# when the two are equal word for word. The one-word * of Amendment A4 still let `/usr/bin/sudo *` run `sudo reboot`
+# and `nice *` carry `ssh evil.example …` (verify of rework 3 F1 F2): a * stood for a program. A pattern with a * grants
+# nothing (au_validate refuses it at preview too).
 # shellcheck disable=SC2016  # a jq program
 AU_GLOB_JQ='def glob_rx: "^" + (split("*") | map(gsub("(?<c>[.^$+?(){}\\[\\]|\\\\])"; "\\\(.c)")) | join("[^;|&<>$`\n]*")) + "$";
-  def exact_ok: split(" ") as $w | ($w | length) > 0 and all($w[]; . == "*" or (contains("*") | not)) and $w[0] != "*"
-    and (if ($w[0] | split("/") | last) == "ssh" then ($w | length) >= 3 and ($w[2:] | all(. != "*")) else true end);
-  def exact_rx: "^" + (split(" ") | map(if . == "*" then "[A-Za-z0-9_./:%,][A-Za-z0-9_./:%,@+-]*"
-    else gsub("(?<c>[.^$+?(){}\\[\\]|\\\\])"; "\\\(.c)") end) | join(" ")) + "$";'
+  def exact_ok: (contains("*") | not) and (split(" ") | length) > 0;'
+# Programs that run another program (Amendment A5.2): a delegated command never starts with one, nor does the remote
+# command behind `ssh <host>` — kind 4, whatever the grant lists
+AU_WRAPPERS=' sudo doas su runuser nice ionice chrt taskset env timeout xargs nohup stdbuf chroot setsid unshare nsenter
+  flock time watch exec command builtin eval busybox systemd-run strace ltrace gdb script parallel firejail bwrap cgexec '
 au_format_literal() { # $1 a word → 0 when it is one of AU_READS' docker inspect --format values, as a whole word
   jq -e --arg w "$1" 'any(.[] | select(.cmd == "docker inspect") | .format[]; . == $w)' <<<"$AU_READS" >/dev/null 2>&1
 }
@@ -39,8 +40,8 @@ au_words_plain() { # $1 a command → 0 when it is words joined by single spaces
   done
 }
 au_in() { jq -e --arg v "$1" --arg k "$2" 'any(.[$k][]; . == $v)' <<<"$3" >/dev/null 2>&1; }   # $1 value, $2 policy key, $3 policy
-au_glob_any() { # $1 a command, $2 reversible|channels, $3 the scope policy → 0 when an exact granted pattern matches the WHOLE command
-  jq -e --arg c "$1" --arg k "$2" "$AU_GLOB_JQ"'any(.[$k][]; . as $p | ($p | exact_ok) and ($c | test($p | exact_rx)))' <<<"$3" >/dev/null 2>&1
+au_glob_any() { # $1 a command, $2 reversible|channels, $3 the scope policy → 0 when a granted command equals it word for word (A5.1)
+  jq -e --arg c "$1" --arg k "$2" "$AU_GLOB_JQ"'any(.[$k][]; exact_ok and . == $c)' <<<"$3" >/dev/null 2>&1
 }
 # Option specs, one word per option: NAME (a flag), NAME:T (its value is the next word), NAME=:T (joined, NAME=value).
 # T is v (a value not starting - @ +), p (a local path), N (digits), F (a --format literal) or a|b|c (exactly one of those).
@@ -98,9 +99,10 @@ au_secret_resource() { # $1 a kubectl get argument → 0 when it names a secret 
   done < <(printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]' | tr ',' '\n')
   return 1
 }
-au_url_ok() { # $1 curl's URL, $2 the scope policy → 0 for http(s)://<granted host|localhost|127.0.0.1>[:<port>][/<path>]
+au_url_ok() { # $1 curl's URL, $2 the scope policy → 0 for http(s)://<granted host>[:<port>][/<path>]
+  # granted hosts only (Amendment A5.3): localhost and 127.0.0.1 passed ungranted before, and a loopback, link-local or
+  # metadata address (169.254.169.254) is reached only when the grant names it
   [[ "$1" =~ $AU_URL_RE ]] || return 1
-  case "${BASH_REMATCH[1]}" in localhost|127.0.0.1) return 0 ;; esac
   au_in "${BASH_REMATCH[1]}" hosts "$2"
 }
 au_dig_ok() { # $1 the scope policy, then dig's arguments → 0 for record types and one name: a granted host or a subdomain of one
@@ -188,11 +190,46 @@ au_prog_opts_ok() { # a command's words → 0 when every option after docker, ku
   # git (by basename, anywhere, behind ssh too) is on that program's list; a joined value (--namespace=x) is read by its
   # name, a joined or clustered short one (-nx, -qH) is no listed option. Applied to a granted reversible or channel
   # command: the fixed reads and tests tables carry their own option grammar (au_walk)
-  local w list=""
+  local w list="" prog=""
   for w in "$@"; do
-    if au_prog_optlist "${w##*/}"; then list=" $AU_OPTS "; continue; fi
+    if au_prog_optlist "${w##*/}"; then list=" $AU_OPTS "; prog="${w##*/}"; continue; fi
     [ -n "$list" ] || continue
+    # after dig, a word starting with @ is an option too: @<server> picks the resolver it asks (verify of rework 3 F8);
+    # after git it is HEAD, which the push grammar guards
+    case "$prog:$w" in dig:@*) return 1 ;; esac
     case "$w" in -*|+*) case "$list" in *" ${w%%=*} "*) ;; *) return 1 ;; esac ;; esac
+  done
+}
+au_wrapped() { # a command's words → 0 when it, or the remote command behind an ssh host, starts with a program that
+  # runs another program (AU_WRAPPERS, by basename: /usr/bin/sudo is sudo) — Amendment A5.2, verify of rework 3 F1 F2
+  local -a w=("$@"); local i
+  for ((i = 0; i < ${#w[@]}; i++)); do
+    { [ "$i" -eq 0 ] || { [ "$i" -ge 2 ] && [ "${w[i-2]##*/}" = ssh ]; }; } || continue
+    case "$AU_WRAPPERS" in *[[:space:]]"${w[i]##*/}"[[:space:]]*) return 0 ;; esac
+  done
+  return 1
+}
+au_curl_urls_ok() { # $1 the scope policy, then the words after curl → 0 when every argument is a granted host's URL
+  local p="$1" a; shift
+  while [ $# -gt 0 ]; do
+    a="$1"; shift
+    case "$a" in
+      -X|-H|-d|--data|--max-time) [ $# -eq 0 ] || shift ;;   # the value of a valued option on curl's list
+      -*) ;;
+      *) au_url_ok "$a" "$p" || return 1 ;;
+    esac
+  done
+}
+au_granted_hosts_ok() { # $1 the scope policy, then a granted command's words → 0 when every ssh, wherever it stands,
+  # reaches a granted host with no option after it, and every curl only http(s) URLs of granted hosts (Amendment A5.3):
+  # the host guard ran on the first word only, so `nice ssh evil.example …` and a granted curl to 169.254.169.254
+  # reached ungranted hosts (verify of rework 3 F2 F4)
+  local p="$1" i; shift; local -a w=("$@")
+  for ((i = 0; i < ${#w[@]}; i++)); do
+    case "${w[i]##*/}" in
+      ssh) [ $((i + 2)) -lt ${#w[@]} ] && [ "${w[i+2]:0:1}" != - ] && au_ssh_host_ok "${w[i+1]}" "$p" || return 1 ;;
+      curl) au_curl_urls_ok "$p" "${w[@]:i+1}" || return 1 ;;
+    esac
   done
 }
 au_granted_class() { # $1 a command, $2 the scope policy → prints reversible|channel when an exact granted pattern
@@ -203,12 +240,14 @@ au_cmd_class() { # $1 a command, $2 the scope policy → prints read|test|revers
   local cls; local -a w
   au_words_plain "$1" || return 1   # before any table and before a reversible/channels match (D6)
   read -r -a w <<<"$1"
+  ! au_wrapped "${w[@]}" || return 1   # Amendment A5.2: never through sudo, nice, env, timeout … whatever is granted
   # ssh's host is checked before any pattern: a granted `ssh * systemctl restart *` let ssh reach any host (round 2 F4)
   # by its basename (round 4 F4, as git got in round 3 F15): a granted `/usr/bin/ssh * …` reached any host.
   # ssh takes no option (D6), after the host either: OpenSSH parses options again there, so a granted
   # `ssh * systemctl restart *` ran `ssh app1 -oProxyCommand=/tmp/x …` — a local program (verify review F1)
   if [ "${w[0]##*/}" = ssh ]; then [ "${#w[@]}" -ge 3 ] && [ "${w[2]:0:1}" != - ] && au_ssh_host_ok "${w[1]}" "$2" || return 1; fi
-  if cls=$(au_granted_class "$1" "$2"); then au_prog_opts_ok "${w[@]}" || return 1   # Amendment A4: each option on its program's list
+  if cls=$(au_granted_class "$1" "$2"); then   # Amendment A4: each option on its program's list; A5.3: granted hosts only
+    au_prog_opts_ok "${w[@]}" && au_granted_hosts_ok "$2" "${w[@]}" || return 1
   elif [ "${w[0]}" = ssh ]; then   # ssh <granted host> <read>: only the reads table applies behind ssh
     [ "${#w[@]}" -ge 3 ] && au_ssh_host_ok "${w[1]}" "$2" && au_read_ok "$2" "${w[@]:2}" || return 1
     au_in "${w[2]}" excluded "$2" && return 1   # ssh itself is the one excluded program a delegated read may start
@@ -233,7 +272,7 @@ au_cmd_classes() { # $1 JSON array of commands, $2 the scope policy → one line
   # NUL-joined in a bash variable, where bash drops the NULs and two commands become one (Sketch 2)
   while IFS= read -r cmd; do
     c=$(au_cmd_class "$cmd" "$2") && [ -n "$c" ] \
-      || { au_line "kind 4: dangerous — '$(au_shown "$cmd")' is not an exact, plain, delegable command (a read from the fixed table with its options, the fixed tests list under its grammar, or a granted reversible or channel pattern; granted hosts only; nothing excluded from the sandbox)"; return; }
+      || { au_line "kind 4: dangerous — '$(au_shown "$cmd")' is not an exact, plain, delegable command (a read from the fixed table with its options, the fixed tests list under its grammar, or a granted reversible or channel command, word for word; no wrapper program such as sudo or nice; granted hosts only; nothing excluded from the sandbox)"; return; }
     cls=$(au_max_class "$cls" "$c")
   done < <(jq -r '.[]' <<<"$1")
   au_line "delegable:$cls"
@@ -324,13 +363,22 @@ au_scope_policy() { # $1 the grant → its policy for any scope: every board rep
        protected: ([$bm[] | (.protected // [])[]] | map(strings | select(length > 0)) | unique),
        excluded: ([$X[][]] | map(strings) | unique)}'
 }
+au_kind_views() { # $1 JSON array of commands → the same commands, then each remote command behind `ssh <host>`, as a
+  # JSON array: an added kind is matched against every view, each anchored at both ends (A5.4, verify of rework 3 F3)
+  local c i; local -a w
+  { jq -r '.[]' <<<"$1"
+    while IFS= read -r c; do
+      read -r -a w <<<"$c"
+      for ((i = 0; i + 2 < ${#w[@]}; i++)); do [ "${w[i]##*/}" != ssh ] || (IFS=' '; printf '%s\n' "${w[*]:i+2}"); done
+    done < <(jq -r '.[]' <<<"$1"); } | jq -Rsc 'split("\n") | map(select(length > 0))'
+}
 au_classify_action() { # $1 action JSON, $2 the grant → one line; rc 0 delegable, 3 a kind, 1 an internal error (Sketch 2)
-  local cs pol ka k c
+  local cs pol ka k c vs
   cs=$(jq -c '[.scope.commands[]? | if type == "string" then . else .cmd end | strings]' <<<"$1") && [ -n "$cs" ] || return 1
-  pol=$(au_scope_policy "$2") && [ -n "$pol" ] && ka=$(jq -c '.kinds_add' <<<"$pol") || return 1
+  pol=$(au_scope_policy "$2") && [ -n "$pol" ] && ka=$(jq -c '.kinds_add' <<<"$pol") && vs=$(au_kind_views "$cs") && [ -n "$vs" ] || return 1
   # 1. added kinds first (FR-015): the person asked for these to be asked, whatever class they would otherwise have
   # shellcheck disable=SC2016  # a jq program
-  k=$(jq -r --argjson ka "$ka" "$AU_GLOB_JQ"'first(.[] as $c | $ka[] | select(any(.match[]; . as $m | $c | test($m | glob_rx))) | .name) // empty' <<<"$cs") || return 1
+  k=$(jq -r --argjson ka "$ka" "$AU_GLOB_JQ"'first(.[] as $c | $ka[] | select(any(.match[]; . as $m | $c | test($m | glob_rx))) | .name) // empty' <<<"$vs") || return 1
   [ -z "$k" ] || { au_line "kind $k — a command matches the added kind '$k' (orchestrate.autonomy.kinds_add)"; return; }
   # 2. kind 3: a train or merge scope, or a command naming a guarded branch by whole token
   case "$(jq -r '.scope.kind // empty' <<<"$1")" in

@@ -110,11 +110,11 @@ au_fresh() { # au_fresh <label> — the grant matches again
   grep -qF 'matches the current policy' <<<"$(au_lg autonomy show 2>&1)" || { bad "$1: the grant must match again (autonomy-policy/FR-003)"; au_fail=1; }
 }
 au_fresh "the grant as given"
-au_cfg '{"hosts": ["app1", "app2"], "reversible": ["make deploy-dev"], "channels": ["tg-queue send *"], "read_paths": ["/var/log/app"]}'
+au_cfg '{"hosts": ["app1", "app2"], "reversible": ["make deploy-dev"], "channels": ["tg-queue send release-notes-42"], "read_paths": ["/var/log/app"]}'
 au_stale "a host added to orchestrate.autonomy" hosts; au_cfg "$AU_POL"; au_fresh "the config restored"
 au_cfg "$AU_POL" '{"integration": "dev", "environments": ["dev", "qa", "stg", "main"]}'
 au_stale "an environment added to the branch model" branches; au_cfg "$AU_POL"; au_fresh "the branch model restored"
-au_cfg '{"hosts": ["app1"], "reversible": ["make deploy-dev"], "channels": ["tg-queue send *"], "read_paths": ["/var/log/app", "/srv/logs"]}'
+au_cfg '{"hosts": ["app1"], "reversible": ["make deploy-dev"], "channels": ["tg-queue send release-notes-42"], "read_paths": ["/var/log/app", "/srv/logs"]}'
 au_stale "a read_paths prefix added" read_paths; au_cfg "$AU_POL"; au_fresh "read_paths restored"
 printf '{"sandbox": {"excludedCommands": ["docker *"]}}\n' > "$AU_W/.claude/settings.json"
 au_stale "docker newly excluded from the sandbox in the repo's settings" excluded
@@ -134,7 +134,7 @@ rm -f "$AU_W/.claude/settings.local.json"
 head_ "Autonomy security: a stale grant delegates nothing (HEF-61, call sites)"
 au_fail=0
 au_entry OP-30 '.item_kind = "op" | .phase = "queued"'
-au_cfg '{"hosts": ["app1", "app2"], "reversible": ["make deploy-dev"], "channels": ["tg-queue send *"], "read_paths": ["/var/log/app"]}'
+au_cfg '{"hosts": ["app1", "app2"], "reversible": ["make deploy-dev"], "channels": ["tg-queue send release-notes-42"], "read_paths": ["/var/log/app"]}'
 au_s0="$(au_sums "$AU_LD/OP-30.json")"
 au_ledger_fails "op close OP-30 --outcome-file $RF --by orchestrator" "no matching autonomy grant" "a delegated op close under a stale grant (autonomy-policy/FR-003)" \
   && { grep -qF hosts <<<"$AU_O" || { bad "the stale-grant refusal names the mismatch (hosts) (autonomy-policy/FR-003)"; au_fail=1; }; }
@@ -282,10 +282,12 @@ kind 4|FR-005|ssh app1 make deploy-dev
 delegable:read|FR-005|ssh app1 df -h
 delegable:read|FR-005|ssh ops@app1 journalctl -u api -n 50
 delegable:read|FR-005|curl -I -s http://app1:8080/health
-delegable:read|FR-005|curl -I http://localhost/
+kind 4|FR-005|curl -I http://localhost/
+kind 4|FR-005|curl -I http://127.0.0.1:8080/health
+kind 4|FR-005|curl -I http://169.254.169.254/latest/meta-data
 delegable:read|FR-005|dig +short A api.app1
 EOF
-[ "$au_fail" -eq 0 ] && ok "an ungranted ssh, curl or dig host, userinfo, an ssh option, a remote-selecting option, a test or reversible pattern behind ssh are kind 4; granted hosts read (autonomy-policy/FR-005)"
+[ "$au_fail" -eq 0 ] && ok "an ungranted ssh, curl or dig host (localhost, 127.0.0.1 and 169.254.169.254 too: Amendment A5.3), userinfo, an ssh option, a remote-selecting option, a test or reversible pattern behind ssh are kind 4; granted hosts read (autonomy-policy/FR-005)"
 
 # autonomy-policy/FR-005
 head_ "Autonomy security: approve scopes — secret reads: kubectl get secret in any letter case, an unrestricted docker inspect, cat outside read_paths (HEF-61)"
@@ -392,7 +394,8 @@ au_bmut 's/^  \[ "\${1:-}" = pytest \] || return 1; shift; au_walk .*$/  [ "${1:
 au_bmut 's/ && \[ "\${#AU_POS\[@\]}" -eq 1 \] && au_value_ok p "\${AU_POS\[0\]}"; return ;;/; return ;;/' 'ansible-playbook --check site.yml other.yml' "the one-playbook rule removed, yet two playbooks were still refused (FR-006)"
 au_bmut '/^au_ssh_host_ok()/,/^}/s/"\${h##\*@}"/"${h%%@*}"/' 'ssh app1@evil df -h' "ssh's host taken before the @, yet ssh app1@evil was still refused (FR-005)"
 au_bmut '/^au_url_ok()/,/^}/s/^  au_in "\${BASH_REMATCH\[1\]}" hosts "\$2"$/  true/' 'curl -I http://evil.example/' "curl's host check removed, yet an ungranted URL host was still refused (FR-005)"
-au_bmut 's/def exact_rx: "\^" + /def exact_rx: "" + /' 'ssh app1 make deploy-dev' "the reversible match no longer anchored at the start, yet make deploy-dev behind ssh was still refused (FR-005)"
+au_bmut 's/exact_ok and \. == \$c)/exact_ok and ($c | endswith(.)))/' 'ssh app1 make deploy-dev' "the granted match no longer whole (a suffix), yet make deploy-dev behind ssh was still refused (FR-005, A5.1)"
+au_bmut 's/exact_ok and \. == \$c)/exact_ok and ($c | startswith(.)))/' 'make deploy-dev extra' "the granted match no longer whole (a prefix), yet make deploy-dev extra was still refused (FR-005, A5.1)"
 au_bmut 's/au_secret_resource "\$a" && return 1/false \&\& return 1/' 'kubectl get secrets' "the secret-resource refusal removed, yet kubectl get secrets was still refused (FR-005)"
 au_bmut "/^au_secret_resource()/,/^}/s/tr '\[:upper:\]' '\[:lower:\]' | //" 'kubectl get Secrets' "the secret match made case-sensitive, yet kubectl get Secrets was still refused (FR-005)"
 au_bmut 's/^    format) au_has --format "\$@" ;;/    format) true ;;/' 'docker inspect api' "docker inspect's required --format removed, yet an unrestricted docker inspect was still refused (FR-005)"

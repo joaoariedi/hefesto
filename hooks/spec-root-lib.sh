@@ -147,8 +147,18 @@ plan_question_write() {
 # A hard link is made by link(2), which never follows <dest> and fails when <dest> exists in any form (ln -n: a link
 # to a folder is not entered); <dest> is then checked to be a regular file, and the staged name in the ledger folder
 # is removed. The staged file is in the ledger folder, which a planner cannot write. 1 (nothing placed) otherwise.
+# Across filesystems link(2) fails (EXDEV: the ledger under ~/.cache, the worktree on another disk), and no question
+# file was ever placed there (verify of rework 3 F5): then the text is copied under an unguessable name in <dest>'s own
+# folder — created by noclobber, so on a fresh name O_EXCL refuses anything planted there — and that copy is linked.
 plan_regular_place() {
-  ln -n "$1" "$2" 2>/dev/null && [ -f "$2" ] && [ ! -L "$2" ] || return 1
+  local t rc
+  if ! ln -n "$1" "$2" 2>/dev/null; then
+    [ ! -e "$2" ] && [ ! -L "$2" ] || return 1
+    t="${2%/*}/.stage.$$.$RANDOM$RANDOM"
+    ( set -C; cat "$1" > "$t" ) 2>/dev/null && [ -f "$t" ] && [ ! -L "$t" ] && ln -n "$t" "$2" 2>/dev/null; rc=$?
+    rm -f "$t"; [ "$rc" -eq 0 ] || return 1
+  fi
+  [ -f "$2" ] && [ ! -L "$2" ] || return 1
   rm -f "$1"
 }
 plan_regular_write() { # <staged path in the ledger folder> <dest> < text → 0 when <dest> holds the text as a regular file
