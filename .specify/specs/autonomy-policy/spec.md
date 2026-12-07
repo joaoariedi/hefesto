@@ -1,5 +1,24 @@
 # Spec: autonomy-policy
 
+## Amendment A5 (owner, 2026-12-07) — read before Amendment A4
+
+Verify of rework 2 reproduced bypasses through `*` in granted `reversible` and `channels` commands: a granted
+`/usr/bin/sudo *` let `sudo reboot` through, `nice ssh evil.example …` passed, and a curl to the cloud-metadata
+address passed. Remove the wildcard class:
+
+1. **Granted `reversible` and `channels` commands carry no `*` at all.** The person lists each command exactly, once,
+   in the grant. `autonomy preview` refuses a pattern with `*`, and a delegated command matches a granted one only
+   when the two are equal word for word.
+2. **No wrapper programs.** A delegated command never starts with a program that runs another program (`sudo`,
+   `nice`, `env`, `timeout`, `xargs`, `nohup`, `stdbuf`, `ionice`, `chroot`, `doas` …). Such a command is kind 4.
+3. **curl and ssh reach only granted hosts**, in reads and in granted commands alike. A link-local, loopback or
+   metadata address (`169.254.0.0/16`, `127.0.0.0/8`, `::1`, `fd00::/8`) is kind 4 unless it is named in the grant.
+4. **`kinds_add` patterns match the whole command**, anchored at both ends.
+5. **A `{kind: 1}` question is never delegable,** answered (`→ A:`) or not. It stays the person's (A3).
+
+Each change gets a regression test and a mutant. Then verify. Task T031 implements this.
+
+
 ## Amendment A4 (owner, 2026-12-07) — read before Amendment A3
 
 The Opus verify, rework 2, found the deny-list class again: kubectl's `--as` and `--token` were not refused, and a
