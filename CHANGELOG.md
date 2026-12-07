@@ -37,7 +37,52 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+### Upgrade
+
+- Run `hefesto-setup.sh` again in each project, in a terminal, and reopen the lanes: it allows the delegable verbs'
+  `--by orchestrator` form, keeps an ask rule on their `--reviewed-by-human` form, adds the asks for
+  `ledger.sh autonomy grant` and `revoke`, and drops the old `unblock … --merge-sha` and `record … --rfc` asks.
+- Nothing is delegated until you sign the grant: the orchestrator shows `ledger.sh autonomy preview` once as a kind 1
+  form, and **Turn on** runs `ledger.sh autonomy grant --sha <12+> --reviewed-by-human --by <name>`.
+
 ### Added
+
+- **Who decides: the person decides four kinds, the orchestrator the rest** (HEF-61; `hooks/ledger-autonomy.sh`,
+  `hooks/ledger-autonomy-cmds.sh`, `commands/hef.orchestrate.md`, `docs/install.md` §7 step 8d). The four kinds:
+  1 architecture/security, 2 task kind/priority, 3 promotion, 4 dangerous step — plus any
+  `orchestrate.autonomy.kinds_add`. Every form is labelled `kind <n> · <name>`, and the person's command passes
+  `--decision-kind <n>`; no routine check-in is asked. Each delegable verb takes one of two **decider forms**:
+  `--reviewed-by-human --by <name>` (the person, a dialog) or `--by orchestrator` (delegated, no dialog), and the
+  record carries `by`, `decider` and `autonomy_class` or `decision_kind`.
+- **The autonomy grant** (`ledger.sh autonomy preview | grant --sha <12+> --reviewed-by-human --by <name> | revoke
+  --reviewed-by-human --by <name> | show | classify <subcommand> <args…>`). Config alone delegates nothing: the grant
+  pins `orchestrate.autonomy` (`hosts`, `reversible`, `channels`, `read_paths`, `kinds_add`), the fixed reads and
+  tests tables, each board repo's branch model and its `sandbox.excludedCommands` programs; any change makes it stale
+  and every `--by orchestrator` form is refused until it is granted again. A malformed `orchestrate.autonomy` is
+  refused naming the key.
+- **A deterministic classifier** decides what `--by orchestrator` may do: `unblock <id> --merge-sha <sha>`
+  (`merge-record`), `record <id> --rfc` (`rfc`), `revise` (`rework`), `op close|drop` on an op (`owned-op`),
+  `answer` when every planner question is tagged `{kind: none}`, and `approve` when every scope command is a read
+  from the fixed table, a test from the fixed list, or a granted reversible or channel pattern. A train or merge
+  scope, or a command naming the final branch, an environment, `main`/`master` or a protected branch, is kind 3;
+  anything else is kind 4 and asked. HEF-28's standing read-only grants fold in as the fixed reads table
+  (`journalctl`, `systemctl status`, `docker ps|logs|inspect --format`, `kubectl get|describe` with `-n`, `-o`, `-l`
+  only and never a secret, `curl -I`, `dig`, `cat` under a granted `read_paths` prefix, `ps`, `df`, `free`,
+  `git status|log`), locally or behind `ssh <granted host>`. A granted reversible or channel command is exact
+  (Amendment A5): no `*`, matched word for word; a wrapper program (`sudo`, `nice`, `env`, `timeout` …) is kind 4;
+  `ssh` and `curl` reach granted hosts only, `localhost` and the metadata address included; every option of `docker`,
+  `kubectl`, `systemctl`, `journalctl`, `curl`, `dig` and `git` must be on that program's allowlist. A `kinds_add`
+  pattern also matches the remote command behind `ssh <host>`, and an answered `{kind: 1}` question stays the person's.
+- The planner commands tag every open question `{kind: 1|2|3|4|<added>|none}`, and a real architecture or security
+  alternative is raised as `{kind: 1}`, never decided in the plan. Two evals guard it:
+  `orchestrator-delegates-routine` and `planner-raises-kind-1`.
+- The trust model (Amendment A2): the orchestrator session is the person's agent, and question tags are hints it
+  reads, not a security boundary. Every answer record carries `question_sha256`, the hash of the question it answered.
+  The mechanical guards stay: a git push is delegable only as a bare `git push origin <branch>` (`/usr/bin/git push` and
+  `ssh <host> git push` are kind 3), and an approved push gets no run-time grant once the lane's repository sets
+  `push.default upstream` or a `remote.origin.push` refspec. A delegated `answer` or `revise` keeps the stall counters.
+  A launched worker is refused `record --body-file|--body-from-board` in every project. The plan launcher refuses a
+  symlinked `.questions` folder or file name.
 
 - **`docs/upgrade.html`, the upgrade runbook as one page** (English or Portuguese, macOS or Linux, chosen at the top
   or by `#pt-linux`-style links): let Claude guide it with `SETUP.md`, or the installer by hand, what to do depending
@@ -64,6 +109,25 @@ it is what caught the hand-bumped era:
 
 ### Changed
 
+- **Breaking: `supersede` takes its target as `--with <id2>`** (HEF-61). `--by` now names the decider on every
+  verb; `supersede <id> --by <id2>` is refused with a message naming `--with <id2>` and
+  `--reviewed-by-human --by <name>`. The target is recorded as `.terminal.with`; old entries keep `.terminal.by`.
+- **Breaking: the person's form is required on the lifecycle verbs** (HEF-61). `drop`, `fold`, `supersede` and
+  `reopen` need `--reviewed-by-human --by <name>` (`reopen` is person-only, the owner's decision of 2026-12-05) and
+  refuse `--by orchestrator`; they record the name given (`terminal.by_person`, `followups[].by`) with
+  `decider: "person"`, no longer `$USER`. The bookkeeping verbs — `approve`, `answer`, `revise`, `op close`,
+  `op drop`, `unblock --merge-sha`, `record --rfc` — need a decider form: neither form, both, a name without
+  `--reviewed-by-human`, or `orchestrator` as a person's name is refused.
+- **A delegated scope is exact and plain** (HEF-61). For `approve … --by orchestrator`, every command of the scope is
+  words joined by single spaces, each in `[A-Za-z0-9_./:=@%+,-]` (the fixed `docker inspect --format` literals the one
+  exception): no quotes, no `*`, no tab, no shell metacharacter. Anything else is kind 4 and asked.
+  The one delegable `git push` is `git push origin <branch>` — four words, a plain ref naming no guarded branch;
+  any option, `:` refspec, other remote, or a repo whose `push.default upstream` / `remote.origin.push` remaps it is
+  kind 3. An `ssh` host is checked before any granted pattern, and `sandbox.excludedCommands` entries in the prefix
+  form (`docker:*`) and an external board's own settings are pinned.
+- **A planner's questions are written under the spec folder** (HEF-61). The plan launcher writes a blocked planner's
+  question file to `<spec_dir>/.questions/`, so an all-`{kind: none}` block can be answered `--by orchestrator`;
+  an answer or revise recorded that way reaches the planner as the orchestrator's, never the person's.
 - **`SETUP.md` guides an upgrade to the end, not only the wizard run.** Step 1 also lists the wizard's last
   backups (`backup: … hefesto=<version>`), so after the restart Claude still knows the version the engineer came
   from. A new Step 3b relays only the CHANGELOG's Upgrade, Upgrading, Breaking and Migration notes between that

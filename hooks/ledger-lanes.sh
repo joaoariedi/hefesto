@@ -2,7 +2,8 @@
 # ledger-lanes.sh — the lanes-v2 helpers (register, the person-only plan approval, the RFC pin), SOURCED by
 # ledger.sh; never run on its own. Kept apart because ledger.sh is past the 500-code-line limit
 # (rules/code-quality.md), the same way board-lib.sh was. Uses ledger.sh's globals: ID, E, DIR, HERE,
-# SPEC_DIR, REVIEWED, RBY, and its die / write_entry / is_external.
+# SPEC_DIR, REVIEWED, RBY, DKIND, VARGS (an arm's arguments as given), HAVE_SIG, and its die / write_entry / is_external;
+# ledger-autonomy.sh's decider_gate, decider_gate_person_only, decider_json and au_tags_print (HEF-61).
 
 lanes_sha256() { { sha256sum 2>/dev/null || shasum -a 256; } < "$1" | cut -c1-64; }
 
@@ -61,13 +62,11 @@ register_gh_args() { # $1 id, $2 status-board.sh → REG_GH=(--url <u> [--intake
 # The intake gate's rules for any person-only clear: never from inside a launched worker, and a name. The
 # dialog is the gate — the --reviewed-by-human form is a signature ask rule (hefesto-setup.sh; the bare `unblock` and
 # `release` are allowlisted, the flag never is — HEF-27), and lane-guard.sh denies the flag spelled to dodge it.
+# HEF-61: a thin wrapper over decider_gate_person_only (ledger-autonomy.sh) — the worker refusal, the lane check, the
+# name shape, and 'orchestrator' never taken for a person's name. Kept for plan approval and release, which stay
+# person-only; the delegable verbs (answer, revise, approve, op close|drop) call decider_gate instead.
 person_gate() { # $1 kind, $2 verb (default unblock)
-  local v="${2:-unblock}"
-  [ -z "${HEFESTO_WORKER:-}" ] || [ "$HEFESTO_WORKER" = 0 ] \
-    || die "ledger $v $ID: $1 is never cleared from inside a launched worker — a person runs it from their own session"
-  [ -z "$RBY" ] && [ "$REVIEWED" = 1 ] && [ -t 0 ] && RBY="${USER:-$(id -un 2>/dev/null)}"
-  [ "$REVIEWED" = 1 ] && [[ "$RBY" =~ ^[A-Za-z0-9]([A-Za-z0-9._@\ -]{0,62}[A-Za-z0-9._@-])?$ ]] \
-    || die "ledger $v $ID: $1 needs --reviewed-by-human --by <your name> — a person read it and answers the permission prompt for this command; never allowlist the --reviewed-by-human form"
+  decider_gate_person_only "$1" "${2:-unblock}"
 }
 
 # human:plan-approval (FR-006): a person approves a background plan. The planner's own /hefesto:hef.review writes
@@ -82,10 +81,10 @@ plan_approval_clear() {
   if [ -n "$p" ]; then
     [ -f "$p" ] || die "ledger unblock $ID: the item's RFC $p is gone — restore it, or drop the rfc: line and re-plan"
     now=$(lanes_sha256 "$p")
-    [ "$now" = "$pin" ] || die "ledger unblock $ID: the RFC $p changed since the plan was made from it — bring spec, plan and tasks in line with it in the item's folder, re-pin it (ledger.sh record $ID --rfc), then approve"
+    [ "$now" = "$pin" ] || die "ledger unblock $ID: the RFC $p changed since the plan was made from it — bring spec, plan and tasks in line with it in the item's folder, re-pin it (ledger.sh record $ID --rfc --by orchestrator), then approve"
   fi
-  jq --arg by "$RBY" --arg s "$now" '.blocked_on = null | .attempts = 0 | .role_attempts = {}
-    | .reviewed = ((.reviewed // []) + [{kind: "human:plan-approval", by: $by, at: (now | todate)} + (if $s != "" then {rfc_sha: $s} else {} end)])
+  jq --arg by "$RBY" --arg s "$now" --argjson dz "$(decider_json)" '.blocked_on = null | .attempts = 0 | .role_attempts = {}
+    | .reviewed = ((.reviewed // []) + [{kind: "human:plan-approval", by: $by, at: (now | todate)} + $dz + (if $s != "" then {rfc_sha: $s} else {} end)])
     | if .phase == "plan-review" then .phase = "tasks" else . end' <<<"$E" | write_entry "$ID" || exit 1
   echo "$ID plan approved by $RBY — phase $(jq -r 'if .phase == "plan-review" then "tasks" else .phase end' <<<"$E")"
 }
@@ -98,7 +97,23 @@ rfc_pin() { # [$1 snapshot file]
   p=$("$HERE/status-board.sh" --item-rfc "$ID" 2>"$err") || { local m; m=$(cat "$err"); rm -f "$err"; die "$m"; }
   rm -f "$err"
   [ -n "$p" ] || die "ledger record $ID --rfc: the item has no rfc: line"
-  E=$(jq --arg p "$p" --arg s "$(lanes_sha256 "${1:-$p}")" '.source.rfc = {path: $p, sha256: $s}' <<<"$E") || die "ledger record $ID --rfc: cannot write the pin"
+  # HEF-61 FR-009: a pin made under a decider form records who decided it (decider_json is {} for the launcher's snapshot)
+  E=$(jq --arg p "$p" --arg s "$(lanes_sha256 "${1:-$p}")" --argjson dz "$(decider_json)" '.source.rfc = ({path: $p, sha256: $s} + $dz)' <<<"$E") || die "ledger record $ID --rfc: cannot write the pin"
+}
+# record's decider (HEF-61 FR-001, plan T009): the decider form belongs to --rfc alone. --by orchestrator beside a kind
+# change or an item re-hash is person-only (kind 4); one person form on --rfc --item-kind signs both; a bare --rfc names
+# no decider and is refused. Runs after record's loop and before rfc_pin and the write, so a refusal writes nothing.
+record_decider() { # $1 1 when --rfc, $2 1 when --item-kind, $3 1 when --body-file|--body-from-board; then record's arguments
+  local rfc="$1" kind="$2" body="$3"; shift 3
+  # shellcheck disable=SC2034  # reset for decider_json (ledger-autonomy.sh): no gate ran yet, so a pin records no decider
+  DECIDER="" AU_CLASS=""
+  # round 3 F16 (Amendment A2): a re-hash is the person's word on the item text, so a launched worker is refused it in
+  # every project — before, only a --lanes project's ask rule stood between a worker and a re-hash of text it edited
+  [ "$body" = 0 ] || am_not_worker "record $ID --body-file|--body-from-board"
+  [ "$REVIEWED" = 1 ] || [ "$RBY" != orchestrator ] || [ "$kind$body" = 00 ] \
+    || die "ledger record $ID: kind 4: record --item-kind, --body-file and --body-from-board are person-only — ask the person in a form (--reviewed-by-human --by <their name>)"
+  if [ "$kind" = 1 ] && [ "$HAVE_SIG" = 1 ]; then decider_gate_person_only human:record record
+  elif [ "$rfc" = 1 ]; then decider_gate human:rfc record "$ID" "$@"; fi
 }
 
 # --- lanes-v3: the decisions the orchestrator lane asks as forms (FR-012..014) ---------------------------
@@ -119,6 +134,11 @@ questions_item() {
   [ -n "$body" ] || die "ledger questions $ID: no open question found (spec_dir '${sd:-none}', question file '${qp:-none}') — read the item's folder"
   nonce="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)"
   printf '<<<untrusted-questions-begin %s %s\n%s\nuntrusted-questions-end %s>>>\n' "$ID" "$nonce" "$body" "$nonce"
+  # HEF-61 D5: each planner question's kind tag, read from the full sources as the answer classifier reads them (a tag
+  # past the 40-line view above is still shown); outside the untrusted block — it prints only 1-4, none, a granted
+  # kinds_add name or "unclassified", never the file's own text. An if, not a one-line case
+  # (the quality gate of rework 2: lizard counted questions_item as 176 lines with that case as its last statement)
+  if [ "$k" = human:clarify ] || [ "$k" = human:plan-review ]; then au_tags_print "$sd" "$qp"; fi
 }
 lanes_take_text() { # $1 file, or "" / "-" for stdin; $2 destination; $3 verb
   if [ -n "$1" ] && [ "$1" != - ]; then [ -f "$1" ] || die "ledger $3 $ID: file not found: '$1'"; cat -- "$1" > "$2"
@@ -130,17 +150,32 @@ lanes_echo_text() { # $1 the stored copy → printed back delimited, so the pers
   # the --file form's dialog shows a path, not the text)
   printf 'recorded (sha256 %s):\n<<<recorded-begin\n' "$(lanes_sha256 "$1" | cut -c1-12)"; cat -- "$1"; printf '\nrecorded-end>>>\n'
 }
+answer_question_sha() { # → sha256 of the text the answer classifier read for this block: spec.md, then the question
+  # file, byte for byte; empty (recorded null) when neither exists. Code review round 4 F10: hashing the upper-case
+  # markers alone, or the question file alone, recorded the empty string's hash for Q<n>: questions and one hash for
+  # two different spec questions — the whole sources are what au_question_tags reads, so they are what is pinned
+  local qp sd s=""; qp=$(jq -r '.blocked_on.question_path // empty' <<<"$E"); sd=$(entry_spec_dir "$E")
+  [ -n "$sd" ] && [ -f "$sd/spec.md" ] && s="$sd/spec.md"; [ -n "$qp" ] && [ -f "$qp" ] || qp=""
+  [ -n "$s$qp" ] || return 0
+  cat -- ${s:+"$s"} ${qp:+"$qp"} | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64
+}
 answer_item() { # $1 file|-
   local k n dst
   k=$(jq -r '.blocked_on.kind // empty' <<<"$E")
   case "$k" in human:clarify|human:plan-review) ;; *) die "ledger answer $ID: it waits on ${k:-nothing} — answers clear human:clarify or human:plan-review only" ;; esac
-  person_gate "$k" answer
+  # HEF-61: the person's form or the delegated one (the classifier reads the entry; answer stays asked until phase B)
+  decider_gate "$k" answer "$E"
   n=$(( $(jq '.answers // [] | length' <<<"$E") + 1 )); dst="$DIR/$ID.answers-$n.md"
   lanes_take_text "$1" "$dst" answer
   # question: the file of the block this answer clears — a ruling pairs on it (HEF-57 verify: pairing by count alone
   # let an answer to a swapped-in question rule on a dispute)
-  jq --arg p "$dst" --arg s "$(lanes_sha256 "$dst")" --arg by "$RBY" --arg k "$k" \
-    '(.blocked_on.question_path // null) as $q | .role_attempts = {} | .blocked_on = null | .attempts = 0 | .answers = ((.answers // []) + [{path: $p, sha256: $s, by: $by, kind: $k, question: $q, at: (now | todate)}])' <<<"$E" | write_entry "$ID" || exit 1
+  # HEF-61 Amendment A2: the question text's sha256 rides on the record (tags are hints; the hash is the audit trail).
+  # Round 3 F12: a delegated answer keeps the stall counters — only the person's clear resets them, so an
+  # orchestrator-planner loop still meets the three-plan-claims cap
+  jq --arg p "$dst" --arg s "$(lanes_sha256 "$dst")" --arg by "$RBY" --arg k "$k" --arg qs "$(answer_question_sha)" --argjson dz "$(decider_json)" \
+    '(.blocked_on.question_path // null) as $q | (if $dz.decider == "orchestrator" then . else .role_attempts = {} | .attempts = 0 end)
+     | .blocked_on = null | .answers = ((.answers // []) + [{path: $p, sha256: $s, by: $by, kind: $k, question: $q,
+       question_sha256: (if $qs == "" then null else $qs end), at: (now | todate)} + $dz])' <<<"$E" | write_entry "$ID" || exit 1
   echo "$ID answered by $RBY ($k cleared) — the planner resumes with the answers on its next pass"
   lanes_echo_text "$dst"
 }
@@ -149,11 +184,12 @@ revise_item() { # $1 file|-
   k=$(jq -r '.blocked_on.kind // empty' <<<"$E"); ph=$(jq -r '.phase' <<<"$E")
   [ "$k" = human:plan-approval ] || die "ledger revise $ID: it waits on ${k:-nothing} — revise answers a plan waiting on human:plan-approval"
   case "$ph" in plan-review|tasks) ;; *) die "ledger revise $ID: phase $ph — a build has started; revise applies before it (plan-review or tasks)" ;; esac
-  person_gate "$k" revise
+  # HEF-61: the person's form or the delegated one (rework: reversible); VARGS is the arm's arguments as given
+  decider_gate "$k" revise "$ID" ${VARGS[@]+"${VARGS[@]}"}
   n=$(( $(jq '.revisions // [] | length' <<<"$E") + 1 )); dst="$DIR/$ID.notes-$n.md"
   lanes_take_text "$1" "$dst" revise
-  jq --arg p "$dst" --arg s "$(lanes_sha256 "$dst")" --arg by "$RBY" \
-    '.blocked_on = null | .attempts = 0 | .role_attempts = {} | .phase = "intake" | .revisions = ((.revisions // []) + [{path: $p, sha256: $s, by: $by, at: (now | todate)}])' <<<"$E" | write_entry "$ID" || exit 1
+  jq --arg p "$dst" --arg s "$(lanes_sha256 "$dst")" --arg by "$RBY" --argjson dz "$(decider_json)" \
+    '.blocked_on = null | (if $dz.decider == "orchestrator" then . else .attempts = 0 | .role_attempts = {} end) | .phase = "intake" | .revisions = ((.revisions // []) + [{path: $p, sha256: $s, by: $by, at: (now | todate)} + $dz])' <<<"$E" | write_entry "$ID" || exit 1
   echo "$ID sent back to the planner by $RBY — it revises spec, plan and tasks to the notes, then waits for approval again"
   lanes_echo_text "$dst"
 }

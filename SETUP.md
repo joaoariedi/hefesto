@@ -376,8 +376,9 @@ Tell the engineer:
 2. Once in each stage lane: `/hefesto:hef.orchestrate --stage plan`, `--stage build`, `--stage deploy`. They then
    wait for the orchestrator's doorbell — no `/loop`.
 3. In the orchestrator: `/hefesto:hef.orchestrate`, then `/hefesto:hef.ship <ID>` (or `"<idea>"`) for each RFC'd item.
-   Approvals, answers and change requests are forms there; merges are on GitHub (**Create a merge commit**;
-   a squash or rebase merge the lead records with `ledger.sh unblock <id> --merge-sha <sha>`).
+   Decisions of the person's four kinds are forms there (routine steps the orchestrator decides itself under the
+   autonomy grant); merges are on GitHub (**Create a merge commit**; a squash or rebase merge the lead records with
+   `ledger.sh unblock <id> --merge-sha <sha> --reviewed-by-human --by <name>`).
 4. Compaction: when a lane's status line says so, that lane's own `/compact` prompt — fetch them with
    `curl -fsSL https://raw.githubusercontent.com/joaoariedi/hefesto/main/docs/performance.md`
    (section "Compact prompts per pane").

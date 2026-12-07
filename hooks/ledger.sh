@@ -34,18 +34,19 @@ usage: ledger.sh <subcommand> …
   advance <id> <phase>                                  forward-only along the phase enum
   verdict <id> --gate <g> --verdict <PASS|FAIL|SKIPPED> --by <session> [--evidence <text>]
   block <id> --kind <kind> [--question <path>] [--cause push-refused|host-denied|credential-helper-missing [--host <h>]]   (--cause/--host: stall only; the reason is rendered from the plugin's fix table)
-  unblock <id> [--reviewed-by-human --by <name>] [--merge-sha <sha>]   human:* kinds need artifact evidence (intake and plan-approval: a person's name; merge: the branch, or the PR's merge commit once the branch is deleted)
+  unblock <id> [--reviewed-by-human --by <name>] [--merge-sha <sha> <decider>]   human:* kinds need artifact evidence (intake and plan-approval: a person's name; merge: the branch, or the PR's merge commit once the branch is deleted)
+    <decider> (HEF-61) is exactly one of: --reviewed-by-human --by <name> [--decision-kind <1-4|name>] (the person, a dialog) or --by orchestrator (delegated: classified, under the autonomy grant)
   run <id> --role <role> --exit <n> --usd <x> [--session-id <s>]   records the run, releases owner
-  record <id> [--worktree w] [--branch b] [--route r] [--pr url] [--spec-dir d] [--body-file f] [--item-kind k [--reviewed-by-human --by <name>]] [--rfc] [--body-from-board] [--spec-root <app|.>]   (--spec-root: the owning app, or . for the top, until spec_dir is recorded; --body-file / --body-from-board re-hash the item; --rfc pins its RFC)
+  record <id> [--worktree w] [--branch b] [--route r] [--pr url] [--spec-dir d] [--body-file f] [--item-kind k [--reviewed-by-human --by <name>]] [--rfc <decider>] [--body-from-board] [--spec-root <app|.>]   (--spec-root: the owning app, or . for the top, until spec_dir is recorded; --body-file / --body-from-board re-hash the item, person-only; --rfc pins its RFC; one person form signs --rfc --item-kind)
   register <id> --ref <column>#<id>                     route, detect the kind and init in one call; an existing entry is left untouched
   questions <id>                                        the planner's open questions (human:clarify, human:plan-review), delimited as data
-  answer <id> --reviewed-by-human --by <name> [--file f]  the person's answers (stdin or --file) → copied, hashed; clears clarify / plan-review
-  revise <id> --reviewed-by-human --by <name> [--notes-file f]  a plan waiting on approval goes back to the planner with the person's notes
+  answer <id> <decider> [--file f]                       the answers (stdin or --file) → copied, hashed; clears clarify / plan-review
+  revise <id> <decider> [--notes-file f]                 a plan waiting on approval goes back to the planner with the notes
   request <id> --to <lane> (--scope-file f [--supersedes <aid>] | --recipe <env> --version v [--sha s] | --merge | --train <name> --env <env> --pr <repo>=<n> …)   the orchestrator's proposed action, pending the person
-  approve <aid> --sha <s> --to <lane> --title <t> [--irreversible-confirmed] --reviewed-by-human --by <name>   the person's signature on an action (person-only)
+  approve <aid> --sha <s> --to <lane> --title <t> [--irreversible-confirmed] <decider>   the approval of an action (the person's form is their signature)
   action <take|heads|step|done|stop|show> <aid> [<n>|--step n] [--evidence-file f|--reason-file f] [--block conflict]   the named lane works an approved action
   actions [--to <lane>] [--status s] [--since d]        list the actions
-  op new --title <t> | op close <OP-n> --outcome-file f | op drop <OP-n> --reason-file f   an op entry, which holds approved actions only
+  op new --title <t> | op close <OP-n> --outcome-file f <decider> | op drop <OP-n> --reason-file f <decider>   an op entry, which holds approved actions only
   direct <id> --to <lane> [--file f] | directives [--to <lane>] [--open] | directive <id> <n> (--done | --refused-file f)   the orchestrator's directive to a lane (stdin or --file)
   note <id> [--file f]                                  the claiming lane's progress note (stdin or --file), read back at its next start
   park --all | release <id> --reviewed-by-human --by <name> | lanes [--modes]   before an upgrade, the claims that need a fresh note; a person frees an interactive claim; the lane map
@@ -53,8 +54,8 @@ usage: ledger.sh <subcommand> …
   reap                                                  release every launched claim whose lease ran out: reaped <id> per release; exit 1 when a release write failed
   spec-roots <id>                                       the apps declared by the entry repository, and its spec_root (the app form)
   metrics [--since YYYY-MM-DD] [--json]                 delivery numbers from the entries (report 17 §7)
-  drop <id> --reason-file <f> | fold <id> --into <id2> --reason-file <f> | supersede <id> --by <id2> --reason-file <f>   a terminal phase (person-only)
-  reopen <id> --reason-file <f>                         a merged item back to implement for a follow-up PR (person-only)
+  drop <id> --reason-file <f> | fold <id> --into <id2> --reason-file <f> | supersede <id> --with <id2> --reason-file <f>, each with --reviewed-by-human --by <name> [--decision-kind k]   a terminal phase (person-only)
+  reopen <id> --reason-file <f> --reviewed-by-human --by <name> [--decision-kind k]   a merged item back to implement for a follow-up PR (person-only)
   forward <id> --verdict conflict|behind [--past-cap --by <name>]   a pr entry whose PR is behind or conflicting back to implement, with a merge-forward brief (--past-cap: person-only)
   rework <id> [--summary-file <f>] [--head <sha>] [--past-cap --by <name>]   a verify entry whose latest verdicts FAIL back to implement with a rework brief, or at orchestrate.verify_rounds one verdict block (the plain form: the verify launcher's; --past-cap: person-only)
   deployed <id> --env <env> --commit <sha>              record that the commit is in that environment; the final env releases a merged item
@@ -65,6 +66,7 @@ usage: ledger.sh <subcommand> …
   where <id>                                            per environment: does it contain the entry's branch (local, then origin/)
   merge-by [--explain]                                  orchestrate.merge_by resolved: person | lane | auto (auto only with a matching grant)
   merge-auto preview | merge-auto grant --sha <s> --reviewed-by-human --by <name> | merge-auto revoke --reviewed-by-human --by <name> | merge-auto show   the standing auto-merge grant a person gives
+  autonomy preview | autonomy grant --sha <s> --reviewed-by-human --by <name> | autonomy revoke --reviewed-by-human --by <name> | autonomy show | autonomy classify <subcommand> <args…>   who decides: the person's standing grant (HEF-61)
   automerge <id> [--if-merged] [--before-babysit]       merge a green PR into the integration branch under the grant (0 merged, 2 skipped, 3 blocked, 4 pending, 5 open)
 EOF
   exit 2
@@ -119,6 +121,13 @@ else die "ledger: EVAL_GH_BIN=$EVAL_GH_BIN is set but $HERE/lane-lib.sh is missi
 [ -f "$HERE/ledger-automerge.sh" ] || die "ledger: $HERE/ledger-automerge.sh not found — the plugin install is incomplete (reinstall it)"
 # shellcheck source=hooks/ledger-automerge.sh
 . "$HERE/ledger-automerge.sh"
+# who decides: the decider forms, the person's standing autonomy grant, the classifier (HEF-61); after ledger-automerge.sh
+[ -f "$HERE/ledger-autonomy.sh" ] || die "ledger: $HERE/ledger-autonomy.sh not found — the plugin install is incomplete (reinstall it)"
+# shellcheck source=hooks/ledger-autonomy.sh
+. "$HERE/ledger-autonomy.sh"
+[ -f "$HERE/ledger-autonomy-cmds.sh" ] || die "ledger: $HERE/ledger-autonomy-cmds.sh not found — the plugin install is incomplete (reinstall it)"
+# shellcheck source=hooks/ledger-autonomy-cmds.sh
+. "$HERE/ledger-autonomy-cmds.sh"   # approve's classifier, its own part so ledger-autonomy.sh stays under the limit
 # publish_commit: publish commits the marked column on an external board (HEF-16)
 [ -f "$HERE/ledger-publish.sh" ] || die "ledger: $HERE/ledger-publish.sh not found — the plugin install is incomplete (reinstall it)"
 # shellcheck source=hooks/ledger-publish.sh
@@ -659,13 +668,15 @@ case "$SUB" in
     echo "$ID blocked_on $KIND" ;;
 
   unblock)
-    ID="${1:-}"; [ -n "$ID" ] || usage; shift; REVIEWED=0; RBY=""; MSHA=""
-    while [ $# -gt 0 ]; do case "$1" in --reviewed-by-human) REVIEWED=1 ;; --by) RBY="${2:-}"; shift ;; --merge-sha) MSHA="${2:-}"; shift ;; *) usage ;; esac; shift; done
+    ID="${1:-}"; [ -n "$ID" ] || usage; shift; REVIEWED=0; RBY=""; MSHA=""; DKIND=""; VARGS=("$@")
+    while [ $# -gt 0 ]; do case "$1" in --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; --merge-sha) MSHA="${2:-}"; shift ;;
+      --decision-kind) DKIND="${2:-}"; shift ;; *) usage ;; esac; shift; done
     E=$(entry "$ID") || exit 1
     KIND=$(jq -r '.blocked_on.kind // empty' <<<"$E"); [ -n "$KIND" ] || die "ledger unblock $ID: not blocked"
     [ -z "$MSHA" ] || [ "$KIND" = human:merge ] || die "ledger unblock $ID: --merge-sha applies to human:merge only — this entry is blocked on $KIND"
-    [ "$KIND" = human:intake ] || [ "$KIND" = human:plan-approval ] || { [ "$REVIEWED" = 0 ] && [ -z "$RBY" ]; } \
-      || die "ledger unblock $ID: --reviewed-by-human / --by apply to human:intake and human:plan-approval only — this entry is blocked on $KIND (a reviewer would not be recorded)"
+    # HEF-61: a decider form on human:merge goes with --merge-sha only (the branch-evidence clear names no decider)
+    [ "$KIND" = human:intake ] || [ "$KIND" = human:plan-approval ] || { [ "$KIND" = human:merge ] && [ -n "$MSHA" ]; } || { [ "$REVIEWED" = 0 ] && [ -z "$RBY" ]; } \
+      || die "ledger unblock $ID: --reviewed-by-human / --by apply to human:intake, human:plan-approval and human:merge with --merge-sha only — this entry is blocked on $KIND (a reviewer would not be recorded)"
     # attempts reset on a person's clear (live trial 2026-10-23): the count stops a run that keeps failing with
     # nobody looking, so a person's decision starts it again — before, an item that asked twice could never build
     # again, "Retry" on its stall re-stalled it at the next claim. A worker never resets it, nor clears a stall.
@@ -683,7 +694,9 @@ case "$SUB" in
       human:plan-approval) plan_approval_clear; exit 0 ;;
       human:merge)
         VIA=$(merge_evidence "$E" "$MSHA" flag) || exit 1
-        case "$VIA" in "commit "*) read -r _ MERGED_VIA MERGED_VER MERGED_WHY <<<"$VIA" ;; esac ;;
+        [ -z "$MSHA" ] || decider_gate human:merge unblock "$ID" ${VARGS[@]+"${VARGS[@]}"}   # HEF-61: merge-record, after merge_evidence (still the gate); before any write
+        case "$VIA" in "commit "*) read -r _ MERGED_VIA MERGED_VER MERGED_WHY <<<"$VIA" ;; esac
+        au_unverified_merge_refuse "${MERGED_VER:-}" ;;   # HEF-61 code review F11: an unverified merge is the person's, never delegated
       human:intake)
         # The prompt-injection gate. It used to test `-t 0`, which the Bash tool never has, so a person
         # who had read the item in an interactive session still had to copy the line into a terminal
@@ -698,13 +711,16 @@ case "$SUB" in
           || die "ledger unblock $ID: $KIND is never cleared from inside a launched worker — a person reads the item and runs it from their own session"
         # Compatibility: from a real terminal, --reviewed-by-human alone still works (as before 7.9.1), recording the login.
         [ -z "$RBY" ] && [ "$REVIEWED" = 1 ] && [ -t 0 ] && RBY="${USER:-$(id -un 2>/dev/null)}"
-        [ "$REVIEWED" = 1 ] && [[ "$RBY" =~ ^[A-Za-z0-9]([A-Za-z0-9._@\ -]{0,62}[A-Za-z0-9._@-])?$ ]] \
-          || die "ledger unblock $ID: $KIND needs --reviewed-by-human --by <your name> — a person read the item text (status-board.sh --item $ID) and answers the permission prompt for this command; never allowlist the --reviewed-by-human form" ;;
+        [ "$REVIEWED" = 1 ] && au_person_name_ok "$RBY" \
+          || die "ledger unblock $ID: $KIND needs --reviewed-by-human --by <your name> — a person read the item text (status-board.sh --item $ID) and answers the permission prompt for this command; never allowlist the --reviewed-by-human form"
+        # the intake clear is a person's decision like the plan-approval clear: its record names decider person and the
+        # --decision-kind the form passed — it kept {kind, by} alone and took a malformed --decision-kind (round 2 F23)
+        au_person_form "$KIND" unblock ;;
     esac
     if [ "$KIND" = human:merge ] && [ -n "${MERGED_VIA:-}" ]; then
       jq --arg m "$MERGED_VIA" --arg v "$MERGED_VER" '.blocked_on = null | .pr.merge_sha = $m
         | if $v == "unverified" then .pr.merge_unverified = true else del(.pr.merge_unverified) end' <<<"$E" \
-        | pr_stamp_merged commit "$MERGED_VIA" "$([ "$MERGED_VER" = unverified ] && echo true || echo false)" | write_entry "$ID" || exit 1
+        | pr_stamp_merged commit "$MERGED_VIA" "$([ "$MERGED_VER" = unverified ] && echo true || echo false)" "$(decider_json)" | write_entry "$ID" || exit 1
       echo "$ID unblocked ($KIND, via merge commit $MERGED_VIA — $MERGED_WHY)"
       if [ "$MERGED_VER" = unverified ]; then
         U=$(jq -r '.pr.url // empty' <<<"$E")
@@ -712,10 +728,10 @@ case "$SUB" in
         else echo "UNVERIFIED (no PR is recorded; the merge commit was not checked against one)"; fi
       fi
     elif [ "$KIND" = human:intake ]; then
-      jq --arg by "$RBY" '.blocked_on = null | .attempts = 0 | .role_attempts = {} | .reviewed = ((.reviewed // []) + [{kind: "human:intake", by: $by, at: (now | todate)}])' <<<"$E" | write_entry "$ID" || exit 1
+      jq --argjson d "$(decider_json)" '.blocked_on = null | .attempts = 0 | .role_attempts = {} | .reviewed = ((.reviewed // []) + [{kind: "human:intake"} + $d + {at: (now | todate)}])' <<<"$E" | write_entry "$ID" || exit 1
       echo "$ID unblocked ($KIND, reviewed by $RBY)"
     else
-      jq ".blocked_on = null | $RESET" <<<"$E" | { if [ "$KIND" = human:merge ]; then pr_stamp_merged branch; else cat; fi; } \
+      jq ".blocked_on = null | $RESET" <<<"$E" | { if [ "$KIND" = human:merge ]; then pr_stamp_merged branch "" false "$(decider_json)"; else cat; fi; } \
         | write_entry "$ID" || exit 1; echo "$ID unblocked ($KIND)"
     fi ;;
 
@@ -744,8 +760,9 @@ case "$SUB" in
     ID="${1:-}"; [ -n "$ID" ] || usage; shift; E=$(entry "$ID") || exit 1; refuse_closed record "$ID" "$E"
     setf() { E=$(jq --arg v "$2" "$1" <<<"$E") && [ -n "$E" ] || die "ledger record $ID: cannot set $1 to '$2'"; }
     NEWKIND=""; HAVE_KIND=0; REVIEWED=0; RBY=""; HAVE_SIG=0   # the kind is applied after the loop (HEF-54)
+    RFC=0; RBODY=0; DKIND=""; VARGS=("$@")   # HEF-61: --rfc is pinned after the loop, once record_decider named the decider
     while [ $# -gt 0 ]; do case "$1" in
-      --body-file) [ -f "${2:-}" ] || die "ledger record $ID: body file not found: '${2:-}'"; setf '.source.body_sha256 = $v' "$({ sha256sum 2>/dev/null || shasum -a 256; } < "$2" | cut -c1-64)"; shift ;;
+      --body-file) [ -f "${2:-}" ] || die "ledger record $ID: body file not found: '${2:-}'"; RBODY=1; setf '.source.body_sha256 = $v' "$({ sha256sum 2>/dev/null || shasum -a 256; } < "$2" | cut -c1-64)"; shift ;;
       --worktree) setf '.worktree = $v' "${2:-}"; shift ;;
       --branch)   setf '.branch = $v' "${2:-}"; shift ;;
       --route)    in_list "${2:-}" "fix light full" || die "ledger record $ID: --route must be fix, light or full (got '${2:-}')"; setf '.route = $v' "$2"; shift ;;
@@ -754,9 +771,9 @@ case "$SUB" in
       --spec-dir) spec_dir_set "${2:-}"; shift ;;      # ledger-lanes.sh: relative to the worktree, no '..'
       --spec-root) spec_root_set "${2:-}"; shift ;;    # a declared app or . (the top), until spec_dir is recorded
       --item-kind) NEWKIND="${2:-}"; HAVE_KIND=1; shift ;;   # item_kind_set below: the signature may come after it
-      --reviewed-by-human) REVIEWED=1; HAVE_SIG=1 ;; --by) RBY="${2:-}"; HAVE_SIG=1; shift ;;
+      --reviewed-by-human) REVIEWED=1; HAVE_SIG=1 ;; --by) au_by "${2:-}"; HAVE_SIG=1; shift ;; --decision-kind) DKIND="${2:-}"; shift ;;
       --body-from-board)   # the person's re-hash after reading the item: the board's raw text, no temp file
-        BR=$("$HERE/status-board.sh" --item-raw "$ID" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64) && [ ${#BR} -eq 64 ] \
+        RBODY=1; BR=$("$HERE/status-board.sh" --item-raw "$ID" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64) && [ ${#BR} -eq 64 ] \
           || die "ledger record $ID: cannot read the item's raw text from the board"; setf '.source.body_sha256 = $v' "$BR" ;;
       --person-text-consumed)   # the launcher, after a plan run reported a real outcome: its answers and notes are done
         E=$(jq '(if .answers then .answers |= map(.consumed = true) else . end) | (if .revisions then .revisions |= map(.consumed = true) else . end)' <<<"$E") \
@@ -767,17 +784,21 @@ case "$SUB" in
         E=$(jq 'if .forwards then .forwards |= map(.consumed = true) else . end' <<<"$E") || die "ledger record $ID: cannot mark the forwards consumed" ;;
       --rework-consumed) rework_consumed_set ;;   # the implement launcher's, on a rework run's pr: rulings stamped, row closed (HEF-57 FR-010); ledger-rework.sh
       --rework-asked) rework_asked_add "${2:-}"; shift ;;   # the launcher's, after it blocks an open rework row (HEF-57 FR-010); ledger-rework.sh
-      --rfc) rfc_pin ;;
-      --rfc-snapshot) [ -f "${2:-}" ] || die "ledger record $ID: --rfc-snapshot needs the launcher's copy of the RFC"; rfc_pin "$2"; shift ;;
+      --rfc) RFC=1 ;;
+      --rfc-snapshot) am_is_launcher || die "ledger record $ID: --rfc-snapshot is the launcher's own record — only session-launch.sh writes it (HEFESTO_LAUNCHER=1, no session id); re-pin with --rfc and a decider form"   # HEF-61: its ask is gone
+        [ -f "${2:-}" ] || die "ledger record $ID: --rfc-snapshot needs the launcher's copy of the RFC"; rfc_pin "$2"; shift ;;   # the launcher's: no decider form
       *) usage ;; esac; shift; done
-    [ "$HAVE_KIND$HAVE_SIG" = 00 ] || item_kind_set "$HAVE_KIND" "$NEWKIND"   # ledger-automerge.sh: the signed downgrade
+    record_decider "$RFC" "$HAVE_KIND" "$RBODY" ${VARGS[@]+"${VARGS[@]}"}   # ledger-lanes.sh (HEF-61): before any write
+    [ "$RFC" = 0 ] || rfc_pin
+    [ "$HAVE_KIND$HAVE_SIG" = 00 ] || [ "$HAVE_KIND$RFC" = 01 ] || item_kind_set "$HAVE_KIND" "$NEWKIND"   # ledger-automerge.sh: the signed downgrade
     write_entry "$ID" <<<"$E" || exit 1; echo "$ID recorded" ;;
 
   questions) ID="${1:-}"; [ -n "$ID" ] || usage; E=$(entry "$ID") || exit 1; questions_item ;;
   spec-roots) ID="${1:-}"; [ -n "$ID" ] || usage; E=$(entry "$ID") || exit 1; spec_roots_of_entry ;;   # the app form's inputs
-  answer|revise)   # lanes-v3 FR-013/014 — person-only, in the lanes' ask rules
-    VERB="$SUB"; ID="${1:-}"; [ -n "$ID" ] || usage; shift; REVIEWED=0; RBY=""; TXT=""
-    while [ $# -gt 0 ]; do case "$1" in --reviewed-by-human) REVIEWED=1 ;; --by) RBY="${2:-}"; shift ;; --file|--notes-file) TXT="${2:-}"; shift ;; *) usage ;; esac; shift; done
+  answer|revise)   # lanes-v3 FR-013/014 — a decider form (HEF-61): the person's form asks, --by orchestrator is classified
+    VERB="$SUB"; ID="${1:-}"; [ -n "$ID" ] || usage; shift; REVIEWED=0; RBY=""; TXT=""; DKIND=""; VARGS=("$@")
+    while [ $# -gt 0 ]; do case "$1" in --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; --file|--notes-file) TXT="${2:-}"; shift ;;
+      --decision-kind) DKIND="${2:-}"; shift ;; *) usage ;; esac; shift; done
     E=$(entry "$ID") || exit 1
     if [ "$VERB" = answer ]; then answer_item "$TXT"; else revise_item "$TXT"; fi ;;
   request)   # lanes-interactive FR-003 — the orchestrator's proposal; ledger-actions.sh
@@ -789,12 +810,12 @@ case "$SUB" in
       --train) RTRAIN="${2:-}"; shift ;; --env) RTENV="${2:-}"; shift ;; --pr) RPRS="${RPRS:+$RPRS }${2:-}"; shift ;; *) usage ;; esac; shift; done
     [ "$RMERGE" = 0 ] || [ -z "$RTRAIN$RTENV$RPRS" ] || die "ledger request $ID: --merge and --train draft different scopes — pass one"
     if [ "$RMERGE" = 1 ]; then request_merge; elif [ -n "$RTRAIN$RTENV$RPRS" ]; then request_train; elif [ -n "$RENV$RVER$RSHA" ]; then request_recipe; else request_action; fi ;;   # ledger-recipes.sh (US7, US9)
-  approve)   # FR-005 — person-only, in the ask rules: its dialog is the person's signature
+  approve)   # FR-005 — a decider form (HEF-61): the person's form asks (its dialog is the signature), --by orchestrator is classified
     # shellcheck disable=SC2034 # read by ledger-actions.sh
-    AID="${1:-}"; [ -n "$AID" ] || usage; shift; SHA=""; ATO=""; ATITLE=""; IRREV=0; REVIEWED=0; RBY=""
+    AID="${1:-}"; [ -n "$AID" ] || usage; shift; SHA=""; ATO=""; ATITLE=""; IRREV=0; REVIEWED=0; RBY=""; DKIND=""
     # shellcheck disable=SC2034 # read by ledger-actions.sh (a directive covers one command: this loop assigns them)
     while [ $# -gt 0 ]; do case "$1" in --sha) SHA="${2:-}"; shift ;; --to) ATO="${2:-}"; shift ;; --title) ATITLE="${2:-}"; shift ;;
-      --irreversible-confirmed) IRREV=1 ;; --reviewed-by-human) REVIEWED=1 ;; --by) RBY="${2:-}"; shift ;; *) usage ;; esac; shift; done
+      --irreversible-confirmed) IRREV=1 ;; --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; --decision-kind) DKIND="${2:-}"; shift ;; *) usage ;; esac; shift; done
     approve_action ;;
   action) [ $# -ge 2 ] || usage; VERB="$1"; AID="$2"; shift 2; action_cmd "$VERB" "$@" ;;
   actions) actions_list "$@" ;;
@@ -805,6 +826,7 @@ case "$SUB" in
   rework) rework_cmd "$@" ;;     # verify-fix-loop (HEF-57) — the verify launcher's; --past-cap person-only; ledger-rework.sh
   merge-by) merge_by_cmd "$@" ;;        # HEF-30; ledger-automerge.sh
   merge-auto) merge_auto_cmd "$@" ;;    # grant/revoke person-only, in the ask rules
+  autonomy) autonomy_cmd "$@" ;;        # HEF-61; ledger-autonomy.sh — grant/revoke person-only
   automerge) automerge_cmd "$@" ;;
   deployed) deployed_cmd "$@" ;;   # US3 — any lane, git decides; ledger-lifecycle.sh
   op) case "${1:-}" in close|drop) op_end "$@"; exit $? ;; new) ;; *) usage ;; esac; shift   # close|drop: US5, ledger-actions.sh
@@ -824,7 +846,7 @@ case "$SUB" in
     E=$(entry "$ID") || exit 1; note_item "$F" ;;
   park) [ "${1:-}" = --all ] || usage; park_all ;;
   release) ID="${1:-}"; [ -n "$ID" ] || usage; shift; REVIEWED=0; RBY=""
-    while [ $# -gt 0 ]; do case "$1" in --reviewed-by-human) REVIEWED=1 ;; --by) RBY="${2:-}"; shift ;; *) usage ;; esac; shift; done
+    while [ $# -gt 0 ]; do case "$1" in --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; *) usage ;; esac; shift; done
     E=$(entry "$ID") || exit 1; release_item ;;
   lanes) lanes_print "$@" ;;
   register)

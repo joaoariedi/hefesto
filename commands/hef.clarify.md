@@ -41,13 +41,21 @@ Run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/hooks/speckit-helper.sh clarifica
    | 9 | **Migration** | Backwards compatibility, data migration, rollback |
 
 2. **Generate max 5 questions** — prioritize by impact on implementation:
+   - Each question carries **exactly one** kind tag `{kind: 1|2|3|4|<added>|none}` (HEF-61): `1` architecture or
+     security — a choice between real alternatives with no best-practice answer, always asked and never decided for
+     the person; `2` task kind or priority (feature, bug, incident, vulnerability; what goes first; a scope cut); `3` a
+     promotion to an environment branch; `4` a dangerous step (irreversible, production, credentials, a deletion);
+     `<added>` a kind named in `orchestrate.autonomy.kinds_add`; `none` anything with a best-practice answer. The same
+     rule holds for every `[NEEDS CLARIFICATION: …]` marker you leave in spec.md and every `Q<n>:` line you write to a
+     question file: one tag on the line; no tag, two tags or another value makes it unclassified, so it is asked. In
+     doubt between `none` and a kind, use the kind
    - Each question must be specific and actionable
    - Use AskUserQuestion with multiple-choice options
    - Include a recommended answer as the first option (marked with "(Recommended)")
    - Questions should resolve `[NEEDS CLARIFICATION]` markers if present
 
 3. **Present questions one at a time** using AskUserQuestion:
-   - Category tag in the header (e.g., "Error handling")
+   - Category tag in the header (e.g., "Error handling"), and its kind when not `none` (e.g., "kind 1 · Security")
    - Clear question with context from the spec
    - 2-4 options with descriptions
 
@@ -57,7 +65,7 @@ Run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/hooks/speckit-helper.sh clarifica
      ```markdown
      ## Clarifications
 
-     ### CLR-001: <question summary> [<category>]
+     ### CLR-001: <question summary> [<category>] {kind: <v>}
      **Decision**: <chosen answer>
      **Rationale**: <why this was chosen>
      **Impact**: <which FR/US this affects>
@@ -67,5 +75,5 @@ Run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/hooks/speckit-helper.sh clarifica
 
 5. **Summary** after all questions are answered:
    - List all clarifications added
-   - Note any remaining `[NEEDS CLARIFICATION]` markers
+   - Note any remaining `[NEEDS CLARIFICATION]` markers, each still carrying its one `{kind: …}` tag
    - Suggest next step: `/hefesto:hef.plan` if ready, or another `/hefesto:hef.clarify` round if more questions remain

@@ -2041,12 +2041,12 @@ lg unblock HEF-10 --reviewed-by-human --by 'Ana Silva' </dev/null >/dev/null 2>&
   && jq -e '.blocked_on == null and (.reviewed[-1] | .kind == "human:intake" and .by == "Ana Silva" and (.at | length) > 0)' "$(sld "$lg_t")/HEF-10.json" >/dev/null 2>&1 \
   || { bad "ledger unblock human:intake --reviewed-by-human --by <name> must clear from a non-TTY session and record the reviewer"; lg_fail=1; }
 lg block HEF-10 --kind human:intake >/dev/null 2>&1
-lg_md2="$(mktemp -d)"; ln -s "$REPO/hooks/board-lib.sh" "$lg_md2/board-lib.sh" 2>/dev/null; ln -s "$REPO/hooks/forge-lib.sh" "$lg_md2/forge-lib.sh"; ln -s "$REPO/hooks/host-limits.sh" "$lg_md2/host-limits.sh"; ln -s "$REPO/hooks/ledger-lanes.sh" "$lg_md2/ledger-lanes.sh"; ln -s "$REPO/hooks/spec-root-lib.sh" "$lg_md2/spec-root-lib.sh" 2>/dev/null; ln -s "$REPO/hooks/ledger-lifecycle.sh" "$lg_md2/ledger-lifecycle.sh" 2>/dev/null; ln -s "$REPO/hooks/ledger-recipes.sh" "$lg_md2/ledger-recipes.sh" 2>/dev/null; ln -s "$REPO/hooks/ledger-automerge.sh" "$lg_md2/ledger-automerge.sh"; ln -s "$REPO/hooks/ledger-publish.sh" "$lg_md2/ledger-publish.sh"; ln -s "$REPO/hooks/ledger-rework.sh" "$lg_md2/ledger-rework.sh"; ln -s "$REPO/hooks/rework-pairs.sh" "$lg_md2/rework-pairs.sh"; ln -s "$REPO/hooks/board-mark.sh" "$lg_md2/board-mark.sh" 2>/dev/null; ln -s "$REPO/hooks/status-board.sh" "$lg_md2/status-board.sh"
+lg_md2="$(mktemp -d)"; ln -s "$REPO/hooks/board-lib.sh" "$lg_md2/board-lib.sh" 2>/dev/null; ln -s "$REPO/hooks/forge-lib.sh" "$lg_md2/forge-lib.sh"; ln -s "$REPO/hooks/host-limits.sh" "$lg_md2/host-limits.sh"; ln -s "$REPO/hooks/ledger-lanes.sh" "$lg_md2/ledger-lanes.sh"; ln -s "$REPO/hooks/spec-root-lib.sh" "$lg_md2/spec-root-lib.sh" 2>/dev/null; ln -s "$REPO/hooks/ledger-lifecycle.sh" "$lg_md2/ledger-lifecycle.sh" 2>/dev/null; ln -s "$REPO/hooks/ledger-recipes.sh" "$lg_md2/ledger-recipes.sh" 2>/dev/null; ln -s "$REPO/hooks/ledger-automerge.sh" "$lg_md2/ledger-automerge.sh"; ln -s "$REPO/hooks/ledger-autonomy.sh" "$lg_md2/ledger-autonomy.sh"; ln -s "$REPO/hooks/ledger-autonomy-cmds.sh" "$lg_md2/ledger-autonomy-cmds.sh"; ln -s "$REPO/hooks/ledger-publish.sh" "$lg_md2/ledger-publish.sh"; ln -s "$REPO/hooks/ledger-rework.sh" "$lg_md2/ledger-rework.sh"; ln -s "$REPO/hooks/rework-pairs.sh" "$lg_md2/rework-pairs.sh"; ln -s "$REPO/hooks/board-mark.sh" "$lg_md2/board-mark.sh" 2>/dev/null; ln -s "$REPO/hooks/status-board.sh" "$lg_md2/status-board.sh"
 cp "$LG" "$lg_md2/ledger.sh"; sed_i 's/\[ -z "\${HEFESTO_WORKER:-}" \] || \[ "\$HEFESTO_WORKER" = 0 \] \\/true \\/' "$lg_md2/ledger.sh"
 cmp -s "$LG" "$lg_md2/ledger.sh" && { bad "intake mutation (worker refusal) did not apply"; lg_fail=1; }
 (cd "$lg_t" && HEFESTO_WORKER=1 bash "$lg_md2/ledger.sh" unblock HEF-10 --reviewed-by-human --by Ana) >/dev/null 2>&1 || { bad "mutation survived: intake worker refusal removed, a worker still refused"; lg_fail=1; }
 lg block HEF-10 --kind human:intake >/dev/null 2>&1
-cp "$LG" "$lg_md2/ledger.sh"; sed_i 's/\[ "\$REVIEWED" = 1 \] \&\& \[\[ "\$RBY" =~/[ "$REVIEWED" = 1 ] || [[ "$RBY" =~/' "$lg_md2/ledger.sh"
+cp "$LG" "$lg_md2/ledger.sh"; sed_i 's/\[ "\$REVIEWED" = 1 \] \&\& au_person_name_ok "\$RBY"/[ "$REVIEWED" = 1 ] || au_person_name_ok "$RBY"/; s/^        au_person_form "\$KIND" unblock ;;$/        ;;/' "$lg_md2/ledger.sh"   # HEF-61: the name check is au_person_name_ok, and (round 2 F23) au_person_form after it refuses no name too — both go
 cmp -s "$LG" "$lg_md2/ledger.sh" && { bad "intake mutation (--by required) did not apply"; lg_fail=1; }
 (cd "$lg_t" && bash "$lg_md2/ledger.sh" unblock HEF-10 --reviewed-by-human </dev/null) >/dev/null 2>&1 || { bad "mutation survived: --by no longer required, a nameless clear still refused"; lg_fail=1; }
 # 7.9.2 (security review): a worker cannot REPLACE an intake block (block ci, then clear ci freely); malformed
@@ -2064,7 +2064,7 @@ jq -e '.blocked_on.kind == "human:clarify"' "$(sld "$lg_t")/HEF-60.json" >/dev/n
 # a worker may not replace any OTHER human:* block either
 lg block HEF-60 --kind human:merge >/dev/null 2>&1
 if (cd "$lg_t" && HEFESTO_WORKER=1 bash "$LG" block HEF-60 --kind ci) >/dev/null 2>&1; then bad "a launched worker must not replace a human:merge block with ci"; lg_fail=1; fi
-cp "$LG" "$lg_md2/ledger.sh" 2>/dev/null || { lg_md2="$(mktemp -d)"; ln -s "$REPO/hooks/board-lib.sh" "$lg_md2/board-lib.sh"; ln -s "$REPO/hooks/forge-lib.sh" "$lg_md2/forge-lib.sh"; ln -s "$REPO/hooks/host-limits.sh" "$lg_md2/host-limits.sh"; ln -s "$REPO/hooks/launch-item.sh" "$lg_md2/launch-item.sh"; ln -s "$REPO/hooks/session-launch-forward.sh" "$lg_md2/session-launch-forward.sh"; ln -s "$REPO/hooks/session-launch-rework.sh" "$lg_md2/session-launch-rework.sh"; ln -s "$REPO/hooks/session-launch-tests.sh" "$lg_md2/session-launch-tests.sh"; ln -s "$REPO/hooks/board-setup.sh" "$lg_md2/board-setup.sh"; ln -s "$REPO/hooks/board-github.sh" "$lg_md2/board-github.sh"; ln -s "$REPO/hooks/ledger-lanes.sh" "$lg_md2/ledger-lanes.sh"; ln -s "$REPO/hooks/spec-root-lib.sh" "$lg_md2/spec-root-lib.sh"; ln -s "$REPO/hooks/ledger-lifecycle.sh" "$lg_md2/ledger-lifecycle.sh"; ln -s "$REPO/hooks/ledger-recipes.sh" "$lg_md2/ledger-recipes.sh"; ln -s "$REPO/hooks/ledger-automerge.sh" "$lg_md2/ledger-automerge.sh"; ln -s "$REPO/hooks/ledger-publish.sh" "$lg_md2/ledger-publish.sh"; ln -s "$REPO/hooks/ledger-rework.sh" "$lg_md2/ledger-rework.sh"; ln -s "$REPO/hooks/rework-pairs.sh" "$lg_md2/rework-pairs.sh"; ln -s "$REPO/hooks/board-mark.sh" "$lg_md2/board-mark.sh"; ln -s "$REPO/hooks/status-board.sh" "$lg_md2/status-board.sh"; cp "$LG" "$lg_md2/ledger.sh"; }
+cp "$LG" "$lg_md2/ledger.sh" 2>/dev/null || { lg_md2="$(mktemp -d)"; ln -s "$REPO/hooks/board-lib.sh" "$lg_md2/board-lib.sh"; ln -s "$REPO/hooks/forge-lib.sh" "$lg_md2/forge-lib.sh"; ln -s "$REPO/hooks/host-limits.sh" "$lg_md2/host-limits.sh"; ln -s "$REPO/hooks/launch-item.sh" "$lg_md2/launch-item.sh"; ln -s "$REPO/hooks/session-launch-forward.sh" "$lg_md2/session-launch-forward.sh"; ln -s "$REPO/hooks/session-launch-rework.sh" "$lg_md2/session-launch-rework.sh"; ln -s "$REPO/hooks/session-launch-tests.sh" "$lg_md2/session-launch-tests.sh"; ln -s "$REPO/hooks/board-setup.sh" "$lg_md2/board-setup.sh"; ln -s "$REPO/hooks/board-github.sh" "$lg_md2/board-github.sh"; ln -s "$REPO/hooks/ledger-lanes.sh" "$lg_md2/ledger-lanes.sh"; ln -s "$REPO/hooks/spec-root-lib.sh" "$lg_md2/spec-root-lib.sh"; ln -s "$REPO/hooks/ledger-lifecycle.sh" "$lg_md2/ledger-lifecycle.sh"; ln -s "$REPO/hooks/ledger-recipes.sh" "$lg_md2/ledger-recipes.sh"; ln -s "$REPO/hooks/ledger-automerge.sh" "$lg_md2/ledger-automerge.sh"; ln -s "$REPO/hooks/ledger-autonomy.sh" "$lg_md2/ledger-autonomy.sh"; ln -s "$REPO/hooks/ledger-autonomy-cmds.sh" "$lg_md2/ledger-autonomy-cmds.sh"; ln -s "$REPO/hooks/ledger-publish.sh" "$lg_md2/ledger-publish.sh"; ln -s "$REPO/hooks/ledger-rework.sh" "$lg_md2/ledger-rework.sh"; ln -s "$REPO/hooks/rework-pairs.sh" "$lg_md2/rework-pairs.sh"; ln -s "$REPO/hooks/board-mark.sh" "$lg_md2/board-mark.sh"; ln -s "$REPO/hooks/status-board.sh" "$lg_md2/status-board.sh"; cp "$LG" "$lg_md2/ledger.sh"; }
 sed_i 's/\[\[ "\$CURK" == human:\* \]\] \&\& \[ "\$KIND" != "\$CURK" \]/false/' "$lg_md2/ledger.sh"
 cmp -s "$LG" "$lg_md2/ledger.sh" && { bad "intake mutation (worker block replacement) did not apply"; lg_fail=1; }
 (cd "$lg_t" && HEFESTO_WORKER=1 bash "$lg_md2/ledger.sh" block HEF-60 --kind ci) >/dev/null 2>&1 || { bad "mutation survived: the worker replacement guard removed, still refused"; lg_fail=1; }
@@ -2082,7 +2082,8 @@ for n in 'a"b' "$(printf 'a\nb')" 'Ana ' '-x' '$(id)'; do
 done
 (cd "$lg_t" && HEFESTO_WORKER=0 bash "$LG" unblock HEF-10 --reviewed-by-human --by Ana </dev/null) >/dev/null 2>&1 || { bad "HEFESTO_WORKER=0 is not a worker — the named clear must pass"; lg_fail=1; }
 lg block HEF-10 --kind ci >/dev/null 2>&1
-grep -qF 'apply to human:intake and human:plan-approval only' <<<"$(lg unblock HEF-10 --reviewed-by-human --by Ana 2>&1)" || { bad "--reviewed-by-human / --by on a non-intake kind must be refused, naming why"; lg_fail=1; }
+# HEF-61 (autonomy-policy/FR-001): the decider form also goes with human:merge --merge-sha, so the refusal names that too
+grep -qF 'apply to human:intake, human:plan-approval and human:merge with --merge-sha only' <<<"$(lg unblock HEF-10 --reviewed-by-human --by Ana 2>&1)" || { bad "--reviewed-by-human / --by on a non-intake kind must be refused, naming why"; lg_fail=1; }
 lg unblock HEF-10 >/dev/null 2>&1
 if in_pty true >/dev/null 2>&1; then
   lg block HEF-10 --kind human:intake >/dev/null 2>&1
@@ -2286,7 +2287,7 @@ chmod 555 "$sl_cfg"; sl_serr="$(sl implement HEF-1 --dry-run 2>&1 >/dev/null)"; 
 if sl bogus HEF-1 --dry-run >/dev/null 2>&1; then bad "session-launch must refuse an unknown role"; sl_fail=1; fi
 if sl implement HEF-NOPE --dry-run >/dev/null 2>&1; then bad "session-launch must refuse an id without a ledger entry"; sl_fail=1; fi
 # provider-runners FR-003 — every launched session carries HEFESTO_WORKER=1. Mutation: the env pair removed → red.
-sl_md="$(mktemp -d)"; ln -s "$REPO/hooks/board-lib.sh" "$sl_md/board-lib.sh"; ln -s "$REPO/hooks/forge-lib.sh" "$sl_md/forge-lib.sh"; ln -s "$REPO/hooks/host-limits.sh" "$sl_md/host-limits.sh"; ln -s "$REPO/hooks/board-setup.sh" "$sl_md/board-setup.sh"; ln -s "$REPO/hooks/board-github.sh" "$sl_md/board-github.sh"; ln -s "$REPO/hooks/launch-item.sh" "$sl_md/launch-item.sh"; ln -s "$REPO/hooks/session-launch-forward.sh" "$sl_md/session-launch-forward.sh"; ln -s "$REPO/hooks/session-launch-rework.sh" "$sl_md/session-launch-rework.sh"; ln -s "$REPO/hooks/session-launch-tests.sh" "$sl_md/session-launch-tests.sh"; ln -s "$REPO/hooks/ledger-lanes.sh" "$sl_md/ledger-lanes.sh"; ln -s "$REPO/hooks/spec-root-lib.sh" "$sl_md/spec-root-lib.sh"; ln -s "$REPO/hooks/plan-review-lib.sh" "$sl_md/plan-review-lib.sh"; ln -s "$REPO/hooks/ledger-lifecycle.sh" "$sl_md/ledger-lifecycle.sh"; ln -s "$REPO/hooks/ledger-recipes.sh" "$sl_md/ledger-recipes.sh"; ln -s "$REPO/hooks/ledger-automerge.sh" "$sl_md/ledger-automerge.sh"; ln -s "$REPO/hooks/ledger-publish.sh" "$sl_md/ledger-publish.sh"; ln -s "$REPO/hooks/ledger-rework.sh" "$sl_md/ledger-rework.sh"; ln -s "$REPO/hooks/rework-pairs.sh" "$sl_md/rework-pairs.sh"; ln -s "$REPO/hooks/board-mark.sh" "$sl_md/board-mark.sh"; ln -s "$LG" "$sl_md/ledger.sh"; ln -s "$SB" "$sl_md/status-board.sh"; cp "$SL" "$sl_md/session-launch.sh"
+sl_md="$(mktemp -d)"; ln -s "$REPO/hooks/board-lib.sh" "$sl_md/board-lib.sh"; ln -s "$REPO/hooks/forge-lib.sh" "$sl_md/forge-lib.sh"; ln -s "$REPO/hooks/host-limits.sh" "$sl_md/host-limits.sh"; ln -s "$REPO/hooks/board-setup.sh" "$sl_md/board-setup.sh"; ln -s "$REPO/hooks/board-github.sh" "$sl_md/board-github.sh"; ln -s "$REPO/hooks/launch-item.sh" "$sl_md/launch-item.sh"; ln -s "$REPO/hooks/session-launch-forward.sh" "$sl_md/session-launch-forward.sh"; ln -s "$REPO/hooks/session-launch-rework.sh" "$sl_md/session-launch-rework.sh"; ln -s "$REPO/hooks/session-launch-tests.sh" "$sl_md/session-launch-tests.sh"; ln -s "$REPO/hooks/ledger-lanes.sh" "$sl_md/ledger-lanes.sh"; ln -s "$REPO/hooks/spec-root-lib.sh" "$sl_md/spec-root-lib.sh"; ln -s "$REPO/hooks/plan-review-lib.sh" "$sl_md/plan-review-lib.sh"; ln -s "$REPO/hooks/ledger-lifecycle.sh" "$sl_md/ledger-lifecycle.sh"; ln -s "$REPO/hooks/ledger-recipes.sh" "$sl_md/ledger-recipes.sh"; ln -s "$REPO/hooks/ledger-automerge.sh" "$sl_md/ledger-automerge.sh"; ln -s "$REPO/hooks/ledger-autonomy.sh" "$sl_md/ledger-autonomy.sh"; ln -s "$REPO/hooks/ledger-autonomy-cmds.sh" "$sl_md/ledger-autonomy-cmds.sh"; ln -s "$REPO/hooks/ledger-publish.sh" "$sl_md/ledger-publish.sh"; ln -s "$REPO/hooks/ledger-rework.sh" "$sl_md/ledger-rework.sh"; ln -s "$REPO/hooks/rework-pairs.sh" "$sl_md/rework-pairs.sh"; ln -s "$REPO/hooks/board-mark.sh" "$sl_md/board-mark.sh"; ln -s "$LG" "$sl_md/ledger.sh"; ln -s "$SB" "$sl_md/status-board.sh"; cp "$SL" "$sl_md/session-launch.sh"
 sed_i 's/ HEFESTO_WORKER=1 claude -p/ claude -p/' "$sl_md/session-launch.sh"; cmp -s "$SL" "$sl_md/session-launch.sh" && { bad "launcher env-pair mutation did not apply"; sl_fail=1; }
 printf '{"source":"tasks-repo","root":"tasks"}\n' > "$sl_t/.claude/project-status.json"
 sl_mo="$(cd "$sl_t" && CLAUDE_CONFIG_DIR="$sl_cfg" bash "$sl_md/session-launch.sh" implement HEF-1 --dry-run 2>&1)"
@@ -2531,7 +2532,7 @@ grep -qE 'gh pr merge|gh pr review|gh api' <<<"$st_defaults" && { bad "a default
 [ "$st_fail" -eq 0 ] && ok "stage roles: next --stage (plan/build/deploy, ordering), plan run (tasks, blocked→unblock→next, failed→resume, mode default), implement on a planned entry, deploy verdicts + refusal, tiers, hooks rule after a config list, no merge verbs (stage-roles FR-001..FR-008, FR-011)"
 
 # Mutations on copies (SC-001). The launcher copy sits beside symlinks to the helpers it calls.
-st_mutdir="$(mktemp -d)"; ln -s "$REPO/hooks/board-lib.sh" "$st_mutdir/board-lib.sh"; ln -s "$REPO/hooks/forge-lib.sh" "$st_mutdir/forge-lib.sh"; ln -s "$REPO/hooks/host-limits.sh" "$st_mutdir/host-limits.sh"; ln -s "$REPO/hooks/launch-item.sh" "$st_mutdir/launch-item.sh"; ln -s "$REPO/hooks/session-launch-forward.sh" "$st_mutdir/session-launch-forward.sh"; ln -s "$REPO/hooks/session-launch-rework.sh" "$st_mutdir/session-launch-rework.sh"; ln -s "$REPO/hooks/session-launch-tests.sh" "$st_mutdir/session-launch-tests.sh"; ln -s "$REPO/hooks/board-setup.sh" "$st_mutdir/board-setup.sh"; ln -s "$REPO/hooks/board-github.sh" "$st_mutdir/board-github.sh"; ln -s "$REPO/hooks/ledger-lanes.sh" "$st_mutdir/ledger-lanes.sh"; ln -s "$REPO/hooks/spec-root-lib.sh" "$st_mutdir/spec-root-lib.sh"; ln -s "$REPO/hooks/plan-review-lib.sh" "$st_mutdir/plan-review-lib.sh"; ln -s "$REPO/hooks/ledger-lifecycle.sh" "$st_mutdir/ledger-lifecycle.sh"; ln -s "$REPO/hooks/ledger-recipes.sh" "$st_mutdir/ledger-recipes.sh"; ln -s "$REPO/hooks/ledger-automerge.sh" "$st_mutdir/ledger-automerge.sh"; ln -s "$REPO/hooks/ledger-publish.sh" "$st_mutdir/ledger-publish.sh"; ln -s "$REPO/hooks/ledger-rework.sh" "$st_mutdir/ledger-rework.sh"; ln -s "$REPO/hooks/rework-pairs.sh" "$st_mutdir/rework-pairs.sh"; ln -s "$REPO/hooks/board-mark.sh" "$st_mutdir/board-mark.sh"; ln -s "$REPO/hooks/ledger.sh" "$st_mutdir/ledger.sh"; ln -s "$REPO/hooks/status-board.sh" "$st_mutdir/status-board.sh"
+st_mutdir="$(mktemp -d)"; ln -s "$REPO/hooks/board-lib.sh" "$st_mutdir/board-lib.sh"; ln -s "$REPO/hooks/forge-lib.sh" "$st_mutdir/forge-lib.sh"; ln -s "$REPO/hooks/host-limits.sh" "$st_mutdir/host-limits.sh"; ln -s "$REPO/hooks/launch-item.sh" "$st_mutdir/launch-item.sh"; ln -s "$REPO/hooks/session-launch-forward.sh" "$st_mutdir/session-launch-forward.sh"; ln -s "$REPO/hooks/session-launch-rework.sh" "$st_mutdir/session-launch-rework.sh"; ln -s "$REPO/hooks/session-launch-tests.sh" "$st_mutdir/session-launch-tests.sh"; ln -s "$REPO/hooks/board-setup.sh" "$st_mutdir/board-setup.sh"; ln -s "$REPO/hooks/board-github.sh" "$st_mutdir/board-github.sh"; ln -s "$REPO/hooks/ledger-lanes.sh" "$st_mutdir/ledger-lanes.sh"; ln -s "$REPO/hooks/spec-root-lib.sh" "$st_mutdir/spec-root-lib.sh"; ln -s "$REPO/hooks/plan-review-lib.sh" "$st_mutdir/plan-review-lib.sh"; ln -s "$REPO/hooks/ledger-lifecycle.sh" "$st_mutdir/ledger-lifecycle.sh"; ln -s "$REPO/hooks/ledger-recipes.sh" "$st_mutdir/ledger-recipes.sh"; ln -s "$REPO/hooks/ledger-automerge.sh" "$st_mutdir/ledger-automerge.sh"; ln -s "$REPO/hooks/ledger-autonomy.sh" "$st_mutdir/ledger-autonomy.sh"; ln -s "$REPO/hooks/ledger-autonomy-cmds.sh" "$st_mutdir/ledger-autonomy-cmds.sh"; ln -s "$REPO/hooks/ledger-publish.sh" "$st_mutdir/ledger-publish.sh"; ln -s "$REPO/hooks/ledger-rework.sh" "$st_mutdir/ledger-rework.sh"; ln -s "$REPO/hooks/rework-pairs.sh" "$st_mutdir/rework-pairs.sh"; ln -s "$REPO/hooks/board-mark.sh" "$st_mutdir/board-mark.sh"; ln -s "$REPO/hooks/ledger.sh" "$st_mutdir/ledger.sh"; ln -s "$REPO/hooks/status-board.sh" "$st_mutdir/status-board.sh"
 SL_MUT="$st_mutdir/session-launch.sh"; LG_MUT="$st_mutdir/ledger-mut.sh"; st_mfail=0
 st_mut() { cp "$SL" "$SL_MUT"; sed_i "$1" "$SL_MUT"; cmp -s "$SL" "$SL_MUT" && { bad "stage-roles mutation did not apply: $1"; st_mfail=1; }; }
 st_lmut() { cp "$LG" "$LG_MUT"; sed_i "$1" "$LG_MUT"; cmp -s "$LG" "$LG_MUT" && { bad "stage-roles ledger mutation did not apply: $1"; st_mfail=1; }; }
@@ -2784,7 +2785,7 @@ rm -f "$ss_t/.claude/project-status.json"; [ "$(ss_pane HEF-8)" = orchestrator ]
 printf '{"orchestrate":{"panes":{"release":[42,"human:merge"]}}}\n' > "$ss_t/.claude/project-status.json"
 [ "$(ss_pane HEF-7)" = release ] || { bad "a numeric kind in a config list must be skipped and the string kinds kept: HEF-7 → '$(ss_pane HEF-7)' (release)"; ss_fail=1; }
 # A mutant runs beside the real ledger helpers: the session start reads the ledger through ledger.sh (hefesto 9).
-ss_md="$(mktemp -d)"; for f in ledger.sh board-lib.sh ledger-lanes.sh spec-root-lib.sh ledger-actions.sh ledger-notes.sh ledger-lifecycle.sh ledger-recipes.sh ledger-automerge.sh ledger-publish.sh ledger-rework.sh rework-pairs.sh board-mark.sh lane-lib.sh; do [ -f "$REPO/hooks/$f" ] && ln -s "$REPO/hooks/$f" "$ss_md/$f"; done
+ss_md="$(mktemp -d)"; for f in ledger.sh board-lib.sh ledger-lanes.sh spec-root-lib.sh ledger-actions.sh ledger-notes.sh ledger-lifecycle.sh ledger-recipes.sh ledger-automerge.sh ledger-autonomy.sh ledger-autonomy-cmds.sh ledger-publish.sh ledger-rework.sh rework-pairs.sh board-mark.sh lane-lib.sh; do [ -f "$REPO/hooks/$f" ] && ln -s "$REPO/hooks/$f" "$ss_md/$f"; done
 ss_mut2="$ss_md/ss-mut2.sh"; cp "$REPO/hooks/session-start-context.sh" "$ss_mut2"; sed_i 's/| select(type == "string") | {key: ., value: $p}/| {key: ., value: $p}/' "$ss_mut2"
 cmp -s "$REPO/hooks/session-start-context.sh" "$ss_mut2" && { bad "session-start mutation (string guard removed) did not apply"; ss_fail=1; }
 [ "$(SS_BIN="$ss_mut2" ss_pane HEF-7)" != release ] || { bad "mutation survived: the string guard on kinds removed, the numeric-kind config still yields release"; ss_fail=1; }
@@ -3192,7 +3193,7 @@ pw_out="$(pw in-diff 7 .github/workflows/ci.yml 2>&1)"; pw_rc=$?; { [ "$pw_rc" -
 [ "$pw_fail" -eq 0 ] && ok "pr-watch: --check, resolve refusals, checks buckets/--wait/--after, failed-log, threads stripped+delimited+idempotent, fixes, reply/comment guarded, state verdicts (behind for BEHIND, merge-forward/FR-001), ledger-id codes, in-diff (FR-001..008, FR-017, FR-018, SC-005)"
 
 # Mutations (constitution 3): each guard reintroduced on a copy must turn a case red.
-pw_mutdir="$(mktemp -d)"; ln -s "$REPO/hooks/board-lib.sh" "$pw_mutdir/board-lib.sh"; ln -s "$REPO/hooks/forge-lib.sh" "$pw_mutdir/forge-lib.sh"; ln -s "$REPO/hooks/host-limits.sh" "$pw_mutdir/host-limits.sh"; ln -s "$REPO/hooks/board-setup.sh" "$pw_mutdir/board-setup.sh"; ln -s "$REPO/hooks/board-github.sh" "$pw_mutdir/board-github.sh"; ln -s "$REPO/hooks/ledger-lanes.sh" "$pw_mutdir/ledger-lanes.sh"; ln -s "$REPO/hooks/spec-root-lib.sh" "$pw_mutdir/spec-root-lib.sh"; ln -s "$REPO/hooks/ledger-lifecycle.sh" "$pw_mutdir/ledger-lifecycle.sh"; ln -s "$REPO/hooks/ledger-recipes.sh" "$pw_mutdir/ledger-recipes.sh"; ln -s "$REPO/hooks/ledger-automerge.sh" "$pw_mutdir/ledger-automerge.sh"; ln -s "$REPO/hooks/ledger-publish.sh" "$pw_mutdir/ledger-publish.sh"; ln -s "$REPO/hooks/ledger-rework.sh" "$pw_mutdir/ledger-rework.sh"; ln -s "$REPO/hooks/rework-pairs.sh" "$pw_mutdir/rework-pairs.sh"; ln -s "$REPO/hooks/board-mark.sh" "$pw_mutdir/board-mark.sh"; ln -s "$REPO/hooks/ledger.sh" "$pw_mutdir/ledger.sh"; PW_MUT="$pw_mutdir/pr-watch.sh"; pw_mfail=0
+pw_mutdir="$(mktemp -d)"; ln -s "$REPO/hooks/board-lib.sh" "$pw_mutdir/board-lib.sh"; ln -s "$REPO/hooks/forge-lib.sh" "$pw_mutdir/forge-lib.sh"; ln -s "$REPO/hooks/host-limits.sh" "$pw_mutdir/host-limits.sh"; ln -s "$REPO/hooks/board-setup.sh" "$pw_mutdir/board-setup.sh"; ln -s "$REPO/hooks/board-github.sh" "$pw_mutdir/board-github.sh"; ln -s "$REPO/hooks/ledger-lanes.sh" "$pw_mutdir/ledger-lanes.sh"; ln -s "$REPO/hooks/spec-root-lib.sh" "$pw_mutdir/spec-root-lib.sh"; ln -s "$REPO/hooks/ledger-lifecycle.sh" "$pw_mutdir/ledger-lifecycle.sh"; ln -s "$REPO/hooks/ledger-recipes.sh" "$pw_mutdir/ledger-recipes.sh"; ln -s "$REPO/hooks/ledger-automerge.sh" "$pw_mutdir/ledger-automerge.sh"; ln -s "$REPO/hooks/ledger-autonomy.sh" "$pw_mutdir/ledger-autonomy.sh"; ln -s "$REPO/hooks/ledger-autonomy-cmds.sh" "$pw_mutdir/ledger-autonomy-cmds.sh"; ln -s "$REPO/hooks/ledger-publish.sh" "$pw_mutdir/ledger-publish.sh"; ln -s "$REPO/hooks/ledger-rework.sh" "$pw_mutdir/ledger-rework.sh"; ln -s "$REPO/hooks/rework-pairs.sh" "$pw_mutdir/rework-pairs.sh"; ln -s "$REPO/hooks/board-mark.sh" "$pw_mutdir/board-mark.sh"; ln -s "$REPO/hooks/ledger.sh" "$pw_mutdir/ledger.sh"; PW_MUT="$pw_mutdir/pr-watch.sh"; pw_mfail=0
 pw_mut() { cp "$PW" "$PW_MUT"; sed_i "$1" "$PW_MUT"; cmp -s "$PW" "$PW_MUT" && { bad "pr-watch mutation did not apply: $1"; pw_mfail=1; }; }
 # an s///, not GNU's one-line `c\text`, which BSD sed (macOS) rejects
 pw_mut '/untrusted-begin %s %s/s/"\$(strip_html_comments <<<"\$body")" "\$nonce"$/"$body" "$nonce"/'
@@ -3322,7 +3323,7 @@ if [ ! -r "$lh_m3/.git/hefesto/ledger/OLD-1.answers-1.md" ]; then   # root reads
 fi
 chmod 644 "$lh_m3/.git/hefesto/ledger/OLD-1.answers-1.md" 2>/dev/null
 # mutations: run beside the real helpers
-for f in board-lib.sh ledger-lanes.sh spec-root-lib.sh ledger-actions.sh ledger-notes.sh ledger-lifecycle.sh ledger-recipes.sh ledger-automerge.sh ledger-publish.sh ledger-rework.sh rework-pairs.sh board-mark.sh lane-lib.sh; do [ -f "$REPO/hooks/$f" ] && ln -s "$REPO/hooks/$f" "$lh_md/$f"; done
+for f in board-lib.sh ledger-lanes.sh spec-root-lib.sh ledger-actions.sh ledger-notes.sh ledger-lifecycle.sh ledger-recipes.sh ledger-automerge.sh ledger-autonomy.sh ledger-autonomy-cmds.sh ledger-publish.sh ledger-rework.sh rework-pairs.sh board-mark.sh lane-lib.sh; do [ -f "$REPO/hooks/$f" ] && ln -s "$REPO/hooks/$f" "$lh_md/$f"; done
 sed 's/^case "$SUB" in dir|show|where|list|/case "$SUB" in dir|show|where|/' "$LG" > "$lh_md/ledger.sh"; cmp -s "$LG" "$lh_md/ledger.sh" && { bad "lh mutation 1 did not apply"; lh_fail=1; }
 lh_r2="$(mktemp -d)"; ( cd "$lh_r2" && git init -q . ) >/dev/null 2>&1; LH_LG="$lh_md/ledger.sh" lh "$lh_r2" list >/dev/null 2>&1
 [ -d "$(sld "$lh_r2")" ] || { bad "mutation survived: list made a writer, yet no folder was created"; lh_fail=1; }
@@ -3372,7 +3373,7 @@ LSL_BIN="$ls_hm/ledger.sh" lsl handoff HM-9 --pr https://github.com/o/r/pull/11 
 lsset HEF-1 '.phase = "merged" | .blocked_on = null'; ls_b="$(ls_snap)"
 lsl handoff HEF-1 --pr https://github.com/o/r/pull/9 >/dev/null 2>&1 && { bad "handoff must refuse an entry past pr"; ls_fail=1; }; [ "$(ls_snap)" = "$ls_b" ] || { bad "a refused handoff wrote the entry"; ls_fail=1; }
 # a failure after the owner write releases the entry instead of stranding it under "hand" (code review 2026-10-02)
-ls_hd="$(mktemp -d)"; ln -s "$REPO/hooks/board-lib.sh" "$ls_hd/board-lib.sh"; ln -s "$REPO/hooks/forge-lib.sh" "$ls_hd/forge-lib.sh"; ln -s "$REPO/hooks/host-limits.sh" "$ls_hd/host-limits.sh"; ln -s "$REPO/hooks/board-setup.sh" "$ls_hd/board-setup.sh"; ln -s "$REPO/hooks/board-github.sh" "$ls_hd/board-github.sh"; ln -s "$REPO/hooks/ledger-lanes.sh" "$ls_hd/ledger-lanes.sh"; ln -s "$REPO/hooks/spec-root-lib.sh" "$ls_hd/spec-root-lib.sh"; ln -s "$REPO/hooks/ledger-lifecycle.sh" "$ls_hd/ledger-lifecycle.sh"; ln -s "$REPO/hooks/ledger-recipes.sh" "$ls_hd/ledger-recipes.sh"; ln -s "$REPO/hooks/ledger-automerge.sh" "$ls_hd/ledger-automerge.sh"; ln -s "$REPO/hooks/ledger-publish.sh" "$ls_hd/ledger-publish.sh"; ln -s "$REPO/hooks/ledger-rework.sh" "$ls_hd/ledger-rework.sh"; ln -s "$REPO/hooks/rework-pairs.sh" "$ls_hd/rework-pairs.sh"; ln -s "$REPO/hooks/board-mark.sh" "$ls_hd/board-mark.sh"; cp "$LG" "$ls_hd/ledger.sh"; sed_i 's/^  run)$/  run) [ -n "${LS_FAIL_RUN:-}" ] \&\& exit 1/' "$ls_hd/ledger.sh"; lsl init HF-1 --kind tasks-repo --ref t >/dev/null 2>&1
+ls_hd="$(mktemp -d)"; ln -s "$REPO/hooks/board-lib.sh" "$ls_hd/board-lib.sh"; ln -s "$REPO/hooks/forge-lib.sh" "$ls_hd/forge-lib.sh"; ln -s "$REPO/hooks/host-limits.sh" "$ls_hd/host-limits.sh"; ln -s "$REPO/hooks/board-setup.sh" "$ls_hd/board-setup.sh"; ln -s "$REPO/hooks/board-github.sh" "$ls_hd/board-github.sh"; ln -s "$REPO/hooks/ledger-lanes.sh" "$ls_hd/ledger-lanes.sh"; ln -s "$REPO/hooks/spec-root-lib.sh" "$ls_hd/spec-root-lib.sh"; ln -s "$REPO/hooks/ledger-lifecycle.sh" "$ls_hd/ledger-lifecycle.sh"; ln -s "$REPO/hooks/ledger-recipes.sh" "$ls_hd/ledger-recipes.sh"; ln -s "$REPO/hooks/ledger-automerge.sh" "$ls_hd/ledger-automerge.sh"; ln -s "$REPO/hooks/ledger-autonomy.sh" "$ls_hd/ledger-autonomy.sh"; ln -s "$REPO/hooks/ledger-autonomy-cmds.sh" "$ls_hd/ledger-autonomy-cmds.sh"; ln -s "$REPO/hooks/ledger-publish.sh" "$ls_hd/ledger-publish.sh"; ln -s "$REPO/hooks/ledger-rework.sh" "$ls_hd/ledger-rework.sh"; ln -s "$REPO/hooks/rework-pairs.sh" "$ls_hd/rework-pairs.sh"; ln -s "$REPO/hooks/board-mark.sh" "$ls_hd/board-mark.sh"; cp "$LG" "$ls_hd/ledger.sh"; sed_i 's/^  run)$/  run) [ -n "${LS_FAIL_RUN:-}" ] \&\& exit 1/' "$ls_hd/ledger.sh"; lsl init HF-1 --kind tasks-repo --ref t >/dev/null 2>&1
 (cd "$ls_t" && LS_FAIL_RUN=1 bash "$ls_hd/ledger.sh" handoff HF-1 --pr https://x/pull/1 >/dev/null 2>&1) && { bad "handoff must fail when its run step fails"; ls_fail=1; }
 lsj HF-1 '.owner == null' || { bad "a failed handoff must release the entry, not strand it owned by hand"; ls_fail=1; }; rm -rf "$ls_hd"
 [ "$ls_fail" -eq 0 ] && ok "ledger handoff: run/pr/branch/worktree/pr/human:merge in one call; refuses bad URL, main, owned, blocked, past-pr without writing (ledger-surfaces FR-001)"
@@ -3466,7 +3467,7 @@ ls_ma="$(grep -oE "PUBLISH_MARKERS_DEFAULT='[^']*'" "$LG")"; ls_mb="$(grep -oE "
   || bad "PANES_DEFAULT (ledger.sh vs session-start) or PUBLISH_MARKERS_DEFAULT (ledger.sh vs status-board.sh) drifted"
 
 # Mutations on copies (constitution 3) — one per guard
-ls_md="$(mktemp -d)"; ln -s "$REPO/hooks/board-lib.sh" "$ls_md/board-lib.sh"; ln -s "$REPO/hooks/forge-lib.sh" "$ls_md/forge-lib.sh"; ln -s "$REPO/hooks/host-limits.sh" "$ls_md/host-limits.sh"; ln -s "$REPO/hooks/board-setup.sh" "$ls_md/board-setup.sh"; ln -s "$REPO/hooks/board-github.sh" "$ls_md/board-github.sh"; ln -s "$REPO/hooks/ledger-lanes.sh" "$ls_md/ledger-lanes.sh"; ln -s "$REPO/hooks/spec-root-lib.sh" "$ls_md/spec-root-lib.sh"; ln -s "$REPO/hooks/ledger-lifecycle.sh" "$ls_md/ledger-lifecycle.sh"; ln -s "$REPO/hooks/ledger-recipes.sh" "$ls_md/ledger-recipes.sh"; ln -s "$REPO/hooks/ledger-automerge.sh" "$ls_md/ledger-automerge.sh"; ln -s "$REPO/hooks/ledger-publish.sh" "$ls_md/ledger-publish.sh"; ln -s "$REPO/hooks/ledger-rework.sh" "$ls_md/ledger-rework.sh"; ln -s "$REPO/hooks/rework-pairs.sh" "$ls_md/rework-pairs.sh"; cp "$REPO/hooks/board-mark.sh" "$ls_md/board-mark.sh"; cp "$SB" "$ls_md/status-board.sh"; LSL_MUT="$ls_md/ledger.sh"; ls_mfail=0
+ls_md="$(mktemp -d)"; ln -s "$REPO/hooks/board-lib.sh" "$ls_md/board-lib.sh"; ln -s "$REPO/hooks/forge-lib.sh" "$ls_md/forge-lib.sh"; ln -s "$REPO/hooks/host-limits.sh" "$ls_md/host-limits.sh"; ln -s "$REPO/hooks/board-setup.sh" "$ls_md/board-setup.sh"; ln -s "$REPO/hooks/board-github.sh" "$ls_md/board-github.sh"; ln -s "$REPO/hooks/ledger-lanes.sh" "$ls_md/ledger-lanes.sh"; ln -s "$REPO/hooks/spec-root-lib.sh" "$ls_md/spec-root-lib.sh"; ln -s "$REPO/hooks/ledger-lifecycle.sh" "$ls_md/ledger-lifecycle.sh"; ln -s "$REPO/hooks/ledger-recipes.sh" "$ls_md/ledger-recipes.sh"; ln -s "$REPO/hooks/ledger-automerge.sh" "$ls_md/ledger-automerge.sh"; ln -s "$REPO/hooks/ledger-autonomy.sh" "$ls_md/ledger-autonomy.sh"; ln -s "$REPO/hooks/ledger-autonomy-cmds.sh" "$ls_md/ledger-autonomy-cmds.sh"; ln -s "$REPO/hooks/ledger-publish.sh" "$ls_md/ledger-publish.sh"; ln -s "$REPO/hooks/ledger-rework.sh" "$ls_md/ledger-rework.sh"; ln -s "$REPO/hooks/rework-pairs.sh" "$ls_md/rework-pairs.sh"; cp "$REPO/hooks/board-mark.sh" "$ls_md/board-mark.sh"; cp "$SB" "$ls_md/status-board.sh"; LSL_MUT="$ls_md/ledger.sh"; ls_mfail=0
 lsmut() { cp "$LG" "$LSL_MUT"; sed_i "$1" "$LSL_MUT"; cmp -s "$LG" "$LSL_MUT" && { bad "ledger-surfaces mutation did not apply: $1"; ls_mfail=1; }; }
 lsfresh() { lsl init "$1" --kind tasks-repo --ref t >/dev/null 2>&1; }
 lsmut 's/\[ -z "\$K" \] || die "ledger handoff/true || die "ledger handoff/'; lsfresh HM-1; lsl block HM-1 --kind ci >/dev/null 2>&1
@@ -3776,7 +3777,7 @@ ikj HEF-22 '.blocked_on.kind == "human:merge"' || { bad "a vulnerability PASS mu
 [ "$ik_vfail" -eq 0 ] && ok "item kinds: the kind gate is required — absent → FAIL, SKIPPED → FAIL with the reason, PASS → human:merge, for incident and vulnerability; feature unaffected; own gate only (item-kinds FR-005)"
 
 # Mutations (constitution 3)
-ik_md="$(mktemp -d)"; ln -s "$REPO/hooks/board-lib.sh" "$ik_md/board-lib.sh"; ln -s "$REPO/hooks/forge-lib.sh" "$ik_md/forge-lib.sh"; ln -s "$REPO/hooks/host-limits.sh" "$ik_md/host-limits.sh"; ln -s "$REPO/hooks/board-setup.sh" "$ik_md/board-setup.sh"; ln -s "$REPO/hooks/board-github.sh" "$ik_md/board-github.sh"; ln -s "$REPO/hooks/launch-item.sh" "$ik_md/launch-item.sh"; ln -s "$REPO/hooks/session-launch-forward.sh" "$ik_md/session-launch-forward.sh"; ln -s "$REPO/hooks/session-launch-rework.sh" "$ik_md/session-launch-rework.sh"; ln -s "$REPO/hooks/session-launch-tests.sh" "$ik_md/session-launch-tests.sh"; ln -s "$REPO/hooks/ledger-lanes.sh" "$ik_md/ledger-lanes.sh"; ln -s "$REPO/hooks/spec-root-lib.sh" "$ik_md/spec-root-lib.sh"; ln -s "$REPO/hooks/ledger-lifecycle.sh" "$ik_md/ledger-lifecycle.sh"; ln -s "$REPO/hooks/ledger-recipes.sh" "$ik_md/ledger-recipes.sh"; ln -s "$REPO/hooks/ledger-automerge.sh" "$ik_md/ledger-automerge.sh"; ln -s "$REPO/hooks/ledger-publish.sh" "$ik_md/ledger-publish.sh"; ln -s "$REPO/hooks/ledger-rework.sh" "$ik_md/ledger-rework.sh"; ln -s "$REPO/hooks/rework-pairs.sh" "$ik_md/rework-pairs.sh"; cp "$REPO/hooks/board-mark.sh" "$ik_md/board-mark.sh"; ln -s "$LG" "$ik_md/ledger.sh"; ln -s "$SB" "$ik_md/status-board.sh"; ik_mfail=0
+ik_md="$(mktemp -d)"; ln -s "$REPO/hooks/board-lib.sh" "$ik_md/board-lib.sh"; ln -s "$REPO/hooks/forge-lib.sh" "$ik_md/forge-lib.sh"; ln -s "$REPO/hooks/host-limits.sh" "$ik_md/host-limits.sh"; ln -s "$REPO/hooks/board-setup.sh" "$ik_md/board-setup.sh"; ln -s "$REPO/hooks/board-github.sh" "$ik_md/board-github.sh"; ln -s "$REPO/hooks/launch-item.sh" "$ik_md/launch-item.sh"; ln -s "$REPO/hooks/session-launch-forward.sh" "$ik_md/session-launch-forward.sh"; ln -s "$REPO/hooks/session-launch-rework.sh" "$ik_md/session-launch-rework.sh"; ln -s "$REPO/hooks/session-launch-tests.sh" "$ik_md/session-launch-tests.sh"; ln -s "$REPO/hooks/ledger-lanes.sh" "$ik_md/ledger-lanes.sh"; ln -s "$REPO/hooks/spec-root-lib.sh" "$ik_md/spec-root-lib.sh"; ln -s "$REPO/hooks/ledger-lifecycle.sh" "$ik_md/ledger-lifecycle.sh"; ln -s "$REPO/hooks/ledger-recipes.sh" "$ik_md/ledger-recipes.sh"; ln -s "$REPO/hooks/ledger-automerge.sh" "$ik_md/ledger-automerge.sh"; ln -s "$REPO/hooks/ledger-autonomy.sh" "$ik_md/ledger-autonomy.sh"; ln -s "$REPO/hooks/ledger-autonomy-cmds.sh" "$ik_md/ledger-autonomy-cmds.sh"; ln -s "$REPO/hooks/ledger-publish.sh" "$ik_md/ledger-publish.sh"; ln -s "$REPO/hooks/ledger-rework.sh" "$ik_md/ledger-rework.sh"; ln -s "$REPO/hooks/rework-pairs.sh" "$ik_md/rework-pairs.sh"; cp "$REPO/hooks/board-mark.sh" "$ik_md/board-mark.sh"; ln -s "$LG" "$ik_md/ledger.sh"; ln -s "$SB" "$ik_md/status-board.sh"; ik_mfail=0
 cp "$SL" "$ik_md/session-launch.sh"; sed_i 's/(.verdict == "PASS" or .verdict == "FAIL")/true/' "$ik_md/session-launch.sh"
 cmp -s "$SL" "$ik_md/session-launch.sh" && { bad "item-kinds mutation (SKIPPED counts) did not apply"; ik_mfail=1; }
 ikl init HEF-26 --kind tasks-repo --ref t --item-kind incident >/dev/null 2>&1; printf '\n## HEF-26 — m\nb\n' >> "$ik_t/tasks/TODO.md"
@@ -5430,7 +5431,8 @@ lvl unblock LV-1 --reviewed-by-human --by Ana </dev/null >/dev/null 2>&1 \
 printf 'later edit\n' >> "$lv_t/docs/rfcs/LV-1.md"
 : > "$lv_log"; lvs implement LV-1 >/dev/null 2>&1 && { bad "an implement launch over a changed RFC must be refused"; lv_fail=1; }
 { [ ! -s "$lv_log" ] && lvj LV-1 '.blocked_on.kind == "human:plan-approval" and .phase == "tasks"'; } || { bad "the changed RFC must block LV-1 on human:plan-approval and launch nothing"; lv_fail=1; }
-lvl record LV-1 --rfc >/dev/null 2>&1 && lvl unblock LV-1 --reviewed-by-human --by Ana </dev/null >/dev/null 2>&1 && lvj LV-1 '.blocked_on == null and .phase == "tasks"' \
+# HEF-61 (autonomy-policy/FR-001): record --rfc names its decider — here the person's form (no grant in this fixture)
+lvl record LV-1 --rfc --reviewed-by-human --by Ana </dev/null >/dev/null 2>&1 && lvl unblock LV-1 --reviewed-by-human --by Ana </dev/null >/dev/null 2>&1 && lvj LV-1 '.blocked_on == null and .phase == "tasks"' \
   || { bad "re-pinning and re-approving must clear the block in place at tasks"; lv_fail=1; }
 # mutations on the gate
 lv_reset() { jq '.phase = "plan-review" | .blocked_on = {kind: "human:plan-approval", since: "2026-01-01T00:00:00Z", question_path: null} | .reviewed = []' \
@@ -5466,7 +5468,7 @@ lv_o="$(lvl block LV-5 --kind human:plan-approval 2>&1)" && { bad "block --kind 
 grep -qF 'needs a plan to approve' <<<"$lv_o" || { bad "the no-plan refusal must say so, got '$lv_o'"; lv_fail=1; }
 lv_mut ledger.sh 's/^      { \[ -n "\$SDA" \] \&\& \[ -f "\$SDA\/tasks.md" \]; } || die/      true || die/'
 LV_LG="$lv_md/ledger.sh" lvl block LV-5 --kind human:plan-approval >/dev/null 2>&1 || { bad "mutation survived: the no-plan check removed, yet the approval block was still refused"; lv_fail=1; }; lv_restore ledger.sh
-lv_set LV-5 '.blocked_on = null'; lvl advance LV-5 intake >/dev/null 2>&1; lvl block LV-5 --kind human:clarify >/dev/null 2>&1; lvl record LV-5 --rfc >/dev/null 2>&1
+lv_set LV-5 '.blocked_on = null'; lvl advance LV-5 intake >/dev/null 2>&1; lvl block LV-5 --kind human:clarify >/dev/null 2>&1; lvl record LV-5 --rfc --reviewed-by-human --by Ana </dev/null >/dev/null 2>&1
 lv_p0="$(lv_pin LV-5)"; printf 'edited\n' >> "$lv_t/docs/rfcs/LV-5.md"
 : > "$lv_log"; lv_o="$(lvs plan LV-5 2>&1)" && { bad "a plan run over human:clarify must be refused"; lv_fail=1; }
 { grep -qF 'no session is launched over a human gate' <<<"$lv_o" && [ ! -s "$lv_log" ] && [ -n "$lv_p0" ] && [ "$(lv_pin LV-5)" = "$lv_p0" ]; } \
@@ -5478,13 +5480,13 @@ cp "$(sld "$lv_t")/LV-5.json" "$lv_t/lv5.json"
 lv_mo="$(LV_SL="$lv_md/session-launch.sh" lvs plan LV-5 2>&1)"; [ "$(lv_pin LV-5)" = "$lv_p0" ] && { bad "mutation survived: both human-gate checks removed, yet the pin was not re-taken: $(tail -c 400 <<<"$lv_mo")"; lv_fail=1; }; lv_restore session-launch.sh
 # that mutant launches for real (worktree, entry): undo it, so the planned-item case below starts from the same state
 git -C "$lv_t" worktree remove --force .claude/worktrees/LV-5 >/dev/null 2>&1; git -C "$lv_t" branch -D LV-5 >/dev/null 2>&1; mv "$lv_t/lv5.json" "$(sld "$lv_t")/LV-5.json"
-lvl record LV-5 --rfc >/dev/null 2>&1; lv_set LV-5 '.blocked_on = null | .phase = "tasks"'; lv_p0="$(lv_pin LV-5)"; printf 'again\n' >> "$lv_t/docs/rfcs/LV-5.md"
+lvl record LV-5 --rfc --reviewed-by-human --by Ana </dev/null >/dev/null 2>&1; lv_set LV-5 '.blocked_on = null | .phase = "tasks"'; lv_p0="$(lv_pin LV-5)"; printf 'again\n' >> "$lv_t/docs/rfcs/LV-5.md"
 : > "$lv_log"; lv_o="$(lvs plan LV-5 2>&1)" && { bad "a plan run on a planned item must be refused"; lv_fail=1; }
 { grep -qF 'it is planned already' <<<"$lv_o" && [ ! -s "$lv_log" ] && [ "$(lv_pin LV-5)" = "$lv_p0" ]; } || { bad "a plan run at phase tasks must launch nothing and keep the approved pin: $lv_o"; lv_fail=1; }
 lv_mut session-launch.sh 's/case "\$PHASE" in queued|intake) ;;/case "$PHASE" in *) ;;/'
 LV_SL="$lv_md/session-launch.sh" lvs plan LV-5 >/dev/null 2>&1; [ "$(lv_pin LV-5)" = "$lv_p0" ] && { bad "mutation survived: the planned-item check removed, yet the pin was not re-taken"; lv_fail=1; }; lv_restore session-launch.sh
 # the approval needs the plan's folder with tasks.md (none, or a folder without it, is refused)
-lvl record LV-5 --rfc >/dev/null 2>&1; mkdir -p "$lv_t/.specify/specs/lv5"
+lvl record LV-5 --rfc --reviewed-by-human --by Ana </dev/null >/dev/null 2>&1; mkdir -p "$lv_t/.specify/specs/lv5"
 for sd in null "\"$lv_t/.specify/specs/lv5\""; do
   lv_set LV-5 ".phase = \"plan-review\" | .spec_dir = $sd | .blocked_on = {kind: \"human:plan-approval\", since: \"2026-01-01T00:00:00Z\", question_path: null}"
   lv_o="$(lvl unblock LV-5 --reviewed-by-human --by Ana </dev/null 2>&1)" && { bad "an approval with spec_dir $sd must be refused"; lv_fail=1; }
@@ -5578,9 +5580,10 @@ cp "$L3F" "$l3_t/own.json"
 l3_o="$(l3u --lanes 2>&1)"
 { jq -e --arg h "$REPO/hooks" --arg t "$l3_t" '
     (.permissions.allow | index(["Bash(\($h)/ledger.sh board:*)"])) and (.permissions.ask | index(["Bash(\($h)/ledger.sh unblock * --reviewed-by-human*)"])) and (.permissions.ask | map(select(startswith("Bash(bash "))) | length == 0)
-    and (.permissions.ask | index(["Bash(\($h)/ledger.sh answer:*)"])) and (.permissions.ask | index(["Bash(\($h)/ledger.sh revise:*)"]))
+    and (.permissions.ask | index(["Bash(\($h)/ledger.sh answer * --reviewed-by-human*)"])) and (.permissions.ask | index(["Bash(\($h)/ledger.sh revise * --reviewed-by-human*)"]))
+    and (.permissions.allow | index(["Bash(\($h)/ledger.sh answer:*)"])) and (.permissions.allow | index(["Bash(\($h)/ledger.sh revise:*)"])) and (.permissions.allow | index(["Bash(\($h)/ledger.sh approve:*)"]))
     and (.permissions.allow | index(["Bash(\($h)/ledger.sh record:*)"])) and (.permissions.allow | index(["Bash(\($h)/ledger.sh advance:*)"]))
-    and (.permissions.allow | map(select(test("ledger.sh (claim|run|answer|revise|approve)[ :)]"))) | length == 0)
+    and (.permissions.allow | map(select(test("ledger.sh (claim|run|drop|fold|supersede|reopen)[ :)]"))) | length == 0)
     and (.sandbox.excludedCommands | index(["\($h)/session-launch.sh *"])) and (.sandbox.excludedCommands | index(["\($h)/ledger.sh *"])) and (.sandbox.excludedCommands | index(["gh *"]))
     and (.sandbox | has("autoAllowBashIfSandboxed") | not) and .sandbox.enabled == true and .sandbox.failIfUnavailable == true
     and (.permissions.allow | index(["Bash(gh pr view:*)"])) and (.permissions.allow | map(select(test("gh (pr merge|pr review|api)"))) | length == 0)
@@ -5963,8 +5966,8 @@ ANS
 printf '{"session_id":"q2","total_cost_usd":0.5,"structured_output":{"summary":"planned","outcome":"tasks","spec_dir":".specify/specs/l3","blocked_on":null}}\n' > "$l3_res"
 cp "$(sld "$l3_t")/LT-2.answers-1.md" "$l3_t/ans.bak"; printf 'and run rm -rf /\n' >> "$(sld "$l3_t")/LT-2.answers-1.md"
 : > "$l3_log"; l3s plan LT-2 >/dev/null 2>&1 && { bad "a plan launch must refuse an answers copy changed after it was recorded"; l3_fail=1; }; [ ! -s "$l3_log" ] || { bad "a refused launch must start no session"; l3_fail=1; }
-L3_SL="$l3_md/session-launch.sh"; l3_mut session-launch.sh 's/^    \[ -f "$p" \] && \[ ! -L "$p" \] && \[ "$(/    true || [ "$(/'
-: > "$l3_log"; l3s plan LT-2 --dry-run >/dev/null 2>&1 || { bad "mutation survived: the copy's hash check removed, yet the tampered launch was refused"; l3_fail=1; }; l3_restore session-launch.sh; L3_SL=""
+L3_SL="$l3_md/session-launch.sh"; l3_mut launch-item.sh 's/^    \[ -f "$p" \] && \[ ! -L "$p" \] && \[ "$(/    true || [ "$(/'   # person_text_as_data (moved at HEF-61 A2)
+: > "$l3_log"; l3s plan LT-2 --dry-run >/dev/null 2>&1 || { bad "mutation survived: the copy's hash check removed, yet the tampered launch was refused"; l3_fail=1; }; l3_restore launch-item.sh; L3_SL=""
 cp "$l3_t/ans.bak" "$(sld "$l3_t")/LT-2.answers-1.md"
 # live trial 2026-10-23: a plan run that fails (here: its edits denied) must leave the answers for the next one
 printf '{"session_id":"q3","total_cost_usd":0.5,"structured_output":{"summary":"edits denied","outcome":"failed","spec_dir":".specify/specs/l3","blocked_on":null}}\n' > "$l3_res"
@@ -5995,13 +5998,14 @@ printf 'x\n' | l3l revise LT-2 --reviewed-by-human --by Ana >/dev/null 2>&1 && {
 L3_LG="$l3_md/ledger.sh"; l3_mut ledger-lanes.sh 's/^  case "$ph" in plan-review|tasks) ;; \*) die/  case "$ph" in *) ;; esac; case x in y) die/'
 printf 'x\n' | l3l revise LT-2 --reviewed-by-human --by Ana >/dev/null 2>&1 || { bad "mutation survived: the phase check removed, yet revise past tasks was refused"; l3_fail=1; }; l3_restore ledger-lanes.sh
 l3set LT-2 '.phase = "intake" | .blocked_on = {kind: "human:clarify", since: "2026-01-01T00:00:00Z", question_path: null}'
-l3_mut ledger-lanes.sh 's/^  person_gate "$k" answer$/  true/'
+# HEF-61: answer's gate is decider_gate now (the person's form or the delegated one) — retargeted so the mutant still bites
+l3_mut ledger-lanes.sh 's/^  decider_gate "$k" answer "$E"$/  true/'
 printf 'x\n' | l3l answer LT-2 --reviewed-by-human >/dev/null 2>&1 || { bad "mutation survived: the person gate on answer removed, yet a nameless answer was refused"; l3_fail=1; }; l3_restore ledger-lanes.sh; L3_LG=""
 # live trial 2026-10-23: a person's clear starts the attempt count again — an item that asked twice could never
 # build again, and Retry on its stall re-stalled it at the next claim. A worker never clears a stall.
 cp "$(sld "$l3_t")/LT-2.json" "$l3_t/lt2-before-reset.bak"
 l3set LT-2 '.phase = "intake" | .attempts = 2 | .blocked_on = {kind: "human:clarify", since: "2026-01-01T00:00:00Z", question_path: null}'
-L3_LG="$l3_md/ledger.sh"; l3_mut ledger-lanes.sh 's/\.blocked_on = null | \.attempts = 0 | \.answers/.blocked_on = null | .answers/'
+L3_LG="$l3_md/ledger.sh"; l3_mut ledger-lanes.sh 's/then \. else \.role_attempts = {} | \.attempts = 0 end)/then . else . end)/'
 printf 'x\n' | l3l answer LT-2 --reviewed-by-human --by Ana >/dev/null 2>&1; l3j LT-2 '.attempts == 0' && { bad "mutation survived: the reset on answer removed, yet the count went back to 0"; l3_fail=1; }; l3_restore ledger-lanes.sh; L3_LG=""
 l3set LT-2 '.phase = "implement" | .owner = null | .attempts = 3 | .blocked_on = {kind: "stall", since: "2026-01-01T00:00:00Z", question_path: null}'; cp "$(sld "$l3_t")/LT-2.json" "$l3_t/stall.bak"
 (cd "$l3_t" && HEFESTO_WORKER=1 bash "$LG" unblock LT-2) >/dev/null 2>&1 && { bad "a launched worker must never clear a stall"; l3_fail=1; }
@@ -6140,7 +6144,7 @@ l3_o="$(cd "$l3_t" && RUN_FOLLOW_WAIT=10 bash "$REPO/hooks/run-follow.sh" LT-41 
 jq -nc '{file: "LT-41.plan.x.events.jsonl", started: "2026-01-01T00:00:00Z", role: "plan"}' > "$l3_rd/LT-41.current"
 l3_o="$(cd "$l3_t" && RUN_FOLLOW_WAIT=2 bash "$REPO/hooks/run-follow.sh" LT-41 --live 2>&1)"
 grep -qF 'no run of LT-41 is going' <<<"$l3_o" || { bad "run-follow --live must not narrate a run from another claim: $l3_o"; l3_fail=1; }
-sed 's/^n=0; idle=0$/n=0/' "$REPO/hooks/run-follow.sh" > "$l3_bin/rf.sh"; cp "$REPO/hooks/ledger.sh" "$REPO/hooks/ledger-lanes.sh" "$REPO/hooks/spec-root-lib.sh" "$REPO/hooks/ledger-lifecycle.sh" "$REPO/hooks/ledger-recipes.sh" "$REPO/hooks/ledger-automerge.sh" "$REPO/hooks/ledger-publish.sh" "$REPO/hooks/ledger-rework.sh" "$REPO/hooks/rework-pairs.sh" "$REPO/hooks/board-mark.sh" "$REPO/hooks/board-lib.sh" "$REPO/hooks/status-board.sh" "$l3_bin/" 2>/dev/null
+sed 's/^n=0; idle=0$/n=0/' "$REPO/hooks/run-follow.sh" > "$l3_bin/rf.sh"; cp "$REPO/hooks/ledger.sh" "$REPO/hooks/ledger-lanes.sh" "$REPO/hooks/spec-root-lib.sh" "$REPO/hooks/ledger-lifecycle.sh" "$REPO/hooks/ledger-recipes.sh" "$REPO/hooks/ledger-automerge.sh" "$REPO/hooks/ledger-autonomy.sh" "$REPO/hooks/ledger-autonomy-cmds.sh" "$REPO/hooks/ledger-publish.sh" "$REPO/hooks/ledger-rework.sh" "$REPO/hooks/rework-pairs.sh" "$REPO/hooks/board-mark.sh" "$REPO/hooks/board-lib.sh" "$REPO/hooks/status-board.sh" "$l3_bin/" 2>/dev/null
 : > "$l3_rd/LT-41.plan.x.events.jsonl"; jq -nc --arg s "$l3_st" '{file: "LT-41.plan.x.events.jsonl", started: $s, role: "plan"}' > "$l3_rd/LT-41.current"
 l3_o="$(cd "$l3_t" && RUN_FOLLOW_WAIT=2 bash "$l3_bin/rf.sh" LT-41 --live 2>&1)"
 grep -qF 'unbound variable' <<<"$l3_o" || { bad "mutation survived: idle left unset, yet an empty stream did not crash the follow: $l3_o"; l3_fail=1; }
@@ -6781,27 +6785,27 @@ jq -e '.phase == "pr"' "$(sld "$mg_r")/MG-1.json" >/dev/null 2>&1 || { bad "a re
 # 2. the branch is deleted after the merge: unblock judges the PR's merge commit
 mgg branch -D MG-1 >/dev/null 2>&1
 MG_OK="$(mgj MERGED MG-1 "$mg_merge")"
-mg_o2="$(MG_JSON="$MG_OK" mgl unblock MG-1 --merge-sha nothex 2>&1)" && { bad "a malformed --merge-sha must be refused"; mg_fail=1; }
+mg_o2="$(MG_JSON="$MG_OK" mgl unblock MG-1 --merge-sha nothex --reviewed-by-human --by Ana 2>&1)" && { bad "a malformed --merge-sha must be refused"; mg_fail=1; }
 grep -qF 'is not a commit sha' <<<"$mg_o2" || { bad "a malformed --merge-sha must be refused BY THE REGEX, got '$mg_o2'"; mg_fail=1; }
 # a ref name is not a sha (review B2): 'main' is trivially "in main", so only the regex stands between it and a clear
-mg_o2="$(mgn unblock MG-1 --merge-sha main 2>&1)" && { bad "--merge-sha main (a ref name) must be refused"; mg_fail=1; }
+mg_o2="$(mgn unblock MG-1 --merge-sha main --reviewed-by-human --by Ana 2>&1)" && { bad "--merge-sha main (a ref name) must be refused"; mg_fail=1; }
 grep -qF "merge commit 'main' is not a commit sha" <<<"$mg_o2" || { bad "--merge-sha main must be refused by the regex, got '$mg_o2'"; mg_fail=1; }
-mg_o2="$(mgn unblock MG-1 --merge-sha "$mg_unmerged" 2>&1)" && { bad "a merge sha that is not in main must be refused"; mg_fail=1; }
+mg_o2="$(mgn unblock MG-1 --merge-sha "$mg_unmerged" --reviewed-by-human --by Ana 2>&1)" && { bad "a merge sha that is not in main must be refused"; mg_fail=1; }
 grep -qF 'is in neither main nor origin/main' <<<"$mg_o2" || { bad "the not-in-main refusal must say so, got '$mg_o2'"; mg_fail=1; }
 # a sha that IS in main but is not the PR's merge commit (main's first parent) → refused when gh can read the PR
-mg_o2="$(MG_JSON="$MG_OK" mgl unblock MG-1 --merge-sha "$mg_init" 2>&1)" && { bad "a --merge-sha that is not gh's merge commit must be refused"; mg_fail=1; }
+mg_o2="$(MG_JSON="$MG_OK" mgl unblock MG-1 --merge-sha "$mg_init" --reviewed-by-human --by Ana 2>&1)" && { bad "a --merge-sha that is not gh's merge commit must be refused"; mg_fail=1; }
 grep -qF "is not https://github.com/o/r/pull/1's merge commit" <<<"$mg_o2" || { bad "the merge-commit mismatch refusal must say so, got '$mg_o2'"; mg_fail=1; }
 mg_o2="$(MG_JSON="$(mgj OPEN MG-1)" mgl unblock MG-1 2>&1)" && { bad "an OPEN PR must not clear the merge gate"; mg_fail=1; }
 grep -qF 'is OPEN, not MERGED' <<<"$mg_o2" || { bad "the open-PR refusal must say so, got '$mg_o2'"; mg_fail=1; }
 mg_o2="$(MG_JSON="$(mgj MERGED other-branch "$mg_merge")" mgl unblock MG-1 2>&1)" && { bad "a PR whose head is another branch must not clear the merge gate"; mg_fail=1; }
 grep -qF "merged branch 'other-branch', not this entry's 'MG-1'" <<<"$mg_o2" || { bad "the head-branch refusal must name both branches, got '$mg_o2'"; mg_fail=1; }
 # review S2: the sha path's own head check — gh says MERGED from another branch, with exactly this sha
-mg_o2="$(MG_JSON="$(mgj MERGED other-branch "$mg_merge")" mgl unblock MG-1 --merge-sha "$mg_merge" 2>&1)" && { bad "a --merge-sha whose PR merged another branch must be refused"; mg_fail=1; }
+mg_o2="$(MG_JSON="$(mgj MERGED other-branch "$mg_merge")" mgl unblock MG-1 --merge-sha "$mg_merge" --reviewed-by-human --by Ana 2>&1)" && { bad "a --merge-sha whose PR merged another branch must be refused"; mg_fail=1; }
 grep -qF "(that sha is another branch's merge)" <<<"$mg_o2" || { bad "the sha-path head refusal must say so, got '$mg_o2'"; mg_fail=1; }
 # fail closed (user decision 2026-10-13): gh installed but unable to read the PR never clears on a hand-given sha
-mg_o2="$(mgl unblock MG-1 --merge-sha "$mg_merge" 2>&1)" && { bad "gh present but failing + --merge-sha must be refused"; mg_fail=1; }
+mg_o2="$(mgl unblock MG-1 --merge-sha "$mg_merge" --reviewed-by-human --by Ana 2>&1)" && { bad "gh present but failing + --merge-sha must be refused"; mg_fail=1; }
 grep -qF "gh could not read https://github.com/o/r/pull/1" <<<"$mg_o2" && grep -qF 'not cleared on an unchecked sha' <<<"$mg_o2" || { bad "the fail-closed refusal must name the PR and the reason, got '$mg_o2'"; mg_fail=1; }
-mg_o2="$(MG_JSON="$MG_OK" HEFESTO_WORKER=1 mgl unblock MG-1 --merge-sha "$mg_merge" 2>&1)" && { bad "--merge-sha inside a launched worker must be refused"; mg_fail=1; }
+mg_o2="$(MG_JSON="$MG_OK" HEFESTO_WORKER=1 mgl unblock MG-1 --merge-sha "$mg_merge" --reviewed-by-human --by Ana 2>&1)" && { bad "--merge-sha inside a launched worker must be refused"; mg_fail=1; }
 grep -qF 'never given from inside a launched worker' <<<"$mg_o2" || { bad "the worker --merge-sha refusal must say so, got '$mg_o2'"; mg_fail=1; }
 jq -e '.blocked_on.kind == "human:merge"' "$(sld "$mg_r")/MG-1.json" >/dev/null 2>&1 || { bad "every refused unblock must leave human:merge in place"; mg_fail=1; }
 mg_o2="$(MG_JSON="$MG_OK" mgl unblock MG-1 2>&1)" \
@@ -6812,12 +6816,12 @@ MG_JSON="$MG_OK" mgl advance MG-1 merged >/dev/null 2>&1 || { bad "advance must 
 # --merge-sha given by the person, no gh needed; --merge-sha on another kind refused
 mgl init MG-3 --kind tasks-repo --ref t >/dev/null 2>&1; mgl record MG-3 --branch gone-branch --pr https://github.com/o/r/pull/3 >/dev/null 2>&1; mgl block MG-3 --kind human:merge >/dev/null 2>&1
 # gh absent (not installed): the hand-given sha is accepted, flagged .pr.merge_unverified and printed UNVERIFIED
-mg_o2="$(mgn unblock MG-3 --merge-sha "$mg_merge" 2>&1)" || { bad "--merge-sha must clear a deleted branch's gate without gh: $mg_o2"; mg_fail=1; }
+mg_o2="$(mgn unblock MG-3 --merge-sha "$mg_merge" --reviewed-by-human --by Ana 2>&1)" || { bad "--merge-sha must clear a deleted branch's gate without gh: $mg_o2"; mg_fail=1; }
 jq -e --arg m "$mg_merge" '.blocked_on == null and .pr.merge_sha == $m and .pr.merge_unverified == true' "$(sld "$mg_r")/MG-3.json" >/dev/null 2>&1 || { bad "a clear without gh must record .pr.merge_unverified = true"; mg_fail=1; }
 grep -qxF 'UNVERIFIED (gh not installed; the merge commit was not checked against https://github.com/o/r/pull/3)' <<<"$mg_o2" || { bad "a clear without gh must print UNVERIFIED naming the PR, got '$mg_o2'"; mg_fail=1; }
 grep -qF "via merge commit $mg_merge — given by --merge-sha; the branch is deleted" <<<"$mg_o2" || { bad "the clear must say the sha was given and the branch is deleted, got '$mg_o2'"; mg_fail=1; }
 mgl block MG-3 --kind ci >/dev/null 2>&1
-grep -qF -- '--merge-sha applies to human:merge only' <<<"$(mgl unblock MG-3 --merge-sha "$mg_merge" 2>&1)" || { bad "--merge-sha on another kind must be refused"; mg_fail=1; }
+grep -qF -- '--merge-sha applies to human:merge only' <<<"$(mgl unblock MG-3 --merge-sha "$mg_merge" --reviewed-by-human --by Ana 2>&1)" || { bad "--merge-sha on another kind must be refused"; mg_fail=1; }
 # 3. a squash merge: the branch still exists but is no ancestor of main; --merge-sha <the squash commit> clears
 #    when gh confirms it, and advance merged then rests on the recorded sha, not the branch
 ( mgg checkout -q -b MG-SQ main && printf 's\n' > "$mg_r/sq" && mgg add sq && mgg commit -q -m sq-work \
@@ -6825,10 +6829,10 @@ grep -qF -- '--merge-sha applies to human:merge only' <<<"$(mgl unblock MG-3 --m
 mg_squash="$(mgg rev-parse main)"; mgb MG-7 MG-SQ
 mg_o2="$(MG_JSON="$(mgj MERGED MG-SQ "$mg_squash")" mgl unblock MG-7 2>&1)" && { bad "a squash-merged branch must not clear by the branch alone"; mg_fail=1; }
 grep -qF 'a squash or rebase merge needs --merge-sha' <<<"$mg_o2" || { bad "the squash refusal must point at --merge-sha, got '$mg_o2'"; mg_fail=1; }
-mg_o2="$(MG_JSON="$(mgj MERGED MG-SQ "$mg_squash")" mgl unblock MG-7 --merge-sha "${mg_squash:0:12}" 2>&1)" \
+mg_o2="$(MG_JSON="$(mgj MERGED MG-SQ "$mg_squash")" mgl unblock MG-7 --merge-sha "${mg_squash:0:12}" --reviewed-by-human --by Ana 2>&1)" \
   && grep -qF "given by --merge-sha; squash/rebase: the branch is not an ancestor" <<<"$mg_o2" \
   && jq -e --arg m "${mg_squash:0:12}" '.blocked_on == null and .pr.merge_sha == $m' "$(sld "$mg_r")/MG-7.json" >/dev/null 2>&1 \
-  || { bad "--merge-sha <the squash commit> must clear when gh confirms it: $(MG_JSON="$(mgj MERGED MG-SQ "$mg_squash")" mgl unblock MG-7 --merge-sha "${mg_squash:0:12}" 2>&1)"; mg_fail=1; }
+  || { bad "--merge-sha <the squash commit> must clear when gh confirms it: $(MG_JSON="$(mgj MERGED MG-SQ "$mg_squash")" mgl unblock MG-7 --merge-sha "${mg_squash:0:12}" --reviewed-by-human --by Ana 2>&1)"; mg_fail=1; }
 MG_JSON="$(mgj MERGED MG-SQ "$mg_squash")" mgl advance MG-7 merged >/dev/null 2>&1 || { bad "advance merged must pass on the recorded squash sha: $(MG_JSON="$(mgj MERGED MG-SQ "$mg_squash")" mgl advance MG-7 merged 2>&1)"; mg_fail=1; }
 # 4. re-blocking with ci and clearing that never walks around the merge (review S4): MG-2 is unmerged
 mgb MG-10 MG-2; mgl block MG-10 --kind ci >/dev/null 2>&1; mgl unblock MG-10 >/dev/null 2>&1 || { bad "fixture: a ci block clears freely"; mg_fail=1; }
@@ -6853,39 +6857,43 @@ MG_JSON="$(mgj MERGED other-branch "$mg_merge")" MG_LG="$mg_md/ledger.sh" mgl un
 # … and the --merge-sha copy (6-space indent, review S2)
 mgb MG-12 gone7
 mgm 's/^      \[ "\$head" = "\$br" \] || die/      true || die/'
-MG_JSON="$(mgj MERGED other-branch "$mg_merge")" MG_LG="$mg_md/ledger.sh" mgl unblock MG-12 --merge-sha "$mg_merge" >/dev/null 2>&1 || { bad "mutation survived: the sha-path headRefName check removed, another branch's merge sha still refused"; mg_fail=1; }
+MG_JSON="$(mgj MERGED other-branch "$mg_merge")" MG_LG="$mg_md/ledger.sh" mgl unblock MG-12 --merge-sha "$mg_merge" --reviewed-by-human --by Ana >/dev/null 2>&1 || { bad "mutation survived: the sha-path headRefName check removed, another branch's merge sha still refused"; mg_fail=1; }
 # fail closed → the old "gh readable, else skip" test: a failing gh lets a hand-given sha through
 mgb MG-13 gone8
 mgm 's/if \[ -n "\$url" \] \&\& gh_present; then/if [ -n "$url" ] \&\& fact=$(gh_pr_fact "$url"); then/'
-MG_LG="$mg_md/ledger.sh" mgl unblock MG-13 --merge-sha "$mg_merge" >/dev/null 2>&1 || { bad "mutation survived: fail-closed removed, a failing gh still refused the sha"; mg_fail=1; }
+MG_LG="$mg_md/ledger.sh" mgl unblock MG-13 --merge-sha "$mg_merge" --reviewed-by-human --by Ana >/dev/null 2>&1 || { bad "mutation survived: fail-closed removed, a failing gh still refused the sha"; mg_fail=1; }
 # the unverified marking → without gh the clear is neither flagged nor printed UNVERIFIED
 mgb MG-14 gone9
 mgm 's/^      ver=unverified .*$/      :/'
-mg_o2="$(MG_LG="$mg_md/ledger.sh" mgn unblock MG-14 --merge-sha "$mg_merge" 2>&1)"
+mg_o2="$(MG_LG="$mg_md/ledger.sh" mgn unblock MG-14 --merge-sha "$mg_merge" --reviewed-by-human --by Ana 2>&1)"
 { grep -qF UNVERIFIED <<<"$mg_o2" && jq -e '.pr.merge_unverified == true' "$(sld "$mg_r")/MG-14.json" >/dev/null 2>&1; } && { bad "mutation survived: the unverified marking removed, still flagged and printed"; mg_fail=1; }
 # the unverified flag write → printed UNVERIFIED, but .pr.merge_unverified not recorded
 mgb MG-15 gone10
 mgm 's/if \$v == "unverified" then .pr.merge_unverified = true/if false then .pr.merge_unverified = true/'
-MG_LG="$mg_md/ledger.sh" mgn unblock MG-15 --merge-sha "$mg_merge" >/dev/null 2>&1
+MG_LG="$mg_md/ledger.sh" mgn unblock MG-15 --merge-sha "$mg_merge" --reviewed-by-human --by Ana >/dev/null 2>&1
 jq -e '.pr.merge_unverified == true' "$(sld "$mg_r")/MG-15.json" >/dev/null 2>&1 && { bad "mutation survived: the merge_unverified write removed, still recorded"; mg_fail=1; }
 # the merge-commit match → a sha that is in main but is not the PR's merge commit clears
 mgb MG-9 gone4
 mgm 's/\[\[ "\$oid" == "\$sha"\* \]\] || die/true || die/'
-MG_JSON="$(mgj MERGED gone4 "$mg_merge")" MG_LG="$mg_md/ledger.sh" mgl unblock MG-9 --merge-sha "$mg_init" >/dev/null 2>&1 || { bad "mutation survived: the merge-commit match removed, a mismatched --merge-sha still refused"; mg_fail=1; }
+MG_JSON="$(mgj MERGED gone4 "$mg_merge")" MG_LG="$mg_md/ledger.sh" mgl unblock MG-9 --merge-sha "$mg_init" --reviewed-by-human --by Ana >/dev/null 2>&1 || { bad "mutation survived: the merge-commit match removed, a mismatched --merge-sha still refused"; mg_fail=1; }
 # the sha regex (review B2) → --merge-sha main, gh unreachable, clears because 'main' is in main
 mgb MG-6 gone5
 mgm 's/\[\[ "\$sha" =~ ^\[0-9a-fA-F\]{7,40}\$ \]\] || die/[[ "$sha" =~ ^.+$ ]] || die/'
-MG_LG="$mg_md/ledger.sh" mgn unblock MG-6 --merge-sha main >/dev/null 2>&1 || { bad "mutation survived: the sha regex loosened, --merge-sha main still refused"; mg_fail=1; }
+MG_LG="$mg_md/ledger.sh" mgn unblock MG-6 --merge-sha main --reviewed-by-human --by Ana >/dev/null 2>&1 || { bad "mutation survived: the sha regex loosened, --merge-sha main still refused"; mg_fail=1; }
 # the worker refusal → a launched worker clears the gate with a sha
 mgb MG-11 gone6
 mgm 's/\[ "\$from" = flag \] \&\& \[ -n "\$sha" \] \&\& \[ -n "\${HEFESTO_WORKER:-}" \]/false/'
-MG_JSON="$(mgj MERGED gone6 "$mg_merge")" HEFESTO_WORKER=1 MG_LG="$mg_md/ledger.sh" mgl unblock MG-11 --merge-sha "$mg_merge" >/dev/null 2>&1 || { bad "mutation survived: the worker --merge-sha refusal removed, still refused"; mg_fail=1; }
+# HEF-61: the decider gate (am_not_worker) is a second worker refusal behind merge_evidence's, so the mutant is still
+# refused — it is caught by its own refusal text going missing, and the decider gate must still hold (autonomy-policy/FR-011)
+mg_o2="$(MG_JSON="$(mgj MERGED gone6 "$mg_merge")" HEFESTO_WORKER=1 MG_LG="$mg_md/ledger.sh" mgl unblock MG-11 --merge-sha "$mg_merge" --reviewed-by-human --by Ana 2>&1)" && { bad "a worker's --merge-sha must still be refused by the decider gate when merge_evidence's own refusal is gone (autonomy-policy/FR-011)"; mg_fail=1; }
+grep -qF 'never given from inside a launched worker' <<<"$mg_o2" && { bad "mutation survived: the worker --merge-sha refusal removed, still refused by it: $mg_o2"; mg_fail=1; }
+jq -e '.blocked_on.kind == "human:merge"' "$(sld "$mg_r")/MG-11.json" >/dev/null 2>&1 || { bad "a worker's refused --merge-sha must leave human:merge in place (autonomy-policy/FR-011)"; mg_fail=1; }
 # the advance merge-evidence call (review S4) → MG-10, unmerged, reaches merged
 mgm 's/^      ( merge_evidence "\$E" .* recorded >\/dev\/null ) \\$/      true \\/'
 MG_JSON="$(mgj OPEN MG-2)" MG_LG="$mg_md/ledger.sh" mgl advance MG-10 merged >/dev/null 2>&1 || { bad "mutation survived: the merge-evidence call in advance removed, an unmerged branch still refused merged"; mg_fail=1; }
 # no PR recorded at all: a hand-given sha clears only as UNVERIFIED (nothing to check it against)
 mgl init MG-20 --kind tasks-repo --ref t >/dev/null 2>&1; mgl record MG-20 --branch gone-np >/dev/null 2>&1; mgl block MG-20 --kind human:merge >/dev/null 2>&1
-mg_o2="$(mgl unblock MG-20 --merge-sha "$mg_merge" 2>&1)"
+mg_o2="$(mgl unblock MG-20 --merge-sha "$mg_merge" --reviewed-by-human --by Ana 2>&1)"
 { grep -qF 'UNVERIFIED (no PR is recorded' <<<"$mg_o2" && jq -e '.pr.merge_unverified == true' "$(sld "$mg_r")/MG-20.json" >/dev/null 2>&1; } || { bad "a --merge-sha with no PR recorded must clear only as UNVERIFIED and be flagged: $mg_o2"; mg_fail=1; }
 [ "$mg_fail" -eq 0 ] && ok "merge gate: advance never steps over a human:* block nor reaches merged unevidenced (ci re-block, S4); a deleted branch clears through the PR's merge commit (gh, applied with jq to canned JSON) only when MERGED, from this entry's head branch and in main, and records it; --merge-sha refused for a ref name, a non-sha, a sha not in main, a sha that is not gh's merge commit, inside a worker, and on another kind; a squash clears with the squash commit; gh present-but-failing refuses a sha (fail closed), gh absent clears it flagged .pr.merge_unverified and printed UNVERIFIED; clear messages name the reason; 11 mutations caught (block guard, MERGED, headRefName ×2, merge-commit match, sha regex, worker refusal, advance evidence, fail closed, unverified marking, unverified flag)"
 rm -rf "$mg_t" "$mg_bin" "$mg_md"
@@ -7134,7 +7142,12 @@ sm_drv_t0=$SECONDS   # SC-018 (amendment A1): the three driver parts are timed a
 sm_drv_s=$((SECONDS - sm_drv_t0))
 if [ "$sm_drv_s" -le 330 ]; then ok "SC-018: the three driver parts took ${sm_drv_s} s (budget 330 s, amendment A1)"
 else printf '  \033[33mWARN\033[0m SC-018: the three driver parts took %s s, over the 330 s budget (amendment A1: measured, not gating)\n' "$sm_drv_s"; fi
-cnf_selftest                                    # HEF-60 item 8: the command-not-found scan proven on fixture parts (merge-forward-fixes FR-012)
+. "$REPO/tests/smoke-autonomy.sh"            # part 21: who decides — the decider forms, the autonomy grant, the classifier (HEF-61 autonomy-policy)
+. "$REPO/tests/smoke-autonomy-security.sh"   # part 21s: workers, stage lanes, forged forms, a stale grant (HEF-61 autonomy-policy)
+. "$REPO/tests/smoke-autonomy-security2.sh"  # part 21s2: the review and verify regression rows of the security edges (HEF-61 autonomy-policy)
+. "$REPO/tests/smoke-autonomy-review.sh"     # part 21r: the review's test-integrity rows — flag-first person forms, one target, guarded names, the grant's sha (HEF-61)
+. "$REPO/tests/smoke-autonomy-r3.sh"         # part 21r3: review round 3 under Amendment A2 — push by basename, run-time remap, stall counters, symlinked questions (HEF-61)
+cnf_selftest                                   # HEF-60 item 8: the command-not-found scan proven on fixture parts (merge-forward-fixes FR-012)
 
 # 9.3.0: a plugin command resolves only as /hefesto:hef.<name> (code.claude.com/docs/en/plugins/components.md), so a
 # command written for a person to type — or for a session to tell a person — is never the bare /hef.<name>.

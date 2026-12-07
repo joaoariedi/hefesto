@@ -232,7 +232,7 @@ git -C "$ld_w" worktree add -q "$ld_w/.claude/worktrees/LD-S7" -b feat-s7 main >
 jq -n --arg o "$(git -C "$ld_w/.claude/worktrees/LD-S7" rev-parse HEAD)" --arg u "$ld_url" '{number: 5, url: $u, state: "OPEN", isDraft: false, mergeable: "MERGEABLE",
   mergeStateStatus: "BEHIND", reviewDecision: "", headRefName: "feat-s7", baseRefName: "main", headRefOid: $o}' > "$ld_t/pr.json"
 ld_put "$ld_ld" LD-S7 "$ld_ra | $ld_pr | .phase = \"pr\" | .route = \"full\" | $(ld_blk human:merge)"; ld_o="$(ld_run "$ld_w" forward LD-S7 --verdict behind 2>&1)"; ld_reset "forward" LD-S7
-ld_put "$ld_ld" LD-S8 "$ld_ra | $ld_pr | .phase = \"merged\" | .branch = \"ld-merged\""; ld_o="$(ld_run "$ld_w" reopen LD-S8 --reason-file "$ld_t/txt.md" 2>&1)"; ld_reset "reopen" LD-S8
+ld_put "$ld_ld" LD-S8 "$ld_ra | $ld_pr | .phase = \"merged\" | .branch = \"ld-merged\""; ld_o="$(ld_run "$ld_w" reopen LD-S8 --reason-file "$ld_t/txt.md" --reviewed-by-human --by Ana 2>&1)"; ld_reset "reopen" LD-S8   # HEF-61: reopen is person-only (autonomy-policy/FR-001)
 ld_reset_lines() { # ld_reset_lines <hooks dir> → nothing when each ledger file's lines holding `attempts = 0` are those holding `role_attempts = {}`, 8 in all
   local f a b n=0
   for f in ledger.sh ledger-lanes.sh ledger-lifecycle.sh ledger-rework.sh; do

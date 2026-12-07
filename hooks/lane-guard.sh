@@ -179,7 +179,9 @@ fi
 # the dialog. In every set-up project and every lane, the orchestrator included: a signature the shell reads (quotes,
 # escapes, line continuations removed) must also be written plain, after a space, or the call is denied.
 # --past-cap (merge-forward FR-018): the forward past the cap is a signature, while plain forward is an allow rule
-SIGN_FLAGS=(--reviewed-by-human --merge-sha --body-file --body-from-board --rfc --past-cap)
+# HEF-61: --merge-sha and --rfc are no signatures by themselves any more — each takes a decider form, and the person's
+# form of both is --reviewed-by-human, still listed here, so its quoted spelling is still denied
+SIGN_FLAGS=(--reviewed-by-human --body-file --body-from-board --past-cap)
 shell_read() { # $1 text → its words roughly as the shell reads them: continuations joined, quotes and escapes gone, one space between
   local s="${1//$'\\\n'/}"
   s="${s//\$\'/\'}"; s="${s//\$\"/\"}"
@@ -202,7 +204,11 @@ sign_spelling_check() {
       || deny "pr-watch.sh $verb writes to GitHub and asks the person: spell it plain — pr-watch.sh $verb …, unquoted, one space — so its permission dialog matches"
   fi
   [[ "$read_" =~ (^|[[:space:]/])(ledger|pr-watch)\.sh([[:space:]]|$) ]] || return 0
-  for f in "${SIGN_FLAGS[@]}"; do
+  # an older root's ledger (no ledger-autonomy.sh beside it) has no decider gate: setup keeps its `unblock * --merge-sha*`
+  # and `record * --rfc*` asks, so their quoted spellings are denied there as before HEF-61 (round 2 F17)
+  local -a flags=("${SIGN_FLAGS[@]}")
+  case "$EXCL_HIT" in */ledger.sh) [ -f "${EXCL_HIT%/ledger.sh}/ledger-autonomy.sh" ] || flags+=(--merge-sha --rfc) ;; esac
+  for f in "${flags[@]}"; do
     [[ "$read_" =~ (^|[[:space:]])${f}([[:space:]=]|$) ]] || continue
     [[ "$text" =~ \ ${f}([[:space:]=]|$) ]] \
       || deny "$f is a person's signature and asks for a dialog: spell it plain — ' $f', unquoted and unescaped, after a single space — so the ask rule matches; this command quotes, escapes or tab-separates it"
@@ -257,6 +263,23 @@ granted_cmds() { # action JSON on stdin → the command patterns grantable now, 
     | if type == "string" then {cmd: ., after_step: null} else . end
     | select(.after_step as $k | $k == null or all(range(1; $k + 1); . as $i | $done | index($i) != null)) | .cmd // empty | strings'
 }
+# Round 3 F3 (Amendment A2): the approve classifier asks a push wherever push.default upstream|tracking or
+# remote.origin.push remaps it, but it reads the config once, at approve time. The lane holding an approved
+# `git push origin <b>` could set push.default and an upstream afterwards and run the exact approved text, moving a
+# guarded branch — so the same check runs here, in the directory the command runs in, and a remapped push gets no grant.
+push_remapped_here() { # → 0 when CMD is a git push and the cwd's repository config would send it elsewhere
+  local d v w; local -a ws; read -r -a ws <<<"$CMD"
+  for w in ${ws[@]+"${ws[@]}"}; do [ "${w##*/}" = git ] && break; done
+  [ "${w##*/}" = git ] && [[ " $CMD " == *" push "* ]] || return 1
+  d="$(jq -r '.cwd // empty' <<<"$IN")"; [ -n "$d" ] || d=.
+  v="$(git -C "$d" config --get push.default 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+  case "$v" in upstream|tracking) return 0 ;; esac
+  [ -z "$(git -C "$d" config --get-all remote.origin.push 2>/dev/null)" ] || return 0
+  # a branch made a symbolic ref (`git symbolic-ref refs/heads/<b> refs/heads/main`) names another branch's commits
+  # under a harmless name — asked, as at approve time (au_push_symref)
+  w="${ws[${#ws[@]}-1]}"; w="${w#+}"
+  git -C "$d" symbolic-ref -q "refs/heads/$w" >/dev/null 2>&1
+}
 try_grant() { # → allow (and exit) when CMD is a command of an action this lane holds; else return
   local LD a aid st h pat re
   [ -n "$NAME" ] || return 0
@@ -273,7 +296,9 @@ try_grant() { # → allow (and exit) when CMD is a command of an action this lan
     fi
     while IFS= read -r pat; do
       [ -n "$pat" ] || continue; re="$(glob_re "$pat")"
-      [[ "$CMD" =~ $re ]] && allow "approved action $aid ($(jq -r .scope.title <<<"$a" | cut -c1-80)), approved by $(jq -r .by <<<"$st")"
+      [[ "$CMD" =~ $re ]] || continue
+      push_remapped_here && continue   # round 3 F3: the remap is read again at run time, not only at approve time
+      allow "approved action $aid ($(jq -r .scope.title <<<"$a" | cut -c1-80)), approved by $(jq -r .by <<<"$st")"
     done < <(granted_cmds <<<"$a")
   done < <(jq -c --arg n "$NAME" 'select(.to == $n and .status == "taken")' "$@" 2>/dev/null)
   return 0

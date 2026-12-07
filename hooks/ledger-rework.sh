@@ -44,8 +44,8 @@ rework_args() { # $1 id, then the options → sets rework_cmd's sf, head, past, 
     || die "ledger rework $id: --head must be the full 40- or 64-hex commit the verifier saw, or empty (got '$head')"
   # FR-007/FR-016: --past-cap is a person's decision and names them — the parser refuses it bare, not only is_launcher_sub
   if [ "$past" = 0 ]; then [ -z "$by" ] || die "ledger rework $id: --by goes with --past-cap only (a routine rework records no person)"; return 0; fi
-  [[ "$by" =~ ^[A-Za-z0-9]([A-Za-z0-9._@\ -]{0,62}[A-Za-z0-9._@-])?$ ]] \
-    || die "ledger rework $id: --past-cap is a person's decision and needs --by <your name> (got '${by:-<none>}')"
+  au_person_name_ok "$by" \
+    || die "ledger rework $id: --past-cap is a person's decision and needs --by <your name>, never orchestrator (got '${by:-<none>}')"
 }
 
 rework_guards() { # $1 id, $2 entry JSON, $3 past-cap 0|1, $4 summary file — the refusals of FR-003; nothing is written

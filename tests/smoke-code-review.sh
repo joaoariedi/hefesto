@@ -477,7 +477,7 @@ cr_t_docs() {
     || cr_sno "FR-020: docs/commands.md describes the exhaustive round and its preflight"
   grep -qF 'speckit-helper.sh (53 subcommands)' "$REPO/docs/architecture.md" && grep -qF '`speckit-helper.sh` (53 subcommands)' "$REPO/README.md" \
     || cr_sno "FR-020: the subcommand count is 53 in docs/architecture.md and README.md"
-  grep -qF '22 review-replay cases below — 37 in' "$REPO/evals/README.md" || cr_sno "FR-020: evals/README.md counts 37 cases"
+  grep -qF '22 review-replay cases below — 39 in' "$REPO/evals/README.md" || cr_sno "FR-020: evals/README.md counts 39 cases"
   sed -n 3p "$REPO/commands/hef.review.md" | grep -qF 'five finders by lens and a verifier' || cr_sno "FR-020: hef.review.md's description names the exhaustive round"
   # captured first: `sed … | grep -q` under pipefail failed once the section grew and sed died of SIGPIPE (HEF-60)
   grep -qF 'The code review is exhaustive' <<<"$(sed -n '/^## \[Unreleased\]/,/^## \[9\.5\.0\]/p' "$REPO/CHANGELOG.md")" || cr_sno "FR-020: CHANGELOG [Unreleased]..[9.6.0] describes the exhaustive round"   # through the release that shipped it

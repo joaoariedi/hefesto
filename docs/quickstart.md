@@ -177,6 +177,25 @@ once.
 - **Decisions** come as forms in the orchestrator. Answering one runs the matching command, and Claude
   Code shows its permission dialog — confirm it. That dialog is your signature; run the orchestrator in the
   default permission mode (in a four-lane project it warns you under auto, dontAsk or bypassPermissions).
+- **Who decides.** You decide four kinds; each form says which in its header (`kind 1 · architecture/security`):
+  **1** architecture and security choices, **2** task kind and priority, **3** promotions to an environment branch,
+  **4** dangerous steps (irreversible, a deletion, anything hefesto cannot place). `orchestrate.autonomy.kinds_add`
+  adds kinds of your own. Everything else the orchestrator decides itself and records as `--by orchestrator`:
+  recording a merge, re-pinning an RFC, sending a plan back, closing its own ops, answering a planner's questions
+  tagged `{kind: none}`, and approving a lane action made only of reads, tests, or the reversible and channel
+  commands you granted. Your own commands carry `--reviewed-by-human --by <name>` and the kind
+  (`--decision-kind <n>`). Ending or reopening an item is always yours: `drop`, `fold`, `supersede <id> --with <id2>`
+  and `reopen`.
+- **The autonomy grant.** Config alone delegates nothing. The orchestrator shows you once, as a kind 1 form, what
+  `ledger.sh autonomy preview` pins: the hosts a read may reach, the `read_paths` a `cat` may read under, your
+  `reversible` and `channels` commands, the fixed lists of reads (logs, status, `curl -I`, `dig` …) and tests, each
+  repo's branch model and the commands you excluded from the sandbox. **Turn on** is your `ledger.sh autonomy grant`
+  (its dialog); change any of those and it is asked again; `ledger.sh autonomy revoke` turns it off, and every step
+  is asked as before. This replaces the standing read-only grants planned in HEF-28. A command in a delegated action
+  is exact and plain — single spaces, no quotes, no `*`, no `; | & $ < >` — or it is asked as kind 4.
+  **Branch protection is required for delegated pushes.** Protect the integration, environment and final branches
+  on the forge (no direct pushes): a lane can change its repo's git state after a push is approved, and the forge's
+  protection, not `lane-guard.sh`, is what keeps an approved push off those branches.
 - **RFCs** live in `docs/rfcs/<ID>.md`, one per item, linked by an `rfc:` line. If an RFC changes after its
   plan was approved, the builder stops and the orchestrator asks you to bring the plan in line.
 - **The status line** keeps your own (profile, model, folder…) and adds `ctx 45% · 90k/200k` (context used,
@@ -274,6 +293,10 @@ wrote, so read each form and dialog before you answer it.
 
 Run the install command, then the setup in each project (section 2). Beyond that:
 
+- **After 9.6.1 (who decides, HEF-61):** run the setup again in each project and reopen the lanes: it allows the
+  orchestrator's `--by orchestrator` form and asks only for yours. Until you sign the autonomy grant, every decision
+  is asked as before. A command you type yourself names the decider: `supersede <id> --with <id2>` (the target moved
+  off `--by`), and `drop`, `fold`, `supersede` and `reopen` need `--reviewed-by-human --by <name>`.
 - **To 9.4:** run the setup again in each project and reopen the lanes: it removes the permission asks on the ledger's
   mechanics, so a dialog appears only where you sign. Spend is open unless `orchestrate.usd_cap` or
   `orchestrate.daily_usd_cap` is set: delete them for no cap. The footer shows only the context gauge

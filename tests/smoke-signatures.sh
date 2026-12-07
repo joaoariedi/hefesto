@@ -30,8 +30,10 @@ sg_project() { # → a fresh git project (a temp folder: its own files are what 
   printf '%s\n' "$p"
 }
 sg_root() { # $1 a folder → a fake installed hefesto root there, with the launcher file setup's badx looks for
-  # lane-driver.sh too: setup writes the driver's exclusion only for a root that has the file (single-lane-driver FR-016)
-  mkdir -p "$1/hooks" && printf '#!/bin/bash\n' > "$1/hooks/session-launch.sh" && printf '#!/bin/bash\n' > "$1/hooks/lane-driver.sh" && printf '%s\n' "$1"
+  # lane-driver.sh too: setup writes the driver's exclusion only for a root that has the file (single-lane-driver FR-016);
+  # ledger-autonomy.sh too: a root without it is an older release and gets that release's signatures (HEF-61 review F10)
+  mkdir -p "$1/hooks" && printf '#!/bin/bash\n' > "$1/hooks/session-launch.sh" && printf '#!/bin/bash\n' > "$1/hooks/lane-driver.sh" \
+    && printf '#!/bin/bash\n' > "$1/hooks/ledger-autonomy.sh" && printf '%s\n' "$1"
 }
 sg_profile() { # $1 a profile (config) folder, then installPaths → its installed_plugins.json, user scope
   local cfg="$1"; shift; mkdir -p "$cfg/plugins"
@@ -58,7 +60,8 @@ eval "$(sed -n '/^LEDGER_SIGN_WHOLE=/,/^LEDGER_ALLOW_EXACT=/p' "$SG_SU")"
 sg_sign_rules() { # $1 hooks dir → the signature ask rules for it, as FR-001 spells them
   local s
   for s in "${LEDGER_SIGN_WHOLE[@]}"; do printf 'Bash(%s/ledger.sh %s:*)\n' "$1" "$s"; done
-  for s in "${LEDGER_SIGN_FLAG[@]}"; do printf 'Bash(%s/ledger.sh %s * %s*)\n' "$1" "${s% *}" "${s#* }"; done
+  # split on the LAST space, as sign_asks does (HEF-61): "op close --reviewed-by-human" → `op close * --reviewed-by-human*`
+  for s in "${LEDGER_SIGN_FLAG[@]}"; do printf 'Bash(%s/ledger.sh %s * %s*)\n' "$1" "${s% *}" "${s##* }"; done
   printf 'Bash(%s/pr-watch.sh reply:*)\nBash(%s/pr-watch.sh comment:*)\n' "$1" "$1"
 }
 
@@ -144,7 +147,7 @@ sg_subs() { # $1 a ledger.sh → its subcommands, one per line: usage text ∪ p
       line="${line%%   *}"; line="${line# }"; line="${line# }"
       while [ -n "$line" ]; do alt="${line%% | *}"; [ "$alt" = "$line" ] && line="" || line="${line#* | }"
         read -r w rest <<<"$alt"; case "$w" in [a-z]*) ;; *) continue ;; esac
-        case "$w" in op|park|merge-auto) printf '%s %s\n' "$w" "${rest%% *}" ;; *) printf '%s\n' "$w" ;; esac
+        case "$w" in op|park|merge-auto|autonomy) printf '%s %s\n' "$w" "${rest%% *}" ;; *) printf '%s\n' "$w" ;; esac
       done
     done < <(sed -n '/^usage() {/,/^EOF$/p' "$f" | grep '^  [a-z]' | grep -v '^  cat ')   # (the heredoc's own cat line)
     # (ii) the dispatches answered before the case (branches, board)
@@ -152,7 +155,7 @@ sg_subs() { # $1 a ledger.sh → its subcommands, one per line: usage text ∪ p
     # (iii) the top-level arms of the dispatch: exactly two-space indent, between `case "$SUB" in` and `esac` — the
     # read-only `case "$SUB" in dir|…` one-liner and the nested arms (publish's, next's) are not subcommands
     sed -n '/^case "\$SUB" in$/,/^esac$/p' "$f" | sed -n 's/^  \([a-z][a-z|-]*\)).*/\1/p' | tr '|' '\n' \
-      | while IFS= read -r w; do case "$w" in op) printf 'op new\nop close\nop drop\n' ;; merge-auto) printf 'merge-auto preview\nmerge-auto grant\nmerge-auto revoke\nmerge-auto show\n' ;; park) echo 'park --all' ;; *) echo "$w" ;; esac; done
+      | while IFS= read -r w; do case "$w" in op) printf 'op new\nop close\nop drop\n' ;; merge-auto) printf 'merge-auto preview\nmerge-auto grant\nmerge-auto revoke\nmerge-auto show\n' ;; autonomy) printf 'autonomy preview\nautonomy grant\nautonomy revoke\nautonomy show\nautonomy classify\n' ;; park) echo 'park --all' ;; *) echo "$w" ;; esac; done
   } | sort -u
 }
 sg_classified() { printf '%s\n' "${LEDGER_ALLOW[@]}" "${LEDGER_ALLOW_EXACT[@]}" "${LEDGER_SIGN_WHOLE[@]}" "${LEDGER_LAUNCHER[@]}"; }
@@ -164,7 +167,7 @@ sg_class_diff() { # $1 a ledger.sh → empty when the lists classify its dispatc
   for c in "${LEDGER_SIGN_FLAG[@]}"; do
     # a base in LEDGER_LAUNCHER: its plain form has no rule at all, its person form asks (rework --past-cap, HEF-57)
     printf '%s\n' "${LEDGER_ALLOW[@]}" "${LEDGER_LAUNCHER[@]}" | grep -qx -- "${c% *}" || echo "the flagged signature '$c' names no allowed or launcher subcommand"
-    grep -qF -- "${c#* }" "$1" || echo "the flag of '$c' is not in $1"
+    grep -qF -- "${c##* }" "$1" || echo "the flag of '$c' is not in $1"   # the last word (HEF-61: "op close --reviewed-by-human")
   done
 }
 sg_s="$(sg_subs "$REPO/hooks/ledger.sh")"
@@ -192,14 +195,17 @@ sg_person() { # $1 a lane-lib.sh → the signature forms is_person_sub does NOT 
   ( # shellcheck source=hooks/lane-lib.sh
     . "$1"; local s
     for s in "${LEDGER_SIGN_WHOLE[@]}"; do read -r -a w <<<"$s"; is_person_sub "${w[@]}" || echo "$s"; done
-    for s in "${LEDGER_SIGN_FLAG[@]}"; do is_person_sub "${s% *}" HEF-1 --by A "${s#* }" || echo "$s"; done )
+    # the subcommand is every word but the last ("op close"), the flag the last word (HEF-61)
+    for s in "${LEDGER_SIGN_FLAG[@]}"; do read -r -a w <<<"${s% *}"; is_person_sub "${w[@]}" HEF-1 --by A "${s##* }" || echo "$s"; done )
 }
 sg_r="$(sg_person "$REPO/hooks/lane-lib.sh")"
 [ -z "$sg_r" ] && ok "SC-006 (FR-007): every signature form setup asks for is refused from a lane by is_person_sub" \
   || { bad "SC-006 (FR-007): is_person_sub does not cover: $sg_r"; sg_fail=1; }
-sed 's/|--rfc)/)/' "$REPO/hooks/lane-lib.sh" > "$sg_base/lane-lib-mut.sh"
-grep -qF -- '--body-from-board) return 0' "$sg_base/lane-lib-mut.sh" || { bad "SC-006 mutation did not apply (--rfc)"; sg_fail=1; }
-grep -qx 'record --rfc' <<<"$(sg_person "$sg_base/lane-lib-mut.sh")" || { bad "mutation survived (SC-006): --rfc dropped from is_person_sub, yet record --rfc was still covered"; sg_fail=1; }
+# HEF-61: record --rfc is no signature ask any more (it takes a decider form), so the mutant drops --body-from-board, which
+# still is; record --rfc stays in is_person_sub for the lane gate (part 21s refuses it from a stage lane)
+sed 's/|--body-from-board|/|/' "$REPO/hooks/lane-lib.sh" > "$sg_base/lane-lib-mut.sh"
+grep -qF -- '--body-file|--rfc) return 0' "$sg_base/lane-lib-mut.sh" || { bad "SC-006 mutation did not apply (--body-from-board)"; sg_fail=1; }
+grep -qx 'record --body-from-board' <<<"$(sg_person "$sg_base/lane-lib-mut.sh")" || { bad "mutation survived (SC-006): --body-from-board dropped from is_person_sub, yet record --body-from-board was still covered"; sg_fail=1; }
 
 # --- SC-003 / FR-001 / FR-003: the documented rule grammar over a table of command lines ------------------------------
 # signature-dialogs/FR-001 signature-dialogs/FR-002 signature-dialogs/FR-003
@@ -224,24 +230,41 @@ sg_table() { # $1 a settings file holding the clone's rules → the lines decide
     got="$(sg_decide "$1" "$h/$cmd")"; [ "$got" = "$want" ] || echo "'$cmd' is $got, not $want"
   done < <(sg_rows)
 }
+# autonomy-policy/FR-010 autonomy-policy/FR-001 (HEF-61): a delegable verb (approve answer revise op close|drop) and the
+# decider forms of unblock --merge-sha and record --rfc allow with --by orchestrator and ask with --reviewed-by-human;
+# drop fold supersede reopen and autonomy grant|revoke ask in every form
 sg_rows() { # the table: <ask|allow|none>|<helper and arguments> — read by sg_table and by the live check below
   cat <<EOF
 ask|ledger.sh unblock HEF-1 --by "A" --reviewed-by-human
-ask|ledger.sh unblock HEF-1 --merge-sha 0a1b2c3
+allow|ledger.sh unblock HEF-1 --merge-sha 0a1b2c3 --by orchestrator
+ask|ledger.sh unblock HEF-1 --merge-sha 0a1b2c3 --reviewed-by-human --by A
 ask|ledger.sh record HEF-1 --worktree w --body-file f
 ask|ledger.sh record HEF-1 --branch b --body-from-board
-ask|ledger.sh record HEF-1 --worktree w --rfc
+allow|ledger.sh record HEF-1 --worktree w --rfc --by orchestrator
+ask|ledger.sh record HEF-1 --rfc --reviewed-by-human --by A
 ask|ledger.sh record HEF-1 --item-kind feature --reviewed-by-human --by A
 ask|ledger.sh release HEF-1 --by "A" --reviewed-by-human
 ask|ledger.sh approve A-1 --sha s --to l --title t --reviewed-by-human --by A
+allow|ledger.sh approve A-1 --sha s --to l --title t --by orchestrator
 ask|ledger.sh answer HEF-1 --reviewed-by-human --by A
+allow|ledger.sh answer HEF-1 --by orchestrator
 ask|ledger.sh revise HEF-1 --reviewed-by-human --by A
+allow|ledger.sh revise HEF-1 --file f --by orchestrator
 ask|ledger.sh drop HEF-1 --reason-file f
+ask|ledger.sh drop HEF-1 --reason-file f --by orchestrator
 ask|ledger.sh fold HEF-1 --into HEF-2 --reason-file f
-ask|ledger.sh supersede HEF-1 --by HEF-2 --reason-file f
+ask|ledger.sh supersede HEF-1 --with HEF-2 --reason-file f --reviewed-by-human --by A
+ask|ledger.sh supersede HEF-1 --with HEF-2 --reason-file f --by orchestrator
 ask|ledger.sh reopen HEF-1 --reason-file f
-ask|ledger.sh op close OP-1 --outcome-file f
-ask|ledger.sh op drop OP-1 --reason-file f
+allow|ledger.sh op close OP-1 --outcome-file f --by orchestrator
+ask|ledger.sh op close OP-1 --outcome-file f --reviewed-by-human --by A
+ask|ledger.sh op close HEF-1 --reviewed-by-human --by A
+allow|ledger.sh op drop OP-1 --reason-file f --by orchestrator
+ask|ledger.sh op drop OP-1 --reason-file f --reviewed-by-human --by A
+ask|ledger.sh autonomy grant --sha 0123456789ab --reviewed-by-human --by A
+ask|ledger.sh autonomy revoke --reviewed-by-human --by A
+allow|ledger.sh autonomy preview
+allow|ledger.sh autonomy show
 ask|pr-watch.sh reply 12 --body-file f
 ask|pr-watch.sh comment 12 --body-file f
 allow|ledger.sh record HEF-1 --worktree w --branch b
@@ -347,11 +370,21 @@ sg_defect "$SG_F2" "Bash($REPO//hooks/ledger.sh claim:*)" && sg_defect "$sg_cfg2
   && sg_defect "$SG_F2" "Bash($REPO//hooks/ledger.sh record HEF-1 --worktree /w/hooks/x:*)" \
   && ok "SC-002 (FR-005): a mechanics ask (claim:*) in settings.local.json or the profile's settings.json, or under an old clone, makes --check exit 1 naming the rule and its file" \
   || { bad "SC-002 (FR-005): --check must exit 1 naming a mechanics ask rule and its file"; sg_fail=1; }
-jq --arg r "Bash($REPO//hooks/ledger.sh approve)" '.permissions.ask += [$r]' "$sg_base/kind.json" > "$SG_F2"
+# HEF-61: approve is delegable now (allowed; only its --reviewed-by-human form asks), so the whole-verb signature in
+# another form is fold's, which stays person-only
+jq --arg r "Bash($REPO//hooks/ledger.sh fold)" '.permissions.ask += [$r]' "$sg_base/kind.json" > "$SG_F2"
 sg_o="$(sg_chk "$sg_p2" "$sg_cfg2" "$REPO/")"
 { [ "$(tail -1 <<<"$sg_o")" = "setup: ok" ] && ! grep -qF 'outside the signature set' <<<"$sg_o"; } \
-  || { bad "FR-005: a signature in another form (approve, no :*) must never be called a mechanic: $sg_o"; sg_fail=1; }
+  || { bad "FR-005: a signature in another form (fold, no :*) must never be called a mechanic: $sg_o"; sg_fail=1; }
 cp "$sg_base/kind.json" "$SG_F2"
+# autonomy-policy/FR-010: ask_defects splits a flag entry into its subcommand (all words but the last) and its flag, and
+# knows autonomy — a stale whole-verb ask on a delegable verb (approve:*, op close:*) is a defect, while the delegable
+# verb's flag ask (op close * --reviewed-by-human*) and autonomy grant:* — both in setup's own output — are not
+sg_defect "$SG_F2" "Bash($REPO//hooks/ledger.sh approve:*)" && sg_defect "$SG_F2" "Bash($REPO//hooks/ledger.sh op close:*)" \
+  || { bad "autonomy-policy/FR-010: a stale approve:* or op close:* ask must make --check exit 1 naming it"; sg_fail=1; }
+{ jq -e --arg h "$REPO//hooks" '(.permissions.ask | index(["Bash(\($h)/ledger.sh op close * --reviewed-by-human*)"])) and (.permissions.ask | index(["Bash(\($h)/ledger.sh autonomy grant:*)"]))' "$SG_F2" >/dev/null 2>&1 \
+  && [ "$(sg_chk "$sg_p2" "$sg_cfg2" "$REPO/" | tail -1)" = "setup: ok" ]; } \
+  || { bad "autonomy-policy/FR-010: setup must write op close * --reviewed-by-human* and autonomy grant:*, and --check must not call either a defect"; sg_fail=1; }
 sg_su_mut 's|done < <(ask_defects "\$sf")|done < <(:)|'
 sg_defect "$SG_F2" "Bash($REPO//hooks/ledger.sh claim:*)" && { bad "mutation survived (SC-002): the defect pass removed, yet --check named the mechanics ask"; sg_fail=1; }
 sg_su_restore
@@ -405,17 +438,20 @@ sg_handoff_refused && { bad "mutation survived (FR-010): the handoff lanes refus
 SG_LG=""
 
 # --- FR-007 (amended 2026-11-09): a signature flag spelled other than plain is denied by the lane guard -----------------
-# The ask rules match the literal text ` --merge-sha`; a quoted, escaped or tab-separated flag matches none of them and
+# The ask rules match the literal text ` --reviewed-by-human`; a quoted, escaped or tab-separated flag matches none of them and
 # the `unblock:*` / `record:*` / `release:*` / `pr-watch.sh:*` allow rules let it through with no dialog. The guard
 # (tests/smoke.sh's gd: hook JSON in, decision out) denies it in every lane, the orchestrator included.
 # signature-dialogs/FR-007
 sg_gd_want() { [ "$(gd "$1" "$2")" = "$3" ] || { bad "FR-007 lane-guard ($1): '$2' must be $3, got $(gd "$1" "$2")"; sg_fail=1; }; }
 SG_PW="$REPO/hooks/pr-watch.sh"
-sg_gd_want orchestrator "$LGL unblock LT-2 \"--merge-sha\" abc123" deny
+# HEF-61 (autonomy-policy/FR-001): --merge-sha and --rfc are no signatures by themselves any more (each takes a decider
+# form, the person's being --reviewed-by-human), so the quoted, tab and escaped rows use --body-from-board and
+# --reviewed-by-human, which still are
+sg_gd_want orchestrator "$LGL record LT-2 \"--body-from-board\"" deny
 sg_gd_want orchestrator "$LGL unblock LT-2 '--reviewed-by-human' --by Ana" deny
-sg_gd_want orchestrator "$LGL unblock LT-2"$'\t'"--merge-sha abc123" deny
+sg_gd_want orchestrator "$LGL unblock LT-2 --merge-sha abc123"$'\t'"--reviewed-by-human --by Ana" deny
 sg_gd_want orchestrator "$LGL unblock LT-2 --reviewed-by-\"human\" --by Ana" deny
-sg_gd_want orchestrator "$LGL record LT-2 \\--rfc" deny
+sg_gd_want orchestrator "$LGL record LT-2 \\--body-from-board" deny
 # merge-forward/FR-018: forward is allowed, its --past-cap form is the signature — a quoted or tab spelling is denied
 sg_gd_want orchestrator "$LGL forward LT-2 --verdict behind \"--past-cap\" --by Ana" deny
 sg_gd_want orchestrator "$LGL forward LT-2 --verdict behind"$'\t'"--past-cap --by Ana" deny
@@ -447,7 +483,7 @@ sg_gd_want orchestrator "$SG_PW status 7 --note \"pr-watch.sh reply\"" none
   cmp -s "$REPO/hooks/lane-guard.sh" "$sg_md/lane-guard.sh" && { bad "FR-007 mutation did not apply"; sg_fail=1; }
   LG_GD="$sg_md/lane-guard.sh"
   [ "$(gd builder "$LGL answer LT-2 --reviewed-by-human --by Ana")" = deny ] || { bad "FR-007 mutant does not run (the person-only rule it keeps did not deny) — the mutation check would be vacuous"; sg_fail=1; }
-  [ "$(gd orchestrator "$LGL unblock LT-2 \"--merge-sha\" abc123")" = deny ] && { bad "mutation survived (FR-007): the signature-spelling check removed, yet the quoted --merge-sha was denied"; sg_fail=1; }
+  [ "$(gd orchestrator "$LGL record LT-2 \"--body-from-board\"")" = deny ] && { bad "mutation survived (FR-007): the signature-spelling check removed, yet the quoted --body-from-board was denied"; sg_fail=1; }
   [ "$(gd orchestrator "$SG_PW reply"$'\t'"7 --body-file b.md")" = deny ] && { bad "mutation survived (FR-007): the signature-spelling check removed, yet the tab after pr-watch.sh reply was denied"; sg_fail=1; }
   rm -f "$sg_md/lane-guard.sh"; ln -s "$REPO/hooks/lane-guard.sh" "$sg_md/lane-guard.sh"; LG_GD=""
 }
