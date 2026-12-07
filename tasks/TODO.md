@@ -610,3 +610,32 @@ each spot is how this class came back in three review rounds.
 - The heartbeat case at `tests/smoke-lane-driver-security.sh:254` is untested.
 
 **Done when:** each finding has a regression test that fails before the fix, and a mutant that is caught.
+
+## HEF-63 — HEF-61 follow-ups: nine reproduced findings at the rework cap
+
+Owner decision 2026-12-07: #237 was merged past its verdict, after 3 verify reworks. These nine findings are on
+`main` and unreleased. Fix them before the next release.
+
+**File safety (medium, first):**
+- `hooks/session-launch.sh:374` appends a tail through a symlink.
+- `hooks/spec-root-lib.sh:155` leaves a hard link in a planted folder.
+
+For both: open with no link-following, write only to a regular file the launcher created, and remove the link it
+made.
+
+**Kind-1 question markup (high per the scan; A3 keeps kind 1 strict):**
+- A `### CLR-n … {kind: 1}` heading reads as `delegable:answer` (`hooks/ledger-autonomy.sh:336`).
+- A `<!-->` comment hides a kind-1 question (`:292`).
+
+Fix the cause: one question-line parser shared by every reader, with kind 1 winning whenever the tag appears
+anywhere on a question line or heading. Patching each markup is how this class kept coming back.
+
+**Wrapper programs:** `hooks/ledger-autonomy-cmds.sh:24` checks only the first word. Walk every program position:
+after `ssh <host>`, and after each wrapper's own options.
+
+**Tests:** the four test-integrity gaps the round-3 verify named.
+
+**Quality:** `questions_item` (`hooks/ledger-lanes.sh:124`) and two functions in `tests/smoke-signatures.sh` are
+lizard bash misparses that the delta gate counts. Restructure them so lizard reads them correctly.
+
+**Done when:** each finding has a regression test that fails before the fix, and a mutant that is caught.
