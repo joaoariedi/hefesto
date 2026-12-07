@@ -28,8 +28,8 @@ AU_READS='[
  {"cmd":"docker ps","options":["-a","--tail <N>","--since <t>"],"args":"container names"},
  {"cmd":"docker logs","options":["-a","--tail <N>","--since <t>"],"args":"container names"},
  {"cmd":"docker inspect","options":["--format <f> (required)"],"format":["{{.State.Status}}","{{.State.Health.Status}}","{{.State.StartedAt}}","{{.RestartCount}}","{{.Image}}","{{.Id}}","{{.Name}}"],"args":"container names"},
- {"cmd":"kubectl get","options":["-n <ns>","-A","-l <sel>","-o wide|json|yaml|name","--tail <N>","-c <container>"],"args":"resource or pod names, never a secret resource (any letter case)"},
- {"cmd":"kubectl logs","options":["-n <ns>","-A","-l <sel>","-o wide|json|yaml|name","--tail <N>","-c <container>"],"args":"pod names"},
+ {"cmd":"kubectl get","options":["-n|--namespace <ns>","-o|--output wide|json|yaml|name","-l|--selector <sel>"],"args":"resource names, never a secret resource (any letter case)"},
+ {"cmd":"kubectl describe","options":["-n|--namespace <ns>","-o|--output wide|json|yaml|name","-l|--selector <sel>"],"args":"resource names, never a secret resource (any letter case)"},
  {"cmd":"curl -I","options":["-I (required)","-s","-S","--max-time <N>"],"args":"one http(s)://<granted host|localhost|127.0.0.1>[:<port>][/<path>] URL, no userinfo"},
  {"cmd":"dig","options":["+short","A|AAAA|CNAME|MX|TXT|NS|SRV"],"args":"one name: a granted host or a subdomain of one"},
  {"cmd":"cat","options":[],"args":"absolute paths under a granted read_paths prefix, no . .. or empty component, no secret file name"},
@@ -67,11 +67,16 @@ au_config() { # → orchestrate.autonomy as one JSON line ({} when absent); dies
 }
 au_validate() { # $1 orchestrate.autonomy → the normalised five keys as one line, or dies naming the key (FR-014)
   local out
+  # AU_GLOB_JQ (exact_ok) is ledger-autonomy-cmds.sh's, sourced right after this file: the classifier and the preview
+  # read one definition of an exact pattern (Amendment A4)
   # shellcheck disable=SC2016  # a jq program
-  out=$(jq -ce "$SCOPE_JQ_DEFS"'
+  out=$(jq -ce "$SCOPE_JQ_DEFS$AU_GLOB_JQ"'
     def at($k): "orchestrate.autonomy.\($k)";
     def pats($k): if type != "array" then error("\(at($k)) must be a list of command patterns (got \(type))")
       elif any(.[]; cmd_ok | not) then error("\(at($k)): \(map(select(cmd_ok | not)) | .[0] | tojson) is not a plain command pattern (one line, no shell or interpreter wrapper, no -c, no * in the program name, no hefesto helper)")
+      else . end;
+    def exact($k): pats($k) | if any(.[]; exact_ok | not)
+      then error("\(at($k)): \(map(select(exact_ok | not)) | .[0] | tojson) is not an exact command (Amendment A4: a * only as a whole word for one argument — never the program, an option or anything after an ssh host)")
       else . end;
     def hosts: if type != "array" or any(.[]; type != "string" or (test("^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$") | not))
       then error("\(at("hosts")) must be a list of host names (letters, digits, . and -), got \(tojson)") else . end;
@@ -86,9 +91,9 @@ au_validate() { # $1 orchestrate.autonomy → the normalised five keys as one li
     else (keys - ["kinds_add", "hosts", "reversible", "channels", "read_paths"]) as $u
     | if ($u | length) > 0 then error("\(at($u[0])) is not a known key (known: kinds_add hosts reversible channels read_paths)"
         + (if $u[0] == "kinds_remove" then " — removing one of the four kinds is deferred to a follow-up board item; the four kinds are fixed" else "" end))
-      else {kinds_add: (.kinds_add // [] | kadd), hosts: (.hosts // [] | hosts), reversible: (.reversible // [] | pats("reversible")),
-            channels: (.channels // [] | pats("channels")), read_paths: (.read_paths // [] | rpaths)} end end' <<<"$1" 2>&1) \
-    || die "ledger autonomy preview: ${out#jq: error*: }"
+      else {kinds_add: (.kinds_add // [] | kadd), hosts: (.hosts // [] | hosts), reversible: (.reversible // [] | exact("reversible")),
+            channels: (.channels // [] | exact("channels")), read_paths: (.read_paths // [] | rpaths)} end end' <<<"$1" 2>&1) \
+    || die "ledger autonomy preview: $(printf '%s' "${out#jq: error*: }" | LC_ALL=C tr -d '\000-\037\177')"   # an unknown key is config text: no ESC or BEL reaches the terminal (verify of rework 2, F2)
   printf '%s\n' "$out"
 }
 au_repos() { # → "<name>\t<path>" per board repo ("." in-repo, at the main checkout)
@@ -305,11 +310,13 @@ au_question_tags() { # $1 spec.md or "", $2 the question file or "", $3 the gran
   # stale kind (F18), so a CLR heading line is skipped before the question test.
   # Verify review F4: an answered question is no open question either. hef.spec's clarification record is a `- Q: …
   # {kind: 1}` line whose answer follows as `→ A: …` (this spec's own Clarifications hold three), and it made every
-  # later all-none block kind 1. So a question line is held until the next non-blank line: an answer line (`→ A:`,
-  # `-> A:`, `Answer:`, after list markup) drops it; anything else, or the end, counts it. An answer on the question's
-  # own line (`… {kind: 1} → A: …`) drops it too. A bare `A:` is no answer: it reads as an option (A: Postgres, B:
-  # SQLite) of a question still open. A boundary line between the two sources ends any hold, so a question file's
-  # first line never answers spec.md's last question.
+  # later all-none block kind 1. So a question line is held until the next non-blank line: hef.spec's answer line
+  # (`→ A:`, after list markup) drops it; anything else, or the end, counts it. An answer on the question's own line
+  # (`… {kind: 1} → A: …`) drops it too. Amendment A4 (verify of rework 2, F1): `-> A:` and `Answer:` are no answer —
+  # a planner writes them for a recommendation or "pending" under a question still open, and dropping the {kind: 1}
+  # made the block delegable. A bare `A:` is no answer either: it reads as an option (A: Postgres, B: SQLite) of a
+  # question still open. A boundary line between the two sources ends any hold, so a question file's first line never
+  # answers spec.md's last question.
   { [ -z "$1" ] || [ ! -f "$1" ] || au_strip_comments "$1"; echo '~ source boundary ~'
     [ -z "$2" ] || [ ! -f "$2" ] || au_strip_comments "$2"; } | awk -v added=" $3 " '
     function emit(line,   s, c, t) {
@@ -321,11 +328,11 @@ au_question_tags() { # $1 spec.md or "", $2 the question file or "", $3 the gran
       else print q, "unclassified" }
     { l = tolower($0) }
     held != "" && l ~ /^[[:space:]]*$/ { next }
-    held != "" && l ~ /^[[:space:]]*([-*>]+[[:space:]]*)?((→|->)[[:space:]]*[*]*a|[*]*answer)[*]*[[:space:]]*:/ { held = ""; next }
+    held != "" && l ~ /^[[:space:]]*([-*>]+[[:space:]]*)?→[[:space:]]*[*]*a[*]*[[:space:]]*:/ { held = ""; next }
     held != "" { emit(held); held = "" }
     l ~ /^[[:space:]]*#+[[:space:]]*clr-[0-9]+/ { next }
     l ~ /needs clarification/ || l ~ /^[[:space:]]*(([-*>#|]+|[0-9]+[.)])[[:space:]]*)*q[0-9]+[*]*[:.)]/ || l ~ /[{][[:space:]]*kind[[:space:]]*:/ {
-      if (l ~ /(→|->)[[:space:]]*[*]*a[*]*[[:space:]]*:/) next
+      if (l ~ /→[[:space:]]*[*]*a[*]*[[:space:]]*:/) next
       held = $0 }
     END { if (held != "") emit(held) }'
 }

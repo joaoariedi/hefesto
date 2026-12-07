@@ -141,7 +141,7 @@
 
 - [x] T029 **Amendment A3** (owner, 2026-12-06): the delegated-push residual risk is accepted, with branch protection required and documented (quickstart, plan Risks); kind-1 tags stay strict (FR-007). Applied by the orchestrator.
 
-- [ ] T030 **Amendment A4** (owner, 2026-12-07): per-program option allowlists (no deny-lists), exact reversible/channels commands, the question file written only to a regular file, and the review's other findings and the lizard split; each with a regression test and a mutant.
+- [x] T030 **Amendment A4** (owner, 2026-12-07): per-program option allowlists (no deny-lists), exact reversible/channels commands, the question file written only to a regular file, and the review's other findings and the lizard split; each with a regression test and a mutant.
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement

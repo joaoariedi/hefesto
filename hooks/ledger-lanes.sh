@@ -136,8 +136,9 @@ questions_item() {
   printf '<<<untrusted-questions-begin %s %s\n%s\nuntrusted-questions-end %s>>>\n' "$ID" "$nonce" "$body" "$nonce"
   # HEF-61 D5: each planner question's kind tag, read from the full sources as the answer classifier reads them (a tag
   # past the 40-line view above is still shown); outside the untrusted block — it prints only 1-4, none, a granted
-  # kinds_add name or "unclassified", never the file's own text
-  case "$k" in human:clarify|human:plan-review) au_tags_print "$sd" "$qp" ;; esac
+  # kinds_add name or "unclassified", never the file's own text. An if, not a one-line case
+  # (the quality gate of rework 2: lizard counted questions_item as 176 lines with that case as its last statement)
+  if [ "$k" = human:clarify ] || [ "$k" = human:plan-review ]; then au_tags_print "$sd" "$qp"; fi
 }
 lanes_take_text() { # $1 file, or "" / "-" for stdin; $2 destination; $3 verb
   if [ -n "$1" ] && [ "$1" != - ]; then [ -f "$1" ] || die "ledger $3 $ID: file not found: '$1'"; cat -- "$1" > "$2"

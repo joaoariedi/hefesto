@@ -66,9 +66,12 @@ it is what caught the hand-bumped era:
   from the fixed table, a test from the fixed list, or a granted reversible or channel pattern. A train or merge
   scope, or a command naming the final branch, an environment, `main`/`master` or a protected branch, is kind 3;
   anything else is kind 4 and asked. HEF-28's standing read-only grants fold in as the fixed reads table
-  (`journalctl`, `systemctl status`, `docker ps|logs|inspect --format`, `kubectl get|logs` never a secret,
-  `curl -I`, `dig`, `cat` under a granted `read_paths` prefix, `ps`, `df`, `free`, `git status|log`), locally or
-  behind `ssh <granted host>`.
+  (`journalctl`, `systemctl status`, `docker ps|logs|inspect --format`, `kubectl get|describe` with `-n`, `-o`, `-l`
+  only and never a secret, `curl -I`, `dig`, `cat` under a granted `read_paths` prefix, `ps`, `df`, `free`,
+  `git status|log`), locally or behind `ssh <granted host>`. A granted reversible or channel pattern is exact
+  (Amendment A4): each `*` is a whole word standing for one argument (no option, no `=`), never the program and never
+  anything after an ssh host; every option of `docker`, `kubectl`, `systemctl`, `journalctl`, `curl`, `dig` and `git`
+  must be on that program's allowlist.
 - The planner commands tag every open question `{kind: 1|2|3|4|<added>|none}`, and a real architecture or security
   alternative is raised as `{kind: 1}`, never decided in the plan. Two evals guard it:
   `orchestrator-delegates-routine` and `planner-raises-kind-1`.

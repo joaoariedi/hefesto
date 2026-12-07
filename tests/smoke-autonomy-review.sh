@@ -74,7 +74,10 @@ AU_LG=""
 # autonomy-policy/FR-005
 head_ "Autonomy review: approve scopes — main/master, a protected glob and HEAD are kind 3 under a granted reversible push (HEF-61, F26)"
 au_fail=0; au_mc=0; AU_LG=""
-au_cfg '{"hosts": ["app1"], "reversible": ["make deploy *", "git push origin *"], "channels": [], "read_paths": []}' \
+# Amendment A4: a granted * is one argument word — no option, no assignment, no leading @ — so the literal grants below
+# are what the token-split, HEAD/@ and push-grammar mutants let through (each is still kind 3 by its own guard)
+au_cfg '{"hosts": ["app1"], "reversible": ["make deploy *", "git push origin *", "git push origin @", "git push upstream *", "git push origin * *",
+  "make deploy ENV=stg", "make deploy --branch=dev"], "channels": [], "read_paths": []}' \
   '{"integration": "dev", "environments": ["dev", "stg"], "protected": ["release/*"]}'
 au_grant
 au_cls_rows <<'EOF'
@@ -109,12 +112,14 @@ au_bmut "$AU_PLOOP; $AU_PMAIN" 'make deploy origin/master' "the protected globs 
 au_bmut "$AU_PLOOP; $AU_PMAIN" 'git push origin main' "the protected globs and the main/master names removed, yet git push origin main was still kind 3 (FR-005)"
 AU_PHEAD='/^au_token_guarded()/,/^}/s/^  case "\$(au_lower "\${1#+}")" in head|@) return 0 ;; esac/  :/'
 au_bmut "$AU_PHEAD" 'git push origin HEAD' "HEAD no longer guarded, yet git push origin HEAD was still kind 3 (FR-005)"
-au_bmut "$AU_PHEAD" 'make deploy +HEAD' "HEAD no longer guarded, yet make deploy +HEAD was still kind 3 (FR-005)"   # a push of +HEAD is outside the push grammar anyway
+au_bmut "$AU_PHEAD" 'make deploy HEAD' "HEAD no longer guarded, yet make deploy HEAD was still kind 3 (FR-005)"   # a push of +HEAD is outside the push grammar anyway
 au_bmut "$AU_PHEAD" 'git push origin @' "HEAD and @ no longer guarded, yet git push origin @ was still kind 3 (FR-005)"
 AU_PGRAM='s/^    au_push_outside_grammar "\$c" && .*$/    :/'
-au_bmut "$AU_PGRAM" 'git push origin --force' "the push grammar removed, yet git push origin --force was still kind 3 (FR-005)"
-au_bmut "$AU_PGRAM" 'git push origin --all feature/x' "the push grammar removed, yet git push origin --all feature/x was still kind 3 (FR-005)"
-au_bmut "$AU_PGRAM" 'git push origin -o ci.skip feature/x' "the push grammar removed, yet a push option was still kind 3 (FR-005)"
+# (an option — --force, --all, -o — is also outside a granted * and git's option allowlist since Amendment A4, so the
+# grammar's own mutants use the matching refspec, another remote and two refspecs)
+au_bmut "$AU_PGRAM" 'git push origin :' "the push grammar removed, yet the matching refspec : was still kind 3 (FR-005)"
+au_bmut "$AU_PGRAM" 'git push upstream feature/x' "the push grammar removed, yet a push to another remote was still kind 3 (FR-005)"
+au_bmut "$AU_PGRAM" 'git push origin feature/x feature/y' "the push grammar removed, yet two refspecs were still kind 3 (FR-005)"
 # F29 (round 2): a guarded branch after = — the token split on = is what makes ENV=stg and --branch=dev promotions
 au_bmut 's/ :=\\t/ :\\t/' 'make deploy ENV=stg' "= dropped from the token split, yet make deploy ENV=stg was still kind 3 (FR-005)"
 au_bmut 's/ :=\\t/ :\\t/' 'make deploy --branch=dev' "= dropped from the token split, yet make deploy --branch=dev was still kind 3 (FR-005)"
@@ -143,7 +148,7 @@ au_ledger_ok "autonomy revoke --reviewed-by-human --by Ana" "the revoke of the m
 # --- code review round 2 (Amendment A1, T027): one regression row per cause, each with a mutant ------------------------
 # Unit rows run au_classify_action over the real hooks (or a mutated copy of ledger-autonomy-cmds.sh) with a grant the
 # fixture board cannot build: api guards dev/stg/release/*, ssh to app1 and three reversible patterns are granted.
-AU_UG='{"kinds_add": [], "hosts": ["app1"], "reversible": ["git push origin *", "ssh * systemctl restart *", "/usr/local/bin/docker restart *"],
+AU_UG='{"kinds_add": [], "hosts": ["app1"], "reversible": ["git push origin *", "git push origin * *", "ssh * systemctl restart api", "/usr/local/bin/docker restart *"],
   "channels": [], "read_paths": [], "excluded": {"api": ["docker"]}, "branches": {"api": {"final": "main", "environments": ["dev", "stg"], "protected": ["release/*"]}}}'
 # shellcheck disable=SC2154  # au_t is part 21's fixture root (sourced before this part)
 git init -q -b main "$au_t/clean"   # the default repository the push-remap check reads: no push config of its own
@@ -184,7 +189,8 @@ for au_k in "push.default upstream" "push.default tracking" "remote.origin.push 
   au_urow "kind 3" 'git push origin feature/x' "$au_rp"
 done
 au_umut 's/^  au_push_remapped$/  return 1/' 'git push origin feature/x' "the remap check removed, yet push.default upstream still asked the push (FR-005)" "$au_t/remap-1"
-au_umut 's/\[ "\${#ws\[@\]}" -eq 4 \]/[ "${#ws[@]}" -ge 4 ]/' 'git push origin feature/x -o merge_request.create' "the four-word form relaxed, yet a trailing push option was still kind 3 (FR-005)"
+# (a trailing -o is also outside git's option allowlist since Amendment A4, so the four-word mutant uses two refspecs)
+au_umut 's/\[ "\${#ws\[@\]}" -eq 4 \]/[ "${#ws[@]}" -ge 4 ]/' 'git push origin feature/x feature/y' "the four-word form relaxed, yet two refspecs were still kind 3 (FR-005)"
 au_umut 's/ && \[\[ "\${ws\[3\]}" =~ \$AU_PLAIN_REF_RE \]\]//' 'git push origin :' "the plain-ref check removed, yet the matching refspec : was still kind 3 (FR-005)"
 au_umut 's/^  if \[ "\${w\[0\]##\*\/}" = ssh \]; then .*$/  :/' 'ssh evil.example systemctl restart api' "ssh's host check before the patterns removed, yet ssh to an ungranted host was still kind 4 (FR-005)"
 au_umut 's/ || au_in "\${w\[0\]##\*\/}" excluded "\$2"//' '/usr/local/bin/docker restart api' "the excluded check by a path's last component removed, yet /usr/local/bin/docker was still kind 4 (FR-005)"
@@ -223,8 +229,16 @@ au_qentry HEF-326 human:clarify "$AU_SD" ""; au_ans 0 "delegable:answer" HEF-326
 # same line) — is no open question; a Q line with no answer after it still is
 au_spec HEF-327 "$AU_NONE"$'\n\n''## Clarifications'$'\n\n''- Q: plaintext tokens or KMS? {kind: 1}'$'\n''  → A: KMS, the existing key ring.'
 au_qentry HEF-327 human:clarify "$AU_SD" ""; au_ans 0 "delegable:answer" HEF-327
-au_spec HEF-328 "$AU_NONE"$'\n''- Q: OAuth or API keys? {kind: 1}'$'\n\n''-> A: OAuth.'$'\n''- Q: Postgres or SQLite? {kind: 1} → A: Postgres.'
+au_spec HEF-328 "$AU_NONE"$'\n''- Q: Postgres or SQLite? {kind: 1} → A: Postgres.'
 au_qentry HEF-328 human:clarify "$AU_SD" ""; au_ans 0 "delegable:answer" HEF-328
+# Amendment A4 (verify of rework 2, F1): `-> A:` and `Answer:` are a planner's recommendation or "pending" under a
+# question still open — the {kind: 1} before them is counted, on the next line or on the question's own line
+au_spec HEF-332 "$AU_NONE"$'\n''- Q: OAuth or API keys? {kind: 1}'$'\n\n''-> A: OAuth (recommended).'
+au_qentry HEF-332 human:clarify "$AU_SD" ""; au_ans 3 "kind 1: architecture/security" HEF-332
+au_spec HEF-333 "$AU_NONE"$'\n''- Q: OAuth or API keys? {kind: 1}'$'\n''Answer: pending'
+au_qentry HEF-333 human:clarify "$AU_SD" ""; au_ans 3 "kind 1: architecture/security" HEF-333
+au_spec HEF-334 "$AU_NONE"$'\n''- Q: OAuth or API keys? {kind: 1} -> A: OAuth (recommended)'
+au_qentry HEF-334 human:clarify "$AU_SD" ""; au_ans 3 "kind 1: architecture/security" HEF-334
 au_spec HEF-329 "$AU_NONE"$'\n''- Q: plaintext tokens or KMS? {kind: 1}'$'\n''The planner could not choose.'
 au_qentry HEF-329 human:clarify "$AU_SD" ""; au_ans 3 "kind 1: architecture/security" HEF-329
 # a bare A: is an option of a question still open, not its answer; and a question file never answers spec.md's last line
@@ -234,6 +248,11 @@ au_spec HEF-331 "$AU_NONE"$'\n''- Q: plaintext tokens or KMS? {kind: 1}' "→ A:
 au_qentry HEF-331 human:clarify "$AU_SD" "$AU_QP"; au_ans 3 "kind 1: architecture/security" HEF-331
 au_mut ledger-autonomy.sh 's/{ held = ""; next }/{ }/'
 au_kill "$(au_passes "autonomy classify answer HEF-327" >/dev/null || echo caught)" "the answer-line skip removed, yet an answered - Q: … {kind: 1} still let the all-none block be delegated (FR-007)"
+AU_LG=""
+AU_QANS='s/)?→.*:\/ { held/)?(→|->|answer).*:\/ { held/'   # round 1's answer forms back: -> A: and Answer: drop the question
+au_amut HEF-332 "$AU_QANS" "-> A: read as an answer again, yet the {kind: 1} before it was still counted (FR-007, A4)"
+au_amut HEF-333 "$AU_QANS" "Answer: read as an answer again, yet the {kind: 1} before it was still counted (FR-007, A4)"
+au_amut HEF-334 's/if (l ~ \/→/if (l ~ \/(→|->)/' "-> A: on the question's own line read as an answer again, yet the {kind: 1} was still counted (FR-007, A4)"
 AU_LG=""
 au_amut HEF-320 's/ } else { o = o s; s = "" } } }/ } else { o = o substr(s, 1, i - 1); s = ""; inc = 1 } } }/' "an unclosed mid-line <!-- opened a comment, yet the <!-- in prose still hid nothing (FR-007)"
 AU_QMK='s/(\[-\*>#|\]+|\[0-9\]+\[.)\])/[-*>]+/'
@@ -246,7 +265,7 @@ au_mut ledger-autonomy.sh 's/clr-\[0-9\]+\/ { next }/clr-[0-9]+\/ { }/'
 au_kill "$(au_passes "autonomy classify answer HEF-326" >/dev/null || echo caught)" "the CLR skip removed, yet an answered CLR-001 {kind: 1} still let the all-none block be delegated (FR-007)"
 # shellcheck disable=SC2034  # AU_LG is read by part 21's au_lg (sourced): empty means the real ledger again
 AU_LG=""
-[ "$au_fail" -eq 0 ] && ok "answer: a <!-- in prose hides no later {kind: 1}; an untagged ## Q2:, 1. Q3:, | Q4: |, Q2: and lower-case marker are each kind 4 beside a {kind: none}; an answered ### CLR-001 {kind: 1} or - Q: … {kind: 1} → A: … is no open question, an unanswered - Q: still is; $au_mc mutations caught (autonomy-policy/FR-007)"
+[ "$au_fail" -eq 0 ] && ok "answer: a <!-- in prose hides no later {kind: 1}; an untagged ## Q2:, 1. Q3:, | Q4: |, Q2: and lower-case marker are each kind 4 beside a {kind: none}; an answered ### CLR-001 {kind: 1} or - Q: … {kind: 1} → A: … is no open question, an unanswered - Q: still is, and -> A: or Answer: answers nothing (Amendment A4); $au_mc mutations caught (autonomy-policy/FR-007)"
 
 # autonomy-policy/FR-001 autonomy-policy/FR-009 autonomy-policy/FR-008
 head_ "Autonomy review round 2: no delegated RFC re-pin after plan approval; one --by per call; the intake clear and withdrawn actions carry the decider (HEF-61, F7 F23 F24 F25)"

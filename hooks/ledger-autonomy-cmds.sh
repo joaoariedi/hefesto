@@ -9,9 +9,19 @@
 # which changes the grant's sha. The policy (hosts, patterns, read_paths, branch models, excluded) is read from the grant, never from config.
 AU_WORD_RE='^[A-Za-z0-9_./:=@%+,-]+$'   # D6's positive charset: no quote, backslash, ?, *, ~, $, brace or metacharacter
 AU_URL_RE='^https?://([A-Za-z0-9.-]+)(:[0-9]+)?(/[^ @]*)?$'   # curl -I's one URL: no userinfo (user@), so @ ends the host
-# a granted pattern → an anchored regex over the whole command; its * is glob_re's class (hooks/lane-guard.sh:248)
+# a kinds_add pattern → an anchored regex over the whole command; its * is glob_re's class (hooks/lane-guard.sh:248).
+# Broad on purpose: an added kind ASKS, so matching more only asks more.
+# A granted reversible|channels pattern is EXACT (Amendment A4): each * is a whole word and stands for one word that is
+# no option (no leading - + @) and no assignment (no =: `make deploy SHELL=/tmp/x` ran a program); never the program
+# word, and nothing after an ssh host is a glob — the verify of rework 2 found `ssh * systemctl restart *`'s * spanning
+# words (`ssh app1 curl evil… systemctl restart x`) and `kubectl rollout restart *` carrying `-f <url>` and `--as`.
+# An inexact pattern matches nothing (au_validate refuses it at preview too).
 # shellcheck disable=SC2016  # a jq program
-AU_GLOB_JQ='def glob_rx: "^" + (split("*") | map(gsub("(?<c>[.^$+?(){}\\[\\]|\\\\])"; "\\\(.c)")) | join("[^;|&<>$`\n]*")) + "$";'
+AU_GLOB_JQ='def glob_rx: "^" + (split("*") | map(gsub("(?<c>[.^$+?(){}\\[\\]|\\\\])"; "\\\(.c)")) | join("[^;|&<>$`\n]*")) + "$";
+  def exact_ok: split(" ") as $w | ($w | length) > 0 and all($w[]; . == "*" or (contains("*") | not)) and $w[0] != "*"
+    and (if ($w[0] | split("/") | last) == "ssh" then ($w | length) >= 3 and ($w[2:] | all(. != "*")) else true end);
+  def exact_rx: "^" + (split(" ") | map(if . == "*" then "[A-Za-z0-9_./:%,][A-Za-z0-9_./:%,@+-]*"
+    else gsub("(?<c>[.^$+?(){}\\[\\]|\\\\])"; "\\\(.c)") end) | join(" ")) + "$";'
 au_format_literal() { # $1 a word → 0 when it is one of AU_READS' docker inspect --format values, as a whole word
   jq -e --arg w "$1" 'any(.[] | select(.cmd == "docker inspect") | .format[]; . == $w)' <<<"$AU_READS" >/dev/null 2>&1
 }
@@ -29,8 +39,8 @@ au_words_plain() { # $1 a command → 0 when it is words joined by single spaces
   done
 }
 au_in() { jq -e --arg v "$1" --arg k "$2" 'any(.[$k][]; . == $v)' <<<"$3" >/dev/null 2>&1; }   # $1 value, $2 policy key, $3 policy
-au_glob_any() { # $1 a command, $2 reversible|channels, $3 the scope policy → 0 when a granted pattern matches the WHOLE command
-  jq -e --arg c "$1" --arg k "$2" "$AU_GLOB_JQ"'any(.[$k][]; . as $p | $c | test($p | glob_rx))' <<<"$3" >/dev/null 2>&1
+au_glob_any() { # $1 a command, $2 reversible|channels, $3 the scope policy → 0 when an exact granted pattern matches the WHOLE command
+  jq -e --arg c "$1" --arg k "$2" "$AU_GLOB_JQ"'any(.[$k][]; . as $p | ($p | exact_ok) and ($c | test($p | exact_rx)))' <<<"$3" >/dev/null 2>&1
 }
 # Option specs, one word per option: NAME (a flag), NAME:T (its value is the next word), NAME=:T (joined, NAME=value).
 # T is v (a value not starting - @ +), p (a local path), N (digits), F (a --format literal) or a|b|c (exactly one of those).
@@ -70,8 +80,8 @@ au_read_row() { # $1 a program [and verb] → AU_SPEC (its options) and AU_ARGM 
     "systemctl status") AU_SPEC='--no-pager -n:N -l'; AU_ARGM=names ;;
     "docker ps"|"docker logs") AU_SPEC='-a --tail:N --since:v'; AU_ARGM=names ;;
     "docker inspect") AU_SPEC='--format:F'; AU_ARGM=format ;;
-    "kubectl get") AU_SPEC='-n:v -A -l:v -o:wide|json|yaml|name --tail:N -c:v'; AU_ARGM=nosecret ;;
-    "kubectl logs") AU_SPEC='-n:v -A -l:v -o:wide|json|yaml|name --tail:N -c:v'; AU_ARGM=names ;;
+    # Amendment A4: kubectl reads are get or describe with resource names and these options only
+    "kubectl get"|"kubectl describe") AU_SPEC='-n:v --namespace:v --namespace=:v -o:wide|json|yaml|name --output:wide|json|yaml|name --output=:wide|json|yaml|name -l:v --selector:v --selector=:v'; AU_ARGM=nosecret ;;
     curl) AU_SPEC='-I -s -S --max-time:N'; AU_ARGM=url ;;
     dig) AU_SPEC='+short'; AU_ARGM=dig ;;
     cat) AU_SPEC=''; AU_ARGM='cat' ;;
@@ -113,13 +123,20 @@ au_cat_path_ok() { # $1 a path, $2 the scope policy → 0 when absolute and plai
   return 1
 }
 au_read_args() { # $1 the scope policy, then the words after the verb (AU_ARGM, AU_POS set) → 0 when the arguments fit the row
-  local p="$1" a; shift
+  # (split in two so each stays under CCN 10 — the quality gate of rework 2: lizard counted 11 here)
+  local a; shift
   case "$AU_ARGM" in
     none) [ "${#AU_POS[@]}" -eq 0 ] ;;
     names) return 0 ;;
     aux) for a in ${AU_POS[@]+"${AU_POS[@]}"}; do [ "$a" = aux ] || return 1; done ;;
     format) au_has --format "$@" ;;   # required: an unrestricted docker inspect prints the environment (secrets)
     nosecret) for a in ${AU_POS[@]+"${AU_POS[@]}"}; do au_secret_resource "$a" && return 1; done; return 0 ;;
+    *) return 1 ;;
+  esac
+}
+au_read_args_scoped() { # $1 the scope policy, then the words after the verb → 0 when a url|dig|cat row's arguments fit the grant
+  local p="$1" a; shift
+  case "$AU_ARGM" in
     url) au_has -I "$@" && [ "${#AU_POS[@]}" -eq 1 ] && au_url_ok "${AU_POS[0]}" "$p" ;;
     dig) au_dig_ok "$p" ${AU_POS[@]+"${AU_POS[@]}"} ;;
     cat) [ "${#AU_POS[@]}" -ge 1 ] || return 1; for a in "${AU_POS[@]}"; do au_cat_path_ok "$a" "$p" || return 1; done ;;
@@ -130,7 +147,7 @@ au_read_ok() { # $1 the scope policy, then a command's words → 0 when they are
   local p="$1"; shift; [ $# -gt 0 ] || return 1
   if [ $# -ge 2 ] && au_read_row "$1 $2"; then shift 2; elif au_read_row "$1"; then shift; else return 1; fi
   au_walk "$AU_SPEC" "$@" || return 1
-  au_read_args "$p" "$@"
+  case "$AU_ARGM" in url|dig|cat) au_read_args_scoped "$p" "$@" ;; *) au_read_args "$p" "$@" ;; esac
 }
 au_test_ok() { # a command's words → 0 when they are an entry of the fixed tests list under that entry's grammar (D4)
   local k2="${1:-} ${2:-}" k3="${1:-} ${2:-} ${3:-}"
@@ -153,40 +170,45 @@ au_ssh_host_ok() { # $1 the word after ssh, $2 the scope policy → 0 for <host>
   case "$h" in ""|-*|@*|*@|*@*@*) return 1 ;; esac
   au_in "${h##*@}" hosts "$2"
 }
-au_remote_option() { # a command's words → 0 when docker, kubectl, journalctl or systemctl (by basename, anywhere in the
-  # command, behind ssh too) is followed by an option that selects a remote endpoint (D6 host extraction: local only).
-  # Checked before any granted pattern (verify review F2): a granted `kubectl rollout restart *` let its * carry
-  # --server=https://evil…, and `systemctl restart *` carry -H app2. Joined values (--server=x, -Happ2) and a short
-  # cluster holding the letter (-qH, pflag's combined shorthands) count; conservative, never a deny-list of values
-  # every program seen so far applies, so a later word naming another one (journalctl -u docker -M x) drops none.
-  # systemd parses with getopt_long, which takes any unique prefix (--ho, --mac): so every --h* / --m* long option of
-  # systemctl and journalctl is refused; pflag (kubectl, docker) takes no abbreviation
-  local w prog progs=""
+au_prog_optlist() { # $1 a program's basename → AU_OPTS: its option allowlist (Amendment A4); 1 for a program with none
+  # An allowlist, never a list of refused options: the deny-list before it (--server, --context, -H, -M …) missed
+  # kubectl's --as and --token in the verify of rework 2. Nothing on these lists selects another endpoint or identity
+  case "$1" in
+    kubectl) AU_OPTS='-n --namespace -o --output -l --selector' ;;
+    docker) AU_OPTS='-a --tail --since -t --time -d --detach' ;;
+    systemctl) AU_OPTS='--no-pager --no-block --now -n -l' ;;
+    journalctl) AU_OPTS='-u -n --since --until -p -o --no-pager' ;;
+    curl) AU_OPTS='-I -s -S -f --fail --max-time -X -H -d --data' ;;
+    dig) AU_OPTS='+short' ;;
+    git) AU_OPTS='--no-edit' ;;
+    *) return 1 ;;
+  esac
+}
+au_prog_opts_ok() { # a command's words → 0 when every option after docker, kubectl, systemctl, journalctl, curl, dig or
+  # git (by basename, anywhere, behind ssh too) is on that program's list; a joined value (--namespace=x) is read by its
+  # name, a joined or clustered short one (-nx, -qH) is no listed option. Applied to a granted reversible or channel
+  # command: the fixed reads and tests tables carry their own option grammar (au_walk)
+  local w list=""
   for w in "$@"; do
-    case "${w##*/}" in docker|kubectl|journalctl|systemctl) progs="$progs ${w##*/}"; continue ;; esac
-    for prog in $progs; do
-      case "$prog:$w" in
-        kubectl:--context*|kubectl:--cluster*|kubectl:--server*|kubectl:--kubeconfig*|kubectl:-s*|kubectl:-[!-]*s*) return 0 ;;
-        docker:--host*|docker:--context*|docker:--config*|docker:-H*|docker:-[!-]*H*|docker:-c*|docker:-[!-]*c*) return 0 ;;
-        systemctl:--h*|systemctl:--m*|systemctl:-H*|systemctl:-[!-]*H*|systemctl:-M*|systemctl:-[!-]*M*) return 0 ;;
-        journalctl:--m*|journalctl:-M*|journalctl:-[!-]*M*) return 0 ;;
-      esac
-    done
+    if au_prog_optlist "${w##*/}"; then list=" $AU_OPTS "; continue; fi
+    [ -n "$list" ] || continue
+    case "$w" in -*|+*) case "$list" in *" ${w%%=*} "*) ;; *) return 1 ;; esac ;; esac
   done
-  return 1
+}
+au_granted_class() { # $1 a command, $2 the scope policy → prints reversible|channel when an exact granted pattern
+  # matches the whole command as written, never after stripping ssh; 1 when none does
+  if au_glob_any "$1" reversible "$2"; then echo reversible; elif au_glob_any "$1" channels "$2"; then echo channel; else return 1; fi
 }
 au_cmd_class() { # $1 a command, $2 the scope policy → prints read|test|reversible|channel; 1 (nothing) when not delegable
   local cls; local -a w
   au_words_plain "$1" || return 1   # before any table and before a reversible/channels match (D6)
   read -r -a w <<<"$1"
-  ! au_remote_option "${w[@]}" || return 1
   # ssh's host is checked before any pattern: a granted `ssh * systemctl restart *` let ssh reach any host (round 2 F4)
   # by its basename (round 4 F4, as git got in round 3 F15): a granted `/usr/bin/ssh * …` reached any host.
   # ssh takes no option (D6), after the host either: OpenSSH parses options again there, so a granted
   # `ssh * systemctl restart *` ran `ssh app1 -oProxyCommand=/tmp/x …` — a local program (verify review F1)
   if [ "${w[0]##*/}" = ssh ]; then [ "${#w[@]}" -ge 3 ] && [ "${w[2]:0:1}" != - ] && au_ssh_host_ok "${w[1]}" "$2" || return 1; fi
-  if au_glob_any "$1" reversible "$2"; then cls=reversible   # the whole command as written, never after stripping ssh
-  elif au_glob_any "$1" channels "$2"; then cls=channel
+  if cls=$(au_granted_class "$1" "$2"); then au_prog_opts_ok "${w[@]}" || return 1   # Amendment A4: each option on its program's list
   elif [ "${w[0]}" = ssh ]; then   # ssh <granted host> <read>: only the reads table applies behind ssh
     [ "${#w[@]}" -ge 3 ] && au_ssh_host_ok "${w[1]}" "$2" && au_read_ok "$2" "${w[@]:2}" || return 1
     au_in "${w[2]}" excluded "$2" && return 1   # ssh itself is the one excluded program a delegated read may start
