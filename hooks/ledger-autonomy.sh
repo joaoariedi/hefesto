@@ -307,7 +307,8 @@ au_question_tags() { # $1 spec.md or "", $2 the question file or "", $3 the gran
   # Round 2: the leading markup also takes a heading (## Q2:), a numbered item (1. Q3:) and a table cell (| Q4: |) —
   # each dropped an untagged question while a sibling {kind: none} decided the block (F9). An answered clarification,
   # hef.clarify's `### CLR-<n>: … {kind: <v>}` record, is no open question: it made every later all-none block that
-  # stale kind (F18), so a CLR heading line is skipped before the question test.
+  # stale kind (F18), so a CLR heading line is skipped before the question test — unless it carries {kind: 1}
+  # (HEF-63, A5.5: a kind-1 question is never dropped as answered); that one falls through to the tagged-line rule.
   # Verify review F4: an answered question is no open question either. hef.spec's clarification record is a `- Q: …
   # {kind: 1}` line whose answer follows as `→ A: …` (this spec's own Clarifications hold three), and it made every
   # later all-none block kind 1. So a question line is held until the next non-blank line: hef.spec's answer line
@@ -333,7 +334,7 @@ au_question_tags() { # $1 spec.md or "", $2 the question file or "", $3 the gran
     held != "" && l ~ /^[[:space:]]*$/ { next }
     held != "" && l ~ /^[[:space:]]*([-*>]+[[:space:]]*)?→[[:space:]]*[*]*a[*]*[[:space:]]*:/ { if (k1(held)) emit(held); held = ""; next }
     held != "" { emit(held); held = "" }
-    l ~ /^[[:space:]]*#+[[:space:]]*clr-[0-9]+/ { next }
+    l ~ /^[[:space:]]*#+[[:space:]]*clr-[0-9]+/ && !k1($0) { next }
     l ~ /needs clarification/ || l ~ /^[[:space:]]*(([-*>#|]+|[0-9]+[.)])[[:space:]]*)*q[0-9]+[*]*[:.)]/ || l ~ /[{][[:space:]]*kind[[:space:]]*:/ {
       if (l ~ /→[[:space:]]*[*]*a[*]*[[:space:]]*:/) { if (k1($0)) emit($0); next }
       held = $0 }

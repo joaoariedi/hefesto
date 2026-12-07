@@ -219,8 +219,10 @@ prr_launch_cap() {
   [ -z "$2" ] || [ "$(prr_segment_kind "$2")" = "person review" ] || sc="$(prr_segment_cap "$2")"
   if [ -n "$sc" ] && { [ "$3" = 0 ] || [ "$(prr_rounds_in_segment "$2")" = 0 ]; }; then echo "$sc"; else echo "$1"; fi
 }
-# prr_append_question_tail <question file> <worktree> <spec dir or ""> — FR-009 inside 8,000 bytes: 7,600 minus the summary
-prr_append_question_tail() {
+# prr_question_tail_text <SO> <worktree> <spec dir or ""> → the FR-009 tail inside 8,000 bytes: 7,600 minus the summary's
+# bytes. It prints and never writes: the launcher passes it to plan_question_write, which stages summary + tail before
+# placement (HEF-63, autonomy-followups FR-001) — an append to the placed name followed a link planted there after it.
+prr_question_tail_text() {
   [ -n "$3" ] || return 0
-  prr_question_tail "$2" "$3" "$(( 7600 - $(wc -c < "$1") ))" >> "$1"
+  prr_question_tail "$2" "$3" "$(( 7600 - $(jq -r '.summary // ""' <<<"$1" | wc -c) ))"
 }

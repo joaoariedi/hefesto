@@ -228,7 +228,15 @@ HEF-324^Q2: plaintext tokens or KMS?
 HEF-325^- [Needs clarification: plaintext tokens or KMS?]
 EOF
 au_spec HEF-326 "$AU_NONE"$'\n\n''## Clarifications'$'\n\n''### CLR-001: session store [Architecture] {kind: 1}'$'\n''**Decision**: the existing Postgres table'
-au_qentry HEF-326 human:clarify "$AU_SD" ""; au_ans 0 "delegable:answer" HEF-326
+au_qentry HEF-326 human:clarify "$AU_SD" ""; au_ans 3 "kind 1: architecture/security" HEF-326
+# HEF-63 (A5.5 for the CLR record): a {kind: 1} CLR heading is counted however it is spelled; any other CLR stays an
+# answered record (F18) — autonomy-followups/FR-005 autonomy-followups/FR-006
+au_spec HEF-337 "$AU_NONE"$'\n\n''## Clarifications'$'\n\n''### CLR-002: ship order [Scope] {kind: 2}'$'\n''**Decision**: after the store task'
+au_qentry HEF-337 human:clarify "$AU_SD" ""; au_ans 0 "delegable:answer" HEF-337
+au_spec HEF-338 "$AU_NONE"$'\n\n''## Clarifications'$'\n\n''## CLR-3: token storage {KIND: 1}'$'\n''**Decision**: KMS'
+au_qentry HEF-338 human:clarify "$AU_SD" ""; au_ans 3 "kind 1: architecture/security" HEF-338
+au_spec HEF-339 "$AU_NONE"$'\n\n''## Clarifications'$'\n\n''### CLR-4: auth scheme { kind : 1 }'$'\n''**Decision**: OAuth'
+au_qentry HEF-339 human:clarify "$AU_SD" ""; au_ans 3 "kind 1: architecture/security" HEF-339
 # verify review F4: hef.spec's answered record — `- Q: … {kind: 2}` then `→ A: …` (next line, after a blank, or on the
 # same line) — is no open question; a Q line with no answer after it still is. Amendment A5.5 (verify of rework 3 F6):
 # a {kind: 1} question is never dropped, answered or not — it stays the person's (HEF-335, HEF-336)
@@ -275,11 +283,17 @@ au_amut HEF-322 "$AU_QMK" "the heading/numbered/table markup removed, yet 1. Q3:
 au_amut HEF-323 "$AU_QMK" "the heading/numbered/table markup removed, yet | Q4: | was still a question (FR-007)"
 au_amut HEF-324 's/)\*q\[0-9\]+/)*qq[0-9]+/' "the Q<n> marker removed, yet an untagged Q2: was still a question (FR-007, F28)"
 au_amut HEF-325 's/l ~ \/needs clarification\//$0 ~ \/NEEDS CLARIFICATION\//' "NEEDS CLARIFICATION made case-sensitive, yet an untagged lower-case marker was still a question (FR-007, F28)"
-au_mut ledger-autonomy.sh 's/clr-\[0-9\]+\/ { next }/clr-[0-9]+\/ { }/'
-au_kill "$(au_passes "autonomy classify answer HEF-326" >/dev/null || echo caught)" "the CLR skip removed, yet an answered CLR-001 {kind: 1} still let the all-none block be delegated (FR-007)"
+au_mut ledger-autonomy.sh '/clr-\[0-9\]+\/ && !k1(\$0) { next }/d'
+au_kill "$(au_passes "autonomy classify answer HEF-337" >/dev/null || echo caught)" "the CLR skip removed, yet an answered CLR-002 {kind: 2} still let the all-none block be delegated (FR-007, autonomy-followups/FR-006)"
+AU_LG=""
+# autonomy-followups/FR-005: the kind-1 exception removed — every CLR heading skipped again, as before HEF-63
+AU_CK1='s/clr-\[0-9\]+\/ && !k1(\$0) { next }/clr-[0-9]+\/ { next }/'
+au_amut HEF-326 "$AU_CK1" "the CLR kind-1 exception removed, yet ### CLR-001 {kind: 1} was still counted (autonomy-followups/FR-005)"
+au_amut HEF-338 "$AU_CK1" "the CLR kind-1 exception removed, yet ## CLR-3 {KIND: 1} was still counted (autonomy-followups/FR-005)"
+au_amut HEF-339 "$AU_CK1" "the CLR kind-1 exception removed, yet ### CLR-4 { kind : 1 } was still counted (autonomy-followups/FR-005)"
 # shellcheck disable=SC2034  # AU_LG is read by part 21's au_lg (sourced): empty means the real ledger again
 AU_LG=""
-[ "$au_fail" -eq 0 ] && ok "answer: a <!-- in prose hides no later {kind: 1}; an untagged ## Q2:, 1. Q3:, | Q4: |, Q2: and lower-case marker are each kind 4 beside a {kind: none}; an answered ### CLR-001 {kind: 1} or - Q: … {kind: 2} → A: … is no open question, an answered - Q: … {kind: 1} → A: still is (Amendment A5.5), an unanswered - Q: still is, and -> A: or Answer: answers nothing (Amendment A4); $au_mc mutations caught (autonomy-policy/FR-007)"
+[ "$au_fail" -eq 0 ] && ok "answer: a <!-- in prose hides no later {kind: 1}; an untagged ## Q2:, 1. Q3:, | Q4: |, Q2: and lower-case marker are each kind 4 beside a {kind: none}; an answered ### CLR-002 {kind: 2} or - Q: … {kind: 2} → A: … is no open question, an answered CLR heading tagged {kind: 1} (any case or spacing) still is (HEF-63), an answered - Q: … {kind: 1} → A: still is (Amendment A5.5), an unanswered - Q: still is, and -> A: or Answer: answers nothing (Amendment A4); $au_mc mutations caught (autonomy-policy/FR-007)"
 
 # autonomy-policy/FR-001 autonomy-policy/FR-009 autonomy-policy/FR-008
 head_ "Autonomy review round 2: no delegated RFC re-pin after plan approval; one --by per call; the intake clear and withdrawn actions carry the decider (HEF-61, F7 F23 F24 F25)"
