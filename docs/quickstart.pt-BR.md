@@ -184,6 +184,26 @@ qualquer jeito. Enquanto a suíte roda, o verify dela ocupa uma das vagas de `ma
 - **Decisões** chegam como formulários na orchestrator. Responder um roda o comando certo, e o Claude
   Code mostra o pedido de permissão dele — confirme. Esse pedido é a sua assinatura; rode a orchestrator no
   modo de permissão padrão (num projeto de quatro sessões ela avisa nos modos auto, dontAsk ou bypassPermissions).
+- **Quem decide.** Você decide quatro tipos; cada formulário diz qual no cabeçalho (`kind 1 · architecture/security`):
+  **1** escolhas de arquitetura e segurança, **2** tipo e prioridade da tarefa, **3** promoções para uma branch de
+  ambiente, **4** passos perigosos (irreversíveis, uma exclusão, qualquer coisa que o hefesto não consiga classificar).
+  `orchestrate.autonomy.kinds_add` acrescenta tipos seus. Todo o resto a orchestrator decide sozinha e registra como
+  `--by orchestrator`: registrar um merge, fixar de novo uma RFC, devolver um plano, fechar as próprias ops, responder
+  as perguntas de um planner marcadas `{kind: none}` e aprovar uma ação de sessão feita só de leituras, testes ou
+  dos comandos reversíveis e de canal que você autorizou. Os seus comandos levam `--reviewed-by-human --by <nome>`
+  e o tipo (`--decision-kind <n>`). Encerrar ou reabrir um item é sempre seu: `drop`, `fold`,
+  `supersede <id> --with <id2>` e `reopen`.
+- **A autorização de autonomia.** A configuração sozinha não delega nada. A orchestrator mostra uma vez, num
+  formulário de tipo 1, o que `ledger.sh autonomy preview` fixa: os hosts que uma leitura pode alcançar, os
+  `read_paths` sob os quais um `cat` pode ler, os seus comandos `reversible` e `channels`, as listas fixas de leituras
+  (logs, status, `curl -I`, `dig` …) e de testes, o modelo de branches de cada repositório e os comandos que você
+  tirou do sandbox. **Turn on** é o seu `ledger.sh autonomy grant` (o diálogo dele); mudou qualquer um desses, a
+  pergunta volta; `ledger.sh autonomy revoke` desliga, e todo passo volta a ser perguntado. Isso substitui as
+  autorizações permanentes de leitura planejadas no HEF-28. Um comando numa ação delegada é exato e simples —
+  espaços simples, sem aspas, sem `*`, sem `; | & $ < >` — ou é perguntado como tipo 4.
+  **A proteção de branch é obrigatória para pushes delegados.** Proteja na forja as branches de integração, de
+  ambiente e final (sem push direto): uma sessão pode mudar o estado git do repo depois que um push foi aprovado, e é
+  a proteção da forja, não o `lane-guard.sh`, que mantém um push aprovado fora dessas branches.
 - **RFCs** ficam em `docs/rfcs/<ID>.md`, uma por item, ligadas por uma linha `rfc:`. Se uma RFC muda depois
   que o plano foi aprovado, a builder para e a orchestrator pede que você alinhe o plano.
 - **A linha de status** mantém a sua (perfil, modelo, pasta…) e acrescenta `ctx 45% · 90k/200k` (o contexto
@@ -290,6 +310,10 @@ formulário e cada pedido antes de responder.
 
 Rode o comando de instalação, depois a preparação em cada projeto (seção 2). Além disso:
 
+- **Depois da 9.6.1 (quem decide, HEF-61):** rode o setup de novo em cada projeto e reabra as lanes: ele libera a
+  forma `--by orchestrator` da orchestrator e pergunta só pela sua. Até você assinar a autorização de autonomia, toda
+  decisão é perguntada como antes. Um comando que você digita diz quem decide: `supersede <id> --with <id2>` (o alvo
+  saiu de `--by`), e `drop`, `fold`, `supersede` e `reopen` pedem `--reviewed-by-human --by <nome>`.
 - **Para a 9.4:** rode o setup de novo em cada projeto e reabra as lanes: ele remove as perguntas de permissão das
   mecânicas do ledger, então um diálogo só aparece onde você assina. O gasto fica aberto a menos que
   `orchestrate.usd_cap` ou `orchestrate.daily_usd_cap` esteja definido: apague-os para não ter limite. O rodapé

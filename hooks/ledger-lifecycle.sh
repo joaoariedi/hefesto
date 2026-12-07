@@ -1,6 +1,6 @@
 #!/bin/bash
 # ledger-lifecycle.sh — an item's lifecycle past the happy path (lanes-parity, 9.1): the terminal phases
-# (drop / fold --into / supersede --by), the PR list `.prs[]` (entry_prs, reopen), `deployed`, the owner release on
+# (drop / fold --into / supersede --with), the PR list `.prs[]` (entry_prs, reopen), `deployed`, the owner release on
 # done phases and the `.events` append. SOURCED by ledger.sh behind `[ -f ] || die`; never run on its own. Uses
 # ledger.sh's globals and helpers (DIR, ID, E, die, entry, write_entry).
 #
@@ -40,7 +40,7 @@ owner_release_on() {
 # lease_drop_unowned <id>: the caller removes a released owner's lease, as `run` does.
 lease_drop_unowned() { [ "$(jq -r '.owner == null' "$DIR/$1.json" 2>/dev/null)" = true ] && rm -f "$DIR/$1.lease"; return 0; }
 
-# --- Terminal phases: drop / fold --into / supersede --by (FR-001, FR-002, FR-003; plan Sketch 1) -------------------
+# --- Terminal phases: drop / fold --into / supersede --with (FR-001, FR-002, FR-003; plan Sketch 1) -------------------
 # Outside PHASES on purpose: `advance` can neither reach nor leave them, only these verbs do. Person-only through
 # is_person_sub (lane-guard and caller_gate) and the ask rules setup writes — the dialog is the person's signature.
 # shellcheck disable=SC2034  # read by ledger.sh's metrics
@@ -68,14 +68,25 @@ terminal_target() {
   return 0
 }
 
-# terminal_cmd <drop|fold|supersede> <id> [--into|--by <id2>] --reason-file <f>
+# terminal_cmd <drop|fold|supersede> <id> [--into|--with <id2>] --reason-file <f> --reviewed-by-human --by <name>
+# HEF-61 (Sketch 5): person-only — decider_gate_person_only refuses --by orchestrator (kind 4) and a missing form, and
+# the record carries the name given, never $USER. supersede's target moved from --by to --with: --by is the decider's.
 terminal_cmd() {
-  local verb="$1" id="${2:-}" flag="" other="" rfile="" e ph by
-  case "$verb" in fold) flag=--into ;; supersede) flag=--by ;; esac
+  local verb="$1" id="${2:-}" flag="" other="" rfile="" e ph dz
+  case "$verb" in fold) flag=--into ;; supersede) flag=--with ;; esac
   [ -n "$id" ] || usage; shift 2
+  REVIEWED=0; RBY=""
+  # shellcheck disable=SC2034  # DKIND and ID are read by decider_gate_person_only and decider_json (ledger-autonomy.sh)
+  DKIND="" ID="$id"
+  # shellcheck disable=SC2034  # DKIND, as above
   while [ $# -gt 0 ]; do case "$1" in --reason-file) rfile="${2:-}"; shift ;;
-    --into|--by) [ "$1" = "$flag" ] || die "ledger $verb $id: unexpected $1 (${flag:-drop takes no target}${flag:+ names the target})"; other="${2:-}"; shift ;;
+    --into|--with) [ "$1" = "$flag" ] || die "ledger $verb $id: unexpected $1 (${flag:-drop takes no target}${flag:+ names the target})"; other="${2:-}"; shift ;;
+    --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; --decision-kind) DKIND="${2:-}"; shift ;;
     *) die "ledger $verb $id: unexpected '$1'" ;; esac; shift; done
+  # the old target spelling is a --by with neither --with nor the flag; `--with X --by orchestrator` is the delegated
+  # form, refused below as kind 4 by the person-only gate (a --by beside --with named the target twice otherwise)
+  [ "$verb" != supersede ] || [ "$REVIEWED" = 1 ] || [ -z "$RBY" ] || [ -n "$other" ] \
+    || die "ledger supersede $id: the target is --with <id2> now (--by is the decider's) — ledger.sh supersede $id --with <id2> --reason-file <f> --reviewed-by-human --by <your name>"
   e=$(entry "$id") || exit 1; ph=$(jq -r '.phase // ""' <<<"$e")
   # An op has its own end, which refuses while an action is approved or taken (ledger-actions.sh op_end); ending it
   # here would step around that guard and strand a taken action (quality gate 2026-10-27).
@@ -83,11 +94,12 @@ terminal_cmd() {
   { [ "$ph" = released ] || is_terminal_entry "$e"; } && die "ledger $verb $id: the entry is already $ph — a $ph entry is never $(terminal_phase "$verb")"
   if [ -n "$flag" ]; then [ -n "$other" ] || die "ledger $verb $id: $flag <id> names the entry it goes to"; terminal_target "$verb" "$id" "$other"; fi
   reason_ok "$verb" "$id" "$rfile"
-  by="${USER:-$(id -un 2>/dev/null)}"; ph=$(terminal_phase "$verb")
-  jq --arg p "$ph" --arg k "${flag#--}" --arg o "$other" --arg h "$(hef_sha256 < "$rfile")" --arg by "${by:-person}" '
+  decider_gate_person_only human:terminal "$verb"   # after the entry's own checks (their messages stay), before the write
+  dz=$(decider_json); ph=$(terminal_phase "$verb")   # {by: <the name given>, decider: "person"[, decision_kind]}
+  jq --arg p "$ph" --arg k "${flag#--}" --arg o "$other" --arg h "$(hef_sha256 < "$rfile")" --argjson dz "$dz" '
     .phase = $p | .blocked_on = null
-    | .terminal = ({kind: $p, reason_sha256: $h, by_person: $by, at: (now | todate)} + (if $k == "" then {} else {($k): $o} end))
-    | .events = ((.events // []) + [{kind: "terminal", at: (now | todate), by: $by, note: $p}])' <<<"$e" \
+    | .terminal = ({kind: $p, reason_sha256: $h, by_person: $dz.by, at: (now | todate)} + ($dz | del(.by)) + (if $k == "" then {} else {($k): $o} end))
+    | .events = ((.events // []) + [{kind: "terminal", at: (now | todate), note: $p} + $dz])' <<<"$e" \
     | owner_release_on "$ph" | write_entry "$id" || exit 1
   lease_drop_unowned "$id"; echo "$id $ph"
 }
@@ -113,10 +125,14 @@ pr_append() {
 # pr_stamp_merged <via> [merge sha] [unverified true|false]: stdin entry → stdout. Stamps the current PR merged where
 # the gate clears (unblock human:merge, a merge action's done). It never moves the phase (note 23): FR-006's check and
 # the owner release stay in `advance`. `.pr` is the base, so a merge_sha written just before is kept in the stamp.
+# [decider JSON] (HEF-61 FR-009): unblock --merge-sha's decider_json, merged into the stamp ({} or absent: none); with a
+# decider an event records it too, so an entry with no PR on record still says who recorded the merge.
 pr_stamp_merged() {
-  jq --arg via "$1" --arg sha "${2:-}" --argjson unv "${3:-false}" "$ENTRY_PRS as \$l | if .pr == null then . else
-    (\$l[0:-1] + [.pr + {merged: {via: \$via, merge_sha: (if \$sha == \"\" then null else \$sha end), unverified: \$unv, at: (now | todate)}}]) as \$n
-    | .prs = \$n | .pr = \$n[-1] end"
+  local dz="${4:-}"; [ -n "$dz" ] || dz='{}'
+  jq --arg via "$1" --arg sha "${2:-}" --argjson unv "${3:-false}" --argjson dz "$dz" "$ENTRY_PRS as \$l | (if .pr == null then . else
+    (\$l[0:-1] + [.pr + {merged: ({via: \$via, merge_sha: (if \$sha == \"\" then null else \$sha end), unverified: \$unv, at: (now | todate)} + \$dz)}]) as \$n
+    | .prs = \$n | .pr = \$n[-1] end)
+    | if \$dz == {} then . else .events = ((.events // []) + [{kind: \"merge-recorded\", at: (now | todate), note: \"via \(\$via)\"} + \$dz]) end"
 }
 
 # prs_unstamped <entry JSON>: prints the first earlier PR (prs[0:-1]) with no merged stamp; empty when every one has one.
@@ -130,10 +146,18 @@ prs_unstamped() { jq -r "$ENTRY_PRS | .[0:-1] | map(select(.merged == null)) | .
 # covers a 9.0 entry that reached merged by the branch path with no stamp and no merge_sha. The recorded
 # `.pr.merge_sha` is passed (note 18): a squash merge whose branch GitHub deleted is evidenced by it alone.
 # Landing at implement, unowned, means the 9.0 build path runs unchanged; `record --pr` then appends.
-reopen_cmd() {   # reopen <id> --reason-file <f>
-  local id="${1:-}" rfile="" e ph via sha="" ver="" by
+# HEF-61: person-only (owner, 2026-12-05) — a reopen's follow-up text reaches a builder, and under merge_by: auto its
+# result could merge with no person; the record carries the name given, never $USER.
+reopen_cmd() {   # reopen <id> --reason-file <f> --reviewed-by-human --by <name> [--decision-kind <k>]
+  local id="${1:-}" rfile="" e ph via sha="" ver="" dz
   [ -n "$id" ] || usage; shift
-  while [ $# -gt 0 ]; do case "$1" in --reason-file) rfile="${2:-}"; shift ;; *) die "ledger reopen $id: unexpected '$1'" ;; esac; shift; done
+  REVIEWED=0; RBY=""
+  # shellcheck disable=SC2034  # DKIND and ID are read by decider_gate_person_only and decider_json (ledger-autonomy.sh)
+  DKIND="" ID="$id"
+  # shellcheck disable=SC2034  # DKIND, as above
+  while [ $# -gt 0 ]; do case "$1" in --reason-file) rfile="${2:-}"; shift ;;
+    --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; --decision-kind) DKIND="${2:-}"; shift ;;
+    *) die "ledger reopen $id: unexpected '$1'" ;; esac; shift; done
   e=$(entry "$id") || exit 1; ph=$(jq -r '.phase // ""' <<<"$e")
   { [ "$ph" = merged ] && ! is_terminal_entry "$e"; } \
     || die "ledger reopen $id: only a merged item reopens (it is $ph) — a follow-up after released is a new item"
@@ -142,16 +166,17 @@ reopen_cmd() {   # reopen <id> --reason-file <f>
   via=$(cd_entry_repo "$e" && { hef_fetch_origin >/dev/null 2>&1; merge_evidence "$e" "$(jq -r '.pr.merge_sha // empty' <<<"$e")" recorded; }) \
     || die "ledger reopen $id: no merge evidence for the current PR (see above) — it cannot be closed out, so it is not reopened"
   case "$via" in "commit "*) read -r _ sha ver _ <<<"$via" ;; esac
-  by="${USER:-$(id -un 2>/dev/null)}"
+  decider_gate_person_only human:reopen reopen   # after the entry's own checks (their messages stay), before any write
+  dz=$(decider_json)   # {by: <the name given>, decider: "person"[, decision_kind]}
   # The reason is the follow-up's only description: the board item and the spec still describe the merged PR, and a
   # directive reaches the build LANE, never the worker it launches (live check 2026-10-29: the worker re-checked the
   # merged PR and stopped). So it is copied beside the entry, hashed, and the implement launch hands it in as data.
   local n dst; n=$(( $(jq '.followups // [] | length' <<<"$e") + 1 )); dst="$DIR/$id.followup-$n.md"
   rm -f -- "$dst"; cp "$rfile" "$dst" || die "ledger reopen $id: cannot copy the reason to $dst"   # never through a link
   pr_stamp_merged "${via%% *}" "$sha" "$([ "$ver" = unverified ] && echo true || echo false)" <<<"$e" \
-    | jq --arg by "${by:-person}" --arg h "$(hef_sha256 < "$dst")" '.phase = "implement" | .owner = null | .attempts = 0 | .role_attempts = {} | .blocked_on = null
-      | .followups = ((.followups // []) + [{sha256: $h, by: $by, at: (now | todate)}])
-      | .events = ((.events // []) + [{kind: "reopen", at: (now | todate), by: $by, note: "for a follow-up PR", reason_sha256: $h}])' \
+    | jq --argjson dz "$dz" --arg h "$(hef_sha256 < "$dst")" '.phase = "implement" | .owner = null | .attempts = 0 | .role_attempts = {} | .blocked_on = null
+      | .followups = ((.followups // []) + [{sha256: $h, at: (now | todate)} + $dz])
+      | .events = ((.events // []) + [{kind: "reopen", at: (now | todate), note: "for a follow-up PR", reason_sha256: $h} + $dz])' \
     | write_entry "$id" || exit 1
   rm -f "$DIR/$id.lease"; echo "$id merged → implement (reopened; the closing PR is stamped ${via%% *})"
 }
@@ -159,7 +184,7 @@ reopen_cmd() {   # reopen <id> --reason-file <f>
 # handoff_refuse_merged <id> <entry JSON>: a hand-run follow-up on a merged item goes through reopen first (FR-005).
 handoff_refuse_merged() {
   [ "$(jq -r '.phase // ""' <<<"$2")" != merged ] \
-    || die "ledger handoff $1: merged — ask the orchestrator to reopen it first (ledger.sh reopen $1 --reason-file <f>)"
+    || die "ledger handoff $1: merged — ask the orchestrator to reopen it first (ledger.sh reopen $1 --reason-file <f> --reviewed-by-human --by <name>: the person's form)"
 }
 
 # --- forward: a PR behind or conflicting with its base goes back to the build stage (merge-forward, HEF-31) --------
@@ -238,8 +263,8 @@ forward_url_why() { # $1 entry JSON → a reason on stdout when the recorded URL
 
 forward_by_ok() { # $1 id, $2 past-cap 0|1, $3 by — --past-cap is a person's decision and names them (FR-005)
   if [ "$2" = 0 ]; then [ -z "$3" ] || die "ledger forward $1: --by goes with --past-cap only (a routine forward records no person)"; return 0; fi
-  [[ "$3" =~ ^[A-Za-z0-9]([A-Za-z0-9._@\ -]{0,62}[A-Za-z0-9._@-])?$ ]] \
-    || die "ledger forward $1: --past-cap is a person's decision and needs --by <your name> (got '${3:-<none>}')"
+  au_person_name_ok "$3" \
+    || die "ledger forward $1: --past-cap is a person's decision and needs --by <your name>, never orchestrator (got '${3:-<none>}')"
 }
 
 forward_guards() { # $1 id, $2 entry JSON — the refusals the entry alone decides (FR-003); nothing is written

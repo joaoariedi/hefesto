@@ -119,6 +119,12 @@ ik_mutant M3 '/^am_is_launcher()/s/ && \[ -z "\${CLAUDE_CODE_SESSION_ID:-}" \]//
 am_entry HEF-48 48 ik4 "$ik_inc"
 HEFESTO_LAUNCHER=1 CLAUDE_CODE_SESSION_ID=sid-ik-0001 ik_mut_records "M3: the session-id half of the launcher marker dropped" HEF-48 record HEF-48 --item-kind feature
 ik_mutant M4 '/^item_kind_signer()/,/^}/s/\[ "\$REVIEWED" = 1 \] && //'
+# HEF-61: record's decider gate (record_decider in ledger-lanes.sh, decider_gate_person_only) now refuses the half
+# signature first, so the --reviewed-by-human test has two layers; the mutant drops both, or it would be equivalent
+# (autonomy-policy/FR-001). The decider gate's own refusals are pinned in part 21 (tests/smoke-autonomy.sh).
+rm -f "$am_t/mut-M4/ledger-lanes.sh"
+sed 's/^  if \[ "\$kind" = 1 \] && \[ "\$HAVE_SIG" = 1 \]; then decider_gate_person_only human:record record$/  if false; then :/' "$REPO/hooks/ledger-lanes.sh" > "$am_t/mut-M4/ledger-lanes.sh"
+cmp -s "$REPO/hooks/ledger-lanes.sh" "$am_t/mut-M4/ledger-lanes.sh" && { bad "item-kind mutation M4 (record_decider's person gate) did not apply"; x_fail=1; }
 am_entry HEF-48 48 ik4 "$ik_inc"; ik_mut_records "M4: the --reviewed-by-human test dropped" HEF-48 record HEF-48 --item-kind feature --by Ana
 ik_mutant M2 's/\[\.item_kind, \.intake_kind\]/[.item_kind]/'
 am_pr 47 ik2 "$(am_sha ik2)"   # the fake holds one PR: the signed-downgrade case above left it MERGED

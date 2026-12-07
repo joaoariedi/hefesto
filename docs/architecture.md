@@ -16,7 +16,7 @@ hefesto/
 ├── .mcp.json                   # GitHub MCP server, shipped by the plugin (registered in every project it is installed for)
 ├── agents/                     # 7 agents (5 pipeline + repo-scout and truth-scout one-shot)
 ├── commands/                   # 27 slash commands, all hef.*
-├── hooks/                      # 16 hooks + hooks.json; helpers: release.sh, speckit-helper.sh (53 subcommands), status-board.sh, ledger.sh, session-launch.sh, pr-watch.sh, arena-run.sh, hefesto-setup.sh (the one-time lane settings), context-gauge.sh (the status-line gauge), lane-build.sh (builds with the lanes' cache), run-follow.sh (narrates a background run), lane-guard.sh (the lanes' PreToolUse guard), changelog-check.sh, merge-tree-probe.sh, spec-cite-probe.sh, run-bounded.sh, doctor-tmp.sh, review-repro.sh (runs one review recipe on a scratch copy, inside the sandbox only); sourced: board-lib.sh (board resolution and the ledger home), lane-lib.sh (the session record, the lane map), spec-root-lib.sh (one `.specify/` per app folder), plan-review-lib.sh (the plan-review round loop), code-review-lib.sh (the exhaustive code-review round's check and route), launch-item.sh (session-launch.sh's item and RFC readers), board-github.sh, board-setup.sh and board-mark.sh (status-board.sh's GitHub Project board, setup modes, and --mark/--locate), ledger-actions.sh, ledger-automerge.sh, ledger-lanes.sh, ledger-lifecycle.sh, ledger-notes.sh, ledger-publish.sh, ledger-recipes.sh (ledger.sh's verb groups), host-limits.sh (detached runs, the memory gate, bounded shellcheck)
+├── hooks/                      # 16 hooks + hooks.json; helpers: release.sh, speckit-helper.sh (53 subcommands), status-board.sh, ledger.sh, session-launch.sh, pr-watch.sh, arena-run.sh, hefesto-setup.sh (the one-time lane settings), context-gauge.sh (the status-line gauge), lane-build.sh (builds with the lanes' cache), run-follow.sh (narrates a background run), lane-guard.sh (the lanes' PreToolUse guard), changelog-check.sh, merge-tree-probe.sh, spec-cite-probe.sh, run-bounded.sh, doctor-tmp.sh, review-repro.sh (runs one review recipe on a scratch copy, inside the sandbox only); sourced: board-lib.sh (board resolution and the ledger home), lane-lib.sh (the session record, the lane map), spec-root-lib.sh (one `.specify/` per app folder), plan-review-lib.sh (the plan-review round loop), code-review-lib.sh (the exhaustive code-review round's check and route), launch-item.sh (session-launch.sh's item and RFC readers), board-github.sh, board-setup.sh and board-mark.sh (status-board.sh's GitHub Project board, setup modes, and --mark/--locate), ledger-actions.sh, ledger-automerge.sh, ledger-autonomy.sh, ledger-autonomy-cmds.sh, ledger-lanes.sh, ledger-lifecycle.sh, ledger-notes.sh, ledger-publish.sh, ledger-recipes.sh (ledger.sh's verb groups), host-limits.sh (detached runs, the memory gate, bounded shellcheck)
 ├── skills/                     # 7 skills, each a <name>/SKILL.md directory
 ├── workflows/                  # workflow.js — the deterministic task-list executor
 ├── tests/                      # smoke.sh (structural/regression + opt-in live tiers) and its parts smoke-*.sh (changelog-check, github-board, lane-cache, lane-grants, lifecycle, lifecycle-ops, merge, recipes, spec-roots, train); fixtures/ (the 9.2.0 launch fixture); workflow.test.js (node --test)
@@ -136,7 +136,16 @@ cannot ship them): the helper allowlist, the person's clears in `ask`, the sandb
 (`session-launch.sh`, `ledger.sh`, `pr-watch.sh`, `status-board.sh`), `gh`, and each `--unsandboxed-command`
 the person names; `autoAllowBashIfSandboxed: false` only with `--strict`; the trusted folder, the gauge; with
 `--lanes`, `crossSessionInbound: "accept"` and the lanes' build cache in `allowWrite`. The orchestrator lane is the one place a
-person decides — every blocked entry becomes a form whose command it then runs behind its dialog — and it
+decision is recorded. **Who decides** (HEF-61, `ledger-autonomy.sh`): the person decides four kinds — architecture
+and security, task kind and priority, promotions, dangerous steps (plus any `orchestrate.autonomy.kinds_add`) — each
+asked as a form labelled `kind <n> · <name>` whose command carries `--reviewed-by-human --by <name> --decision-kind <n>`
+behind its dialog; the orchestrator decides the rest with `--by orchestrator`, which the ledger accepts only under the
+person's standing grant (`ledger.sh autonomy grant`, pinning the policy, `read_paths`, the fixed reads and tests
+tables, each repo's branch model and sandbox exclusions — pinned at grant, compared at decision) and only when its
+deterministic classifier places the step in a delegated class (`merge-record`, `rfc`, `rework`, `owned-op`, `answer`,
+or an action of exact, plain `read`/`test`/`reversible`/`channel` commands — HEF-28's standing read-only grants folded
+in); a promotion is kind 3, anything unplaced kind 4. `drop`, `fold`, `supersede --with`, `reopen` stay
+person-only. It
 reaches the stage lanes with one-line cross-session doorbells; a lane reads its work from the ledger, never
 from the message, and launched workers cannot message at all.
 Blocks (`human:*`, `verdict`, `stall`, `budget`, `conflict`, `ci`) are announced at session start to

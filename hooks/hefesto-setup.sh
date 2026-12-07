@@ -149,8 +149,13 @@ prefixes=("$CLONE"); for c in ${cfgs[@]+"${cfgs[@]}"}; do prefixes+=("$c/plugins
 # never ledger.sh as a whole, so a new subcommand is classified before it runs without asking (FR-006; the
 # completeness check in tests/smoke-signatures.sh diffs these lists against ledger.sh's dispatch both ways).
 # merge-auto grant/revoke: a person turns auto-merge on or off — the dialog is the signature (HEF-30 FR-015)
-LEDGER_SIGN_WHOLE=(approve answer revise drop fold supersede reopen "op close" "op drop" "merge-auto grant" "merge-auto revoke")
-LEDGER_SIGN_FLAG=("unblock --reviewed-by-human" "unblock --merge-sha" "record --body-file" "record --body-from-board" "record --rfc"
+# HEF-61 (autonomy-policy D2, Sketch 6): drop fold supersede reopen stay person-only (whole asks), and so does the
+# person's standing autonomy grant. The delegable verbs are allowed — the ledger's decider gate classifies their
+# `--by orchestrator` form — and their person's form (--reviewed-by-human) asks. unblock --merge-sha and record --rfc
+# lost their own asks: their person's form asks through `unblock|record * --reviewed-by-human*`.
+LEDGER_SIGN_WHOLE=(drop fold supersede reopen "merge-auto grant" "merge-auto revoke" "autonomy grant" "autonomy revoke")
+LEDGER_DELEGABLE=(approve answer revise "op close" "op drop")
+LEDGER_SIGN_FLAG=("unblock --reviewed-by-human" "record --body-file" "record --body-from-board"
   "release --reviewed-by-human" "record --reviewed-by-human" "forward --past-cap" "rework --past-cap")   # it records a person's name → a signature (spec Clarifications
 # 2026-11-09); record --item-kind … --reviewed-by-human: a person's kind change away from incident/vulnerability (HEF-54);
 # rework --past-cap: another verify-fix round past orchestrate.verify_rounds, a person's (HEF-57 FR-007) — its base is
@@ -159,30 +164,59 @@ LEDGER_SIGN_FLAG=("unblock --reviewed-by-human" "unblock --merge-sha" "record --
 # launcher's, gated by itself on the person's grant and the verdicts at the verified head (HEF-30 FR-010)
 # shellcheck disable=SC2034  # written nowhere on purpose; tests/smoke-signatures.sh reads it (FR-006)
 LEDGER_LAUNCHER=(claim run automerge rework)
+# the delegable verbs' person's form: `<sub> * --reviewed-by-human*` (sign_asks splits on the last space: "op close")
+for _s in "${LEDGER_DELEGABLE[@]}"; do LEDGER_SIGN_FLAG+=("$_s --reviewed-by-human"); done; unset _s
 LEDGER_ALLOW=(board list next show metrics register publish escalate questions request actions action "op new" direct
   directives directive note lanes deployed record advance handoff block release unblock verdict init where branches spec-roots
   merge-by    # read-only (HEF-30)
   reap        # releases dead launchers' claims only, refused inside a worker (single-lane-driver FR-003)
-  forward)    # mechanical routing, git decides (merge-forward D3); its --past-cap form is a signature above
-LEDGER_ALLOW_EXACT=("park --all" dir "merge-auto preview" "merge-auto show")
+  forward     # mechanical routing, git decides (merge-forward D3); its --past-cap form is a signature above
+  "${LEDGER_DELEGABLE[@]}" "autonomy classify")   # HEF-61: the ledger's decider gate is the gate; classify only reads
+# An older root (its hooks/ has no ledger-autonomy.sh) runs a ledger with no decider gate: it keeps the signatures of the
+# release before HEF-61 — the delegable verbs ask whole, unblock --merge-sha and record --rfc ask — and gets no allow rule
+# for the delegable verbs or autonomy (old_skip). Code review F10: the new lists dropped those dialogs on such a root.
+LEDGER_OLD_WHOLE=(approve answer revise drop fold supersede reopen "op close" "op drop" "merge-auto grant" "merge-auto revoke")
+LEDGER_OLD_FLAG=("unblock --reviewed-by-human" "unblock --merge-sha" "record --body-file" "record --body-from-board" "record --rfc"
+  "release --reviewed-by-human" "record --reviewed-by-human" "forward --past-cap" "rework --past-cap")
+# nothing below may extend these lists: tests/smoke-signatures.sh:55 evaluates LEDGER_SIGN_WHOLE= … LEDGER_ALLOW_EXACT= only
+LEDGER_ALLOW_EXACT=("park --all" dir "merge-auto preview" "merge-auto show" "autonomy preview" "autonomy show")
 # The signature ask rules for one hooks folder (FR-001): written by setup, looked for by --check. ask outranks allow
 # (D7), so `record:*` in allow and `record * --body-file*` here coexist: the flag anywhere after the id asks.
-# `record * --rfc*` also matches the launcher-only --rfc-snapshot — an over-ask, never an under-ask.
-sign_asks() { # $1 hooks folder → one rule per line
-  local s
-  for s in "${LEDGER_SIGN_WHOLE[@]}"; do printf 'Bash(%s/ledger.sh %s:*)\n' "$1" "$s"; done
-  for s in "${LEDGER_SIGN_FLAG[@]}"; do printf 'Bash(%s/ledger.sh %s * %s*)\n' "$1" "${s% *}" "${s#* }"; done
+# `record * --rfc*` also matched the launcher-only --rfc-snapshot — an over-ask, never an under-ask (that ask is gone
+# since HEF-61: --rfc takes a decider form, and its person's form asks through `record * --reviewed-by-human*`).
+old_root() { [ ! -f "$1/ledger-autonomy.sh" ]; }   # $1 hooks folder → 0 when its ledger predates HEF-61 (no decider gate)
+old_skip() { # $1 hooks folder, $2 an allow entry → 0 when an older root must not get it (F10): a delegable verb, autonomy
+  old_root "$1" || return 1
+  case " ${LEDGER_DELEGABLE[*]} " in *" $2 "*) return 0 ;; esac
+  case "$2" in autonomy*) return 0 ;; esac; return 1
+}
+sign_asks() { # $1 hooks folder → one rule per line; an older root gets its own release's lists (LEDGER_OLD_*)
+  local s; local -a wh=("${LEDGER_SIGN_WHOLE[@]}") fl=("${LEDGER_SIGN_FLAG[@]}")
+  if old_root "$1"; then wh=("${LEDGER_OLD_WHOLE[@]}"); fl=("${LEDGER_OLD_FLAG[@]}"); fi
+  for s in "${wh[@]}"; do printf 'Bash(%s/ledger.sh %s:*)\n' "$1" "$s"; done
+  # split on the LAST space (HEF-61): "op close --reviewed-by-human" → `op close * --reviewed-by-human*`
+  for s in "${fl[@]}"; do printf 'Bash(%s/ledger.sh %s * %s*)\n' "$1" "${s% *}" "${s##* }"; done
   # pr-watch's two verbs that write to GitHub (a reply, a comment) ask — the rest of it reads
   printf 'Bash(%s/pr-watch.sh reply:*)\nBash(%s/pr-watch.sh comment:*)\n' "$1" "$1"
 }
 ask_defects() { # $1 a settings file → each of its ask rules on a hefesto helper that is not a signature, one per line
-  jq -r --argjson w "$(printf '%s\n' "${LEDGER_SIGN_WHOLE[@]}" | jq -R . | jq -sc .)" --argjson fl "$(printf '%s\n' "${LEDGER_SIGN_FLAG[@]}" | jq -R . | jq -sc .)" '
+  # each rule is judged by its own root's lists: the hooks folders it names that lack ledger-autonomy.sh are older (F10;
+  # a folder that no longer exists counts as older — its rules match no command that can run). jarr is defined below.
+  local old; old=$(jq -r '(.permissions.ask // [])[] | strings | capture("^Bash\\((bash )?(?<d>/[^ ]*)/ledger[.]sh[ :)]").d' "$1" 2>/dev/null \
+    | sort -u | while IFS= read -r d; do ! old_root "$d" || printf '%s\n' "$d"; done | jq -R . | jq -sc .) || old='[]'
+  jq -r --argjson nw "$(jarr "${LEDGER_SIGN_WHOLE[@]}")" --argjson nfl "$(jarr "${LEDGER_SIGN_FLAG[@]}")" --argjson old "${old:-[]}" \
+    --argjson ow "$(jarr "${LEDGER_OLD_WHOLE[@]}")" --argjson ofl "$(jarr "${LEDGER_OLD_FLAG[@]}")" '
     # the strip stops at the first word (the helper path): an argument that holds another /hooks/ path must not swallow it
-    def signature: (sub("^Bash\\((bash )?[^ ]*/hooks/"; "") | rtrimstr(")") | capture("^(?<hp>[a-z-]+[.]sh)(?<rest>.*)$")) as $c
+    def signature: ((capture("^Bash\\((bash )?(?<d>/[^ ]*)/[a-z-]+[.]sh").d // "") as $d
+        | if $old | index([$d]) then [$ow, $ofl] else [$nw, $nfl] end) as [$w, $fl]
+      | (sub("^Bash\\((bash )?[^ ]*/hooks/"; "") | rtrimstr(")") | capture("^(?<hp>[a-z-]+[.]sh)(?<rest>.*)$")) as $c
       | ($c.rest | sub(":\\*$"; "") | split(" ") | map(select(. != ""))) as $a
       | if $c.hp == "pr-watch.sh" then ($a[0] == "reply" or $a[0] == "comment")
-        elif $c.hp == "ledger.sh" then (if $a[0] == "op" or $a[0] == "merge-auto" then "\($a[0]) \($a[1] // "")" else ($a[0] // "") end) as $s
-          | ($w | index([$s]) != null) or any($fl[]; split(" ") as [$fs, $ff] | $fs == $s and any($a[1:][]; startswith($ff)))
+        elif $c.hp == "ledger.sh" then ($a[0] | IN("op", "merge-auto", "autonomy")) as $two
+          | (if $two then "\($a[0]) \($a[1] // "")" else ($a[0] // "") end) as $s
+          # a flag entry is its subcommand (every word but the last) and its flag (the last word) — HEF-61: "op close --reviewed-by-human"
+          | ($w | index([$s]) != null) or any($fl[]; split(" ") | (.[:-1] | join(" ")) as $fs | last as $ff
+              | $fs == $s and any($a[(if $two then 2 else 1 end):][]; startswith($ff)))
         else false end;
     (.permissions.ask // [])[] | strings
     | select(test("^Bash\\((bash )?/.*/hooks/(ledger|pr-watch|session-launch|status-board|speckit-helper|run-follow|hefesto-setup)[.]sh( |:|\\)|$)"))
@@ -195,8 +229,8 @@ for i in "${!roots[@]}"; do h="$(hooks_of "${roots[$i]}" "${kinds[$i]}")"
   allow+=("Bash($h/status-board.sh)" "Bash($h/status-board.sh --detailed:*)" "Bash($h/status-board.sh --check:*)" "Bash($h/status-board.sh --item:*)"
           "Bash($h/status-board.sh --add:*)" "Bash($h/status-board.sh --list:*)" "Bash($h/status-board.sh --init)" "Bash($h/status-board.sh --detect)" "Bash($h/status-board.sh --item-raw:*)" "Bash($h/hefesto-setup.sh --check)"
           "Bash($h/session-launch.sh:*)" "Bash($h/speckit-helper.sh:*)" "Bash($h/review-repro.sh:*)" "Bash($h/run-follow.sh:*)")
-  for s in "${LEDGER_ALLOW[@]}"; do allow+=("Bash($h/ledger.sh $s:*)"); done
-  for s in "${LEDGER_ALLOW_EXACT[@]}"; do allow+=("Bash($h/ledger.sh $s)"); done
+  for s in "${LEDGER_ALLOW[@]}"; do old_skip "$h" "$s" || allow+=("Bash($h/ledger.sh $s:*)"); done
+  for s in "${LEDGER_ALLOW_EXACT[@]}"; do old_skip "$h" "$s" || allow+=("Bash($h/ledger.sh $s)"); done
   while IFS= read -r s; do ask+=("$s"); done < <(sign_asks "$h")
   # pr-watch: the babysitter's gh calls live in it; status-board: a github-project board is read through gh — both
   # need the API the lanes' sandbox no longer reaches (code review of PR A)
@@ -534,9 +568,12 @@ decider_plan() { # → DEC_MSG, and DEC_NEW (the name to write) when setup would
   [ ! -L "$BCFG" ] || { DEC_MSG="$BCFG is a symlink — orchestrate.decider not written (set it there by hand)"; return 0; }
   DEC_NEW="$(git -C "$TOP" config user.name 2>/dev/null)"
   [ -n "$DEC_NEW" ] || { DEC_MSG="git config user.name is empty — orchestrate.decider not written; the orchestrator asks your name once per session"; return 0; }
-  # the ledger's --by rule (ledger-lanes.sh person_gate): a decider it would refuse is never written
+  # the ledger's --by rule (ledger-lanes.sh person_gate, now ledger-autonomy.sh au_person_name_ok): a decider it would
+  # refuse is never written — 'orchestrator' included, the delegated form's name, never a person's (HEF-61 D1)
   [[ "$DEC_NEW" =~ ^[A-Za-z0-9]([A-Za-z0-9._@\ -]{0,62}[A-Za-z0-9._@-])?$ ]] \
     || { DEC_MSG="git config user.name '$(printf '%s' "$DEC_NEW" | head -c 64 | tr -d '\n\r')' is not a name the ledger accepts as --by (letters, digits, space . _ @ -) — orchestrate.decider not written; set it by hand"; DEC_NEW=""; return 0; }
+  [ "$(printf '%s' "$DEC_NEW" | tr '[:upper:]' '[:lower:]')" != orchestrator ] \
+    || { DEC_MSG="git config user.name is 'orchestrator' — the delegated form's name, never a person's; orchestrate.decider not written; set your own name by hand"; DEC_NEW=""; return 0; }
   DEC_MSG="orchestrate.decider: \"$DEC_NEW\" (from git config user.name) in $BCFG"
 }
 [ "$MODE" = remove ] || decider_plan

@@ -47,13 +47,16 @@ lc_op_refused OP-1 'empty' op close OP-1 --outcome-file "$lc_t/empty.md"
 lc_op_refused OP-1 '--outcome-file' op close OP-1 --reason-file "$lc_t/out.md"
 lc_op_refused OP-1 '--reason-file' op drop OP-1 --outcome-file "$lc_t/out.md"
 lc_op_refused HEF-1 'not an op' op close HEF-1 --outcome-file "$lc_t/out.md"
-lc "$lc_t" op close OP-1 --outcome-file "$lc_t/out.md" >/dev/null 2>&1 \
-  && jq -e --arg h "$(sha256sum < "$lc_t/out.md" | cut -c1-64)" '.phase == "done" and .outcome_sha256 == $h' "$(lc_entry "$lc_t" OP-1)" >/dev/null 2>&1 \
+# HEF-61 (autonomy-policy/FR-001, FR-009): op close|drop name their decider — here the person's form (no grant in this
+# fixture); a bare call is refused, writing nothing, and the outcome records the name given, never $USER
+lc_op_refused OP-1 'name the decider' op close OP-1 --outcome-file "$lc_t/out.md"
+lc "$lc_t" op close OP-1 --outcome-file "$lc_t/out.md" --reviewed-by-human --by Ana >/dev/null 2>&1 \
+  && jq -e --arg h "$(sha256sum < "$lc_t/out.md" | cut -c1-64)" '.phase == "done" and .outcome_sha256 == $h and .outcome.by == "Ana" and .outcome.decider == "person"' "$(lc_entry "$lc_t" OP-1)" >/dev/null 2>&1 \
   && lc_jq "$lc_t" OP-1 '.outcome.kind == "done" and (.outcome.text | contains("stg volumes are gone")) and (.events[-1].kind == "op-closed")' \
   || { bad "op close must set phase done and keep the outcome (text and sha256) — got: $(jq -c '{phase, outcome, outcome_sha256}' "$(lc_entry "$lc_t" OP-1)")"; x_fail=1; }
 lc_op_refused OP-1 'already done' op close OP-1 --outcome-file "$lc_t/out.md"
 lc_op_refused OP-1 'already done' op drop OP-1 --reason-file "$lc_t/out.md"
-lc "$lc_t" op drop OP-2 --reason-file "$lc_t/out.md" >/dev/null 2>&1 \
+lc "$lc_t" op drop OP-2 --reason-file "$lc_t/out.md" --reviewed-by-human --by Ana >/dev/null 2>&1 \
   && lc_jq "$lc_t" OP-2 '.phase == "dropped" and .outcome.kind == "dropped" and .outcome_sha256 != null' \
   || { bad "op drop must set phase dropped and keep the reason — got: $(jq -c '{phase, outcome}' "$(lc_entry "$lc_t" OP-2)")"; x_fail=1; }
 # list: the items first, then the ops (WEB-1 sorts after OP-* by id, so the order is the grouping, not the id sort)
@@ -74,7 +77,7 @@ jq -e '.entries == 2 and .ops == {open: 1, done: 1, dropped: 0}' <<<"$lc_o" >/de
 # names them, and leaves a done one alone. Then the closed op takes nothing more: request, approve, take all refuse.
 [ "$(lc "$lc_t" op new --title "op number 4" 2>&1)" = OP-4 ] || { bad "op new must create OP-4"; x_fail=1; }
 lc_act OP-4-A1 pending; lc_act OP-4-A2 "done"
-lc_o="$(lc "$lc_t" op close OP-4 --outcome-file "$lc_t/out.md" 2>&1)" || { bad "op close must pass with only pending and done actions — got: $(head -c 300 <<<"$lc_o")"; x_fail=1; }
+lc_o="$(lc "$lc_t" op close OP-4 --outcome-file "$lc_t/out.md" --reviewed-by-human --by Ana 2>&1)" || { bad "op close must pass with only pending and done actions — got: $(head -c 300 <<<"$lc_o")"; x_fail=1; }
 grep -qF 'OP-4-A1' <<<"$lc_o" || { bad "op close must name the pending action it withdrew — got: $(head -c 300 <<<"$lc_o")"; x_fail=1; }
 jq -e '.status == "withdrawn" and (.withdrawn.reason | contains("OP-4")) and (.withdrawn.at | type) == "string"' "$(sld "$lc_t")/actions/OP-4-A1.json" >/dev/null 2>&1 \
   || { bad "op close must mark a pending action withdrawn with the reason (US5) — got: $(jq -c . "$(sld "$lc_t")/actions/OP-4-A1.json" | head -c 300)"; x_fail=1; }
@@ -94,14 +97,14 @@ lc_cr OP-2-A2 action take OP-2-A2
 # An op ends only through op close / op drop: drop, fold and supersede would step around their open-action guard,
 # and op_closed_refuse would then strand a taken action (quality gate 2026-10-27).
 lc_act OP-3-A1 taken
-for lc_v in "drop OP-3" "fold OP-3 --into HEF-1" "supersede OP-3 --by HEF-1"; do
+for lc_v in "drop OP-3" "fold OP-3 --into HEF-1" "supersede OP-3 --with HEF-1"; do   # HEF-61: supersede's target is --with
   # shellcheck disable=SC2086  # the verb and its target are split on purpose
-  lc_op_refused OP-3 'op close' $lc_v --reason-file "$lc_t/out.md"
+  lc_op_refused OP-3 'op close' $lc_v --reason-file "$lc_t/out.md" --reviewed-by-human --by Ana
 done
 rm -f "$(sld "$lc_t")/actions/OP-3-A1.json"
 # An op is never the target of fold/supersede, nor deployed: it has no branch, repo or release (code review 2026-10-27).
-lc_op_refused HEF-1 'is an op' fold HEF-1 --into OP-1 --reason-file "$lc_t/out.md"
-lc_op_refused HEF-1 'is an op' supersede HEF-1 --by OP-3 --reason-file "$lc_t/out.md"
+lc_op_refused HEF-1 'is an op' fold HEF-1 --into OP-1 --reason-file "$lc_t/out.md" --reviewed-by-human --by Ana
+lc_op_refused HEF-1 'is an op' supersede HEF-1 --with OP-3 --reason-file "$lc_t/out.md" --reviewed-by-human --by Ana
 lc_op_refused OP-3 'is an op' deployed OP-3 --env main --commit "$(git -C "$lc_t" rev-parse HEAD)"
 # metrics on a ledger that holds only ops shows their counts instead of "no entries".
 lc_t2="$(cd "$(mktemp -d)" && pwd -P)"; git -C "$lc_t2" init -q -b main . && lc_git "$lc_t2" commit -q --allow-empty -m init
@@ -211,8 +214,8 @@ rm -rf -- "${lc_t:?}"
 # --- Docs: the lifecycle commands and the board branch model are documented (T014; US1, US6, plan note 14) --------
 head_ "Lifecycle: docs"
 x_fail=0
-for lc_w in '`drop <id> --reason-file <f>`' '`fold <id> --into <id2> --reason-file <f>`' '`supersede <id> --by <id2> --reason-file <f>`' \
-  '`reopen <id> --reason-file <f>`' '`deployed <id> --env <env> --commit <sha>`' '`op close <OP-n> --outcome-file <f>`' \
+for lc_w in '`drop <id> --reason-file <f> --reviewed-by-human --by <name>`' '`fold <id> --into <id2> --reason-file <f> --reviewed-by-human --by <name>`' \
+  '`supersede <id> --with <id2> --reason-file <f> --reviewed-by-human --by <name>`' '`reopen <id> --reason-file <f> --reviewed-by-human --by <name>`' '`deployed <id> --env <env> --commit <sha>`' '`op close <OP-n> --outcome-file <f>`' \
   'each call runs `board_ctx` once'; do
   grep -qF -- "$lc_w" "$REPO/docs/hooks.md" || { bad "docs/hooks.md must document $lc_w (US1, US6)"; x_fail=1; }
 done

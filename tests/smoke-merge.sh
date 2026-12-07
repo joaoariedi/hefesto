@@ -209,7 +209,8 @@ for mg_w in 'merge_by: person' 'merge_by: lane' '**I merged it**' \
   'ledger.sh request <id> --to <deployer> --merge' 'ledger.sh action show <aid>' '**Merge** →' \
   'whose head still matches' 'request <id> --to <deployer> --merge --supersedes <aid>' 'never adds a second pending draft' \
   'ledger.sh drop <id> --reason-file <f>' 'ledger.sh fold <id> --into <id2> --reason-file <f>' \
-  'ledger.sh supersede <id> --by <id2> --reason-file <f>' 'ledger.sh reopen <id> --reason-file <f>' \
+  'ledger.sh supersede <id> --with <id2> --reason-file <f> --reviewed-by-human --by "<name>"' 'ledger.sh reopen <id> --reason-file <f> --reviewed-by-human --by "<name>"' \
+  'ledger.sh drop <id> --reason-file <f> --reviewed-by-human --by "<name>"' 'ledger.sh fold <id> --into <id2> --reason-file <f> --reviewed-by-human --by "<name>"' \
   'ledger.sh request <OP-n> --to <deployer> --recipe <env> --version <v>' \
   'ledger.sh request <OP-n> --to <deployer> --train <name> --env <env> --pr <repo>=<n>' \
   'ledger.sh deployed <id> --env <env> --commit <sha>' \

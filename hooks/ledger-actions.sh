@@ -1,7 +1,8 @@
 #!/bin/bash
 # ledger-actions.sh — a person's approval of one lane action, given in the orchestrator, carried out by the lane it
 # names (lanes-interactive, 9.0; #132, #138). SOURCED by ledger.sh; never run on its own. Uses ledger.sh's globals
-# and helpers: DIR, BCTX, ID, REVIEWED, RBY, die, entry, write_entry, valid_id, person_gate, hef_sha256, hef_cache.
+# and helpers: DIR, BCTX, ID, REVIEWED, RBY, DKIND, die, entry, write_entry, valid_id, decider_gate, decider_json
+# (ledger-autonomy.sh, HEF-61), hef_sha256, hef_cache.
 #
 #   request <id> --to <lane> --scope-file <f> [--supersedes <aid>]   the orchestrator proposes; nothing is approved
 #   approve <aid> --sha <8+ hex> --to <lane> --title <t> --reviewed-by-human --by <name> [--irreversible-confirmed]
@@ -139,11 +140,13 @@ request_action() { # globals: ID; args parsed by the caller: TO SCOPE SUP
   echo "$aid pending for $TO — sha256 $(jq -r .sha256 <<<"$a" | cut -c1-12): ask the person in a form"
 }
 
-approve_action() { # globals: AID SHA ATO ATITLE IRREV REVIEWED RBY
-  local a h
+approve_action() { # globals: AID SHA ATO ATITLE IRREV REVIEWED RBY DKIND
+  local a h dz
   a=$(action_get "$AID") || exit 1; ID=$(jq -r .entry <<<"$a")
   op_closed_refuse "$ID" "approve $AID"
-  person_gate human:action approve
+  # HEF-61: the person's form or the delegated one; the classifier reads the action itself against the grant
+  # (au_classify_approve, ledger-autonomy-cmds.sh)
+  decider_gate human:action approve "$a"
   [ "$(jq -r .status <<<"$a")" = pending ] || die "ledger approve $AID: it is $(jq -r .status <<<"$a") — only a pending action is approved"
   merge_exclusive "$(jq -c .scope <<<"$a")" "$AID" "approve $AID"   # FR-022, re-checked at approve
   h=$(action_hash "$a"); [ "$h" = "$(jq -r .sha256 <<<"$a")" ] || die "ledger approve $AID: the stored scope no longer matches its hash — request it again"
@@ -153,9 +156,10 @@ approve_action() { # globals: AID SHA ATO ATITLE IRREV REVIEWED RBY
   if [ "$(jq -r .scope.irreversible <<<"$a")" = true ] && [ "$IRREV" != 1 ]; then
     die "ledger approve $AID: the scope is irreversible — the person confirms each irreversible step in the form, then --irreversible-confirmed"
   fi
-  jq -n --arg aid "$AID" --arg h "$h" --arg to "$ATO" --arg by "$RBY" --argjson ir "$IRREV" \
-    '{aid: $aid, sha256: $h, to: $to, by: $by, at: (now | todate), irreversible_confirmed: ($ir == 1), consumed_at: null}' | store_put "$AID" || exit 1
-  jq --arg by "$RBY" '.status = "approved" | .approved_by = $by | .approved_at = (now | todate)' <<<"$a" | action_put "$AID" || exit 1
+  dz=$(decider_json)   # FR-009: decider, autonomy_class (delegated), decision_kind (the person's, when given)
+  jq -n --arg aid "$AID" --arg h "$h" --arg to "$ATO" --arg by "$RBY" --argjson ir "$IRREV" --argjson dz "$dz" \
+    '{aid: $aid, sha256: $h, to: $to, by: $by, at: (now | todate), irreversible_confirmed: ($ir == 1), consumed_at: null} + $dz' | store_put "$AID" || exit 1
+  jq --arg by "$RBY" --argjson dz "$dz" '.status = "approved" | .approved_by = $by | .approved_at = (now | todate) | . + ($dz | del(.by))' <<<"$a" | action_put "$AID" || exit 1
   echo "$AID approved by $RBY for $ATO — ring that lane"
 }
 
@@ -272,8 +276,9 @@ op_withdraw_pending() { # $1 op id, $2 its end phase, $3 by → marks each pendi
   for f in "$DIR"/actions/"$1"-A*.json; do
     [ -f "$f" ] || continue; a=$(cat "$f")
     [ "$(jq -r .status <<<"$a")" = pending ] || continue
-    jq --arg by "$3" --arg why "op $1 ended $2 before the person decided" \
-      '.status = "withdrawn" | .withdrawn = {by: $by, at: (now | todate), reason: $why}' <<<"$a" | action_put "$(jq -r .aid <<<"$a")" || exit 1
+    # the decision that ended the op is on this record too (round 2 F24, FR-009): {by, decider[, autonomy_class]}
+    jq --arg by "$3" --arg why "op $1 ended $2 before the person decided" --argjson d "$(decider_json)" \
+      '.status = "withdrawn" | .withdrawn = ({by: $by} + $d + {at: (now | todate), reason: $why})' <<<"$a" | action_put "$(jq -r .aid <<<"$a")" || exit 1
     out="${out:+$out, }$(jq -r .aid <<<"$a")"
   done
   printf '%s\n' "$out"
@@ -290,28 +295,37 @@ op_end_file_ok() { # $1 verb, $2 id, $3 flag, $4 file
   [ -s "$4" ] || die "ledger op $1 $2: the file $4 is empty — say what the op came to"
   [ "$(wc -c < "$4" | tr -d ' ')" -le 8192 ] || die "ledger op $1 $2: the file $4 is over 8 KB — keep it to the outcome"
 }
-op_end() { # op close <OP-n> --outcome-file <f> | op drop <OP-n> --reason-file <f>
-  local verb="${1:-}" id="${2:-}" want f="" e ph open by wd
+op_end() { # op close <OP-n> --outcome-file <f> | op drop <OP-n> --reason-file <f>, plus a decider form (HEF-61)
+  local verb="${1:-}" id="${2:-}" want f="" e ph open wd dz
   case "$verb" in close) want=--outcome-file; ph="done" ;; drop) want=--reason-file; ph=dropped ;; *) usage ;; esac
   [ -n "$id" ] || usage; shift 2
-  while [ $# -gt 0 ]; do
-    [ "$1" = "$want" ] || die "ledger op $verb $id: unexpected '$1' (op $verb takes $want <f>)"
-    f="${2:-}"; shift 2 || shift
-  done
+  local args=("$@"); RBY=""; ID="$id"
+  # shellcheck disable=SC2034  # REVIEWED and DKIND are read by decider_gate and decider_json (ledger-autonomy.sh)
+  REVIEWED=0 DKIND=""
+  # shellcheck disable=SC2034  # the same two, set by the loop
+  while [ $# -gt 0 ]; do case "$1" in
+    "$want") f="${2:-}"; shift 2 || shift ;;
+    --reviewed-by-human) REVIEWED=1; shift ;;
+    --by) au_by "${2:-}"; shift 2 || shift ;;
+    --decision-kind) DKIND="${2:-}"; shift 2 || shift ;;
+    *) die "ledger op $verb $id: unexpected '$1' (op $verb takes $want <f> and a decider form: --reviewed-by-human --by <name>, or --by orchestrator)" ;;
+  esac; done
   e=$(entry "$id") || exit 1
   [ "$(jq -r '.item_kind // empty' <<<"$e")" = op ] || die "ledger op $verb $id: $id is not an op entry (item_kind $(jq -r '.item_kind // "none"' <<<"$e")) — an item ends with drop, fold or supersede"
   [ "$(jq -r .phase <<<"$e")" = queued ] || die "ledger op $verb $id: the op is already $(jq -r .phase <<<"$e") — a closed op stays closed (open a new one)"
   open=$(op_open_actions "$id") || exit 1
   [ -z "$open" ] || die "ledger op $verb $id: its action $open is still open — finish or stop it first (ledger.sh action done|stop), or let the person supersede it"
   op_end_file_ok "$verb" "$id" "$want" "$f"
-  by="${USER:-$(id -un 2>/dev/null)}"
-  jq --arg p "$ph" --rawfile t "$f" --arg h "$(hef_sha256 < "$f")" --arg by "${by:-person}" '
-    .phase = $p | .outcome_sha256 = $h | .outcome = {kind: $p, text: $t, by_person: $by, at: (now | todate)}
-    | .events = ((.events // []) + [{kind: (if $p == "done" then "op-closed" else "op-dropped" end), at: (now | todate), by: $by, note: $p}])' <<<"$e" \
+  # HEF-61 FR-001/FR-009: who decided, before the write — the recorded by is the decider's, never $USER
+  decider_gate human:op "op $verb" "$id" ${args[@]+"${args[@]}"}
+  dz=$(decider_json)
+  jq --arg p "$ph" --rawfile t "$f" --arg h "$(hef_sha256 < "$f")" --argjson dz "$dz" '
+    .phase = $p | .outcome_sha256 = $h | .outcome = ({kind: $p, text: $t, at: (now | todate)} + $dz)
+    | .events = ((.events // []) + [{kind: (if $p == "done" then "op-closed" else "op-dropped" end), at: (now | todate), note: $p} + $dz])' <<<"$e" \
     | write_entry "$id" || exit 1
   # The op is written first: if a withdrawal then fails, the op is still closed and op_closed_refuse keeps its
   # pending action from ever being approved — never the reverse, actions withdrawn on an op left open.
-  wd=$(op_withdraw_pending "$id" "$ph" "${by:-person}") || exit 1
+  wd=$(op_withdraw_pending "$id" "$ph" "$RBY") || exit 1
   echo "$id $ph${wd:+ (withdrew the pending $wd)}"
 }
 # list: the ops after the items (stable, so each group keeps the id order). metrics: an op is not an item.

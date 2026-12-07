@@ -20,6 +20,7 @@
 # unsandboxed, so a `timeout`/`gtimeout` a lane wrote earlier on PATH would run with the launcher's rights. It also
 # stands in for macOS, which ships no timeout(1); same contract (the command's own code, or 124).
 AM_TIMEOUT="$HERE/run-bounded.sh"
+# shellcheck disable=SC2034  # read by ledger-autonomy.sh's au_person_name_ok, the one person-name check (HEF-61)
 AM_NAME_RE='^[A-Za-z0-9]([A-Za-z0-9._@ -]{0,62}[A-Za-z0-9._@-])?$'
 
 am_lane_role() { # → the calling session's lane role when a lanes session asks (empty otherwise: a terminal, the launcher)
@@ -64,15 +65,15 @@ item_kind_signer() { # → "launcher", the --by name, or nothing (unsigned); die
   # reads REVIEWED, RBY, HAVE_SIG (record's loop); the plain unsigned upgrade stays open to a worker (FR-005)
   if am_is_launcher || [ "$HAVE_SIG" = 1 ]; then am_not_worker "record $ID --item-kind"; fi
   if [ "$HAVE_SIG" = 1 ]; then
-    [ "$REVIEWED" = 1 ] && [[ "$RBY" =~ $AM_NAME_RE ]] \
-      || die "ledger record $ID: a signature is --reviewed-by-human --by <name>, both, the name letters, digits, spaces and . _ @ - (got --reviewed-by-human $([ "$REVIEWED" = 1 ] && echo given || echo missing), --by '$RBY')"
+    [ "$REVIEWED" = 1 ] && au_person_name_ok "$RBY" \
+      || die "ledger record $ID: a signature is --reviewed-by-human --by <name>, both, the name letters, digits, spaces and . _ @ -, never orchestrator (got --reviewed-by-human $([ "$REVIEWED" = 1 ] && echo given || echo missing), --by '$RBY')"
     printf '%s\n' "$RBY"; return 0
   fi
   ! am_is_launcher || echo launcher
 }
 item_kind_set() { # $1 1 when --item-kind was given, $2 the kind — updates E (record's entry); every refusal before the write
   local cur by
-  [ "$1" = 1 ] || die "ledger record $ID: --reviewed-by-human / --by sign a kind change only — add --item-kind <k> (nothing else reads the signature)"
+  [ "$1" = 1 ] || die "ledger record $ID: --reviewed-by-human / --by sign a kind change or an RFC pin only — add --item-kind <k> or --rfc (nothing else reads the signature)"
   in_list "$2" "feature incident vulnerability" || die "ledger record $ID: --item-kind must be feature, incident or vulnerability (got '$2')"
   by=$(item_kind_signer) || exit 1
   cur=$(jq -r '.item_kind // "feature"' <<<"$E")
@@ -82,9 +83,10 @@ item_kind_set() { # $1 1 when --item-kind was given, $2 the kind — updates E (
   fi
   # signed or the launcher's: a re-intake of the kind — both fields, and an event whenever either one changes (D5)
   # shellcheck disable=SC2016  # a jq program
-  E=$(jq --arg v "$2" --arg by "$by" '(.item_kind // "feature") as $ci | (.intake_kind // $ci) as $ii
+  # HEF-61 FR-009: a signed change also records decider "person" (decider_json; {} for the launcher's)
+  E=$(jq --arg v "$2" --arg by "$by" --argjson dz "$(decider_json)" '(.item_kind // "feature") as $ci | (.intake_kind // $ci) as $ii
       | (if .item_kind == $v and .intake_kind == $v then . else .events = ((.events // []) + [{kind: "item-kind-changed", by: $by,
-          at: (now | todate), note: "item_kind \($ci) → \($v); intake_kind \($ii) → \($v)"}]) end)
+          at: (now | todate), note: "item_kind \($ci) → \($v); intake_kind \($ii) → \($v)"} + ($dz | del(.by))]) end)
       | .item_kind = $v | .intake_kind = $v' <<<"$E") && [ -n "$E" ] || die "ledger record $ID: cannot set the item kind"
 }
 
@@ -201,12 +203,14 @@ am_person_only() { # $1 verb — a person's decision: never a worker, never a la
   am_not_worker "merge-auto $1"
   role=$(am_lane_role)
   [ -z "$role" ] || [ "$role" = orchestrator ] || die "ledger merge-auto $1: a person's decision, so it runs only in the orchestrator lane (this session is a $role lane)"
-  [ "$REVIEWED" = 1 ] && [[ "$RBY" =~ $AM_NAME_RE ]] || die "ledger merge-auto $1: needs --reviewed-by-human --by <your name> — a person answers its permission prompt; never allowlist it"
+  # au_person_name_ok (ledger-autonomy.sh, sourced after this file; resolved at call time): the name shape, and never
+  # 'orchestrator' — the delegated form's name is no person's (code review F16, F22, D1)
+  [ "$REVIEWED" = 1 ] && au_person_name_ok "$RBY" || die "ledger merge-auto $1: needs --reviewed-by-human --by <your name> (never orchestrator) — a person answers its permission prompt; never allowlist it"
 }
 merge_auto_cmd() {
   local verb="${1:-}" sha="" p h g; [ $# -eq 0 ] || shift
   REVIEWED=0; RBY=""
-  while [ $# -gt 0 ]; do case "$1" in --sha) sha="${2:-}"; shift ;; --reviewed-by-human) REVIEWED=1 ;; --by) RBY="${2:-}"; shift ;; *) usage ;; esac; shift; done
+  while [ $# -gt 0 ]; do case "$1" in --sha) sha="${2:-}"; shift ;; --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; *) usage ;; esac; shift; done
   case "$verb" in
     preview) p=$(automerge_preview) || exit 1; jq . <<<"$p"; echo "sha256: $(am_sha "$p")"
              echo "note: these checks run outside the sandbox, in each repo's path; a bare program (npm, make) reads that repo's own files" >&2 ;;

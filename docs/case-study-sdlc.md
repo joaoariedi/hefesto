@@ -115,7 +115,8 @@ Each event is filed as a `retorno-…` record and then deleted.
 4. **CI on the PR into dev:** quality, a fast unit lane, and gitleaks over the full history.
 5. **Hand off.** `ledger.sh handoff --pr` (it records the run, the PR and the branch in one call;
    a lane finishes with `session-launch.sh --finish` instead). The deployer merges on the
-   owner's word, then runs `ledger.sh unblock --merge-sha`.
+   owner's word, then the merge is recorded with `ledger.sh unblock <id> --merge-sha <sha>` and a decider
+   form (`--by orchestrator` since HEF-61: recording a merge is bookkeeping).
 
 ## 🚀 Release, PO validation, promotion
 

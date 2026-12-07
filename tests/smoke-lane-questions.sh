@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2016  # jq programs are single-quoted on purpose
 #
-# Lane questions smoke checks, part 21 (#184): a lane's blocked finish on a human:* kind leaves its question in the
+# Lane questions smoke checks, part 22 (#184): a lane's blocked finish on a human:* kind leaves its question in the
 # ledger — `<ledger>/<id>.question-<n>.md`, pointed to by blocked_on.question_path — for every role, so
 # `ledger.sh questions <id>` prints it (exit 0) and the orchestrator never reads another session's scratchpad.
 #

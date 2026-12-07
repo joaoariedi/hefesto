@@ -409,7 +409,7 @@ rs_plan_busy() { # [launcher] → rc in rs_rc; RS-41's entry kept in before.json
 rs_plan_busy
 { [ "$rs_rc" = 75 ] && cmp -s "$rs_w/before.json" "$rs_ld/RS-41.json"; } \
   || { bad "FR-006 a busy plan launch on an item with an RFC writes nothing (no source.rfc) — rc=$rs_rc: $(jq -c .source "$rs_ld/RS-41.json") $(head -c 200 "$rs_w/sl.err")"; rs_fail=1; }
-if rs_mutant launch-item.sh 's/^  \[ -z "\${RFC_PIN:-}" \] || cp "\$snap" "\$RFC_PIN"/  "$LEDGER" record "$ID" --rfc-snapshot "$snap" >\/dev\/null; [ -z "${RFC_PIN:-}" ] || cp "$snap" "$RFC_PIN"/'; then
+if rs_mutant launch-item.sh 's/^  \[ -z "\${RFC_PIN:-}" \] || cp "\$snap" "\$RFC_PIN"/  HEFESTO_LAUNCHER=1 "$LEDGER" record "$ID" --rfc-snapshot "$snap" >\/dev\/null; [ -z "${RFC_PIN:-}" ] || cp "$snap" "$RFC_PIN"/'; then
   rs_plan_busy "$RS_MD/session-launch.sh"
   cmp -s "$rs_w/before.json" "$rs_ld/RS-41.json" && { bad "mutation (B1) survived: the pin recorded before the gate, yet the busy plan launch left the entry unchanged"; rs_fail=1; }
   rm -rf "$RS_MD"

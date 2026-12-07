@@ -133,7 +133,7 @@ Two things the plugin cannot ship, because they are machine-local by design:
 >
 > The same applies to the other helpers the commands call — `status-board.sh` (`/hefesto:hef.status`), `ledger.sh` and `session-launch.sh` (`/hefesto:hef.orchestrate`), `pr-watch.sh` (`/hefesto:hef.babysit`), `arena-run.sh` (`--arena --via`, `--second-opinion`), `release.sh` (`/hefesto:hef.release`): they prompt on first use; allow them in the same form if you use those commands — never `ledger.sh` as a whole, and never `pr-watch.sh reply` or `comment`, which `hefesto-setup.sh` keeps in `ask`.
 >
-> **A dialog only where a person signs.** `hefesto-setup.sh` puts in `ask` exactly the `ledger.sh` forms that record a person's decision — `approve`, `answer`, `revise`, `drop`, `fold`, `supersede`, `reopen`, `op close`, `op drop`, `merge-auto grant`, `merge-auto revoke`, and `unblock … --reviewed-by-human`, `unblock … --merge-sha`, `record … --body-file`, `record … --body-from-board`, `record … --rfc`, `record … --reviewed-by-human` (a signed kind change away from incident or vulnerability), `release … --reviewed-by-human`, `forward … --past-cap` (a person's merge forward past the cap) (the flag anywhere after the id) — plus `pr-watch.sh reply` and `comment`. Every other `ledger.sh` subcommand gets its own `allow` rule, one by one (a new subcommand is neither allowed nor asked until it is classified). `claim` and `run` get no rule at all: they are the launcher's own record, and `ledger.sh` refuses them unless `session-launch.sh` calls them — a person frees a claim with `ledger.sh release <id> --reviewed-by-human --by <name>`. `hefesto-setup.sh --check` reports any `ask` rule on a hefesto helper outside that set, in `settings.local.json`, the project's `settings.json` or the profile's `settings.json`, as `no ask rule outside the signature set (<rule> in <file> …)`: every lane pass would stop on it.
+> **A dialog only where a person signs.** `hefesto-setup.sh` puts in `ask` exactly the `ledger.sh` forms that record a person's decision — the whole of `drop`, `fold`, `supersede`, `reopen`, `merge-auto grant`, `merge-auto revoke`, `autonomy grant` and `autonomy revoke`; the person's form of the delegable verbs, `approve … --reviewed-by-human`, `answer … --reviewed-by-human`, `revise … --reviewed-by-human`, `op close … --reviewed-by-human`, `op drop … --reviewed-by-human` (their `--by orchestrator` form is allowed, and the ledger classifies it — §7, step 8d); and `unblock … --reviewed-by-human` (which also covers `--merge-sha` and the plan approval), `record … --body-file`, `record … --body-from-board`, `record … --reviewed-by-human` (`--rfc`, or a signed kind change away from incident or vulnerability), `release … --reviewed-by-human`, `forward … --past-cap` (a person's merge forward past the cap), `rework … --past-cap` (the flag anywhere after the id) — plus `pr-watch.sh reply` and `comment`. Every other `ledger.sh` subcommand gets its own `allow` rule, one by one (a new subcommand is neither allowed nor asked until it is classified). `claim` and `run` get no rule at all: they are the launcher's own record, and `ledger.sh` refuses them unless `session-launch.sh` calls them — a person frees a claim with `ledger.sh release <id> --reviewed-by-human --by <name>`. `hefesto-setup.sh --check` reports any `ask` rule on a hefesto helper outside that set, in `settings.local.json`, the project's `settings.json` or the profile's `settings.json`, as `no ask rule outside the signature set (<rule> in <file> …)`: every lane pass would stop on it.
 
 Export `GITHUB_TOKEN` if you want the bundled GitHub MCP server to connect.
 
@@ -359,8 +359,8 @@ For the short path — install, one lane or four, a new or a running project —
    branch inside the integration branch or, once the branch is deleted, the recorded PR's merge commit
    (read through `gh`, which must say MERGED from that branch); it records that commit as
    `.pr.merge_sha`, which `advance … merged` re-checks. For a squash or rebase merge whose branch still
-   exists, pass the merge commit yourself: `hooks/ledger.sh unblock <id> --merge-sha <sha>` (refused
-   inside a launched worker). With gh installed the sha is checked against the PR, and a gh that
+   exists, pass the merge commit yourself: `hooks/ledger.sh unblock <id> --merge-sha <sha> --reviewed-by-human --by <name>`
+   (the orchestrator records one it read with `--by orchestrator` instead, step 8d; refused inside a launched worker). With gh installed the sha is checked against the PR, and a gh that
    cannot read it refuses (fail closed — fix `gh auth status` or retry); without gh it is accepted but
    printed `UNVERIFIED` and recorded as `.pr.merge_unverified`. Remove the worktree with
    `git worktree remove .claude/worktrees/<id>`.
@@ -431,11 +431,13 @@ For the short path — install, one lane or four, a new or a running project —
    needs the approval on record. Every plan-review round is logged in `plan-review.md` beside `plan.md` (round,
    verdict, whether it needs a decision, the reviewer's suggested changes); a `human:plan-review` question
    carries its round index and open findings, and your answer or revision notes restart the round count. An RFC that changes after approval stops the build and re-blocks the item
-   until a person aligns the plan, re-pins (`ledger.sh record <id> --rfc`) and approves again. Set the
+   until a person aligns the plan, re-pins (`ledger.sh record <id> --rfc --by orchestrator`, delegated, step 8d) and approves again. Set the
    project up once with `hooks/hefesto-setup.sh` (`--lanes` for four lanes), in a terminal. It writes
    `.claude/settings.local.json`:
    - hefesto's helper allowlist;
-   - a person's decisions (`approve`, `unblock`, `record`, `answer`, `revise`, `release`, …) in `ask`;
+   - a person's decisions in `ask` (`drop`, `fold`, `supersede`, `reopen`, the grants, and the `--reviewed-by-human`
+     form of `approve`, `unblock`, `record`, `answer`, `revise`, `op close|drop`, `release`, …), while the
+     `--by orchestrator` form of the delegable ones is allowed (step 8d);
    - outside the sandbox (`sandbox.excludedCommands`): the launcher, `ledger.sh` (hefesto 9 keeps the ledger outside
      the project), `pr-watch.sh` and `status-board.sh` (they call the GitHub API) and `gh` (so a merge is decided by
      the permission rules, never by the sandbox). Only gh's read
@@ -515,8 +517,10 @@ For the short path — install, one lane or four, a new or a running project —
    - whether it is irreversible;
    - the exact commands it needs.
 
-   You answer it as a form in the orchestrator. **Approve** runs `ledger.sh approve` behind its permission dialog
-   there, naming the hash, the lane and the title. The lane then takes it, checks the heads live, follows the steps,
+   You answer it as a form in the orchestrator. **Approve** runs `ledger.sh approve <aid> --sha <s> --to <lane>
+   --title <t> --reviewed-by-human --by <name>` behind its permission dialog there, naming the hash, the lane and the
+   title. An action whose every command is a read, a test, a granted reversible pattern or a granted channel is
+   approved `--by orchestrator` with no form, under your autonomy grant (step 8d). The lane then takes it, checks the heads live, follows the steps,
    and records done or stopped-at-step-N. While the action is open, its commands run without a dialog in the lane's
    pane (`hooks/lane-guard.sh`). One approval, one use; a changed scope or head stops the lane and comes back as a
    new form. Directives (`ledger.sh direct`) route a precise instruction to a lane inside an item's scope; they
@@ -582,6 +586,58 @@ For the short path — install, one lane or four, a new or a running project —
 
    A sandboxed session without setup cannot write there: run `hefesto-setup.sh` before the first `/hefesto:hef.orchestrate`
    or `/hefesto:hef.ship`. `run-follow.sh` shows nothing for runs started before the upgrade.
+
+8d. **Who decides** (HEF-61, `orchestrate.autonomy`; `hooks/ledger-autonomy.sh`). You decide four kinds, and the
+   orchestrator decides the rest:
+   - **kind 1** architecture and security choices; **kind 2** task kind and priority; **kind 3** promotions (to an
+     environment branch, the final branch, `main`/`master` or a protected one); **kind 4** dangerous steps
+     (irreversible, a deletion, anything the ledger cannot place). `orchestrate.autonomy.kinds_add`
+     (`[{"name": "billing", "match": ["<command pattern>"]}]`) adds kinds you want asked; the four cannot be removed.
+   - **Two decider forms.** Every delegable verb takes exactly one: `--reviewed-by-human --by <name>
+     [--decision-kind <1-4|name>]` (yours; its ask rule shows a dialog) or `--by orchestrator` (delegated; allowed,
+     with no dialog, and classified by the ledger before it writes). Neither, both, a name without
+     `--reviewed-by-human`, or `orchestrator` as a person's name is refused, and so is any decision outside the
+     orchestrator lane. The records carry `by`, `decider`, and `autonomy_class` or `decision_kind`.
+   - **Person-only**, `--by orchestrator` refused: `drop <id> --reason-file <f>`, `fold <id> --into <id2> --reason-file
+     <f>`, `supersede <id> --with <id2> --reason-file <f>` and `reopen <id> --reason-file <f>`, each with
+     `--reviewed-by-human --by <name>`; `record --body-file|--body-from-board|--item-kind`; the plan approval and the
+     intake clear; `forward|rework --past-cap`; `merge-auto grant|revoke` and `autonomy grant|revoke`.
+   - **The grant.** Config alone delegates nothing. `ledger.sh autonomy preview` prints what a grant pins, with its
+     sha256: the kinds, `hosts`, the `reversible` and `channels` command patterns, `read_paths`, the fixed reads and
+     tests tables (so a plugin upgrade that widens either needs a new grant), each board repo's branch model
+     (`final`, `environments`, `protected`) and its `sandbox.excludedCommands` programs. The orchestrator shows it to
+     you as one kind 1 form; **Turn on** runs `ledger.sh autonomy grant --sha <first 12+ of the sha256>
+     --reviewed-by-human --by <name>`. A change to any pinned value makes it stale and every `--by orchestrator` is
+     refused until you grant again; `ledger.sh autonomy revoke --reviewed-by-human --by <name>` turns it off;
+     `autonomy show` prints it. Example config:
+     `"autonomy": {"hosts": ["app1"], "read_paths": ["/var/log/app"], "reversible": ["make deploy-preview"], "channels": []}`.
+   - **What is delegated** (`ledger.sh autonomy classify <subcommand> <args…>` prints `delegable:<class>` or
+     `kind <n> — <why>`): `unblock <id> --merge-sha <sha>` (`merge-record`; the merge evidence check stays the
+     gate), `record <id> --rfc` (`rfc`), `revise` (`rework`), `op close|drop` on an op the orchestrator opened
+     (`owned-op`), `answer` when every planner question is tagged `{kind: none}` (`answer`), and `approve` when
+     every command of the scope is a `read`, a `test`, a granted `reversible` pattern or a granted `channel`.
+     A train or merge scope, or a command that names the final branch, an environment, `main`/`master` or a
+     protected branch, is kind 3; an irreversible scope or a command outside those tables is kind 4.
+   - **HEF-28's standing read-only grants are this.** A read is a row of the fixed table, with its own options only:
+     `journalctl`, `systemctl status`, `docker ps|logs`, `docker inspect --format` with a fixed literal, `kubectl
+     get|describe` with `-n`, `-o`, `-l` only (never a secret), `curl -I` to a granted host, `dig` of a
+     granted host, `cat` of a path under a granted `read_paths` prefix (never a secret file name), `ps`, `df`, `free`,
+     `git status|log` — locally, or behind `ssh <granted host>`. Tests are a fixed list under each entry's grammar
+     (`make test`, `npm test`, `pytest`, `go test`, `cargo test`, `terraform plan`, `ansible-playbook --check`,
+     `kubectl apply --dry-run=…`, `kubectl diff`). A program in `sandbox.excludedCommands` is never delegated, except
+     `ssh` to a granted host.
+   - **Granted `reversible` and `channels` commands are exact**: no `*` at all — list each command once, as it will
+     run (`ssh app1 systemctl restart api`); a delegated command matches one only when the two are equal word for word,
+     and a pattern with a `*` is refused at preview. A command that starts with a program running another one (`sudo`,
+     `nice`, `env`, `timeout`, `xargs`, `nohup` …), also behind `ssh <host>`, is kind 4 whatever the grant lists. `ssh`
+     and `curl` inside a granted command reach granted hosts only — a loopback, link-local or metadata address
+     (`localhost`, `127.0.0.1`, `169.254.169.254`) is kind 4 unless `hosts` names it. Every option of `docker`,
+     `kubectl`, `systemctl`, `journalctl`, `curl`, `dig` and `git` in such a command must be on that program's
+     allowlist (`kubectl`: `-n`, `-o`, `-l` and their long forms); anything else is kind 4. A `kinds_add` pattern is
+     matched against the whole command and against the remote command behind `ssh <host>`.
+   - **A delegated scope is exact and plain**: words joined by single spaces, each made of `A-Z a-z 0-9 _ . / : = @
+     % + , -` — no quotes, no `*`, no `~`, `$`, `;`, `|`, `&`, `<`, `>`, tab or second space. Anything else is
+     kind 4 and asked.
 
 9. **Hand-run items, the board and escalation** (all optional): a person who ran an item by hand runs
    `hooks/ledger.sh handoff <id> --pr <url>` on its branch — one call instead of four. Set

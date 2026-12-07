@@ -113,6 +113,59 @@ spec_dir_abs() {
          elif (.worktree // "") != "" then .worktree + "/" + .spec_dir elif $top != "" then $top + "/" + .spec_dir else empty end' <<<"$1"
 }
 
+# plan_question_write <entry JSON> <outcome JSON> <repo top> <ledger dir> → writes the planner's summary as the block's
+# question file and prints its path. Under <spec folder>/.questions (HEF-61, Amendment A1 group H) only when that folder
+# is a real directory inside the item's worktree (or the top) — round 3 F1 (Amendment A2): the launcher runs unsandboxed,
+# and a planner that linked .questions, or the next file names, outside its sandbox had the launcher write there. A
+# symlinked .questions or one resolving outside the root falls back to the ledger folder; the file is written in the
+# ledger folder and hard-linked into place (plan_regular_place), so anything planted at the file name itself — a link
+# to a file, a dangling link, a FIFO or a link to one — is refused too, and the ledger copy is the question file.
+plan_question_write() {
+  local sd root qd ts name f; sd="$(spec_dir_abs "$1" "$3")"; root="$(jq -r '.worktree // empty' <<<"$1")"; root="${root:-$3}"
+  ts="$(date +%s)"; name="$(jq -r .id <<<"$1").question-$ts.md"
+  # the spec folder itself is checked against the root before the mkdir, so a spec folder linked outside gets no
+  # .questions directory created there either (round 4 pre-review note)
+  if [ -n "$sd" ] && [ -n "$root" ] && [ -d "$sd" ] && root="$(cd "$root" 2>/dev/null && pwd -P)" && qd="$(cd "$sd" 2>/dev/null && pwd -P)" \
+      && [ -n "$root" ] && [ "${qd#"$root"/}" != "$qd" ] && [ ! -L "$sd/.questions" ] && mkdir -p "$sd/.questions" 2>/dev/null; then
+    qd="$(cd "$sd/.questions" 2>/dev/null && pwd -P)"
+    { [ -n "$qd" ] && [ -n "$root" ] && [ ! -L "$sd/.questions" ] && [ "${qd#"$root"/}" != "$qd" ]; } && qd="$sd/.questions" || qd=""
+  else qd=""; fi
+  # the folder ignores itself (`*` matches its own .gitignore too): an untracked question file kept `git worktree
+  # remove` from removing the worktree (rc 128) and could ride into the PR on a `git add -A` (verify review F3).
+  # A .gitignore that is not a regular file (a link, a FIFO) is refused, and then the ledger folder is used instead
+  if [ -n "$qd" ] && [ ! -e "$qd/.gitignore" ] && [ ! -L "$qd/.gitignore" ]; then
+    { printf '*\n' | plan_regular_write "$4/.$name.gitignore" "$qd/.gitignore"; } || qd=""
+  fi
+  [ -z "$qd" ] || { [ -f "$qd/.gitignore" ] && [ ! -L "$qd/.gitignore" ] && grep -qx '\*' "$qd/.gitignore" 2>/dev/null; } || qd=""
+  f="$4/$name"
+  ( set -C; jq -r '.summary // ""' <<<"$2" > "$f" ) 2>/dev/null && [ -f "$f" ] && [ ! -L "$f" ] || return 1
+  [ -n "$qd" ] && plan_regular_place "$f" "$qd/$name" && f="$qd/$name"
+  printf '%s\n' "$f"
+}
+# plan_regular_place <staged file> <dest> → 0 when <dest> is now that regular file (Amendment A4, verify of rework 2 F5):
+# noclobber refuses an existing regular file and a link, but opens a FIFO — or a link to one — and writes through it.
+# A hard link is made by link(2), which never follows <dest> and fails when <dest> exists in any form (ln -n: a link
+# to a folder is not entered); <dest> is then checked to be a regular file, and the staged name in the ledger folder
+# is removed. The staged file is in the ledger folder, which a planner cannot write. 1 (nothing placed) otherwise.
+# Across filesystems link(2) fails (EXDEV: the ledger under ~/.cache, the worktree on another disk), and no question
+# file was ever placed there (verify of rework 3 F5): then the text is copied under an unguessable name in <dest>'s own
+# folder — created by noclobber, so on a fresh name O_EXCL refuses anything planted there — and that copy is linked.
+plan_regular_place() {
+  local t rc
+  if ! ln -n "$1" "$2" 2>/dev/null; then
+    [ ! -e "$2" ] && [ ! -L "$2" ] || return 1
+    t="${2%/*}/.stage.$$.$RANDOM$RANDOM"
+    ( set -C; cat "$1" > "$t" ) 2>/dev/null && [ -f "$t" ] && [ ! -L "$t" ] && ln -n "$t" "$2" 2>/dev/null; rc=$?
+    rm -f "$t"; [ "$rc" -eq 0 ] || return 1
+  fi
+  [ -f "$2" ] && [ ! -L "$2" ] || return 1
+  rm -f "$1"
+}
+plan_regular_write() { # <staged path in the ledger folder> <dest> < text → 0 when <dest> holds the text as a regular file
+  ( set -C; cat > "$1" ) 2>/dev/null && [ -f "$1" ] && [ ! -L "$1" ] && plan_regular_place "$1" "$2" && return 0
+  rm -f "$1" 2>/dev/null; return 1
+}
+
 # The item's app (FR-008): an `app:` line, parsed like the rfc: line (status-board.sh rfc_lines). Item text is
 # untrusted, so only the shape is checked here; a declared-name check needs the code repository's config, which
 # the ledger and the launcher have and the board (external) does not.

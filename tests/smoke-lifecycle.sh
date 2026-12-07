@@ -156,12 +156,12 @@ x_fail=0
 lc_t="$(cd "$(mktemp -d)" && pwd -P)"; git -C "$lc_t" init -q -b main . >/dev/null 2>&1
 lc_pd="$(mktemp -d)"
 for lc_f in "$REPO"/hooks/*.sh; do ln -s "$lc_f" "$lc_pd/${lc_f##*/}"; done
-for lc_p in ledger-lifecycle.sh ledger-recipes.sh ledger-automerge.sh ledger-publish.sh ledger-rework.sh; do
+for lc_p in ledger-lifecycle.sh ledger-recipes.sh ledger-automerge.sh ledger-autonomy.sh ledger-autonomy-cmds.sh ledger-publish.sh ledger-rework.sh; do
   [ -f "$REPO/hooks/$lc_p" ] || { bad "hooks/$lc_p must exist (FR-001)"; x_fail=1; }
   grep -qF "[ -f \"\$HERE/$lc_p\" ] || die" "$LC_LG" || { bad "ledger.sh must source $lc_p behind [ -f ] || die (FR-001)"; x_fail=1; }
 done
 (cd "$lc_t" && bash "$lc_pd/ledger.sh" list >/dev/null 2>&1) || { bad "with every part present, ledger.sh list must succeed (the control)"; x_fail=1; }
-for lc_p in ledger-lifecycle.sh ledger-recipes.sh ledger-automerge.sh ledger-publish.sh ledger-rework.sh; do
+for lc_p in ledger-lifecycle.sh ledger-recipes.sh ledger-automerge.sh ledger-autonomy.sh ledger-autonomy-cmds.sh ledger-publish.sh ledger-rework.sh; do
   rm -f "$lc_pd/$lc_p"
   lc_o="$(cd "$lc_t" && bash "$lc_pd/ledger.sh" list 2>&1)" && { bad "ledger.sh must stop when $lc_p is missing (FR-001)"; x_fail=1; }
   grep -qF "$lc_pd/$lc_p not found" <<<"$lc_o" || { bad "the stop for a missing $lc_p must name the file — got: $(head -c 200 <<<"$lc_o")"; x_fail=1; }
@@ -288,7 +288,7 @@ rm -rf -- "${lc_t:?}"
 # history (runs, verdicts, PR) and clearing its blocks; a launched owner is released as on any done phase. Refused:
 # a released or already-terminal entry, a fold/supersede into itself or into a terminal entry (naming it), a missing
 # reason. Person-only through BOTH gates: lane-guard (the hook) and ledger.sh's caller_gate (the hook fails open).
-head_ "Lifecycle: drop / fold --into / supersede --by"
+head_ "Lifecycle: drop / fold --into / supersede --with"
 x_fail=0
 lc_t="$(cd "$(mktemp -d)" && pwd -P)"; git -C "$lc_t" init -q -b main . && lc_git "$lc_t" commit -q --allow-empty -m init
 printf 'out of scope: the vendor API went away\n' > "$lc_t/why.md"; : > "$lc_t/empty.md"; head -c 9000 /dev/zero | tr '\0' x > "$lc_t/big.md"
@@ -305,35 +305,40 @@ lc_refused() { # lc_refused <id that must stay unchanged> <text the refusal must
   grep -qF -- "$want" <<<"$o" || { bad "the refusal of ledger $* must name '$want' — got: $(head -c 200 <<<"$o")"; x_fail=1; }
   [ "$(lc_sum "$id")" = "$s" ] || { bad "a refused ledger $* must leave $id unchanged"; x_fail=1; }
 }
-# A missing, empty or oversized reason is refused before anything is written.
-lc_refused HEF-1 'reason' drop HEF-1
-lc_refused HEF-1 "$lc_t/nope.md" drop HEF-1 --reason-file "$lc_t/nope.md"
-lc_refused HEF-1 'empty' drop HEF-1 --reason-file "$lc_t/empty.md"
-lc_refused HEF-1 '8 KB' drop HEF-1 --reason-file "$lc_t/big.md"
+# A missing, empty or oversized reason is refused before anything is written. HEF-61 (autonomy-policy/FR-001): every
+# terminal call carries the person's form, --reviewed-by-human --by <name>, so each refusal below is its own check's.
+lc_refused HEF-1 'reason' drop HEF-1 --reviewed-by-human --by Ana
+lc_refused HEF-1 "$lc_t/nope.md" drop HEF-1 --reason-file "$lc_t/nope.md" --reviewed-by-human --by Ana
+lc_refused HEF-1 'empty' drop HEF-1 --reason-file "$lc_t/empty.md" --reviewed-by-human --by Ana
+lc_refused HEF-1 '8 KB' drop HEF-1 --reason-file "$lc_t/big.md" --reviewed-by-human --by Ana
+# (drop with no decider form, and with --by orchestrator, are refused in tests/smoke-autonomy.sh — this file is at the
+# 500-code-line limit)
 # FR-001: drop keeps the history, clears owner (launched: released, lease gone) and block, records why and who.
-lc_o="$(lc "$lc_t" drop HEF-1 --reason-file "$lc_t/why.md" 2>&1)" || { bad "drop HEF-1 must pass — got: $(head -c 300 <<<"$lc_o")"; x_fail=1; }
+lc_o="$(lc "$lc_t" drop HEF-1 --reason-file "$lc_t/why.md" --reviewed-by-human --by Ana 2>&1)" || { bad "drop HEF-1 must pass — got: $(head -c 300 <<<"$lc_o")"; x_fail=1; }
+# autonomy-policy/FR-009: the name given is recorded, never $USER, with decider person
 jq -e --arg h "$(sha256sum < "$lc_t/why.md" | cut -c1-64)" '.phase == "dropped" and .owner == null and .blocked_on == null
-  and .terminal.kind == "dropped" and .terminal.reason_sha256 == $h and (.terminal.by_person | type == "string" and length > 0) and (.terminal.at | type == "string")
+  and .terminal.kind == "dropped" and .terminal.reason_sha256 == $h and .terminal.by_person == "Ana" and .terminal.decider == "person" and (.terminal.at | type == "string")
   and .runs[0].role == "plan" and .runs[-1].exit == 125 and .verdicts[0].verdict == "FAIL" and .pr.number == 9
   and any(.events[]; .kind == "terminal" and .note == "dropped")' "$(lc_entry "$lc_t" HEF-1)" >/dev/null 2>&1 \
   || { bad "drop must set phase dropped with .terminal {kind, reason_sha256, by_person, at}, clear owner and block, keep runs/verdicts/PR and log a terminal event (FR-001) — got: $(jq -c '{phase, owner, blocked_on, terminal, events}' "$(lc_entry "$lc_t" HEF-1)" | head -c 400)"; x_fail=1; }
 [ -e "$(sld "$lc_t")/HEF-1.lease" ] && { bad "drop must remove a released owner's lease"; x_fail=1; }
 # FR-003: the refusals, each naming what is wrong.
-lc_refused HEF-1 'dropped' drop HEF-1 --reason-file "$lc_t/why.md"
-lc_refused HEF-4 'released' drop HEF-4 --reason-file "$lc_t/why.md"
-lc_refused HEF-2 'itself' fold HEF-2 --into HEF-2 --reason-file "$lc_t/why.md"
-lc_refused HEF-2 'HEF-1' fold HEF-2 --into HEF-1 --reason-file "$lc_t/why.md"
-lc_refused HEF-2 'HEF-99' fold HEF-2 --into HEF-99 --reason-file "$lc_t/why.md"
-lc_refused HEF-2 '--into' fold HEF-2 --reason-file "$lc_t/why.md"
-lc_refused HEF-3 '--by' supersede HEF-3 --into HEF-6 --reason-file "$lc_t/why.md"
-lc_refused HEF-3 'reason' fold HEF-3 --into HEF-6
-lc "$lc_t" fold HEF-2 --into HEF-3 --reason-file "$lc_t/why.md" >/dev/null 2>&1 \
+lc_refused HEF-1 'dropped' drop HEF-1 --reason-file "$lc_t/why.md" --reviewed-by-human --by Ana
+lc_refused HEF-4 'released' drop HEF-4 --reason-file "$lc_t/why.md" --reviewed-by-human --by Ana
+lc_refused HEF-2 'itself' fold HEF-2 --into HEF-2 --reason-file "$lc_t/why.md" --reviewed-by-human --by Ana
+lc_refused HEF-2 'HEF-1' fold HEF-2 --into HEF-1 --reason-file "$lc_t/why.md" --reviewed-by-human --by Ana
+lc_refused HEF-2 'HEF-99' fold HEF-2 --into HEF-99 --reason-file "$lc_t/why.md" --reviewed-by-human --by Ana
+lc_refused HEF-2 '--into' fold HEF-2 --reason-file "$lc_t/why.md" --reviewed-by-human --by Ana
+lc_refused HEF-3 '--with' supersede HEF-3 --into HEF-6 --reason-file "$lc_t/why.md" --reviewed-by-human --by Ana
+lc_refused HEF-3 'reason' fold HEF-3 --into HEF-6 --reviewed-by-human --by Ana
+lc "$lc_t" fold HEF-2 --into HEF-3 --reason-file "$lc_t/why.md" --reviewed-by-human --by Ana >/dev/null 2>&1 \
   && lc_jq "$lc_t" HEF-2 '.phase == "folded" and .terminal.kind == "folded" and .terminal.into == "HEF-3" and any(.events[]; .kind == "terminal" and .note == "folded")' \
   || { bad "fold --into must set phase folded with .terminal.into (FR-001) — got: $(jq -c '{phase, terminal}' "$(lc_entry "$lc_t" HEF-2)")"; x_fail=1; }
-lc_refused HEF-3 'HEF-2' supersede HEF-3 --by HEF-2 --reason-file "$lc_t/why.md"
-lc "$lc_t" supersede HEF-3 --by HEF-6 --reason-file "$lc_t/why.md" >/dev/null 2>&1 \
-  && lc_jq "$lc_t" HEF-3 '.phase == "superseded" and .terminal.kind == "superseded" and .terminal.by == "HEF-6"' \
-  || { bad "supersede --by must set phase superseded with .terminal.by (FR-001) — got: $(jq -c '{phase, terminal}' "$(lc_entry "$lc_t" HEF-3)")"; x_fail=1; }
+lc_refused HEF-3 'HEF-2' supersede HEF-3 --with HEF-2 --reason-file "$lc_t/why.md" --reviewed-by-human --by Ana
+# (the old target spelling supersede --by <id2> is refused naming --with in tests/smoke-autonomy.sh, autonomy-policy/FR-001)
+lc "$lc_t" supersede HEF-3 --with HEF-6 --reason-file "$lc_t/why.md" --reviewed-by-human --by Ana >/dev/null 2>&1 \
+  && lc_jq "$lc_t" HEF-3 '.phase == "superseded" and .terminal.kind == "superseded" and .terminal.with == "HEF-6" and .terminal.by_person == "Ana"' \
+  || { bad "supersede --with must set phase superseded with .terminal.with (FR-001, autonomy-policy/FR-001) — got: $(jq -c '{phase, terminal}' "$(lc_entry "$lc_t" HEF-3)")"; x_fail=1; }
 # FR-002: terminal entries leave next and claim; advance never reaches or leaves them; metrics counts each phase.
 [ "$(lc "$lc_t" next --stage build 2>&1)" = HEF-6 ] || { bad "next --stage build must skip terminal entries — got: $(lc "$lc_t" next --stage build 2>&1 | head -c 200)"; x_fail=1; }
 lc_refused HEF-2 'folded' claim HEF-2 --session s1 --role implement
@@ -357,21 +362,21 @@ lc_gd() { # lc_gd <role> <command> → deny | allow | none
   local o; o="$(jq -nc --arg c "$2" --arg s "sid-lc-$1-0001" --arg d "$lc_t" '{tool_name: "Bash", tool_input: {command: $c}, session_id: $s, cwd: $d}' | bash "$REPO/hooks/lane-guard.sh" 2>/dev/null)"
   [ -n "$o" ] || { echo none; return; }; jq -r '.hookSpecificOutput.permissionDecision // "none"' <<<"$o" 2>/dev/null || echo none
 }
-for lc_c in "drop HEF-6 --reason-file $lc_t/why.md" "fold HEF-6 --into HEF-7 --reason-file $lc_t/why.md" "supersede HEF-6 --by HEF-7 --reason-file $lc_t/why.md" \
-            "reopen HEF-6 --reason-file $lc_t/why.md" "op close OP-1 --outcome-file $lc_t/why.md" "op drop OP-1 --reason-file $lc_t/why.md"; do
+for lc_c in "drop HEF-6 --reason-file $lc_t/why.md --reviewed-by-human --by Ana" "fold HEF-6 --into HEF-7 --reason-file $lc_t/why.md --reviewed-by-human --by Ana" "supersede HEF-6 --with HEF-7 --reason-file $lc_t/why.md --reviewed-by-human --by Ana" \
+            "reopen HEF-6 --reason-file $lc_t/why.md --reviewed-by-human --by Ana" "op close OP-1 --outcome-file $lc_t/why.md --by orchestrator" "op drop OP-1 --reason-file $lc_t/why.md --reviewed-by-human --by Ana"; do
   [ "$(lc_gd build "$LC_LG $lc_c")" = deny ] || { bad "lane-guard must deny 'ledger.sh $lc_c' in a stage lane (NR-001)"; x_fail=1; }
   [ "$(lc_gd orchestrator "$LC_LG $lc_c")" = none ] || { bad "lane-guard must let the orchestrator run 'ledger.sh $lc_c'"; x_fail=1; }
 done
 # NR-001, gate 2 — caller_gate, with lane-guard out of the way (ledger.sh called directly with the lane's session id).
 lc_s="$(lc_sum HEF-6)"
-lc_o="$(cd "$lc_t" && CLAUDE_CODE_SESSION_ID=sid-lc-build-0001 bash "$LC_LG" drop HEF-6 --reason-file "$lc_t/why.md" 2>&1)" && { bad "caller_gate must refuse drop from a stage lane (NR-001)"; x_fail=1; }
+lc_o="$(cd "$lc_t" && CLAUDE_CODE_SESSION_ID=sid-lc-build-0001 bash "$LC_LG" drop HEF-6 --reason-file "$lc_t/why.md" --reviewed-by-human --by Ana 2>&1)" && { bad "caller_gate must refuse drop from a stage lane (NR-001)"; x_fail=1; }
 grep -qF 'only in the orchestrator lane' <<<"$lc_o" || { bad "caller_gate's refusal must say why — got: $(head -c 200 <<<"$lc_o")"; x_fail=1; }
-for lc_c in "fold HEF-6 --into HEF-7" "supersede HEF-6 --by HEF-7"; do
+for lc_c in "fold HEF-6 --into HEF-7" "supersede HEF-6 --with HEF-7"; do
   # shellcheck disable=SC2086  # the words on purpose
-  (cd "$lc_t" && CLAUDE_CODE_SESSION_ID=sid-lc-build-0001 bash "$LC_LG" $lc_c --reason-file "$lc_t/why.md") >/dev/null 2>&1 && { bad "caller_gate must refuse '$lc_c' from a stage lane (NR-001)"; x_fail=1; }
+  (cd "$lc_t" && CLAUDE_CODE_SESSION_ID=sid-lc-build-0001 bash "$LC_LG" $lc_c --reason-file "$lc_t/why.md" --reviewed-by-human --by Ana) >/dev/null 2>&1 && { bad "caller_gate must refuse '$lc_c' from a stage lane (NR-001)"; x_fail=1; }
 done
 [ "$(lc_sum HEF-6)" = "$lc_s" ] || { bad "a lane's refused terminal call must leave the entry unchanged"; x_fail=1; }
-(cd "$lc_t" && CLAUDE_CODE_SESSION_ID=sid-lc-orchestrator-0001 bash "$LC_LG" drop HEF-6 --reason-file "$lc_t/why.md") >/dev/null 2>&1 \
+(cd "$lc_t" && CLAUDE_CODE_SESSION_ID=sid-lc-orchestrator-0001 bash "$LC_LG" drop HEF-6 --reason-file "$lc_t/why.md" --reviewed-by-human --by Ana) >/dev/null 2>&1 \
   && lc_jq "$lc_t" HEF-6 '.phase == "dropped"' || { bad "the orchestrator lane must be able to drop (the control)"; x_fail=1; }
 rm -f "$HOME"/.cache/hefesto/sessions/sid-lc-*-0001.json
 # A terminal entry takes no new PR and no new block: drop cleared both, and nothing should put them back
@@ -385,12 +390,15 @@ grep -qF 'dropped' <<<"$lc_o" || { bad "the block refusal must name the phase �
 # Setup: the ask rules (both spellings) for every person-only lifecycle verb, and --check names a missing one.
 lc_sh="$(mktemp -d)"; lc_su() { (cd "$lc_t" && HOME="$lc_sh" CLAUDE_CONFIG_DIR='' bash "$REPO/hooks/hefesto-setup.sh" "$@" 2>&1); }
 lc_su --lanes >/dev/null; lc_sf="$lc_t/.claude/settings.local.json"
-for lc_v in drop fold supersede reopen "op close" "op drop"; do
+for lc_v in drop fold supersede reopen; do
   # one spelling per root (HEF-27 FR-004): the clone's $h/hooks, never a `bash ` copy of the rule
   jq -e --arg h "$REPO/hooks" --arg v "$lc_v" '(.permissions.ask | index(["Bash(\($h)/ledger.sh \($v):*)"])) and (.permissions.ask | index(["Bash(bash \($h)/ledger.sh \($v):*)"]) | not)
     and (.permissions.allow | map(select(contains("ledger.sh \($v)"))) | length == 0)' "$lc_sf" >/dev/null 2>&1 \
     || { bad "setup must write an ask rule (one spelling, HEF-27 FR-004) for ledger.sh $lc_v, never an allow (NR-001)"; x_fail=1; }
 done
+# HEF-61 (autonomy-policy/FR-010): op close|drop are delegable — allowed (the ledger's decider gate classifies the
+# --by orchestrator form), and their person's form asks; never a whole-verb ask, never a bash-spelled copy
+for lc_v in "op close" "op drop"; do jq -e --arg h "$REPO/hooks" --arg v "$lc_v" '(.permissions.allow | index(["Bash(\($h)/ledger.sh \($v):*)"])) and (.permissions.ask | index(["Bash(\($h)/ledger.sh \($v) * --reviewed-by-human*)"])) and (.permissions.ask | index(["Bash(\($h)/ledger.sh \($v):*)"]) | not) and (.permissions.ask | map(select(startswith("Bash(bash "))) | length == 0)' "$lc_sf" >/dev/null 2>&1 || { bad "setup must allow ledger.sh $lc_v and ask on its --reviewed-by-human form, never a whole-verb ask (autonomy-policy/FR-010)"; x_fail=1; }; done
 [ "$(lc_su --check | tail -1)" = "setup: ok" ] || { bad "--check must pass right after setup — got: $(lc_su --check | head -c 300)"; x_fail=1; }
 jq --arg r "Bash($REPO/hooks/ledger.sh fold:*)" '.permissions.ask -= [$r]' "$lc_sf" > "$lc_t/s.json" && mv "$lc_t/s.json" "$lc_sf"
 lc_o="$(lc_su --check)" && { bad "--check must fail when the fold ask rule is missing"; x_fail=1; }
@@ -402,7 +410,7 @@ jq -e --arg h "$REPO/hooks" '(.permissions.allow | index(["Bash(\($h)/ledger.sh 
 cp "$lc_sf" "$lc_t/s.keep"; jq --arg r "Bash($REPO/hooks/ledger.sh forward * --past-cap*)" '.permissions.ask -= [$r]' "$lc_t/s.keep" > "$lc_sf"; lc_o="$(lc_su --check)" && { bad "--check must fail when the forward --past-cap ask rule is missing (merge-forward/FR-018)"; x_fail=1; }; grep -qF 'ledger.sh forward * --past-cap*' <<<"$lc_o" || { bad "--check must name the missing forward --past-cap ask rule (merge-forward/FR-018) — got: $(head -c 300 <<<"$lc_o")"; x_fail=1; }
 jq --arg r "Bash($REPO/hooks/ledger.sh forward:*)" '.permissions.allow -= [$r]' "$lc_t/s.keep" > "$lc_sf"; lc_o="$(lc_su --check)" && { bad "--check must fail when the forward allow rule is missing (merge-forward/FR-018)"; x_fail=1; }; grep -qF 'the helper allowlist' <<<"$lc_o" || { bad "--check must name the helper allowlist when forward's allow rule is missing (merge-forward/FR-018) — got: $(head -c 300 <<<"$lc_o")"; x_fail=1; }
 rm -rf -- "${lc_t:?}" "${lc_sh:?}"
-[ "$x_fail" -eq 0 ] && ok "drop / fold --into / supersede --by reach a terminal phase with the reason's hash, keep history, clear owner and block; every refusal names its cause; terminal entries leave next/claim/advance and metrics counts each; person-only through lane-guard, caller_gate and setup's ask rules (FR-001 FR-002 FR-003 NR-001)"
+[ "$x_fail" -eq 0 ] && ok "drop / fold --into / supersede --with (the person's form, its name recorded — autonomy-policy/FR-001, FR-009) reach a terminal phase with the reason's hash, keep history, clear owner and block; every refusal names its cause; terminal entries leave next/claim/advance and metrics counts each; person-only through lane-guard, caller_gate and setup's ask rules (FR-001 FR-002 FR-003 NR-001)"
 
 # --- Several PRs on one entry: .prs[] (US2: FR-004, FR-006; plan Sketch 2, notes 2 and 23) -------------------------
 head_ "Lifecycle: .prs[] — one PR list per entry"
@@ -447,9 +455,10 @@ lc_jq "$lc_t" HEF-9 '(.prs | map(.url)) == ["'"$lc_u/9"'", "'"$lc_u/19"'"] and (
 # just before the stamp is kept in it, and the phase stays at pr (note 23). Then a new PR appends, never replaces.
 lc_ms="$(git -C "$lc_t" rev-parse main)"
 lc_entry_90 HEF-13 pr gone-13 13 null | jq '.blocked_on = {kind: "human:merge", at: "2026-10-21T00:00:00Z"}' | lc_put "$lc_t" HEF-13
-lc_o="$(lc "$lc_t" unblock HEF-13 --merge-sha "$lc_ms" 2>&1)" || { bad "unblock HEF-13 --merge-sha (a merge commit on main) must pass — got: $(head -c 300 <<<"$lc_o")"; x_fail=1; }
+# HEF-61 (autonomy-policy/FR-001, FR-009): --merge-sha names its decider; the person's form is recorded in the stamp
+lc_o="$(lc "$lc_t" unblock HEF-13 --merge-sha "$lc_ms" --reviewed-by-human --by Ana 2>&1)" || { bad "unblock HEF-13 --merge-sha (a merge commit on main) must pass — got: $(head -c 300 <<<"$lc_o")"; x_fail=1; }
 lc_jq "$lc_t" HEF-13 '.phase == "pr" and .blocked_on == null and (.prs | length) == 1 and .pr == .prs[-1]
-  and .prs[-1].merged.via == "commit" and .prs[-1].merged.merge_sha == "'"$lc_ms"'" and .prs[-1].merged.unverified == true
+  and .prs[-1].merged.via == "commit" and .prs[-1].merged.merge_sha == "'"$lc_ms"'" and .prs[-1].merged.unverified == true and .prs[-1].merged.by == "Ana" and .prs[-1].merged.decider == "person"
   and .pr.merge_sha == "'"$lc_ms"'" and (.prs[-1].merged.at | type) == "string"' \
   || { bad "unblock human:merge by merge commit must stamp via commit with the sha and unverified, keep .pr.merge_sha, leave the phase (FR-004) — got: $(jq -c '{phase, pr, prs}' "$(lc_entry "$lc_t" HEF-13)")"; x_fail=1; }
 lc "$lc_t" record HEF-13 --pr "$lc_u/23" >/dev/null 2>&1
@@ -484,23 +493,24 @@ lc_ro() { # lc_ro <id> <text the refusal must name> <ledger args…> — refused
 }
 lc_entry_90 HEF-4 released hef-1 4 null | lc_put "$lc_t" HEF-4
 lc_entry_90 HEF-5 merged hef-1 5 null | jq '.phase = "dropped" | .terminal = {kind: "dropped"}' | lc_put "$lc_t" HEF-5
-lc_ro HEF-3 'queued' reopen HEF-3 --reason-file "$lc_w/why.md"
-lc_ro HEF-4 'released' reopen HEF-4 --reason-file "$lc_w/why.md"
-lc_ro HEF-5 'dropped' reopen HEF-5 --reason-file "$lc_w/why.md"
-lc_ro HEF-1 'reason' reopen HEF-1
+# HEF-61 (autonomy-policy/FR-001): reopen is person-only — each call carries --reviewed-by-human --by <name>
+lc_ro HEF-3 'queued' reopen HEF-3 --reason-file "$lc_w/why.md" --reviewed-by-human --by Ana
+lc_ro HEF-4 'released' reopen HEF-4 --reason-file "$lc_w/why.md" --reviewed-by-human --by Ana
+lc_ro HEF-5 'dropped' reopen HEF-5 --reason-file "$lc_w/why.md" --reviewed-by-human --by Ana
+lc_ro HEF-1 'reason' reopen HEF-1 --reviewed-by-human --by Ana
 # handoff on merged answers "reopen first" — before the stale owner on HEF-2 is even looked at.
 lc_ro HEF-2 'reopen' handoff HEF-2 --pr "$lc_u/12" --branch hef-2b
 # No merge evidence for the current PR → refused: a branch that is gone, no sha, gh absent.
 lc_entry_90 HEF-6 merged gone-6 6 null | lc_put "$lc_t" HEF-6
-lc_ro HEF-6 'merge' reopen HEF-6 --reason-file "$lc_w/why.md"
+lc_ro HEF-6 'merge' reopen HEF-6 --reason-file "$lc_w/why.md" --reviewed-by-human --by Ana
 # Note 18: the recorded .pr.merge_sha is passed to merge_evidence (a squash merge whose branch was deleted).
 lc_sha="$(git -C "$lc_t" rev-parse 'main^{commit}')"
 lc_entry_90 HEF-7 merged gone-7 7 '{"session_name":"hef-build-HEF-7","role":"implement","started":"2026-10-21T00:00:00Z"}' \
   | jq --arg s "$lc_sha" '.pr.merge_sha = $s | .attempts = 3' | lc_put "$lc_t" HEF-7
-lc_o="$(lc "$lc_t" reopen HEF-7 --reason-file "$lc_w/why.md" 2>&1)" || { bad "reopen must pass the recorded .pr.merge_sha to merge_evidence (note 18) — got: $(head -c 300 <<<"$lc_o")"; x_fail=1; }
+lc_o="$(lc "$lc_t" reopen HEF-7 --reason-file "$lc_w/why.md" --reviewed-by-human --by Ana 2>&1)" || { bad "reopen must pass the recorded .pr.merge_sha to merge_evidence (note 18) — got: $(head -c 300 <<<"$lc_o")"; x_fail=1; }
 lc_jq "$lc_t" HEF-7 '.phase == "implement" and .owner == null and .attempts == 0 and .blocked_on == null
   and (.prs | length) == 1 and .prs[0].merged.merge_sha == "'"$lc_sha"'" and .pr == .prs[-1]
-  and (.events[-1] | .kind == "reopen" and (.by | type == "string" and length > 0))' \
+  and (.events[-1] | .kind == "reopen" and .by == "Ana" and .decider == "person")' \
   || { bad "reopen must stamp the PR with the recorded sha, land at implement with no owner and attempts 0, and log a reopen event (FR-005, note 1) — got: $(jq -c '{phase, owner, attempts, prs, events}' "$(lc_entry "$lc_t" HEF-7)" | head -c 400)"; x_fail=1; }
 # live check 2026-10-29: the reason is the follow-up's only description, so reopen keeps a hashed copy for the worker
 lc_fu="$(sld "$lc_t")/HEF-7.followup-1.md"
@@ -511,10 +521,10 @@ lc_o="$(lc "$lc_t" claim HEF-7 --session s7 --role implement 2>&1)" && grep -qF 
   || { bad "a reopened entry must be claimable as attempt 1 (note 1) — got: $(head -c 200 <<<"$lc_o")"; x_fail=1; }
 lc "$lc_t" run HEF-7 --role implement --exit 0 --usd 0 >/dev/null 2>&1   # free the repo's one builder slot for HEF-1
 # SC-007: the branch-via 9.0 entry HEF-1 reopens and goes round the lane route through the launcher.
-lc_o="$(lc "$lc_t" reopen HEF-1 --reason-file "$lc_w/why.md" 2>&1)" || { bad "reopen HEF-1 (merged by branch, 9.0) must pass — got: $(head -c 300 <<<"$lc_o")"; x_fail=1; }
+lc_o="$(lc "$lc_t" reopen HEF-1 --reason-file "$lc_w/why.md" --reviewed-by-human --by Ana 2>&1)" || { bad "reopen HEF-1 (merged by branch, 9.0) must pass — got: $(head -c 300 <<<"$lc_o")"; x_fail=1; }
 lc_jq "$lc_t" HEF-1 '.phase == "implement" and .attempts == 0 and (.prs | length) == 1 and .prs[0].merged.via == "branch" and .prs[0].url == "'"$lc_u/1"'"' \
   || { bad "reopen HEF-1 must stamp its 9.0 PR via the branch (SC-007) — got: $(jq -c '{phase, attempts, prs}' "$(lc_entry "$lc_t" HEF-1)")"; x_fail=1; }
-lc_ro HEF-1 'implement' reopen HEF-1 --reason-file "$lc_w/why.md"
+lc_ro HEF-1 'implement' reopen HEF-1 --reason-file "$lc_w/why.md" --reviewed-by-human --by Ana
 mkdir -p "$lc_t/.claude" "$lc_t/tasks" && printf '.claude/\n' >> "$lc_t/.git/info/exclude"
 printf '# TODO\n\n## HEF-1 — export orders\nadd the missing column\n' > "$lc_t/tasks/TODO.md"
 for lc_c in DOING DONE BACKLOG; do printf '# %s\n' "$lc_c" > "$lc_t/tasks/$lc_c.md"; done
