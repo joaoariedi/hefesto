@@ -70,7 +70,7 @@ ld_caught=0; ld_catch() { ld_caught=$((ld_caught + 1)); }   # counts a mutation 
 # --- FR-003: ledger.sh reap — a 6-minute lease reaped, a 1-minute lease and a lane's claim not; worker refused ------------
 x_fail=0; ld_caught=0
 ld_reap_fx() { # three owned entries in the reap ledger: LD-R1 (lease 6 min old), LD-R2 (lease 1 min old), LD-R3 (interactive)
-  rm -f "$ld_rd"/*; local i; for i in LD-R1 LD-R2 LD-R3; do ld_put "$ld_rd" "$i" '.phase = "implement"'; done
+  rm -f "${ld_rd:?}"/*; local i; for i in LD-R1 LD-R2 LD-R3; do ld_put "$ld_rd" "$i" '.phase = "implement"'; done
   ld_own "$ld_rd" LD-R1; ld_own "$ld_rd" LD-R2; ld_own "$ld_rd" LD-R3 interactive
   : > "$ld_rd/LD-R1.lease"; touch -t "$(ld_ago 360)" "$ld_rd/LD-R1.lease"; : > "$ld_rd/LD-R2.lease"; touch -t "$(ld_ago 60)" "$ld_rd/LD-R2.lease"
 }
