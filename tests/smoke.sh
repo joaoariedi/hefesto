@@ -7144,6 +7144,7 @@ if [ "$sm_drv_s" -le 330 ]; then ok "SC-018: the three driver parts took ${sm_dr
 else printf '  \033[33mWARN\033[0m SC-018: the three driver parts took %s s, over the 330 s budget (amendment A1: measured, not gating)\n' "$sm_drv_s"; fi
 . "$REPO/tests/smoke-autonomy.sh"            # part 21: who decides — the decider forms, the autonomy grant, the classifier (HEF-61 autonomy-policy)
 . "$REPO/tests/smoke-autonomy-security.sh"   # part 21s: workers, stage lanes, forged forms, a stale grant (HEF-61 autonomy-policy)
+. "$REPO/tests/smoke-autonomy-security2.sh"  # part 21s2: the review and verify regression rows of the security edges (HEF-61 autonomy-policy)
 . "$REPO/tests/smoke-autonomy-review.sh"     # part 21r: the review's test-integrity rows — flag-first person forms, one target, guarded names, the grant's sha (HEF-61)
 . "$REPO/tests/smoke-autonomy-r3.sh"         # part 21r3: review round 3 under Amendment A2 — push by basename, run-time remap, stall counters, symlinked questions (HEF-61)
 cnf_selftest                                   # HEF-60 item 8: the command-not-found scan proven on fixture parts (merge-forward-fixes FR-012)
