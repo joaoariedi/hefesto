@@ -72,6 +72,14 @@ it is what caught the hand-bumped era:
   Step 2 covers the wizard stuck after `Successfully updated marketplace` (macOS has no `timeout`), and the
   intro says not to open Claude in the hefesto folder itself, where a stray change makes the next upgrade stop.
 
+### Fixed
+
+- **A builder's question to the person now lands in the ledger** (#184; `hooks/session-launch-forward.sh`). An
+  implement run or lane that ends `blocked` on a person (`human:clarify`, or no kind, which is `human:intake`) writes
+  its question (or summary) to `<ledger>/<id>.question-<n>.md` and sets `blocked_on.question_path`, as the planner
+  already did. Only merge-forward and rework runs did it: a plain run recorded `question_path: null`,
+  `ledger.sh questions <id>` exited 1, and the orchestrator had to read the builder session's scratchpad.
+
 ## [9.6.1] - 2026-11-30
 
 **Merge-forward fixes: the six defects HEF-58's exhaustive review reproduced on the code shipped in 9.4.4–9.6.0, plus a suite that now fails when a test part calls a command that does not exist.**
