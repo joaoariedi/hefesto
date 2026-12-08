@@ -142,8 +142,9 @@ plan_question_write() {
   [ -z "$qd" ] || { [ -f "$qd/.gitignore" ] && [ ! -L "$qd/.gitignore" ] && grep -qx '\*' "$qd/.gitignore" 2>/dev/null; } || qd=""
   f="$4/$name"
   [ ! -e "$f" ] && [ ! -L "$f" ] || return 1   # the name is ours to remove on failure only if it was absent
-  # one noclobber open writes summary + tail; a failed jq is a refusal (constitution 5) and leaves no staged file
-  ( set -C; { jq -r '.summary // ""' <<<"$2" && printf '%s' "${5:-}"; } > "$f" ) 2>/dev/null && [ -f "$f" ] && [ ! -L "$f" ] \
+  # one noclobber open writes summary + tail; a failed jq is a refusal (constitution 5) and leaves no staged file.
+  # FR-001's 8,000 bytes bind the summary too (HEF-63 verify F3: 2,000 four-byte characters + jq's newline were 8,001)
+  ( set -C -o pipefail; { jq -r '.summary // ""' <<<"$2" && printf '%s' "${5:-}"; } | head -c 8000 > "$f" ) 2>/dev/null && [ -f "$f" ] && [ ! -L "$f" ] \
     || { rm -f "$f"; return 1; }
   [ -n "$qd" ] && plan_regular_place "$f" "$qd/$name" "$qp" && f="$qd/$name"
   printf '%s\n' "$f"
@@ -168,12 +169,23 @@ plan_cwd_is() { [ "$(env pwd -P 2>/dev/null)" = "$1" ]; }
 plan_pinned_ok() { # <staged> <./name> <physical folder> → 0 when ./name is the staged file and the cwd is still the folder
   [ -f "$2" ] && [ ! -L "$2" ] && [ "$1" -ef "$2" ] && plan_cwd_is "$3"
 }
+# plan_link_new <source> <./name> → 0 when ln made ./name; 2 when ./name is a folder: ln -n puts the link inside it
+# (./name/<source's basename>, which rm -f ./name never removes — HEF-63 verify F2), so that link is removed; 1 otherwise.
+# Checked after link(2), not before: a test first would leave the window between it and the link open.
+plan_link_new() {
+  local in="$2/${1##*/}"
+  ln -n "$1" "$2" 2>/dev/null || return 1
+  [ -d "$2" ] && [ ! -L "$2" ] || return 0
+  [ "$1" -ef "$in" ] && rm -f "$in"
+  return 2
+}
 plan_regular_place() { # <staged, absolute> <dest> <physical folder, required>
-  local n="${2##*/}"
+  local n="${2##*/}" rc
   [ -n "$3" ] || return 1
   ( cd "$3" 2>/dev/null && plan_cwd_is "$3" || exit 1
-    if ln -n "$1" "./$n" 2>/dev/null; then plan_pinned_ok "$1" "./$n" "$3" || { rm -f "./$n"; exit 1; }
-    else plan_stage_link "$1" "./$n" "$3"; fi ) || return 1
+    plan_link_new "$1" "./$n"; rc=$?
+    if [ "$rc" -eq 0 ]; then plan_pinned_ok "$1" "./$n" "$3" || { rm -f "./$n"; exit 1; }
+    elif [ "$rc" -eq 1 ]; then plan_stage_link "$1" "./$n" "$3"; else exit 1; fi ) || return 1
   rm -f "$1"
 }
 # EXDEV: one exclusive open (noclobber on a name checked absent) under an unguessable name, linked, verified as above;
@@ -183,7 +195,7 @@ plan_stage_link() { # <staged> <./name> <physical folder> — runs inside plan_r
   case "$s" in *[!0-9a-f]*|'') return 1 ;; esac; [ "${#s}" -eq 16 ] || return 1   # an od failure never yields a guessable name
   t="./.stage.$s"
   [ ! -e "$2" ] && [ ! -L "$2" ] && [ ! -e "$t" ] && [ ! -L "$t" ] || return 1
-  ( set -C; cat "$1" > "$t" ) 2>/dev/null && [ -f "$t" ] && [ ! -L "$t" ] && ln -n "$t" "$2" 2>/dev/null; rc=$?
+  ( set -C; cat "$1" > "$t" ) 2>/dev/null && [ -f "$t" ] && [ ! -L "$t" ] && plan_link_new "$t" "$2"; rc=$?
   [ "$rc" -ne 0 ] || plan_pinned_ok "$t" "$2" "$3" || { rm -f "$2"; rc=1; }
   rm -f "$t"; return "$rc"
 }

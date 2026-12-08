@@ -351,15 +351,23 @@ pr_case_budget() {
   pr_rounds_of "$t" 20 3700
   qf="$(pr_qtw "$t" "$(jq -nc --arg s "$(printf 'é%.0s' $(seq 2000))" '{summary: $s}')")"
   [ "${qf#"$t/.specify/specs/pr/.questions/"}" != "$qf" ] && [ "$(wc -c < "$qf")" -le 8000 ] && grep -qF '## Round 20' "$qf" \
+    && [ "$(tail -n 1 "$qf" | cut -c 1-10)" = 'Full log: ' ] \
     || { bad "autonomy-followups/FR-001 (a) a 4,000-byte summary + 20 rounds: the placed file holds the tail, ≤ 8,000 bytes (got '$qf', $(wc -c < "$qf" 2>&1) bytes)"; x_fail=1; }
   rm -rf "$t/ld" "$t/.specify/specs/pr/.questions"; qf="$(pr_qtw "$t" "$(jq -nc --arg s "$(printf 'x%.0s' $(seq 7500))" '{summary: $s}')")"
   [ -f "$qf" ] && [ "$(wc -c < "$qf")" -le 8000 ] \
     || { bad "autonomy-followups/FR-001 (b) a 7,500-byte summary: the placed file stays ≤ 8,000 bytes (got '$qf', $(wc -c < "$qf" 2>&1) bytes)"; x_fail=1; }
+  # verify F3: four-byte characters — 1,990 leave the tail a budget <= 0, 2,000 are 8,000 bytes before jq's newline
+  local c; for c in 1990 2000; do
+    rm -rf "$t/ld" "$t/.specify/specs/pr/.questions"; qf="$(pr_qtw "$t" "$(jq -nc --arg s "$(printf '\360\235\220\261%.0s' $(seq "$c"))" '{summary: $s}')")"
+    [ -f "$qf" ] && [ "$(wc -c < "$qf")" -le 8000 ] \
+      || { bad "autonomy-followups/FR-001 (c) a $c-character four-byte summary: the placed file stays ≤ 8,000 bytes (got '$qf', $(wc -c < "$qf" 2>&1) bytes)"; x_fail=1; }
+  done
   rm -rf "$t"
 }
 x_fail=0; pr_case_budget
 [ "$x_fail" = 0 ] && ok "the tail is staged with the summary: 20 rounds and a 4,000-byte summary placed ≤ 8,000 bytes, a 7,500-byte summary too (autonomy-followups/FR-001)"
 pr_mut "autonomy-followups/FR-001 the byte budget ignores the summary" plan-review-lib.sh 's/7600 - /76000 - /' pr_case_budget
+pr_mut "autonomy-followups/FR-001 the staged text not capped at 8,000 bytes" spec-root-lib.sh 's/ | head -c 8000 > "\$f"/ > "$f"/' pr_case_budget
 pr_case_noappend() { # autonomy-followups/FR-001: no append to the question file remains in the launcher or its lib
   local h="${PR_HOOKS:-$REPO/hooks}" hit
   hit="$(grep -nE 'prr_append_question_tail|>>[[:space:]]*"\$QF"' "$h/session-launch.sh" "$h/plan-review-lib.sh" 2>&1)"
@@ -385,11 +393,16 @@ pr_case_h() {
   qf="$t/q.md"; printf 'é%.0s' $(seq 2000) > "$qf"
   pr_tail "$t" "$t/.specify/specs/pr" "$(( 7600 - $(wc -c < "$qf") ))" >> "$qf"
   [ "$(wc -c < "$qf")" -le 8000 ] && grep -qF '## Round 20' "$qf" || { bad "FR-009 (h) 20 rounds + a 2,000-é summary stay ≤ 8,000 bytes with the rounds shown (got $(wc -c < "$qf") bytes)"; x_fail=1; }
+  # HEF-63 verify F3 (autonomy-followups/FR-001): a budget the headers and the Full log line cannot fit prints nothing
+  o="$(pr_tail "$t" "$t/.specify/specs/pr" -361)"; [ -z "$o" ] || { bad "FR-009 (h) a budget <= 0 prints nothing (got $(printf '%s' "$o" | wc -c) bytes)"; x_fail=1; }
+  o="$(pr_tail "$t" "$(mktemp -d)" 10)"; [ -z "$o" ] || { bad "FR-009 (h) a note longer than the budget is not printed: '$o'"; x_fail=1; }
   rm -rf "$t"
 }
 x_fail=0; pr_case_h
 [ "$x_fail" = 0 ] && ok "the question tail: one note for a symlinked log or an outside spec dir, nothing without a log, ≤ 8,000 bytes with 20 rounds and a multibyte summary (FR-009)"
 pr_mut "FR-009 the byte budget cut dropped" plan-review-lib.sh 's/head -c "\$left"/cat/g' pr_case_h
+pr_mut "autonomy-followups/FR-001 a budget <= 0 still prints the headers" plan-review-lib.sh 's/\[ "\$left" -gt 0 \] || return 0/[ "$left" -gt 0 ] || left=0/' pr_case_h
+pr_mut "autonomy-followups/FR-001 a note ignores the budget" plan-review-lib.sh 's/ -gt "\$3" \] || printf/ -gt 99999 ] || printf/' pr_case_h
 rm -rf "$pr_bin" "$pr_cfg"
 
 # --- FR-011 the docs name the key, the subcommand, the lib and the log --------------------------------------------------

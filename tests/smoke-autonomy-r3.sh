@@ -222,7 +222,7 @@ if cmp -s "$au_t/srl-mut.sh" "$REPO/hooks/spec-root-lib.sh"; then bad "autonomy 
 else au_qw "$au_t/srl-mut.sh" dirlink >/dev/null; [ -n "$(ls -A "$au_t/q1/outside")" ] && au_mc=$((au_mc + 1)) \
   || { bad "mutation survived: the containment check removed, yet a symlinked .questions still wrote nothing outside (FR-007)"; au_fail=1; }; fi
 # the placement by hard link (Amendment A4): a mutant that writes to the name instead writes through a planted link
-sed 's/    if ln -n "\$1" "\.\/\$n" 2>\/dev\/null; then/    if cat "$1" > ".\/$n" 2>\/dev\/null; then/' "$REPO/hooks/spec-root-lib.sh" > "$au_t/srl-mut.sh"
+sed 's/    plan_link_new "\$1" "\.\/\$n"; rc=\$?/    cat "$1" > ".\/$n" 2>\/dev\/null; rc=$?/' "$REPO/hooks/spec-root-lib.sh" > "$au_t/srl-mut.sh"
 if cmp -s "$au_t/srl-mut.sh" "$REPO/hooks/spec-root-lib.sh"; then bad "autonomy mutation did not apply (spec-root-lib.sh): the hard-link placement"; au_fail=1
 else
   au_qw "$au_t/srl-mut.sh" filelink >/dev/null; [ "$(cat "$au_t/q1/protected")" != 'the person signed this' ] && au_mc=$((au_mc + 1)) \
@@ -278,6 +278,7 @@ au_pq() { # au_pq <spec-root-lib.sh> <case> [tail] [outcome JSON] → what plan_
   rm -rf -- "$T"; mkdir -p "$Q" "$T/outside" "$T/ld"; printf '*\n' > "$Q/.gitignore"
   case "$2" in
     swap) mkdir -p "$T/outside/q" ;;
+    dirname) n=$(date +%s); for i in 0 1 2 3 4 5 6 7 8 9; do mkdir "$Q/HEF-2.question-$((n + i)).md"; done ;;   # verify F2
     planted) mkfifo "$T/fifo"; cat "$T/fifo" > "$T/fifo-read" 2>/dev/null & echo $! > "$T/bgpid"
       ln -s "$T/fifo" "$Q/.stage.planted"; ln -s "$T/outside/x" "$Q/.stage.$$" ;;
   esac
@@ -289,6 +290,7 @@ au_pq() { # au_pq <spec-root-lib.sh> <case> [tail] [outcome JSON] → what plan_
       case "$c" in *moved) mv "$Q" "$T/outside/q" ;; esac
       command ln "$@" || return
       [ "$c" != replaced ] || { rm -f "$3"; printf 'other\n' > "$3"; }
+      [ "$c" != symlinked ] || { rm -f "$3"; command ln -s "$2" "$3"; }   # verify F5: a link to the staged file itself
     }
     od() { [ "$c" != od ] || return 1; command od "$@"; }
     cd() { # swap: .questions is a link to outside/q for the pinning cd alone, the real folder back right after
@@ -329,6 +331,16 @@ au_pq_kill 's/|| { rm -f "\$2"; rc=1; }/|| { rc=1; }/' xdevmoved "$AU_PQ_SAFE" "
 au_o="$(au_pq "$REPO/hooks/spec-root-lib.sh" replaced)"
 au_pq_led "$au_o" || { bad "replaced: a name that is not the staged file is no placement, the ledger copy is the question (autonomy-followups/FR-002) — got: $(head -c 200 <<<"$au_o")"; au_fail=1; }
 au_pq_kill 's/ && \[ "\$1" -ef "\$2" \]//' replaced '! au_pq_in "$au_o"' "the -ef check removed, yet a replaced name was still refused (FR-002)"
+# verify F5 (FR-002): the name replaced by a symlink to the staged file — -f and -ef follow it, only the not-a-link clause refuses
+au_o="$(au_pq "$REPO/hooks/spec-root-lib.sh" symlinked)"
+au_pq_led "$au_o" && [ "$(ls -A "$au_t/q6/wt/specs/x/.questions")" = .gitignore ] \
+  || { bad "symlinked: a link at the name, even to the staged file, is no placement and is removed (autonomy-followups/FR-002) — got: $(head -c 200 <<<"$au_o"); .questions: $(ls -A "$au_t/q6/wt/specs/x/.questions" 2>&1 | tr '\n' ' ')"; au_fail=1; }
+au_pq_kill 's/  \[ -f "\$2" \] && \[ ! -L "\$2" \] && /  [ -f "$2" ] \&\& /' symlinked '! au_pq_in "$au_o"' "the not-a-link check removed, yet a symlink at the name was still refused (FR-002)"
+# verify F2 (FR-003): a folder at the name — ln -n puts its link inside it; that link is removed, the ledger copy kept whole
+au_o="$(au_pq "$REPO/hooks/spec-root-lib.sh" dirname)"
+au_pq_led "$au_o" && [ -z "$(find "$au_t/q6/wt/specs/x/.questions" -mindepth 2)" ] && [ -n "$(find "$au_o" -links 1)" ] \
+  || { bad "dirname: a folder at the question's name keeps no link inside it, the ledger copy has one link (autonomy-followups/FR-003) — got: $(head -c 200 <<<"$au_o"); inside: $(find "$au_t/q6/wt/specs/x/.questions" -mindepth 2 | tr '\n' ' ')"; au_fail=1; }
+au_pq_kill 's/  \[ "\$1" -ef "\$in" \] && rm -f "\$in"/  :/' dirname '[ -z "$(find "$au_t/q6/wt/specs/x/.questions" -mindepth 2)" ]' "the undo of a link made inside a folder removed, yet the folder still held nothing (FR-003)"
 # R7 (FR-002): .questions swapped for a link outside at the pinning cd and swapped back — getcwd sees where it landed
 au_o="$(au_pq "$REPO/hooks/spec-root-lib.sh" swap)"
 au_pq_led "$au_o" && [ -z "$(au_pq_out)" ] \
@@ -358,7 +370,7 @@ sed 's/    || { rm -f "\$f"; return 1; }/    || { return 1; }/' "$REPO/hooks/spe
 if cmp -s "$au_t/srl-mut.sh" "$REPO/hooks/spec-root-lib.sh"; then bad "autonomy mutation did not apply (spec-root-lib.sh): the failed-jq cleanup"; au_fail=1
 else au_pq "$au_t/srl-mut.sh" plain "" 'not json' >/dev/null; [ -n "$(ls -A "$au_t/q6/ld")" ] && au_mc=$((au_mc + 1)) \
   || { bad "mutation survived: the failed-jq cleanup removed, yet the ledger folder was still left empty (FR-001)"; au_fail=1; }; fi
-[ "$au_fail" -eq 0 ] && ok "the question file is linked only inside the checked .questions: moved outside at the link (also across filesystems), replaced after it, or swapped at the cd, it stays in the ledger folder and nothing is left outside; EXDEV stage names are unguessable and refused without od; the tail is staged with the summary, a failed jq stages nothing; $au_mc mutations caught (autonomy-followups/FR-001..004)"
+[ "$au_fail" -eq 0 ] && ok "the question file is linked only inside the checked .questions: moved outside at the link (also across filesystems), replaced after it (by a file or a link), a folder at its name, or swapped at the cd, it stays in the ledger folder and nothing is left outside; EXDEV stage names are unguessable and refused without od; the tail is staged with the summary, a failed jq stages nothing; $au_mc mutations caught (autonomy-followups/FR-001..004)"
 
 # --- F23 and F24: a delegated revise reaches the planner as the orchestrator's, and keeps the open segment's cap ---------
 # autonomy-policy/FR-009

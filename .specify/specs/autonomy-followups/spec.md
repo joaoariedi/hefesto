@@ -118,7 +118,7 @@ every later block on that item reaches the person.
 |----|-----------|-------------------|
 | SC-001 | Each FR has a tier-1 smoke row citing it, and each row has a mutant the suite catches | `tests/smoke.sh` tier 1; the rows' mutation counts |
 | SC-002 | The flipped HEF-326 row and a new CLR `{kind: 2}` row both pass; reverting line 336 turns the suite red | smoke-autonomy-review.sh |
-| SC-003 | The FR-009 plan-review e2e (`pr_case_e2e`) still passes with the tail present, ≤ 8,000 bytes | smoke-plan-review.sh |
+| SC-003 | The HEF-21 plan-review e2e (its review-log tail requirement) (`pr_case_e2e`) still passes with the tail present, ≤ 8,000 bytes | smoke-plan-review.sh |
 | SC-004 | `bash -n`, shellcheck and the macOS static guard pass on every changed hook; changed files stay under 500 code lines and functions under 50 lines / CCN 10 | tier 1 + lizard delta gate |
 
 ## Out of scope

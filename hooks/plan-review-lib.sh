@@ -195,13 +195,16 @@ prr_main() {
 # (8,000 bytes, ledger-lanes.sh:114). The log is planner-written data: a symlink, or a spec dir outside the worktree,
 # gets one note line instead; a missing log (a planner from before this change) gets nothing.
 prr_question_tail() { # worktree spec-dir budget-bytes
-  local log="$2/$PRR_LOG_NAME" real wtr idx path left
+  local log="$2/$PRR_LOG_NAME" real wtr idx path left note=""
   real="$(cd "$2" 2>/dev/null && pwd -P)"; wtr="$(cd "$1" 2>/dev/null && pwd -P)"
-  [[ -n "$real" && -n "$wtr" && "$real/" == "$wtr/"* ]] || { printf '\n(review log not shown: %s is outside the worktree)\n' "$2"; return 0; }
-  [ -L "$log" ] && { printf '\n(review log not shown: %s is a symlink)\n' "$log"; return 0; }
+  if ! [[ -n "$real" && -n "$wtr" && "$real/" == "$wtr/"* ]]; then note="(review log not shown: $2 is outside the worktree)"
+  elif [ -L "$log" ]; then note="(review log not shown: $log is a symlink)"; fi
+  # HEF-63 verify F3: every line printed fits <budget>, a note too — a budget <= 0 (a long multibyte summary) prints
+  # nothing, where the headers and the Full log line once pushed the staged file past 8,000 bytes
+  if [ -n "$note" ]; then [ $(( $(printf '%s' "$note" | wc -c) + 2 )) -gt "$3" ] || printf '\n%s\n' "$note"; return 0; fi
   [ -f "$log" ] || return 0
   path="Full log: $log"
-  left=$(( $3 - $(printf '%s' "$path" | wc -c) - 64 )); [ "$left" -gt 0 ] || left=0   # 64 B: headers + newlines
+  left=$(( $3 - $(printf '%s' "$path" | wc -c) - 64 )); [ "$left" -gt 0 ] || return 0   # 64 B: headers + newlines
   idx="$(awk '/^## Segment /{buf=""} /^## Round /{buf=buf $0 "\n"} /^decision:/{buf=buf "  " $0 "\n"} END{printf "%s", buf}' "$log" | head -c "$left")"
   left=$(( left - $(printf '%s' "$idx" | wc -c) )); [ "$left" -gt 0 ] || left=0
   printf '\n## Review rounds\n%s\n' "$idx"
