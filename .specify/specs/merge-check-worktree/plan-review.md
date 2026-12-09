@@ -38,3 +38,12 @@ decision: no
 6. Rewrite 8b's hang fixture: a `git` wrapper first on PATH that sleeps on `fetch` (shared with SC-013), not an origin URL.
 7. `checkwt_filters_refuse`: `git config --local --includes --get-regexp …`, exit code above 1 → die. Split `checkwt_make` so each function stays at or under complexity 10.
 8. State whether `scope_fetch`'s origin fetch is under FR-015's 300 s bound; bound it in scope_fetch/train_fetch or amend R4's sentence.
+
+## Round 3 — 2026-12-09 — REVISE_PLAN
+decision: no
+1. Define `checkwt_repo_dir` for trains and make it fail closed: match each head's owner/repo against the board repos' origins (`am_origin_of`, case-insensitive), die on zero or more than one match; also die, or fetch there, when a head's repo is not one `train_fetch` fetched. State that SC-018's free-step-text train case is refused by `checkwt_cmds_ok` and that M18 turns that case red.
+2. Route auto-merge's origin fetch through `checkwt_bounded` and `checkwt_reason_text` (timeout → "timed out after 300 s", failure → git's last line) so Sketch 5 agrees with FR-005, FR-015 and R4. Print the git subcommand, not `-C`.
+3. Rewrite 8b/SC-020's wrapper to sleep only on the call under test: the refs/pull/<n>/head fetch for the lane case, the origin fetch for the auto-merge case; say which path each case drives.
+4. Give take's refusals a way out: the message and the merge row of commands/hef.orchestrate.md name `ledger.sh request <id> --merge --supersedes <aid>` (or the train form) for a refusal that cannot be retried; replace "the lane can retry" in API Contracts; add a CHANGELOG/docs line to upgrade with no merge or train action taken (the 1800 s heads_ok_at window).
+5. Extend SC-023 with two cases and two mutants: a filter defined in a file reached through [include] (mutant: --includes dropped); git config exiting above 1, forced by the fixture git wrapper (mutant: that exit read as "none").
+6. State in 8c/SC-021 how the prior EXIT trap is installed (e.g. a scratch hooks copy with a trap injected before automerge_merge, as tests/smoke-lane-driver-security.sh does for mutated copies).
