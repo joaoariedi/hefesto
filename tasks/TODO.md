@@ -610,3 +610,39 @@ each spot is how this class came back in three review rounds.
 - The heartbeat case at `tests/smoke-lane-driver-security.sh:254` is untested.
 
 **Done when:** each finding has a regression test that fails before the fix, and a mutant that is caught.
+
+## HEF-64 — the rest of HEF-61's and HEF-63's findings, and board text that hides its own tail
+
+Owner decision 2026-12-09: #240 (HEF-63) is merged at its rework cap, and these findings are fixed after 9.7.0. This
+text names the HTML-comment trick only in words. HEF-63's board text spelled it out, and hefesto's comment stripping
+then removed everything after it, so the planner never saw six of the nine findings.
+
+**Board text (new).** Item and RFC text is stripped of HTML comments before a planner reads it. An unclosed comment
+opener therefore silently removes the rest of the item. `status-board.sh --item` and `ledger.sh register` and
+`record` should warn when the stripped text differs from the raw text: name the line, and say how many characters
+were removed.
+
+**From HEF-61's last verify** (still open after #237 merged):
+1. **Hidden kind-1 question.** A kind-1 question is hidden by an HTML comment opener written with the comment's
+   closing characters run straight on (less-than, bang, two dashes, greater-than) in `hooks/ledger-autonomy.sh`
+   (about line 292). Every reader of question lines should share one parser, and kind 1 wins whenever its tag
+   appears on a question line or heading.
+2. **Wrapper programs.** The check in `hooks/ledger-autonomy-cmds.sh` (about line 24) looks only at the first word.
+   Walk every program position: after `ssh <host>`, and after each wrapper's own options.
+3. **Four test-integrity findings** from that verify's review (HEF-61's ledger verdicts, 2026-12-07).
+4. **Lizard misparses.** `questions_item` (`hooks/ledger-lanes.sh:124`) and two functions in
+   `tests/smoke-signatures.sh` are bash misparses that the delta gate counts. Restructure them so lizard reads them
+   correctly.
+
+**From HEF-63's last verify** (rework 3, at the cap):
+5. **The 8,000-byte cut.** In `plan_question_write` (`hooks/spec-root-lib.sh:151`) the cut can land inside a tag or
+   a multibyte character. Cut at a line boundary under 8,000 bytes, and keep a kind tag whole.
+6. **Leftover hard link.** `plan_link_new` (`hooks/spec-root-lib.sh:182`) checks for a folder at the name only after
+   linking, so a planner that wins the race leaves a hard link in its worktree. Close the window, or remove the link
+   whatever happens.
+7. **Untested guards.** FR-004's two guards on the cross-filesystem stage copy (`hooks/spec-root-lib.sh:202`) have no
+   tests.
+
+**Done when:**
+- each finding has a regression test that fails before the fix, and a mutant that is caught;
+- the board warning is shown for an item whose stripped text differs from its raw text.
