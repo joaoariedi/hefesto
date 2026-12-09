@@ -750,3 +750,27 @@ Owner decision 2026-12-09, reported by a production orchestrator lane. `orchestr
 - A PR that only adds under `[Unreleased]` passes.
 - A stale shared clone no longer fails a correct PR.
 - Each rule has a mutant that is caught.
+
+## HEF-68 — the commit hook's delta gates block a merge commit for files only the base changed
+
+Owner decision 2026-12-09 (kind: bug, in 10.0.2), reported by a production orchestrator lane. The complexity and
+file-length delta gates in `hooks/quality-before-commit.sh` (around `:193` and `:227`) compare each staged file with
+`HEAD:$f`. During a merge commit (a PR branch merging its base), HEAD is the branch, so a file the base changed is
+compared with the branch's old copy:
+- A file already over the limits on the base counts as "made worse by this commit", although the branch never
+  touched it.
+- Seen twice in one day: a test file at "0 -> 3 functions over the limits", and a module at "543 lines of code (limit
+  500; it had 457)", both the base's own.
+- A merge that auto-commits (no conflict) never runs the hook, so the same base merge passes or fails depending on
+  whether it conflicted.
+
+**Change:**
+- When `MERGE_HEAD` exists, a staged file identical to its `MERGE_HEAD` copy is never blocked by a delta gate.
+- Any other file is compared with the worse of its two parents' copies, so a branch's own growth is still judged.
+- Outside a merge, behaviour is unchanged.
+
+**Done when:**
+- A repo where the base has an over-limit file, and a branch merges the base: the merge commit passes.
+- On that branch, a commit that grows the file is still blocked.
+- A merge commit whose conflict resolution grows a file beyond both parents is blocked.
+- Each rule has a mutant that is caught.
