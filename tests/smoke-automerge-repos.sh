@@ -37,7 +37,7 @@ amx_repo() { # amx_repo <name> <base> <feature branches…> — a code repo besi
   git -C "$d" checkout -q "$base"; git clone -q "$d.git" "$amx_x/up-${d##*/}" 2>/dev/null   # the clone FakeGhPrRepos merges in
 }
 amx_repo ops dev o1 o2 o3 o4 o5 o6; amx_br ops "$AMX_BR"
-amx_repo ps main p1 p2 p3
+amx_repo ps main p1 p2 p3 p4 p5
 amx_repo api dev a1; amx_br api "$AMX_BR"
 amx_repo ps2 main
 # FakeGhPrRepos: the FakeGhPr shape (tests/smoke-automerge.sh) with one PR file per repo, $amx_x/pr-<repo>.json, keyed
@@ -109,7 +109,7 @@ amx_refused() { # amx_refused <label> <text the refusal names> <id> <ledger args
   cp "$amx_ld/$id.json" "$amx_x/before.json"
   o="$(amx "$@" 2>&1 </dev/null)" && { bad "$l must be refused"; x_fail=1; }
   grep -qF -- "$need" <<<"$o" || { bad "$l: the refusal must name '$need' — got: $(head -c 300 <<<"$o")"; x_fail=1; }
-  ! grep -qF -e INJ -e evil <<<"$o" || { bad "$l: the entry's repo value must never be echoed — got: $(head -c 300 <<<"$o")"; x_fail=1; }
+  ! grep -qF -e INJ -e evil -e SPOOF <<<"$o" || { bad "$l: the entry's repo value and its .id must never be echoed — got: $(head -c 300 <<<"$o")"; x_fail=1; }
   cmp -s "$amx_x/before.json" "$amx_ld/$id.json" || { bad "$l: a refused call must leave the entry byte-identical (events, blocked_on)"; x_fail=1; }
 }
 
@@ -158,7 +158,17 @@ amx_entry XB-3 3 o2 ops; amx_entry XB-4 4 p2 ps
 [ "$(amx merge-by --entry XB-4 2>/dev/null)" = person ] || { bad "merge-by --entry <ps> must be person (FR-005) — got '$(amx merge-by --entry XB-4 2>&1)'"; x_fail=1; }
 jq -e '.configured == "auto" and .effective == "person" and (.reason | contains("repo ps is merged by the person"))' <<<"$(amx merge-by --explain --entry XB-4 2>/dev/null)" >/dev/null 2>&1 \
   || { bad "merge-by --explain --entry <ps> must name ps in its reason (FR-005) — got $(amx merge-by --explain --entry XB-4 2>&1 | head -c 200)"; x_fail=1; }
-amx_entry XB-5 5 o2 ops '.repo = "evil"'; amx_entry XB-6 6 o2 ops '.repo = "INJ\nops"'
+# .id differs from the file name: the refusal names the validated id ARGUMENT, never the entry's own .id field
+amx_entry XB-5 5 o2 ops '.repo = "evil" | .id = "SPOOF-5"'; amx_entry XB-6 6 o2 ops '.repo = "INJ\nops" | .id = "SPOOF-6"'
+# the in-repo board: an entry recording any repo at all is refused the same way
+am_entry HEF-60 60 feat1 '.repo = "evil" | .id = "SPOOF-60"'; cp "$am_ld/HEF-60.json" "$amx_x/before.json"
+for amx_a in "merge-by --entry HEF-60" "automerge HEF-60"; do
+  # shellcheck disable=SC2086  # the arguments split on purpose
+  amx_o="$(am $amx_a 2>&1 </dev/null)" && { bad "in-repo $amx_a on repo evil must be refused (D4b)"; x_fail=1; }
+  { grep -qF "entry HEF-60 records a repo the board does not feed" <<<"$amx_o" && ! grep -qF -e evil -e SPOOF <<<"$amx_o"; } \
+    || { bad "in-repo $amx_a: the refusal must name HEF-60 and never the value or .id (D4b) — got: $(head -c 300 <<<"$amx_o")"; x_fail=1; }
+done
+cmp -s "$amx_x/before.json" "$am_ld/HEF-60.json" || { bad "an in-repo refused call must leave the entry byte-identical (D4b)"; x_fail=1; }
 amx_refused "merge-by --entry on an unfed repo" "entry XB-5 records a repo the board does not feed (ops, ps)" XB-5 merge-by --entry XB-5
 for amx_a in "merge-by --entry XB-6" "automerge XB-6" "automerge XB-6 --if-merged"; do
   # shellcheck disable=SC2086  # the arguments split on purpose
@@ -191,7 +201,20 @@ jq -e '.phase == "pr" and .blocked_on.kind == "human:merge"' "$amx_ld/XB-7.json"
 amx_o="$(amxl verify XB-8 2>&1)" || { bad "session-launch verify on the ops entry must pass — got: $(tail -c 300 <<<"$amx_o")"; x_fail=1; }
 jq -e '.phase == "pr" and .blocked_on == null' "$amx_ld/XB-8.json" >/dev/null 2>&1 \
   || { bad "verify on a granted repo's entry must leave it at pr unblocked (FR-006) — got $(jq -c '{phase, blocked_on}' "$amx_ld/XB-8.json")"; x_fail=1; }
-[ "$x_fail" -eq 0 ] && ok "session-launch verify from the board: the ps entry → pr, blocked human:merge; the ops entry → pr, unblocked (merge-auto-per-repo/FR-006)"
+# deploy: an entry left at pr UNBLOCKED (verified while its repo was pinned) whose repo is now the person's, and whose PR
+# a person merged by hand, is recorded merged — no babysitter launched over a merged PR (code review F3)
+amx_dmk() { # amx_dmk <id> <n> <branch> — at pr on ps, unblocked, its PR merged by hand into ps's origin main
+  amx_vmk "$1" "$2" "$3" ps; jq '.phase = "pr"' "$amx_ld/$1.json" > "$amx_x/e.json" && mv "$amx_x/e.json" "$amx_ld/$1.json"
+  git -C "$amx_x/up-ps" fetch -q origin && git -C "$amx_x/up-ps" checkout -q -B main origin/main \
+    && am_g "$amx_x/up-ps" merge -q --no-ff -m "Merge pull request #$2" "origin/$3" && git -C "$amx_x/up-ps" push -q origin main 2>/dev/null
+  amx_pr ps "$2" "$3" main; jq --arg m "$(git -C "$amx_x/up-ps" rev-parse HEAD)" '.state = "MERGED" | .mergeCommit = {oid: $m}' "$amx_x/pr-ps.json" > "$amx_x/p.json" && mv "$amx_x/p.json" "$amx_x/pr-ps.json"
+  : > "$am_t/claude.log"
+}
+amx_dmk XB-12 12 p4
+amx_o="$(amxl deploy XB-12 2>&1)" || { bad "session-launch deploy on a hand-merged person-repo entry must pass — got: $(tail -c 300 <<<"$amx_o")"; x_fail=1; }
+{ jq -e '.phase == "merged"' "$amx_ld/XB-12.json" >/dev/null 2>&1 && [ ! -s "$am_t/claude.log" ]; } \
+  || { bad "deploy must record a person's hand merge of an unblocked person-repo entry, launching no babysitter (FR-006) — entry $(jq -c '{phase, blocked_on}' "$amx_ld/XB-12.json"), claude calls: $(wc -l < "$am_t/claude.log")"; x_fail=1; }
+[ "$x_fail" -eq 0 ] && ok "session-launch verify from the board: the ps entry → pr, blocked human:merge; the ops entry → pr, unblocked; deploy records a hand merge of an unblocked ps entry with no babysitter (merge-auto-per-repo/FR-006)"
 
 # --- FR-001, FR-002, FR-009: a protected glob, and the misconfigurations that still refuse the whole preview -------------
 head_ "merge-auto-per-repo: a protected glob moves a repo to the person list; a misconfiguration refuses the preview (HEF-65 FR-001 FR-002 FR-009)"
@@ -332,8 +355,15 @@ amx_mut session-launch.sh 's/merge-by --entry "\$ID"/merge-by/'
 amx_vmk XB-11 11 p2 ps
 AM_SL="$amx_md/session-launch.sh" amxl verify XB-11 >/dev/null 2>&1
 amx_kill "FR-006: --entry dropped at the launcher — the ps entry left unblocked" eval 'jq -e ".phase == \"pr\" and .blocked_on == null" "$amx_ld/XB-11.json" >/dev/null 2>&1'
+amx_mut session-launch.sh 's/^    if \[ "\$MBY" != auto \] && \[ "\$DRY" != 1 \] && /    if false \&\& /'
+amx_dmk XB-13 13 p5; AM_SL="$amx_md/session-launch.sh" amxl deploy XB-13 >/dev/null 2>&1
+amx_kill "FR-006: the deploy's hand-merge record removed — a babysitter launched over the merged PR" eval '[ -s "$am_t/claude.log" ]'
+amx_mut ledger-automerge.sh 's/else \[ "\$nm" = . \]; fi \\$/else true; fi \\/'
+amx_kill "FR-005 (D4b): the in-repo membership test removed — repo evil passes in-repo" eval 'AM_LG="$amx_md/ledger.sh" am merge-by --entry HEF-60 >/dev/null 2>&1'
+amx_mut ledger-automerge.sh 's/entry \$2 records/entry $(jq -r .id <<<"$1") records/'
+amx_kill "FR-005 (D4b): the refusal echoes the entry .id — SPOOF reaches the output" eval 'grep -qF SPOOF-5 <<<"$(amxm merge-by --entry XB-5 2>&1)"'   # captured: under pipefail the refusal's exit 1 would mask the match
 # green restored: the real helpers on the same cases
 [ "$(amx merge-by --entry XB-4 2>/dev/null)" = person ] && ! amx merge-by --entry XB-5 >/dev/null 2>&1 && [ "$(amx merge-by 2>/dev/null)" = auto ] \
   || { bad "the real helpers must be green again after the mutants"; x_fail=1; }
 for amx_r in ops ps; do git -C "$amx_x/$amx_r" worktree prune 2>/dev/null; done
-[ "$x_fail" -eq 0 ] && ok "merge-auto-per-repo mutations: $amx_mc of 12 caught — person row forced off, the old refusal, the skip reason, the --entry narrowing, grep -x membership, no membership, validation behind the short-circuit, the whole-preview compare, repos dropped from it, the no-eligible guard, unpinned check vetting, the launcher's --entry (merge-auto-per-repo/FR-011)"
+[ "$x_fail" -eq 0 ] && ok "merge-auto-per-repo mutations: $amx_mc of 15 caught — person row forced off, the old refusal, the skip reason, the --entry narrowing, grep -x membership, no membership, validation behind the short-circuit, the whole-preview compare, repos dropped from it, the no-eligible guard, unpinned check vetting, the launcher's --entry, the deploy's hand-merge record, the in-repo membership, the .id echo (merge-auto-per-repo/FR-011)"

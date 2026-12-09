@@ -217,9 +217,10 @@ merge_by_resolve() { # sets MB_CONF, MB_EFF, MB_WHY; dies on a value that is not
 am_entry_repo() { # $1 entry, $2 the validated id argument → its repo name, only when the board feeds it; else die (D4b)
   # a ledger field is sandbox-writable: an EXACT membership test (no pipe, so a multi-line .repo never matches one of
   # its lines), and neither .repo nor the entry's .id is echoed — only the id argument (HEF-65 plan round 3, change 2)
-  local nm; nm=$(jq -r '.repo // "."' <<<"$1")
+  local nm fed; nm=$(jq -r '.repo // "."' <<<"$1")
+  fed=$(repo_names); [ -n "$fed" ] || fed="an in-repo board feeds only its own repo — no .repo"
   if is_external; then jq -e --arg n "$nm" '.repos | has($n)' <<<"$BCTX" >/dev/null 2>&1; else [ "$nm" = . ]; fi \
-    || die "ledger: entry $2 records a repo the board does not feed ($(repo_names))"
+    || die "ledger: entry $2 records a repo the board does not feed ($fed)"
   printf '%s\n' "$nm"
 }
 am_person_why() { # $1 repo name, $2 the grant → why a person merges that repo's PRs (HEF-65 FR-004, FR-005)
