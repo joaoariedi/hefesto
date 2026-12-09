@@ -18,3 +18,12 @@ decision: yes
 11. [DECISION] FR-010 keeps existing merge-auto grants valid although their unsandboxed checks now run in the PR's tree: keep that, or change the preview so the person re-grants once.
 
 ## Segment — person answer — 2026-12-09 — cap 3
+
+## Round 1 — 2026-12-09 — REVISE_PLAN
+decision: no
+1. Replace fix 4's whole-word equality: for kind merge|train only, take requires every non-`gh pr merge` command of a repo to contain that repo's derived path as a path prefix (`<root>/<name>` then end of word or `/`) and dies otherwise — accepts `{repo_path}/sub` and `--flag={repo_path}`, refuses another hefesto-checks path, and refuses a pre-upgrade or hand-written action instead of running it in the shared clone. Define `checkwt_for_repo` or drop it.
+2. Gate `checkwt_for_action`, `checkwt_verify_action` and `checkwt_drop_action` on scope.kind merge|train, as `scope_fetch` does, and read commands with the string-or-object form `train_heads` uses.
+3. Add criteria and mutants (SC-017+, M17+) for: take rollback when a later repo fails; the scope-path refusal of change 1; heads re-verification (missing tree, wrong HEAD; merge and train outcomes); the 300 s bound (124 → "timed out after 300 s", tree gone); the chained EXIT trap (prior trap still runs, tree gone on an am_block exit); `checkwt_reason_text` (control characters, > 300 chars). Scope-path and sanitiser cases in tests/smoke-checkwt-security.sh; timeout cases use the scratch-hooks run-bounded.sh shim (tests/smoke-lane-driver-security.sh:107-114).
+4. Add a Risks row and a security criterion for the unsandboxed checkout: a post-checkout hook planted in the clone's .git/hooks must not run at take or in auto-merge (mutant: neutral pins dropped for worktree add). Record the position on filter drivers — neutralise or refuse `filter.*.smudge|process` from the clone's local config for the worktree add, leave global config alone, extend the lane-lib comment to name the checkout class.
+5. Complete the file list: the five helper functions the sketches use (checkwt_repo_dir, checkwt_for_repo, checkwt_drop_list, checkwt_am_cleanup, checkwt_trap_chain), plus commands/hef.orchestrate.md:256-257, docs/install.md:402-403 and docs/architecture.md:176 for the new pinned field.
+6. Correct R5's count (about 311 code lines today) and keep the stop-and-report threshold.
