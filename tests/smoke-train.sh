@@ -20,8 +20,10 @@ head_ "Release train: request --train drafts one action over the repos in order;
 x_fail=0
 tr_t="$(cd "$(mktemp -d)" && pwd -P)"; tr_g() { git -C "$1" -c user.email=t@t -c user.name=t "${@:2}"; }
 for tr_r in api ui; do   # each repo: origin with dev, stg, main; dev one commit ahead (the promotion PR's head)
+  # HEF-67: origin is acme/<repo> on GitHub (rewritten to the bare repo), since take resolves a train head's repo by origin
   git init -q --bare -b main "$tr_t/$tr_r.git" && git init -q -b main "$tr_t/$tr_r" && tr_g "$tr_t/$tr_r" commit -q --allow-empty -m init \
-    && git -C "$tr_t/$tr_r" remote add origin "$tr_t/$tr_r.git" && git -C "$tr_t/$tr_r" branch stg && git -C "$tr_t/$tr_r" checkout -q -b dev \
+    && git -C "$tr_t/$tr_r" remote add origin "https://github.com/acme/$tr_r.git" && git -C "$tr_t/$tr_r" config "url.$tr_t/$tr_r.git.insteadOf" "https://github.com/acme/$tr_r.git" \
+    && git -C "$tr_t/$tr_r" branch stg && git -C "$tr_t/$tr_r" checkout -q -b dev \
     && tr_g "$tr_t/$tr_r" commit -q --allow-empty -m "$tr_r change" && git -C "$tr_t/$tr_r" push -q origin main stg dev 2>/dev/null \
     && git -C "$tr_t/$tr_r" checkout -q main
 done
@@ -84,7 +86,8 @@ cp "$tr_t/ps.json" "$tr_b/.claude/project-status.json"
 [ -z "$(find "$tr_ld/actions" -name 'OP-1-A*.json' 2>/dev/null)" ] || { bad "a refused train request must write no action"; x_fail=1; }
 # FR-019: per repo in order — state, the checks (-C {repo_path}, {base} = the env), the pinned merge — each gated by after_step
 tr_ok "request OP-1 --train app" request OP-1 --to repo-deployer --train app --env stg --pr api=5 --pr ui=6
-tr_ca="changelog-check.sh -C $tr_t/api placement --base origin/stg"; tr_cu="changelog-check.sh -C $tr_t/ui placement --base origin/stg"
+# HEF-67: {repo_path} is each repo's merge check worktree at its pinned head
+tr_ca="changelog-check.sh -C $tr_t/api/.git/hefesto-checks/$tr_api placement --base origin/stg"; tr_cu="changelog-check.sh -C $tr_t/ui/.git/hefesto-checks/$tr_ui placement --base origin/stg"
 tr_ma="gh pr merge 5 -R acme/api --merge --match-head-commit $tr_api"; tr_mu="gh pr merge 6 -R acme/ui --merge --match-head-commit $tr_ui"
 jq -e --arg ca "$tr_ca" --arg cu "$tr_cu" --arg ma "$tr_ma" --arg mu "$tr_mu" --arg a "$tr_api" --arg u "$tr_ui" '.status == "pending"
   and .scope.kind == "train" and .scope.irreversible == true and .scope.heads == {"acme/api#5": $a, "acme/ui#6": $u}
@@ -121,6 +124,10 @@ printf '#!/bin/sh\ntouch %s/ESCAPED\nexit 1\n' "$tr_t" > "$tr_t/canary.sh"; chmo
 git -C "$tr_t/api" config remote.origin.uploadpack "$tr_t/canary.sh"
 git -C "$tr_t/api" fetch -q origin >/dev/null 2>&1; [ -f "$tr_t/ESCAPED" ] || { bad "the uploadpack canary did not fire on a plain fetch — the fixture is dead"; x_fail=1; }; rm -f "$tr_t/ESCAPED"
 tr_ok "take OP-1-A1" action take OP-1-A1; tr_fresh take
+for tr_r in api ui; do   # HEF-67: one check worktree per train repo, at that repo's pinned head
+  tr_h="$(tr_sha "$tr_r" dev)"; [ "$(git -C "$tr_t/$tr_r/.git/hefesto-checks/$tr_h" rev-parse HEAD 2>/dev/null)" = "$tr_h" ] \
+    || { bad "take on a train with checks must create $tr_r's check worktree at its pinned head (merge-check-worktree/FR-001)"; x_fail=1; }
+done
 [ ! -f "$tr_t/ESCAPED" ] || { bad "take's git fetch ran the repository's remote.origin.uploadpack — a way out of the sandbox"; x_fail=1; }
 git -C "$tr_t/api" config --unset remote.origin.uploadpack
 # and the ext:: transport (what a url.*.insteadOf would rewrite origin to) and core.sshCommand never run under it
@@ -185,6 +192,7 @@ tr_ok "done once both merge commits are in stg" action "done" OP-1-A1 --evidence
 [ ! -f "$tr_t/ESCAPED" ] || { bad "a train done's git fetch ran the repository's remote.origin.uploadpack"; x_fail=1; }
 git -C "$tr_t/api" config --unset remote.origin.uploadpack
 jq -e '.status == "done"' "$tr_ld/actions/OP-1-A1.json" >/dev/null 2>&1 || { bad "the train action must be done"; x_fail=1; }
+[ ! -e "$tr_t/api/.git/hefesto-checks/$tr_api" ] && [ ! -e "$tr_t/ui/.git/hefesto-checks/$tr_ui" ] || { bad "a train's done must remove every check worktree (merge-check-worktree/FR-004)"; x_fail=1; }
 jq -e '.phase == "queued"' "$tr_ld/OP-1.json" >/dev/null 2>&1 || { bad "a train's done must move no phase — got: $(jq -c .phase "$tr_ld/OP-1.json")"; x_fail=1; }
 jq -e '.phase == "pr"' "$tr_ld/HEF-1.json" >/dev/null 2>&1 || { bad "a train's done must move no item's phase"; x_fail=1; }
 rm -rf -- "${tr_t:?}"; rm -f "$HOME"/.cache/hefesto/sessions/sid-tr-*-0001.json

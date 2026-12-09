@@ -184,6 +184,7 @@ action_cmd() { # $1 verb, then its arguments; globals: AID set by the caller
       [ "$(jq -r .to <<<"$r")" = "$(jq -r .to <<<"$a")" ] || die "ledger action take $AID: the approval names another lane"
       [ "$(jq -r '.consumed_at // empty' <<<"$r")" = "" ] || die "ledger action take $AID: the approval was already used ($(jq -r .consumed_by <<<"$r")) — one approval, one use"
       scope_fetch "$a" take   # note 10: a merge's base is never stale (ledger-recipes.sh)
+      checkwt_for_action "$a" take   # HEF-67: the checks' worktree at each pinned head; dies (approval unused) on a refusal
       jq '.status = "taken" | .taken_at = (now | todate)' <<<"$a" | action_put "$AID" || exit 1
       echo "$AID taken — check the heads first (action heads $AID), then follow the steps exactly; stop at any stop check" ;;
     heads)
@@ -201,6 +202,7 @@ action_cmd() { # $1 verb, then its arguments; globals: AID set by the caller
         die "ledger action heads $AID: head differs — $bad. The merge action is stopped; $(jq -r .entry <<<"$a") stays on human:merge"
       fi
       [ -z "$bad" ] || die "ledger action heads $AID: head differs — $bad. Stop: ledger.sh action stop $AID --step 0 --reason-file <file>"
+      checkwt_verify_action "$a"   # HEF-67 FR-014: the command rule again, and each worktree still at its pinned head
       jq '.heads_ok_at = (now | todate)' <<<"$a" | action_put "$AID" || exit 1
       echo "$AID heads match ($(jq -r '.scope.heads | length' <<<"$a")) — go on with the steps" ;;
     step|done|stop)
@@ -221,10 +223,10 @@ action_cmd() { # $1 verb, then its arguments; globals: AID set by the caller
               echo "$AID step $n recorded" ;;
         done) merge_done "$a"   # FR-021: a merge action's done records the merge, or is refused (ledger-recipes.sh)
               jq --rawfile t "$f" '.status = "done" | .outcome = {kind: "done", evidence: $t, at: (now | todate)}' <<<"$a" | action_put "$AID" || exit 1
-              store_consume "$AID" "done"; echo "$AID done — ring the orchestrator" ;;
+              store_consume "$AID" "done"; checkwt_drop_action "$a"; echo "$AID done — ring the orchestrator" ;;
         stop) [[ "$n" =~ ^(0|[1-9][0-9]*)$ ]] || die "ledger action stop $AID --step <n>: the step where it stopped, with no leading zero (got '$n')"
               jq --argjson n "$n" --rawfile t "$f" '.status = "stopped" | .outcome = {kind: "stopped", step: $n, reason: $t, at: (now | todate)}' <<<"$a" | action_put "$AID" || exit 1
-              store_consume "$AID" "stopped at step $n"; local fw="" nx="the orchestrator asks the person again"
+              store_consume "$AID" "stopped at step $n"; checkwt_drop_action "$a"; local fw="" nx="the orchestrator asks the person again"
               # merge-forward FR-007: --block conflict sends the entry back to the build stage — after the stop is
               # written, in a subshell, so a refusal is a note in the event and the closing line, never the verb's end (D14)
               if [ -n "$blk" ]; then

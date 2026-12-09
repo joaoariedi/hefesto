@@ -66,7 +66,8 @@ mg_approve() { # mg_approve <aid>: the person's Merge answer (irreversible, so c
   mg approve "$1" --sha "${h:0:8}" --to repo-deployer --title "$(jq -r .scope.title "$mg_ld/actions/$1.json")" --irreversible-confirmed --reviewed-by-human --by Ana </dev/null 2>&1
 }
 mg_merge="gh pr merge 7 -R acme/app --merge --match-head-commit $mg_head"
-mg_check="changelog-check.sh -C $mg_w placement --base origin/main"
+# HEF-67: {repo_path} is the merge check worktree at the pinned head, never the shared clone
+mg_wt="$mg_w/.git/hefesto-checks/$mg_head"; mg_check="changelog-check.sh -C $mg_wt placement --base origin/main"
 
 # FR-020: the head pinned through gh_bin; step 1 the state, the checks substituted (note 16) after step 1, then only
 # the merge, after the last check
@@ -96,6 +97,7 @@ done
 mg_up="$mg_t/up"; git clone -q "$mg_t/origin.git" "$mg_up" && mg_g "$mg_up" commit -q --allow-empty -m "base moved" && git -C "$mg_up" push -q origin main 2>/dev/null
 mg_pr 7 feat "$mg_head"; mg_ok "take HEF-1-A1" action take HEF-1-A1
 [ "$(git -C "$mg_w" rev-parse origin/main)" = "$(git -C "$mg_up" rev-parse main)" ] || { bad "action take on a merge action must git fetch --prune origin in the repo (note 10)"; x_fail=1; }
+[ "$(git -C "$mg_wt" rev-parse HEAD 2>/dev/null)" = "$mg_head" ] || { bad "action take on a merge action with checks must create the check worktree at the pinned head (HEF-67 merge-check-worktree/FR-001)"; x_fail=1; }
 mg_ok "heads HEF-1-A1" action heads HEF-1-A1
 mkdir -p "$HOME/.cache/hefesto/sessions"
 jq -nc --arg l "$mg_ld" '{title: "repo-deployer", role: "deploy", name: "repo-deployer", lanes: true, worker: false,
@@ -149,6 +151,7 @@ jq -e --arg m "$mg_mc" '.phase == "merged" and .blocked_on == null and .pr.merge
   "$mg_ld/HEF-1.json" >/dev/null 2>&1 \
   || { bad "a merge action's done must stamp the PR's merge commit, clear human:merge and advance to merged (FR-021) — got: $(jq -c '{phase, blocked_on, pr}' "$mg_ld/HEF-1.json" | head -c 400)"; x_fail=1; }
 jq -e '.status == "done"' "$mg_ld/actions/HEF-1-A1.json" >/dev/null 2>&1 || { bad "the merge action must be done"; x_fail=1; }
+[ ! -e "$mg_wt" ] || { bad "action done must remove the merge check worktree (HEF-67 merge-check-worktree/FR-004)"; x_fail=1; }
 
 # FR-023: a moved head stops the action before the merge — heads stops it at step 0, and the ENTRY carries
 # "head moved from <a> to <b>" while it stays on human:merge (T021 verifier: only the action recorded it)
@@ -193,7 +196,9 @@ mg_o="$(mg_approve HEF-3-A1)" || { bad "approve HEF-3-A1 must pass — got: $(he
 mg_ok "take HEF-3-A1" action take HEF-3-A1
 mg_no "stop --block with another kind" "conflict" action stop HEF-3-A1 --step 1 --block ci --reason-file "$mg_t/ev.md"
 printf 'pr-watch.sh state: conflict\n' > "$mg_t/conflict.md"; mg_pr 9 feat3 "$(mg_sha feat3)" OPEN DIRTY
+[ -d "$mg_w/.git/hefesto-checks/$(mg_sha feat3)" ] || { bad "take HEF-3-A1 must create its check worktree (HEF-67)"; x_fail=1; }
 mg_ok "stop --block conflict" action stop HEF-3-A1 --step 1 --block conflict --reason-file "$mg_t/conflict.md"
+[ ! -e "$mg_w/.git/hefesto-checks/$(mg_sha feat3)" ] || { bad "action stop must remove the merge check worktree (HEF-67 merge-check-worktree/FR-004)"; x_fail=1; }
 jq -e '.phase == "implement" and .blocked_on == null and .forwards[0].verdict == "conflict"' "$mg_ld/HEF-3.json" >/dev/null 2>&1 \
   || { bad "action stop --block conflict must send the entry back to the build stage — phase implement (FR-023, merge-forward/FR-007) — got: $(jq -c '{phase, blocked_on}' "$mg_ld/HEF-3.json")"; x_fail=1; }
 rm -rf -- "${mg_t:?}"; rm -f "$HOME"/.cache/hefesto/sessions/sid-mg-*-0001.json

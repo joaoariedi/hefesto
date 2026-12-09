@@ -250,7 +250,9 @@ once.
 - **Merges by the deployer.** With `"merge_by": "lane"` under `orchestrate`, the merge form gains **Merge**: the
   deployer re-reads the PR (clean, CI green, head still the SHA you saw), runs your `orchestrate.merge.checks` (for
   instance `changelog-check.sh -C {repo_path} placement --base origin/{base}`, by absolute path), then merges with a
-  merge commit at that exact head and records it. A head that moved or a red check comes back to you as a form; a
+  merge commit at that exact head and records it. `{repo_path}` is a temporary worktree of the PR at that head, not
+  your shared clone, so every lane merge check must name `{repo_path}` (a check that does not is refused when the
+  merge is drafted). A head that moved or a red check comes back to you as a form; a
   conflict goes back to the builder (below). One merge per repository at a time. The default, `"merge_by": "person"`,
   is unchanged: you merge on GitHub. Either way every PR waiting for you is in **one** merge form per pass: tick the
   ones to merge (up to 16, oldest first), the rest wait for the next pass.
@@ -281,9 +283,12 @@ once.
 **Security in one paragraph.** The lanes keep Claude Code's sandbox, and commands inside it run without asking.
 Outside it run only hefesto's own helpers, `gh` and the commands you added with `--unsandboxed-command`, each called
 as one plain command; in a four-lane project those added commands run only as an approved action. Under
-`"merge_by": "auto"` your granted merge checks run outside it too, in the repo's folder — so their program must be a
-bare name on PATH, or an absolute path in hefesto's hooks folder or a system bin folder (`/usr/bin` …) — a
-`./script` or any other file a lane could edit is refused. The ledger, your approvals and
+`"merge_by": "auto"` your granted merge checks run outside it too, in a worktree of the PR's pinned head — so they
+read the PR's own files (a bare `npm test` runs the PR's scripts), and their program must be a bare name on PATH, or
+an absolute path in hefesto's hooks folder or a system bin folder (`/usr/bin` …) — a `./script` or any other file a
+lane could edit is refused. A grant given before checks ran in the PR's worktree no longer matches: sign it once
+more. A lane merge check whose program you added with `--unsandboxed-command` likewise reads the PR's tree outside
+the sandbox. The ledger, your approvals and
 the record of which session is which lane live in `~/.cache/hefesto`, where no sandboxed command and no file edit
 can reach them. The commands that record your decisions run only in the orchestrator, behind a dialog, and
 `gh pr merge` never runs without an approved action or your dialog. A lane reads item and RFC text that others

@@ -121,6 +121,8 @@ merge_scope() { # $1 entry JSON → the drafted scope as one JSON line: state, c
   sha=$("$GH" pr view "$n" -R "$r" --json headRefOid -q .headRefOid 2>/dev/null) || die "ledger request $ID --merge: gh cannot read $r#$n — fails closed"
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "ledger request $ID --merge: gh gave '$sha' as $r#$n's head, not a 40-hex sha"
   ch=$(merge_checks_get) || exit 1; ctx=$(merge_repo_ctx "$1") || exit 1; IFS=$'\t' read -r rp base <<<"$ctx"
+  # HEF-67 FR-001, FR-009, FR-011: with checks, {repo_path} is the worktree at the pinned head, never the shared clone
+  if [ "$(jq 'length' <<<"$ch")" -gt 0 ]; then merge_checks_name_repo_path "$ch" --merge; rp=$(checkwt_path "$rp" "$sha") || exit 1; fi
   check_path_plain "$rp" "--merge"
   # shellcheck disable=SC2016  # a jq program
   out=$(jq -nc --arg n "$n" --arg r "$r" --arg s "$sha" --arg rp "$rp" --arg b "$base" --arg repo "$(jq -r '.repo // empty' <<<"$1")" --argjson ch "$ch" '
@@ -184,12 +186,13 @@ train_fetch() { # $1 action JSON, $2 verb
     [ -n "$p" ] || die "ledger action $2 $AID: the train names repo '$nm', which the board does not feed ($(repo_names)) — the action does not go on"
     ( cd "$p" && hef_fetch_origin >/dev/null 2>&1 ) \
       || die "ledger action $2 $AID: git fetch --prune origin failed in $nm ($p) — its checks would see a stale base, so the action does not go on"
-  done < <(jq -r '.scope.steps[] | capture("^(?<n>[a-z0-9_-]+): state — ").n' <<<"$1")
+  done < <(checkwt_train_names "$1")   # one jq, shared with the merge check worktrees' not-fetched check (HEF-67 R10)
 }
 merge_stop() { # $1 action JSON, $2 step, $3 reason, $4 evidence — the action stops and its approval is used up
   jq --argjson n "$2" --arg r "$3" --arg t "$4" '.status = "stopped" | .outcome = {kind: "stopped", step: $n, reason: $r, evidence: $t, at: (now | todate)}' <<<"$1" \
     | action_put "$AID" || exit 1
   store_consume "$AID" "stopped at step $2 ($3)"
+  checkwt_drop_action "$1"   # HEF-67 FR-004: a stopped merge keeps no check worktree
   merge_stop_event "$1" "$AID stopped at step $2: $3"
 }
 # FR-023: a stopped merge returns its entry to human:merge WITH the evidence — the entry, not only the action, says why
@@ -308,6 +311,7 @@ check_path_plain() { # $1 repo path, $2 the request flag → returns, or dies na
 train_part() { # $1 scope so far, $2 board repo, $3 PR n, $4 env, $5 checks JSON → the scope with this repo's steps appended
   local h p r sha; h=$(train_repo_head "$2" "$3" "$4") || exit 1; IFS=$'\t' read -r p r sha <<<"$h"
   check_path_plain "$p" "--train"
+  [ "$(jq 'length' <<<"$5")" = 0 ] || { p=$(checkwt_path "$p" "$sha") || exit 1; check_path_plain "$p" "--train"; }   # HEF-67 FR-001
   # shellcheck disable=SC2016  # a jq program
   jq -c --arg nm "$2" --arg n "$3" --arg r "$r" --arg s "$sha" --arg rp "$p" --arg b "$4" --argjson ch "$5" '
     ($ch | map(gsub("\\{repo_path\\}"; $rp) | gsub("\\{base\\}"; $b))) as $c | (.steps | length + 1) as $st
@@ -321,7 +325,7 @@ train_scope() { # $1 train, $2 env, $3 the --pr list → the drafted scope as on
   repos=$(train_repos_get "$1") || exit 1; train_prs_ok "$repos" "$3"
   [[ "$2" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]{0,63}$ ]] || die "ledger request $ID --train $1: --env must be a branch name of the repos' model (got '$2')"
   gh_present || die "ledger request $ID --train $1: gh is not installed — the heads cannot be pinned, so no train is drafted"
-  ch=$(merge_checks_get) || exit 1
+  ch=$(merge_checks_get) || exit 1; merge_checks_name_repo_path "$ch" "--train $1"   # HEF-67 FR-011
   out=$(jq -nc --arg t "$1" --arg e "$2" '{kind: "train", repo: null, pr: null, title: "promote \($t) to \($e)", heads: {}, steps: [], commands: [], expects: [],
     stop_checks: ["each repo is mergeable before its own merge", "the heads are unchanged", "every check passes", "a failed repo stops the train before the next"],
     not_covered: ["any gh write but these merges", "a push", "an item phase: items reach released through deployed"], irreversible: true}')
@@ -382,4 +386,170 @@ train_done() { # $1 action JSON — returns when every head is merged into its P
   local hs nm n r sha
   hs=$(train_heads "$1") || die "ledger action done $AID: the train's scope names no pinned merge — not a train this ledger drafted"
   while IFS=$'\t' read -r nm n r sha; do pr_merge_evidence "$nm" "$r" "$n" "$sha" || exit 1; done <<<"$hs"
+}
+
+# --- merge check worktrees (HEF-67) -----------------------------------------------------------------------------------
+# A merge check reads {repo_path}. Bound to the shared clone, it judged whatever the clone had checked out, never the
+# PR (a clone 255 commits behind failed a correct PR; after a fast-forward it compared the base with itself). So every
+# merge check runs in a DETACHED worktree at the PR's pinned head, under <git-common-dir>/hefesto-checks/ — outside the
+# clone's working tree, so its branch, index and files never change (FR-008). <sha40> for a lane merge or train (the
+# path is bound at request, inside the hashed scope), auto-<sha40>-<pid> for auto-merge (bound at run time). Only that
+# directory is ever removed from, and only entries named in those two shapes that are not links (plan fix 1).
+checkwt_root() { # $1 repo dir → <common>/hefesto-checks (may not exist yet); rc 1 with the reason on stdout
+  local c r; c=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && c=$(cd "$c" && pwd -P) \
+    || { echo "$1 is not a git repository"; return 1; }
+  r="$c/hefesto-checks"; [ -e "$r" ] || [ -L "$r" ] || { echo "$r"; return 0; }
+  [ -d "$r" ] && [ ! -L "$r" ] && [ "$(cd "$r" && pwd -P)" = "$r" ] || { echo "$r is not hefesto's own directory (a link, or not a directory)"; return 1; }
+  echo "$r"
+}
+checkwt_path() { # $1 repo dir, $2 sha40, [$3 auto] → the worktree path; dies naming the repo and why (never an empty path)
+  local r; r=$(checkwt_root "$1") || die "merge check worktree: cannot place one in $1: $r"
+  if [ "${3:-}" = auto ]; then echo "$r/auto-$2-$$"; else echo "$r/$2"; fi
+}
+checkwt_name_ok() { [[ "$1" =~ ^([0-9a-f]{40}|auto-[0-9a-f]{40}-[0-9]+)$ ]]; }
+checkwt_re() { sed 's/[.+]/\\&/g' <<<"$1"; }   # a check_path_plain path, escaped for grep -E
+# The ONE sanitiser for every git stderr this section relays (the HEF-59 round-3 lesson): last non-blank line, no
+# control characters, at most 300 characters (FR-005, SC-022).
+checkwt_reason_text() { local l; l=$(sed '/^[[:space:]]*$/d' <<<"$1" | tail -n 1 | tr -d '[:cntrl:]'); printf '%s\n' "${l:0:300}"; }
+checkwt_bounded() { # $1 repo dir, $2 git subcommand, args… → one git call under the 300 s bound; prints the reason on failure
+  local d="$1" out rc; shift; out=$("$AM_TIMEOUT" 300 git -C "$d" "$@" 2>&1 >/dev/null); rc=$?
+  [ "$rc" = 0 ] && return 0
+  [ "$rc" = 124 ] && { echo "git $1 timed out after 300 s"; return 1; }   # $1 is the subcommand now, never -C
+  echo "${out:-git $1 failed (exit $rc)}"; return 1                       # callers pass it through checkwt_reason_text
+}
+# FR-016: the checkout writes PR content outside the sandbox. Hooks are neutralised process-wide (ledger.sh runs
+# hef_git_neutral); a filter driver cannot be pinned by key (its name is free), so one in the clone's LOCAL config,
+# includes followed, refuses — the PR's .gitattributes could select it. The person's global config is left alone.
+checkwt_filters_refuse() { # $1 repo dir → returns, or dies naming the key (or that the config cannot be read)
+  local out rc; out=$(git -C "$1" config --local --includes --get-regexp '^filter\..*\.(smudge|process)$' 2>&1); rc=$?
+  [ "$rc" = 1 ] && return 0
+  [ "$rc" = 0 ] && die "the clone's local config defines $(head -n 1 <<<"$out" | cut -d' ' -f1) — a PR's .gitattributes could run it outside the sandbox; move it to your global config or remove it"
+  die "cannot read the clone's config in $1: $(checkwt_reason_text "$out")"
+}
+checkwt_commit_ensure() { # $1 repo dir, $2 sha40, $3 PR n → 0 when the commit is local (fetching refs/pull/<n>/head if not)
+  git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null && return 0
+  checkwt_bounded "$1" fetch --upload-pack=git-upload-pack origin "refs/pull/$3/head" || return 1
+  git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null || { echo "the PR ref refs/pull/$3/head does not carry $2"; return 1; }
+}
+checkwt_add_verify() { # $1 repo dir, $2 sha40, $3 path → 0 when the worktree is at exactly the pinned sha (FR-003)
+  checkwt_bounded "$1" worktree add --detach "$3" "$2" || return 1
+  [ "$(git -C "$3" rev-parse HEAD 2>/dev/null)" = "$2" ] || { echo "the worktree's HEAD is not the pinned head $2"; return 1; }
+}
+checkwt_make() { # $1 repo dir, $2 sha40, $3 PR n, $4 path → 0, or dies with the reason and nothing left behind (FR-005)
+  local why r; r=$(checkwt_root "$1") || die "$(checkwt_reason_text "$r")"
+  checkwt_filters_refuse "$1"
+  checkwt_sweep "$1"; [ ! -e "$4" ] && [ ! -L "$4" ] || checkwt_drop "$1" "$4"   # a leftover of the same head
+  [ ! -e "$4" ] && [ ! -L "$4" ] && [ "${4%/*}" = "$r" ] && mkdir -p "$r" || die "$4 exists and cannot be cleared"
+  why=$(checkwt_commit_ensure "$1" "$2" "$3") && why=$(checkwt_add_verify "$1" "$2" "$4") && return 0
+  checkwt_drop "$1" "$4"; die "$(checkwt_reason_text "$why")"
+}
+checkwt_drop() { # $1 repo dir, $2 path — cleanup: never fails the caller, never acts outside the root
+  local r; r=$(checkwt_root "$1") || { echo "merge check worktree: refusing to remove $2: $r" >&2; return 0; }
+  [ "${2%/*}" = "$r" ] && checkwt_name_ok "${2##*/}" && [ ! -L "$2" ] || { echo "merge check worktree: refusing to remove $2" >&2; return 0; }
+  git -C "$1" worktree remove --force "$2" >/dev/null 2>&1; rm -rf -- "$2"; git -C "$1" worktree prune >/dev/null 2>&1; return 0
+}
+checkwt_open_heads() { # → the pinned shas of approved and taken actions, one per line; non-zero when any action file is unreadable
+  set -- "$DIR"/actions/*.json; [ -f "$1" ] || return 0
+  jq -rs '.[] | select(.status == "approved" or .status == "taken") | (.scope.heads // {})[]' "$@" 2>/dev/null
+}
+checkwt_sweep() { # $1 repo dir — FR-007: drops every check worktree no open action and no live auto-merge owns
+  local r d n own; r=$(checkwt_root "$1") || return 0; [ -d "$r" ] || return 0
+  # a failed owner read removes NOTHING: an empty list read as "no owners" would drop every open action's tree (SC-015)
+  own=$(checkwt_open_heads) || { echo "merge check worktree: the open actions cannot be read — nothing swept" >&2; return 0; }
+  for d in "$r"/*; do [ -e "$d" ] || [ -L "$d" ] || continue; n="${d##*/}"; checkwt_name_ok "$n" && [ ! -L "$d" ] || continue
+    case "$n" in auto-*) kill -0 "${n##*-}" 2>/dev/null && continue ;; *) grep -qxF -- "$n" <<<"$own" && continue ;; esac
+    checkwt_drop "$1" "$d"; done
+}
+checkwt_drop_list() { local d p; while IFS=$'\t' read -r d p; do [ -z "$p" ] || checkwt_drop "$d" "$p"; done <<<"$1"; }   # "dir\tpath" lines
+# A train's repos are the board names its own steps start with — the jq train_fetch reads (one copy, R10).
+checkwt_train_names() { jq -r '.scope.steps[] | capture("^(?<n>[a-z0-9_-]+): state — ").n' <<<"$1"; }
+checkwt_train_match() { # $1 "owner/repo#n" → "<board name>\t<path>" of the ONE board repo whose origin matches, or dies (R10)
+  local want n p hits="" c; want=$(tr '[:upper:]' '[:lower:]' <<<"${1%%#*}")
+  while IFS=$'\t' read -r n p; do [ -n "$n" ] || continue
+    [ "$(am_origin_of "$p" 2>/dev/null)" = "$want" ] && hits="$hits$n"$'\t'"$p"$'\n'
+  done < <(jq -r '.repos // {} | to_entries[] | "\(.key)\t\(.value)"' <<<"$BCTX")
+  c=$(grep -c . <<<"$hits"); [ "$c" = 1 ] || die "ledger action $AID: train head $1 matches $c board repos by origin (need exactly one; board: $(repo_names)) — $(checkwt_way_out "$CHECKWT_ACTION")"
+  printf '%s' "$hits"
+}
+checkwt_repo_dir() { # $1 action, $2 "owner/repo#n" → the repo dir: a merge's entry repo (as merge_scope binds it), a train's match
+  local m
+  if [ "$(jq -r .scope.kind <<<"$1")" = train ]; then m=$(checkwt_train_match "$2") || exit 1; cut -f2 <<<"$m"; return 0; fi
+  m=$(entry "$(jq -r .entry <<<"$1")") || exit 1; m=$(merge_repo_ctx "$m" "ledger action $AID") || exit 1; cut -f1 <<<"$m"
+}
+checkwt_fetched_ok() { # $1 action, $2 head → true for a merge; for a train, when train_fetch fetched that head's repo (R10)
+  [ "$(jq -r .scope.kind <<<"$1")" = train ] || return 0
+  local m; m=$(checkwt_train_match "$2") || exit 1; grep -qxF -- "$(cut -f1 <<<"$m")" <<<"$(checkwt_train_names "$1")"
+}
+checkwt_way_out() { # $1 action → the replacement-draft sentence of a take refusal that cannot be retried (R11)
+  local id; id=$(jq -r .entry <<<"$1")
+  if [ "$(jq -r .scope.kind <<<"$1")" = train ]; then echo "if it cannot be retried, draft a replacement: ledger.sh request $id --train <name> --env <env> --pr <repo>=<n> … --supersedes $AID"
+  else echo "if it cannot be retried, draft a replacement: ledger.sh request $id --merge --supersedes $AID"; fi
+}
+checkwt_action_cmds() { jq -r '.scope.commands[]? | if type == "object" then .cmd else . end | strings | select(startswith("gh pr merge ") | not)' <<<"$1"; }
+checkwt_word_ours() { # $1 a word naming /hefesto-checks/, $2 the derived paths → true when it is one of them (or under one)
+  local p; while IFS= read -r p; do [ -n "$p" ] && grep -qE "(^|=)$(checkwt_re "$p")(/|$)" <<<"$1" && return 0; done <<<"$2"; return 1
+}
+checkwt_cmds_ok() { # $1 derived paths, $2 commands → 0, or prints why (FR-013: action-wide, no command attributed to a repo)
+  local c p w hit ws
+  while IFS= read -r c; do [ -n "$c" ] || continue; hit=0
+    while IFS= read -r p; do [ -n "$p" ] && checkwt_named "$p" "$c" && hit=1; done <<<"$1"
+    [ "$hit" = 1 ] || { echo "the check '$c' names none of this action's merge check worktrees (a draft from before HEF-67, or a hand-written scope, would read the shared clone)"; return 1; }
+    read -r -a ws <<<"$c"
+    for w in "${ws[@]}"; do case "$w" in *"/hefesto-checks/"*) checkwt_word_ours "$w" "$1" || { echo "the check '$c' names $w, a merge check worktree this action does not own"; return 1; } ;; esac; done
+  done <<<"$2"
+}
+checkwt_heads_paths() { # $1 action → "<owner/repo#n>\t<sha>\t<repo dir>\t<path>" per pinned head, or dies naming the value
+  local k sha dir p
+  while IFS=$'\t' read -r k sha; do [ -n "$k" ] || continue; dir=$(checkwt_repo_dir "$1" "$k") || exit 1
+    p=$(checkwt_path "$dir" "$sha") || exit 1; printf '%s\t%s\t%s\t%s\n' "$k" "$sha" "$dir" "$p"
+  done < <(jq -r '.scope.heads // {} | to_entries[] | "\(.key)\t\(.value)"' <<<"$1")
+}
+checkwt_kind_ok() { case "$(jq -r '.scope.kind // empty' <<<"$1")" in merge|train) return 0 ;; *) return 1 ;; esac; }   # R9
+checkwt_named() { grep -qE "(^|[ =])$(checkwt_re "$1")(/|$| )" <<<"$2"; }   # $1 path, $2 commands → some command carries it
+checkwt_for_action() { # $1 action, $2 verb — take: one worktree per head a check names; all or nothing (FR-013)
+  checkwt_kind_ok "$1" || return 0
+  local hp cmds why made="" k sha dir p; CHECKWT_ACTION="$1"
+  hp=$(checkwt_heads_paths "$1") || exit 1; cmds=$(checkwt_action_cmds "$1"); [ -n "$cmds" ] || return 0   # FR-009
+  why=$(checkwt_cmds_ok "$(cut -f4 <<<"$hp")" "$cmds") \
+    || die "ledger action $2 $AID: $why — every check must name one of: $(cut -f4 <<<"$hp" | tr '\n' ' ')(FR-013) — $(checkwt_way_out "$1")"
+  while IFS=$'\t' read -r k sha dir p; do checkwt_named "$p" "$cmds" || continue
+    ( checkwt_fetched_ok "$1" "$k" ) || { checkwt_drop_list "$made"; die "ledger action $2 $AID: $k's repo is not one this train's steps fetched — $(checkwt_way_out "$1")"; }
+    why=$( (checkwt_make "$dir" "$sha" "${k##*#}" "$p") 2>&1 ) \
+      || { checkwt_drop_list "$made"; die "ledger action $2 $AID: merge check worktree for $k at ${sha:0:12}: $(checkwt_reason_text "$why") — $(checkwt_way_out "$1")"; }
+    made="$made$dir"$'\t'"$p"$'\n'
+  done <<<"$hp"
+}
+checkwt_verify_fail() { # $1 action, $2 reason, $3 evidence — a merge stops (merge_stop), a train dies (FR-014)
+  if [ "$(jq -r .scope.kind <<<"$1")" = merge ]; then merge_stop "$1" 0 "$2" "$3"; die "ledger action heads $AID: $2 — $3. The merge action is stopped"; fi
+  die "ledger action heads $AID: $2 — $3. Stop: ledger.sh action stop $AID --step 0 --reason-file <file>"
+}
+checkwt_verify_action() { # $1 action — heads: the command rule again, then each named worktree exists at its pinned head
+  checkwt_kind_ok "$1" || return 0
+  local hp cmds why k sha dir p got; CHECKWT_ACTION="$1"
+  hp=$(checkwt_heads_paths "$1") || exit 1; cmds=$(checkwt_action_cmds "$1"); [ -n "$cmds" ] || return 0
+  why=$(checkwt_cmds_ok "$(cut -f4 <<<"$hp")" "$cmds") || checkwt_verify_fail "$1" "merge check worktree missing or moved" "$why"
+  while IFS=$'\t' read -r k sha dir p; do checkwt_named "$p" "$cmds" || continue
+    got=$( [ -d "$p" ] && [ ! -L "$p" ] && git -C "$p" rev-parse HEAD 2>/dev/null )
+    [ "$got" = "$sha" ] || checkwt_verify_fail "$1" "merge check worktree missing or moved" "$p: HEAD ${got:-missing}, pinned $sha"
+  done <<<"$hp"
+}
+checkwt_drop_action() { # $1 action — done, stop, merge_stop: every derived worktree is removed; cleanup, never fails
+  checkwt_kind_ok "$1" || return 0
+  local hp k sha dir p; CHECKWT_ACTION="$1"; hp=$( (checkwt_heads_paths "$1") 2>/dev/null ) || return 0
+  while IFS=$'\t' read -r k sha dir p; do [ -z "$p" ] || [ ! -e "$p" ] || checkwt_drop "$dir" "$p"; done <<<"$hp"
+}
+# auto-merge (FR-004): the tree's repo and path are GLOBALS (as RECIPE_TMP is), so the EXIT trap — chained before any
+# trap already set, never replacing it — drops it on every am_block exit; the run drops it itself once the checks pass.
+CHECKWT_AM_REPO=""; CHECKWT_AM_PATH=""; CHECKWT_ACTION=""
+checkwt_am_cleanup() { [ -z "$CHECKWT_AM_PATH" ] || checkwt_drop "$CHECKWT_AM_REPO" "$CHECKWT_AM_PATH"; CHECKWT_AM_PATH=""; CHECKWT_AM_REPO=""; }
+checkwt_trap_chain() { # reads the current EXIT trap through a file (no $(trap -p) subshell, whatever bash 3.2 does there)
+  local f prior=""; f=$(mktemp "${TMPDIR:-/tmp}/hef-trap.XXXXXX") || die "merge check worktree: cannot create a temp file"
+  trap -p EXIT > "$f"; prior=$(cat "$f"); rm -f "$f"
+  [ -z "$prior" ] || { eval "set -- $prior"; prior="$3"; }   # trap -- '<command>' EXIT, quoted by bash itself
+  # shellcheck disable=SC2064  # expanded now on purpose: the prior command is captured as it is
+  trap "checkwt_am_cleanup${prior:+; $prior}" EXIT
+}
+merge_checks_name_repo_path() { # $1 checks JSON, $2 request flag → returns, or dies naming the first check without {repo_path} (FR-011)
+  local bad; bad=$(jq -r '[.[] | select(contains("{repo_path}") | not)] | first // empty' <<<"$1")
+  [ -z "$bad" ] || die "ledger request $ID $2: the merge check '$bad' does not name {repo_path} — a lane runs it in its own folder, so it would read the shared clone, not the PR; write {repo_path} where the check takes its repo (FR-011)"
 }

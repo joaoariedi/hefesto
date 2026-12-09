@@ -263,7 +263,9 @@ qualquer jeito. Enquanto a suíte roda, o verify dela ocupa uma das vagas de `ma
 - **Merges pela deployer.** Com `"merge_by": "lane"` em `orchestrate`, o formulário de merge ganha **Merge**: a
   deployer relê o PR (limpo, CI verde, head ainda o SHA que você viu), roda as suas `orchestrate.merge.checks` (por
   exemplo `changelog-check.sh -C {repo_path} placement --base origin/{base}`, por caminho absoluto) e faz o merge
-  com um merge commit exatamente nesse head e o registra. Um head que mudou ou uma verificação vermelha voltam para
+  com um merge commit exatamente nesse head e o registra. `{repo_path}` é uma worktree temporária do PR nesse head,
+  não o seu clone compartilhado, então toda verificação de merge da lane precisa nomear `{repo_path}` (uma que não
+  nomeia é recusada quando o merge é rascunhado). Um head que mudou ou uma verificação vermelha voltam para
   você como um formulário; um conflito volta para a builder (abaixo). Um merge por repositório de cada vez. O padrão,
   `"merge_by": "person"`, não muda: o merge você faz no GitHub. Nos dois casos, todo PR esperando por você vem num
   **único** formulário de merge por passada: marque os que vão para o merge (até 16, os mais antigos primeiro); o
@@ -298,9 +300,12 @@ qualquer jeito. Enquanto a suíte roda, o verify dela ocupa uma das vagas de `ma
 perguntar. Fora dele rodam só os ajudantes do próprio hefesto, o `gh` e os comandos que você acrescentou com
 `--unsandboxed-command`, cada um chamado como um comando simples; num projeto de quatro sessões esses comandos
 acrescentados rodam só como uma ação aprovada. Com `"merge_by": "auto"`, as verificações de merge que você
-autorizou também rodam fora dele, na pasta do repositório — por isso o programa delas é um nome simples ou um caminho
+autorizou também rodam fora dele, numa worktree do head fixado do PR — então leem os arquivos do próprio PR (um
+`npm test` simples roda os scripts do PR), e o programa delas é um nome simples ou um caminho
 absoluto na pasta de hooks do hefesto ou numa pasta bin do sistema (`/usr/bin` …) — um `./script` ou qualquer
-outro arquivo que uma sessão poderia editar é recusado. O ledger, as suas aprovações e o registro de qual sessão é qual ficam
+outro arquivo que uma sessão poderia editar é recusado. Uma autorização dada antes de as verificações rodarem na
+worktree do PR deixa de valer: assine-a mais uma vez. Uma verificação de merge da lane cujo programa você acrescentou
+com `--unsandboxed-command` também lê a árvore do PR fora do sandbox. O ledger, as suas aprovações e o registro de qual sessão é qual ficam
 em `~/.cache/hefesto`, onde nenhum comando com sandbox e nenhuma edição de arquivo chega. Os comandos que registram as
 suas decisões rodam só na orchestrator, atrás de um pedido de permissão, e um `gh pr merge` nunca roda sem uma ação
 aprovada ou sem o seu pedido. Uma sessão lê textos de itens e RFCs escritos por outras pessoas, então leia cada

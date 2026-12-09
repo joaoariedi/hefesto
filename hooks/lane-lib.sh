@@ -124,7 +124,9 @@ resolve_lane_map() { # $1 board config (may not exist), $2 the main folder → t
 # whose --upload-pack does override it. A credential.helper is left alone: resetting it would break
 # the person's fetch of a private repo. Appended after any GIT_CONFIG_* the person set. (Claude Code's sandbox also
 # mounts .git/config read-only, and block-sensitive-files.sh blocks edits under .git/ — this is the line that holds
-# if either is ever off.)
+# if either is ever off.) Since HEF-67 a hook also CHECKS OUT PR content unsandboxed (the merge check worktree, at a
+# merge/train take and in auto-merge): hooksPath=/dev/null stops a planted post-checkout, and since a filter driver's
+# name is free (no fixed key to pin), creation refuses when the clone's local config defines a filter.*.smudge|process.
 HEF_GIT_NEUTRAL="core.fsmonitor=false core.hooksPath=/dev/null protocol.ext.allow=never core.sshCommand=ssh protocol.git.allow=never"
 hef_git_neutral() {
   local c="${GIT_CONFIG_COUNT:-}" kv; case "$c" in ''|*[!0-9]*) c=0 ;; esac
