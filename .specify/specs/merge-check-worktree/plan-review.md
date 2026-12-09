@@ -47,3 +47,5 @@ decision: no
 4. Give take's refusals a way out: the message and the merge row of commands/hef.orchestrate.md name `ledger.sh request <id> --merge --supersedes <aid>` (or the train form) for a refusal that cannot be retried; replace "the lane can retry" in API Contracts; add a CHANGELOG/docs line to upgrade with no merge or train action taken (the 1800 s heads_ok_at window).
 5. Extend SC-023 with two cases and two mutants: a filter defined in a file reached through [include] (mutant: --includes dropped); git config exiting above 1, forced by the fixture git wrapper (mutant: that exit read as "none").
 6. State in 8c/SC-021 how the prior EXIT trap is installed (e.g. a scratch hooks copy with a trap injected before automerge_merge, as tests/smoke-lane-driver-security.sh does for mutated copies).
+
+## Segment — person answer — 2026-12-09 — cap 3

@@ -5,6 +5,7 @@
 <!-- Revision 2 (2026-12-09): round-1 fixes 1–9 and the owner's answers 10–11 applied -->
 <!-- Revision 3 (2026-12-09): round-2 changes 1–6 applied (prefix rule, kind gate, SC-017..SC-023, checkout neutralisation, file list, R5 count) -->
 <!-- Revision 4 (2026-12-09): round-3 changes 1–8 applied (action-wide command rule at take and heads, sweep fails safe, unsandboxed lane checks, SC-to-file table and three test parts, hang fixture, --includes + split make, scope_fetch outside FR-015) -->
+<!-- Revision 5 (2026-12-09): plan-review round 3 (of the person-answer segment) changes 1–6 applied by the owner's decision at the cap, no further review round (train repo dir fails closed, bounded origin fetch, per-call hang wrapper, --supersedes way out + upgrade note, SC-023 include/config-error, SC-021 trap install) -->
 
 ## Research Notes
 Truth map: `research.md`. The decisions it fixes:
@@ -29,12 +30,14 @@ Truth map: `research.md`. The decisions it fixes:
 - **R4 — fetch.** Lane paths already fetch at take (`scope_fetch`). Auto-merge gains `hef_fetch_origin` before the
   checks (`hooks/ledger-automerge.sh:365`; today its only fetch is after the merge, `:246`). The pinned head is
   fetched by `refs/pull/<n>/head` only when it is not already a local object (fork PRs). Every git call auto-merge
-  makes for the worktree (fetch, PR-ref fetch, `worktree add`) runs under `"$AM_TIMEOUT" 300` (fix 9); on lane paths
-  the PR-ref fetch and `worktree add` use the same bound (one helper). The lane's existing origin fetch
+  makes for the worktree (fetch, PR-ref fetch, `worktree add`) runs under `"$AM_TIMEOUT" 300` (fix 9) through the one
+  helper `checkwt_bounded`, and its failure reason through `checkwt_reason_text` — the origin fetch included
+  (revision 5, change 2), so a timeout reads "git fetch timed out after 300 s" and a failure git's last line, as
+  FR-005/FR-015 say; on lane paths the PR-ref fetch and `worktree add` use the same helper. The lane's existing origin fetch
   (`scope_fetch`/`train_fetch`, `hooks/ledger-recipes.sh:170, 185`) is left as it is and is outside FR-015 — bounding
   it would change an unrelated, already-shipped path.
 - **R5 — one place, no new part (fix 5).** The worktree functions are folded into `hooks/ledger-recipes.sh` (385 raw
-  lines, 67 of them comment-only, about 311 code lines today; the addition is ~100 code lines → ~410, under the
+  lines, 67 of them comment-only, about 311 code lines today; the addition is ~120 code lines with revision 5's train resolution and way-out helpers → ~430, under the
   500-code-line limit). A new sourced
   part would have to be added to eleven fixture lists in `tests/smoke.sh` (`:2044, 2067, 2290, 2535, 2788, 3217,
   3347, 3397, 3491, 3801, 6168`), two in `tests/smoke-lifecycle.sh` (`:159, 164`) and `docs/hooks.md:46`; folding
@@ -70,11 +73,30 @@ Truth map: `research.md`. The decisions it fixes:
   paths. A worktree is created for each head whose path some command carries. The same rule runs again at `heads`
   (round 3, change 2), so an action **taken** before the upgrade (no worktree, checks naming the shared clone) stops
   there — `lane-guard.sh:295` requires a fresh `heads_ok_at` before any granted command runs.
+- **R10 — a train head's repo is resolved fail-closed (revision 5, change 1).** `checkwt_repo_dir` for a merge uses
+  `cd_entry_repo` (`hooks/board-lib.sh:135`). For a train it matches the head's `owner/repo` (the part before `#`)
+  against `am_origin_of` (`hooks/ledger-automerge.sh:95`) of every board repo path in `$BCTX`'s repos map,
+  case-insensitively; zero matches or more than one dies naming the head and the board repos. Resolution runs for
+  every head (it derives the paths the command rule needs), but the **not-fetched** check runs only at creation —
+  for a head whose path some command carries — and dies when the matched board name is not among the names
+  `train_fetch` reads from the steps (`^<n>: state — `, `hooks/ledger-recipes.sh:187`; one shared jq,
+  `checkwt_train_names`). That order is deliberate: a hand-written train with free step text whose check names the
+  shared clone carries no derived path, so it reaches neither creation nor the not-fetched check — it is refused by
+  `checkwt_cmds_ok`, and mutant M18 turns SC-018's case red. M28 drops the zero/many-match and not-fetched checks.
+- **R11 — a refusal at take has a way out (revision 5, change 4).** take dies before `status = taken`, so the
+  approval is unused; but a refusal from the scope itself (the command rule, an unresolvable head) is the same on
+  every retry. Every take refusal therefore ends with "— if it cannot be retried, draft a replacement:
+  `ledger.sh request <id> --merge --supersedes <aid>` (a train: the `--train` form with `--supersedes <aid>`)"
+  (`--supersedes` is parsed for every request form, `hooks/ledger.sh:808`; it frees the slot, `ledger-actions.sh:122`).
+  The merge row of `commands/hef.orchestrate.md:236-238` names it for a take refusal. Upgrade: CHANGELOG and
+  `docs/install.md`'s upgrade paragraph say to upgrade with no merge or train action taken — one taken before is
+  stopped at its next `heads` (R9), which the lane must pass within the 1800 s `heads_ok_at` window
+  (`lane-guard.sh:295`).
 
 ## Affected Files
 | File | Change Type | Description |
 |------|------------|-------------|
-| `hooks/ledger-recipes.sh` | modify | new section `# --- merge check worktrees (HEF-67)`: `checkwt_root`, `checkwt_path`, `checkwt_name_ok`, `checkwt_make` (sweep, clear, filters, then the two below), `checkwt_bounded` (one git call under the 300 s bound), `checkwt_commit_ensure` (the pinned commit is local, else the bounded PR-ref fetch), `checkwt_add_verify` (bounded `worktree add`, `HEAD == sha`), `checkwt_heads_paths` (head, sha, repo dir, path per pinned head), `checkwt_re` (a path escaped for `grep -E`), `checkwt_drop`, `checkwt_sweep`, `checkwt_open_heads` (fails non-zero when any action file cannot be read), `checkwt_repo_dir` (the repo dir of an `owner/repo#n` head: `cd_entry_repo` for a merge, the board's repos map for a train), `checkwt_action_cmds` (the action's non-merge commands, string-or-object form), `checkwt_cmds_ok` (FR-013's action-wide rule), `checkwt_drop_list` (drops a `dir\tpath` list — take's rollback), `checkwt_filters_refuse` (FR-016), `checkwt_for_action`, `checkwt_drop_action`, `checkwt_verify_action`, `checkwt_am_cleanup`, `checkwt_trap_chain`, `checkwt_reason_text`, `merge_checks_name_repo_path`; `merge_scope:123` and `train_part:309-313` bind `{repo_path}` to `checkwt_path` when checks exist; `merge_scope` and `train_scope` call `merge_checks_name_repo_path`; `merge_stop:189` drops |
+| `hooks/ledger-recipes.sh` | modify | new section `# --- merge check worktrees (HEF-67)`: `checkwt_root`, `checkwt_path`, `checkwt_name_ok`, `checkwt_make` (sweep, clear, filters, then the two below), `checkwt_bounded <repo dir> <subcommand> args…` (one git call under the 300 s bound; its reason names the subcommand, never `-C`), `checkwt_commit_ensure` (the pinned commit is local, else the bounded PR-ref fetch), `checkwt_add_verify` (bounded `worktree add`, `HEAD == sha`), `checkwt_heads_paths` (head, sha, repo dir, path per pinned head), `checkwt_re` (a path escaped for `grep -E`), `checkwt_drop`, `checkwt_sweep`, `checkwt_open_heads` (fails non-zero when any action file cannot be read), `checkwt_repo_dir` (the repo dir of an `owner/repo#n` head: `cd_entry_repo` for a merge; for a train, the one board repo whose `am_origin_of` matches case-insensitively, dying on zero or many — R10), `checkwt_train_match` (the one board repo whose origin matches a train head, or dies), `checkwt_train_names` (the board names `train_fetch` reads from the steps — `train_fetch` reuses it), `checkwt_fetched_ok` (the not-fetched check at creation — R10), `checkwt_way_out` (take refusals' `--supersedes` sentence — R11), `checkwt_action_cmds` (the action's non-merge commands, string-or-object form), `checkwt_cmds_ok` (FR-013's action-wide rule), `checkwt_drop_list` (drops a `dir\tpath` list — take's rollback), `checkwt_filters_refuse` (FR-016), `checkwt_for_action`, `checkwt_drop_action`, `checkwt_verify_action`, `checkwt_am_cleanup`, `checkwt_trap_chain`, `checkwt_reason_text`, `merge_checks_name_repo_path`; `merge_scope:123` and `train_part:309-313` bind `{repo_path}` to `checkwt_path` when checks exist; `merge_scope` and `train_scope` call `merge_checks_name_repo_path`; `merge_stop:189` drops |
 | `hooks/ledger-actions.sh` | modify `take:186`, `heads:193-205`, `done:222`, `stop:225` | create after `scope_fetch`; re-verify at `heads`; drop on done and stop |
 | `hooks/ledger-automerge.sh` | modify `automerge_preview:164`, `merge_by_resolve` compare, note `:216`, `automerge_merge:362-365` | `check_tree` pinned field (FR-010); fetch, create `auto-<sha>-<pid>`, run the checks there, drop; trap on globals |
 | `tests/smoke-checkwt-auto.sh` | create | the shared fixture builder (`ckw_fixture`: bare origin, shared clone, PR branches, fake gh) used by the two parts below, then the auto-merge criteria; the mutant list for all three parts in its header (SC-008) — see the SC-to-file table |
@@ -86,9 +108,9 @@ Truth map: `research.md`. The decisions it fixes:
 | `tests/smoke-automerge.sh` | modify `:64`, `:136-140`, `:243-245`, grant fixtures | the FAILCHECK case commits `.claude/FAILCHECK` on the PR branch (the check reads the PR's tree); preview asserts `check_tree`; grants re-signed on the new preview |
 | `tests/smoke-merge.sh` | modify `:69` and the take assertions | `mg_check` expects the worktree path; take creates it, done/stop remove it |
 | `tests/smoke-train.sh` | modify the check-substitution assertions | per-repo worktree path in the drafted steps |
-| `commands/hef.orchestrate.md` | modify `:240`, `:256-257` | the merge form: `{repo_path}` is the PR's head in a temporary worktree, a lane check must name it (FR-011), and a check added with `--unsandboxed-command` reads the PR's tree outside the sandbox (R2); the grant form's contents name `check_tree` (FR-010) |
-| `docs/quickstart.md`, `docs/quickstart.pt-BR.md`, `docs/install.md` | modify `:251-252, 280-284` / `:264-265` + its security paragraph / `:402-403, 408-409` + its security paragraph | same wording, both languages; auto-merge's checks and a lane's `--unsandboxed-command` checks read the PR's tree; an old grant is re-signed once (FR-010, FR-011, R2) |
-| `CHANGELOG.md` | modify | `[Unreleased]` entry, naming the one-time re-grant (FR-012) |
+| `commands/hef.orchestrate.md` | modify `:236-238`, `:240`, `:256-257` | the merge row: a take refusal that cannot be retried is answered with `request <id> --merge --supersedes <aid>` (or the train form) (R11); the merge form: `{repo_path}` is the PR's head in a temporary worktree, a lane check must name it (FR-011), and a check added with `--unsandboxed-command` reads the PR's tree outside the sandbox (R2); the grant form's contents name `check_tree` (FR-010) |
+| `docs/quickstart.md`, `docs/quickstart.pt-BR.md`, `docs/install.md` | modify `:251-252, 280-284` / `:264-265` + its security paragraph / `:402-403, 408-409` + its security paragraph | same wording, both languages; auto-merge's checks and a lane's `--unsandboxed-command` checks read the PR's tree; an old grant is re-signed once (FR-010, FR-011, R2); `docs/install.md`'s upgrade paragraph: upgrade with no merge or train action taken (R11) |
+| `CHANGELOG.md` | modify | `[Unreleased]` entry, naming the one-time re-grant and the upgrade with no merge or train action taken — one taken before stops at its next `heads` (FR-012, R11) |
 
 ### SC-to-file map (each criterion in exactly one file; agrees with the spec's Validation Method column)
 | File | Criteria |
@@ -117,8 +139,11 @@ directories.
 - `merge-auto preview` prints `check_tree`; a grant without it resolves to `person` with the existing "the grant no
   longer matches" reason, extended with "or the checks' tree".
 - `ledger.sh action take` on a merge or train action with checks can refuse with
-  `ledger action take <aid>: merge check worktree for <owner/repo>#<n> at <sha12>: <reason>` — the approval is not
-  consumed (take dies before `status = taken`), so the lane can retry after the cause is fixed.
+  `ledger action take <aid>: merge check worktree for <owner/repo>#<n> at <sha12>: <reason> — if it cannot be retried, draft a replacement: ledger.sh request <id> --merge --supersedes <aid>`
+  (a train: `ledger.sh request <OP-n> --train <name> --env <env> --pr <repo>=<n> … --supersedes <aid>`). The approval
+  is not consumed (take dies before `status = taken`): a transient cause (a fetch that timed out) is retried by taking
+  again; a cause in the scope itself (the command rule, an unresolvable train head) is answered with the replacement
+  draft, which the person approves as any merge (R11). The command-rule refusal ends with the same sentence.
 - `ledger.sh action heads` re-verifies each worktree; a missing worktree or one whose `HEAD` is not the pinned head
   is `merge_stop` for a merge (`head moved` reason unchanged when gh reports a new head; otherwise
   "merge check worktree missing or moved") and a die for a train (fix 6).
@@ -149,14 +174,18 @@ directories.
 4. **Lane take (fixes 3, 4; FR-013).** After `scope_fetch`, `checkwt_for_action "$a" take` returns at once unless
    `scope.kind` is `merge` or `train` (R9). It:
    - derives the path list: for each `owner/repo#n` in `scope.heads`, `checkwt_repo_dir` resolves the repo dir and
-     `checkwt_path` the path (both die naming the value — Principle 5);
+     `checkwt_path` the path (both die naming the value — Principle 5). For a train the resolution fails closed (R10):
+     the head's `owner/repo` must match exactly one board repo's origin (`am_origin_of`, case-insensitive);
    - **action-wide command rule (R9):** `checkwt_action_cmds` lists every non-`gh pr merge` command (string-or-object
      form); `checkwt_cmds_ok <paths> <cmds>` requires each to carry at least one derived path followed by end of word
      or `/` (`grep -E "(^|[ =])${path}(/|$| )"` on the escaped path — `check_path_plain` limits it to
      `[A-Za-z0-9._/~+@-]`, so escaping `.` and `+` is enough), and none to carry any other `/hefesto-checks/` word. A
      failure dies naming the command and the expected paths — a pre-change or hand-written action (merge, or a train
      with free step text) is refused, never run in the shared clone. No non-merge command → nothing created (FR-009);
-   - creates a worktree for each head whose path some command carries;
+   - creates a worktree for each head whose path some command carries; for a train, first dies when that head's
+     board name is not in `checkwt_train_names` (its repo was not fetched by `train_fetch`, R10). SC-018's
+     free-step-text train is refused one bullet earlier, by `checkwt_cmds_ok` — its check carries no derived path —
+     so M18 turns that case red; M28 covers the zero/many-match and not-fetched checks;
    - **fix 3:** each created `dir\tpath` is appended to a local list; any later failure calls `checkwt_drop_list` on
      it before the die, so a refused take leaves nothing behind (SC-017).
 5. **Lane heads (fix 6, spec D2, FR-014).** After the existing gh head comparison passes, `checkwt_verify_action "$a"`
@@ -170,8 +199,10 @@ directories.
 6. **Lane end.** `done` (after `merge_done` / `train_done` succeed and the `done` status is written), `stop` and
    `merge_stop` call `checkwt_drop_action "$a"` (kind-gated; drops every derived path; cleanup, never fails the
    caller).
-7. **Auto-merge (fixes 2, 9; answer 11).** In `automerge_merge`, when the grant's checks are non-empty: bounded
-   `hef_fetch_origin` in the pinned path; `CHECKWT_AM_REPO` and `CHECKWT_AM_PATH` set as **globals** (as `RECIPE_TMP`
+7. **Auto-merge (fixes 2, 9; answer 11).** In `automerge_merge`, when the grant's checks are non-empty: the origin
+   fetch through `checkwt_bounded "$rp" fetch --upload-pack=git-upload-pack --prune origin` (revision 5, change 2 —
+   the same helper, so "git fetch timed out after 300 s" or git's last line via `checkwt_reason_text`, never a
+   generic message; the process is already neutralised by `ledger.sh:315`); `CHECKWT_AM_REPO` and `CHECKWT_AM_PATH` set as **globals** (as `RECIPE_TMP`
    is); the EXIT trap is chained, not replaced: `checkwt_trap_chain` reads the current EXIT trap's command from
    `trap -p EXIT` and installs `checkwt_am_cleanup; <prior command>`, where `checkwt_am_cleanup` drops
    `"$CHECKWT_AM_PATH"` when set and then clears the two globals. Creation in a subshell, its die turned into
@@ -183,17 +214,31 @@ directories.
    (SC-022, M22).
 8a. **Checkout neutralisation (R8, FR-016).** `checkwt_make` calls `checkwt_filters_refuse "$1"` before the add; the
    add itself runs in the process `ledger.sh:315` neutralised (`core.hooksPath=/dev/null`). SC-023 plants a
-   `post-checkout` that writes a marker, and a local `filter.x.smudge`.
+   `post-checkout` that writes a marker, a local `filter.x.smudge`, a `filter.y.process` in a file reached through
+   the local config's `[include] path = …` (mutant M26: `--includes` dropped → that case creates the tree), and a
+   `git config` exit of 3 forced by the fixture `git` wrapper on the `config … --get-regexp` call (mutant M27: an
+   exit above 1 read as "none" → that case creates the tree) (revision 5, change 5).
 8b. **Testability of the bounds (SC-020).** The 300 s bound is a literal passed to `"$AM_TIMEOUT"`, which resolves to
    `$HERE/run-bounded.sh`; the timeout cases run ledger.sh from a scratch hooks folder whose `run-bounded.sh` is the
    recording shim of `tests/smoke-lane-driver-security.sh:107-114` (it records the bound and execs the real one with
-   1 s). The fetch is made to hang by a fixture `git` wrapper first on `PATH` that sleeps on `fetch` and passes every
-   other subcommand to the real git — the same wrapper SC-013 uses to add the worktree at another commit (round 3,
-   change 6; an origin URL cannot select a program: every fetch pins `--upload-pack=git-upload-pack` and
-   `HEF_GIT_NEUTRAL` denies `ext::`). ledger.sh resolves `git` from `PATH`, so the wrapper is reached.
+   1 s). A fixture `git` wrapper first on `PATH` passes every call to the real git except the **one call under test**,
+   selected by `CKW_GIT_HANG` (revision 5, change 3): `prfetch` sleeps only on a `fetch` whose arguments contain
+   `refs/pull/`; `originfetch` sleeps only on a `fetch` of `origin` with no `refs/pull/` argument. Two cases:
+   (a) the **lane** path — `action take` on a fork-shaped head (not a local object, so `checkwt_commit_ensure` makes
+   the PR-ref fetch) with `CKW_GIT_HANG=prfetch`; `scope_fetch`'s own origin fetch, outside FR-015, is not slept on,
+   so the timeout is the PR-ref fetch's; (b) the **auto-merge** path — `ledger.sh automerge` with
+   `CKW_GIT_HANG=originfetch`, so the timeout is the pre-check origin fetch's (the head is local; no PR-ref fetch is
+   made). The same wrapper, under `CKW_GIT_MISHEAD`, adds the worktree at another commit for SC-013, and under
+   `CKW_GIT_CONFIG_RC` makes the filter query exit 3 for SC-023. (An origin URL cannot select a program: every fetch
+   pins `--upload-pack=git-upload-pack` and `HEF_GIT_NEUTRAL` denies `ext::`.) ledger.sh resolves `git` from `PATH`,
+   so the wrapper is reached.
 8c. **Trap chaining on bash 3.2 (SC-021).** bash documents that `trap -p` in a command substitution lists the parent's
    traps until the subshell sets its own; whether bash 3.2 does the same is unverified here, so SC-021 asserts the prior trap's effect, and
-   runs on the macOS job, so the claim is checked, not assumed. If 3.2 differs, the fallback is a global
+   runs on the macOS job, so the claim is checked, not assumed. **How the prior trap is installed** (revision 5,
+   change 6): the case runs ledger.sh from a scratch hooks copy — the `ts_mkmut`/`ts_mut` pattern of
+   `tests/smoke-lane-driver-security.sh:77-81` (every hook symlinked, the one mutated file a real copy) — whose
+   `ledger-automerge.sh` gets `trap 'touch "$CKW_PRIOR_MARK"' EXIT` injected by `sed` on the line before the
+   `automerge_merge` call; the assertion reads that marker (the prior trap ran) and the absence of the tree. If 3.2 differs, the fallback is a global
    `CHECKWT_PRIOR_TRAP` that the two known trap sites (`scope_tmp`, `merge_state_step`) set alongside their trap.
 9. **Tests first** (TDD): `ckw_fixture` in `tests/smoke-checkwt-auto.sh` builds a bare origin with a released
    `## [1.0.0]` and an `[Unreleased]`, a shared clone on `dev`, PR branches (rewords 1.0.0; adds under Unreleased;
@@ -225,16 +270,18 @@ checkwt_filters_refuse() { # $1 repo dir — FR-016: a filter driver in the clon
   [ "$rc" = 0 ] && die "merge check worktree: the clone's local config defines $(head -1 <<<"$out" | cut -d' ' -f1) — a PR's .gitattributes could run it outside the sandbox; move it to your global config or remove it"
   die "merge check worktree: cannot read the clone's config in $1: $(checkwt_reason_text "$out")"
 }
-checkwt_bounded() { # git args… → runs git under the 300 s bound; prints the reason on failure (124 → the timeout)
-  local out; out=$("$AM_TIMEOUT" 300 git "$@" 2>&1 >/dev/null) && return 0
-  [ $? != 124 ] || { echo "git $1 timed out after 300 s"; return 1; }; echo "${out:-git $1 failed}"; return 1
+checkwt_bounded() { # $1 repo dir, $2 git subcommand, args… → git under the 300 s bound; prints the reason on failure
+  local d="$1" out rc; shift; out=$("$AM_TIMEOUT" 300 git -C "$d" "$@" 2>&1 >/dev/null); rc=$?
+  [ "$rc" = 0 ] && return 0
+  [ "$rc" = 124 ] && { echo "git $1 timed out after 300 s"; return 1; }   # $1 is now the subcommand, never -C
+  echo "${out:-git $1 failed (exit $rc)}"; return 1                       # callers pass it through checkwt_reason_text
 }
 checkwt_commit_ensure() { # $1 repo dir, $2 sha40, $3 PR n → 0 when the commit is local (fetching refs/pull/<n>/head if needed)
   git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null && return 0
-  checkwt_bounded -C "$1" fetch --upload-pack=git-upload-pack origin "refs/pull/$3/head"
+  checkwt_bounded "$1" fetch --upload-pack=git-upload-pack origin "refs/pull/$3/head"
 }
 checkwt_add_verify() { # $1 repo dir, $2 sha40, $3 path → 0 when the worktree is at exactly the pinned sha (FR-003)
-  checkwt_bounded -C "$1" worktree add --detach "$3" "$2" || return 1
+  checkwt_bounded "$1" worktree add --detach "$3" "$2" || return 1
   [ "$(git -C "$3" rev-parse HEAD 2>/dev/null)" = "$2" ] || { echo "HEAD is not the pinned head"; return 1; }
 }
 checkwt_make() { # $1 repo dir, $2 sha40, $3 PR n, $4 path → 0, or dies naming the reason (nothing left behind)
@@ -303,15 +350,37 @@ checkwt_for_action() { # $1 action, $2 verb — kinds merge and train only (R9);
   cmds=$(checkwt_action_cmds "$1")            # every non-`gh pr merge` command, string-or-object form
   [ -n "$cmds" ] || return 0                  # no checks → no worktree (FR-009)
   why=$(checkwt_cmds_ok "$(cut -f4 <<<"$hp")" "$cmds") \
-    || die "ledger action $2 $AID: $why — every check must name one of: $(cut -f4 <<<"$hp" | tr '\n' ' ')(FR-013)"
+    || die "ledger action $2 $AID: $why — every check must name one of: $(cut -f4 <<<"$hp" | tr '\n' ' ')(FR-013) — $(checkwt_way_out "$1")"
   while IFS=$'\t' read -r k sha dir p; do
     grep -qE "(^|[ =])$(checkwt_re "$p")(/|$| )" <<<"$cmds" || continue   # no check names this head's path
+    checkwt_fetched_ok "$1" "$k" \
+      || { checkwt_drop_list "$made"; die "ledger action $2 $AID: $k's repo is not one this train's steps fetched — $(checkwt_way_out "$1")"; }   # R10, M28
     ( checkwt_make "$dir" "$sha" "${k##*#}" "$p" ) \
-      || { checkwt_drop_list "$made"; die "ledger action $2 $AID: merge check worktree for $k at ${sha:0:12} refused (see above)"; }
+      || { checkwt_drop_list "$made"; die "ledger action $2 $AID: merge check worktree for $k at ${sha:0:12} refused (see above) — $(checkwt_way_out "$1")"; }
     made="$made$dir"$'\t'"$p"$'\n'
   done <<<"$hp"
 }
+checkwt_train_match() { # $1 "owner/repo#n" → "<board name>\t<path>" of the ONE board repo whose origin matches, or dies (R10)
+  local want n p hits=""; want=$(tr 'A-Z' 'a-z' <<<"${1%%#*}")
+  while IFS=$'\t' read -r n p; do
+    [ "$(am_origin_of "$p" 2>/dev/null | tr 'A-Z' 'a-z')" = "$want" ] && hits="$hits$n"$'\t'"$p"$'\n'
+  done < <(jq -r '.repos // {} | to_entries[] | "\(.key)\t\(.value)"' <<<"$BCTX")
+  [ "$(grep -c . <<<"$hits")" = 1 ] || die "ledger action $AID: train head $1 matches $(grep -c . <<<"$hits") board repos by origin (need exactly one; board: $(repo_names))"
+  printf '%s' "$hits"
+}
+checkwt_repo_dir() { # $1 action, $2 "owner/repo#n" → the repo dir
+  [ "$(jq -r .scope.kind <<<"$1")" = train ] && { checkwt_train_match "$2" | cut -f2; return; }
+  merge_repo_ctx "$(entry_get "$(jq -r .entry <<<"$1")")" | cut -f1   # merge: the entry's own repo, as merge_scope binds it
+}
+checkwt_way_out() { # $1 action → the replacement-draft sentence for a take refusal that cannot be retried (R11)
+  echo "if it cannot be retried, draft a replacement: ledger.sh request $ID $( [ "$(jq -r .scope.kind <<<"$1")" = train ] && echo "--train … " || echo "--merge ")--supersedes $AID"
+}
 ```
+`checkwt_fetched_ok "$1" "$k"` is true for a merge, and for a train when the board name `checkwt_repo_dir` matched
+for `$k` (`checkwt_train_match "$k" | cut -f1`) is in `checkwt_train_names "$1"` (the jq `train_fetch` uses,
+`hooks/ledger-recipes.sh:187`, shared by both). The name is recomputed there rather than carried through a global,
+since `checkwt_heads_paths` runs in a command substitution. `entry_get` stands for however `scope_fetch` reads the
+action's entry today (`hooks/ledger-recipes.sh:167-170`); the implementer reuses that, not a new reader.
 **Why this shape:** fixes 3, 4, 6; `merge_done` dies (action stays taken) before the drop when the merge is not
 proven, so the worktree stays while the action is open.
 
@@ -325,8 +394,8 @@ checkwt_trap_chain() { # installs checkwt_am_cleanup before whatever EXIT trap i
   # in automerge_merge:
   local rp wt="" vh; rp=$(jq -r .path <<<"$AM_PIN"); vh=$(jq -r .pr.verified_head <<<"$1")
   if [ "$(jq '.checks | length' <<<"$AM_GRANT")" -gt 0 ]; then
-    (cd "$rp" && hef_git_neutral && "$AM_TIMEOUT" 300 git fetch --upload-pack=git-upload-pack --prune origin >/dev/null 2>&1) \
-      || am_block ci "merge check worktree: git fetch --prune origin failed or timed out in $rp" 3            # FR-002, fix 9
+    out=$(checkwt_bounded "$rp" fetch --upload-pack=git-upload-pack --prune origin) \
+      || am_block ci "merge check worktree: $(checkwt_reason_text "$out")" 3   # FR-002, FR-005, FR-015 — one helper, one sanitiser
     wt=$(checkwt_path "$rp" "$vh" auto) || am_block ci "merge check worktree: cannot resolve the git dir of $rp" 3
     CHECKWT_AM_REPO="$rp"; CHECKWT_AM_PATH="$wt"; checkwt_trap_chain                                       # FR-004, fix 2
     out=$( (checkwt_make "$rp" "$vh" "$AM_N" "$wt") 2>&1 ) || am_block ci "merge check worktree: $(checkwt_reason_text "$out")" 3
@@ -350,7 +419,7 @@ Mutant M12 (`check_tree` left out of the comparison's key list, so an old grant'
 ## Constitution Compliance
 - [x] **Principle 1** (payload not under `.claude/`): the code lives in `hooks/`; nothing goes under `.claude/`.
 - [x] **Principle 2** (namespaced commands): no new command.
-- [x] **Principle 3** (mutation-tested guards, tool-call assertions): SC-008 lists M1–M25, one per rule (M25: the sweep's read failure taken as "no owners"), including
+- [x] **Principle 3** (mutation-tested guards, tool-call assertions): SC-008 lists M1–M28, one per rule (M25: the sweep's read failure taken as "no owners"; M26: `--includes` dropped; M27: a config exit above 1 read as "none"; M28: the train head's zero/many-match and not-fetched checks dropped), including
   the PR-ref fetch (M7), the FR-003 guard (M8), FR-009 (M9), sweep ownership (M10), the `{repo_path}` refusal (M11),
   the grant comparison (M12), the four bounded-root guards (M13 root symlink, M14 physical path, M15 name
   pattern, M16 symlinked entry), take's rollback (M17), the prefix rule (M18), `heads` re-verification (M19), the
@@ -378,8 +447,11 @@ Mutant M12 (`check_tree` left out of the comparison's key list, so an old grant'
 | `git worktree add` checks out PR-controlled content outside the sandbox (take, auto-merge) | a planted `post-checkout` or a filter driver the PR's `.gitattributes` selects runs with the launcher's rights | hooks neutralised process-wide (`ledger.sh:315`, `core.hooksPath=/dev/null`); a local `filter.*.smudge|process` refuses creation; global config left as the person's; SC-023, M23–M24 (R8) |
 | A hung fetch or checkout in auto-merge | the launcher run never ends | every git call under `"$AM_TIMEOUT" 300` (fix 9) |
 | Another part replaces the EXIT trap after auto-merge's | the tree survives a later exit | trap chained, paths in globals, and the tree dropped explicitly right after the checks (fix 2) |
-| `ledger-recipes.sh` grows toward the file limit | the commit hook blocks | ~410 code lines planned; stop at 480 and split naming every fixture list (R5) |
+| `ledger-recipes.sh` grows toward the file limit | the commit hook blocks | ~430 code lines planned; stop at 480 and split naming every fixture list (R5) |
 | Existing tests rely on the clone's working tree (`smoke-automerge.sh:243` FAILCHECK, `smoke-merge.sh:69`) and on old grants | tier-1 red | updated in the same change; FAILCHECK committed on the PR branch; grant fixtures signed on the new preview |
+| A train head's `owner/repo` matches no board repo, or two (forks of one project fed as two repos), or a repo the train's steps never fetched | the tree is made in the wrong repo, or against a stale base | `checkwt_train_match` needs exactly one origin match; creation needs the repo among `train_fetch`'s names; both die naming the head (R10, SC-018, M28) |
+| A take refusal that comes from the scope itself repeats on every retry | the lane is stuck on an approved action | every refusal names `request … --supersedes <aid>`; the orchestrator's merge row says so (R11) |
+| An action taken before the upgrade | its checks would read the shared clone | stopped at its next `heads` by the command rule; CHANGELOG and install docs say to upgrade with no merge or train action taken (R11) |
 | A fork PR's head is not on origin | creation fails | `refs/pull/<n>/head` fetch (spec D3, SC-012); still a refusal if that fails |
 | macOS bash 3.2 / BSD tools | CI red on macOS | no associative arrays, no `readarray`; `kill -0`, `rm -rf --`, `pwd -P`, `trap -p` are POSIX/bash 3.2; covered by the macOS static guard |
 | Concurrent hand-run auto-merge and a lane on the same head | one removes the other's tree | different paths (`auto-<sha>-<pid>` vs `<sha>`); sweep checks pid liveness and open actions |
@@ -392,5 +464,5 @@ Mutant M12 (`check_tree` left out of the comparison's key list, so an old grant'
 3. Wire auto-merge and the grant (Sketches 5–6), then lane take/heads/done/stop (Sketch 4); update the three existing
    smoke files.
 4. Run tier 1 (`bash tests/smoke.sh`), shellcheck, and `lizard` on the changed hooks where installed (every new
-   function ≤ 50 lines, complexity ≤ 10); apply mutants M1–M25 by hand, confirm each goes red, record them.
+   function ≤ 50 lines, complexity ≤ 10); apply mutants M1–M28 by hand, confirm each goes red, record them.
 5. Docs (FR-010, FR-011) and the CHANGELOG `[Unreleased]` entry (FR-012).
