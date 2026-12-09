@@ -136,6 +136,25 @@ it is what caught the hand-bumped era:
   Step 2 covers the wizard stuck after `Successfully updated marketplace` (macOS has no `timeout`), and the
   intro says not to open Claude in the hefesto folder itself, where a stray change makes the next upgrade stop.
 
+
+### Fixed
+
+- **Three HEF-61 follow-ups: the plan question file and an answered kind-1 clarification** (HEF-63,
+  autonomy-followups FR-001..006; `hooks/spec-root-lib.sh`, `hooks/plan-review-lib.sh`, `hooks/session-launch.sh`,
+  `hooks/ledger-autonomy.sh`). (1) The `human:plan-review` review tail was appended with `>>` to the question file
+  after it was placed under `.questions/`, following a link planted there in between. The launcher now composes the
+  tail first, and `plan_question_write` stages summary + tail in one open in the ledger folder before placement.
+  `prr_append_question_tail` is now `prr_question_tail_text`, which only prints. (2) Placement checked the folder and
+  then linked by path, so a `.questions` swapped for a link in between received the file. `plan_regular_place` now
+  links from inside a subshell pinned to the checked physical folder, then confirms that the name is the staged file
+  (`-ef`) and that the working directory, read by getcwd, is still that folder. On a mismatch it removes the link it
+  made and keeps the ledger copy. The cross-filesystem stage name is now 16 random hex digits from `/dev/urandom`
+  instead of `$$.$RANDOM`, and the file is created in one exclusive open. (3) An answered `### CLR-n … {kind: 1}`
+  heading was skipped as an answered record, so a block whose other questions were all `{kind: none}` was delegated.
+  A CLR heading tagged `{kind: 1}`, in any case or spacing, is now counted; other CLR headings are still skipped.
+  The board item counts nine findings but describes only these three. The other six need their text on the board
+  before they can be planned.
+
 ## [9.6.1] - 2026-11-30
 
 **Merge-forward fixes: the six defects HEF-58's exhaustive review reproduced on the code shipped in 9.4.4–9.6.0, plus a suite that now fails when a test part calls a command that does not exist.**

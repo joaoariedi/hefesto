@@ -369,9 +369,10 @@ case "$ROLE" in
                # HEF-61 (owner's decision (c) on code review F14, Amendment A1 group H): under the spec folder, so a
                # block whose every question is {kind: none} can be answered by the orchestrator (the classifier reads
                # only a question file inside spec_dir); with no spec folder yet, the ledger folder (always asked)
-               QF="$(plan_question_write "$("$LEDGER" show "$ID")" "$SO" "$TOP" "$("$LEDGER" dir)")" || QF=""
-               # HEF-21 FR-009: the review rounds and the open findings, inside the 8,000 bytes `ledger.sh questions` shows
-               [ -z "$QF" ] || [ "$K" != human:plan-review ] || prr_append_question_tail "$QF" "$WT" "$(spec_dir_abs "$("$LEDGER" show "$ID")" "$TOP")"
+               # HEF-21 FR-009: the review rounds and the open findings, inside the 8,000 bytes `ledger.sh questions` shows —
+               # composed first and staged with the summary, never appended to the placed file (HEF-63)
+               QT=""; [ "$K" != human:plan-review ] || QT="$(prr_question_tail_text "$SO" "$WT" "$(spec_dir_abs "$("$LEDGER" show "$ID")" "$TOP")")"
+               QF="$(plan_question_write "$("$LEDGER" show "$ID")" "$SO" "$TOP" "$("$LEDGER" dir)" "$QT")" || QF=""
                "$LEDGER" block "$ID" --kind "$K" ${QF:+--question "$QF"} >/dev/null || exit 1 ;;
       *)       "$LEDGER" show "$ID"; die "session-launch plan $ID: the planner reported outcome 'failed' (exit $RC) — phase stays intake; ledger.sh next --stage plan will pick it up again and the planner resumes from what was recorded" ;;
     esac ;;
