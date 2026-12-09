@@ -257,3 +257,15 @@ ckw_auto "a passing check with a prior EXIT trap (SC-021)" app HEF-6 0 none "mer
 unset CKW_LG CKW_PRIOR_MARK
 [ "$x_fail" -eq 0 ] && ok "auto-merge's EXIT trap runs before a prior one and keeps it: an am_block after creation leaves no tree and the prior trap ran; on a pass the tree is gone before gh pr merge (HEF-67 SC-021 merge-check-worktree/FR-004)"
 rm -rf -- "${ckw_at:?}"
+
+# --- merge-check-worktree/FR-012: the CHANGELOG and the upgrade docs say what to do -------------------------------------
+head_ "merge-check-worktree: the [Unreleased] entry and the upgrade paragraph name the re-grant and the idle upgrade (HEF-67 FR-012)"
+x_fail=0; ckw_un="$(sed -n '/^## \[Unreleased\]/,/^## \[[0-9]/p' "$REPO/CHANGELOG.md")"
+for ckw_w in 'HEF-67' 'must now name `{repo_path}`' 're-grant once' 'upgrade with no' 'merge or train action taken' '--supersedes <aid>'; do
+  grep -qF -- "$ckw_w" <<<"$ckw_un" || { bad "CHANGELOG.md [Unreleased] must say: $ckw_w (merge-check-worktree/FR-012)"; x_fail=1; }
+done
+grep -qF 'Upgrade with no merge or train action taken' "$REPO/docs/install.md" || { bad "docs/install.md must say to upgrade with no merge or train action taken (merge-check-worktree/FR-012)"; x_fail=1; }
+for ckw_f in docs/quickstart.md docs/quickstart.pt-BR.md docs/install.md; do
+  grep -qF -- '--unsandboxed-command' "$REPO/$ckw_f" && grep -qiE 'worktree' "$REPO/$ckw_f" || { bad "$ckw_f must say {repo_path} is a worktree of the PR and what an --unsandboxed-command check reads (merge-check-worktree/FR-011)"; x_fail=1; }
+done
+[ "$x_fail" -eq 0 ] && ok "CHANGELOG [Unreleased] names the {repo_path} rule, the one re-grant, the idle upgrade and --supersedes; install.md's upgrade paragraph and both quickstarts carry the worktree wording (HEF-67 merge-check-worktree/FR-011 FR-012)"
