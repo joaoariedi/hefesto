@@ -404,7 +404,7 @@ sg_r="$(sg_repo_ask)"; sg_o="$(sg_chk "$sg_p5" "$sg_cfg5" "$REPO/")"
   && ok "SC-005: setup asks for record * --repo* under the new root, not under an older one, and --check reports no ask defect (ledger-repo-refile/FR-010)" \
   || { bad "SC-005 (ledger-repo-refile/FR-010): ${sg_r:-} — --check said: $(tail -2 <<<"$sg_o")"; sg_fail=1; }
 printf '{}\n' > "$sg_p5/.claude/settings.local.json"; sg_su_mut 's/ "record --repo"//'; sg_su "$sg_p5" "$sg_cfg5" >/dev/null 2>&1
-[ -n "$(sg_repo_ask)" ] || { bad "mutation survived (ledger-repo-refile/FR-010): record --repo dropped from LEDGER_SIGN_FLAG, yet record * --repo* still asked"; sg_fail=1; }
+grep -qF 'no record * --repo* ask' <<<"$(sg_repo_ask)" || { bad "mutation survived (ledger-repo-refile/FR-010): record --repo dropped from LEDGER_SIGN_FLAG, yet record * --repo* still asked"; sg_fail=1; }
 sg_su_restore
 sg_su_mut 's|done < <(ask_defects "\$sf")|done < <(:)|'
 sg_defect "$SG_F2" "Bash($REPO//hooks/ledger.sh claim:*)" && { bad "mutation survived (SC-002): the defect pass removed, yet --check named the mechanics ask"; sg_fail=1; }

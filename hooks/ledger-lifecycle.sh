@@ -195,18 +195,27 @@ handoff_refuse_merged() {
 # approvals — and keeps .branch/.worktree/.spec_root/.prs[]: recorded facts, named in the success line to re-record.
 # Every refusal comes before the first write. With set -uo pipefail and no -e, a die inside $(…) ends only the
 # subshell: every call site assigns, then `|| exit 1`, then tests the value (forward_merge_action_refuse's shape).
-refile_args_ok() { # record's arguments → dies unless they are --repo and the person's form only (pairs: a value is never an option)
+refile_args_ok() { # record's arguments → dies unless they are one --repo and the person's form only (pairs: a value is never an option)
+  local n=0
   while [ $# -gt 0 ]; do case "$1" in
-    --repo|--by|--decision-kind) shift ;; --reviewed-by-human) ;;
+    --repo) n=$((n + 1)); [ "$n" = 1 ] || die "ledger record $ID: --repo given twice — a re-file names one repo"; shift ;;
+    --by|--decision-kind) shift ;; --reviewed-by-human) ;;
     *) die "ledger record $ID: --repo stands alone — a re-file is one signed decision (got $1)" ;; esac; [ $# -eq 0 ] || shift; done
 }
 refile_merge_actions() { # $1 id, $2 a jq status filter → the aids of the entry's merge actions in that status, one per
-  # line; rc 1 (the message on stderr) on an unreadable action file — never read as "none found" (constitution 5)
+  # line; rc 1 (the message on stderr) on an unreadable action file, or one whose .aid is not its own file name — never
+  # read as "none found" (constitution 5). The writes go to the file the .aid names, so the whole list is checked here,
+  # before the caller's first write (HEF-66 review: a per-aid check inside the write loop refused after a write)
   set -- "$1" "$2" "$DIR"/actions/*.json; [ -f "${3:-}" ] || return 0
-  local id="$1" st="$2"; shift 2
+  local id="$1" st="$2" rows f a; shift 2
   # by .entry, never the file glob <id>-A*: that also matches an entry X-1-A7's actions (plan round 1, finding 2)
-  jq -rs --arg id "$id" 'map(select(.entry == $id and .scope.kind == "merge" and ('"$st"'))) | .[].aid' "$@" \
+  rows=$(jq -r --arg id "$id" 'select(.entry == $id and .scope.kind == "merge" and ('"$st"')) | [input_filename, (.aid | tostring)] | @tsv' "$@") \
     || { echo "ledger record $id: an action in $DIR/actions is not valid JSON — repair or remove it" >&2; return 1; }
+  while IFS=$'\t' read -r f a; do
+    [ -n "$f" ] || continue
+    { [ "$a" = "$(basename "$f" .json)" ] && [[ "$a" =~ ^[A-Za-z][A-Za-z0-9_-]*-A[0-9]+$ ]]; } || { echo "ledger record $id: $f holds .aid '$a', not its own name — repair or remove it" >&2; return 1; }
+    printf '%s\n' "$a"
+  done <<<"$rows"
 }
 refile_preconditions() { # $1 entry JSON, $2 from, $3 to — the refusals the locked entry decides (FR-004)
   local t
@@ -219,10 +228,9 @@ refile_withdraw_merges() { # $1 id, $2 reason → withdraws the entry's pending/
   # approval (op_withdraw_pending's shape); prints their aids, comma-separated
   local aids a out=""
   aids=$(refile_merge_actions "$1" '.status == "pending" or .status == "approved"') || exit 1
-  # one aid per line, never word-split; the file the aid names must be this entry's (an .aid naming another file is refused)
+  # one aid per line, never word-split; each is its own file's name (checked by refile_merge_actions, before this write)
   while IFS= read -r a; do
-    [ -n "$a" ] || continue; valid_aid "$a"
-    [ "$(jq -r '.entry // ""' "$(action_file "$a")" 2>/dev/null)" = "$1" ] || die "ledger record $1: action $a is not $1's (its .aid names another action file) — repair $DIR/actions"
+    [ -n "$a" ] || continue
     jq --arg by "$RBY" --arg why "$2" --argjson d "$(decider_json)" \
       '.status = "withdrawn" | .withdrawn = ({by: $by} + $d + {at: (now | todate), reason: $why})' "$(action_file "$a")" | action_put "$a" || exit 1
     store_consume "$a" "$2" || exit 1   # the bound of an unlocked take racing the move (plan Risks): no grant without it

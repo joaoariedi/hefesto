@@ -98,7 +98,7 @@ jq -e '[.events[] | select(.kind == "repo-changed")] | length == 1 and (.[0] | .
   and contains("X-3-A1") and contains("X-3-A2")))' "$rr_ld/X-3.json" >/dev/null 2>&1 \
   || { bad "one repo-changed event with from/to/by/decider and a note listing the cleared items (FR-006) — got $(jq -c .events "$rr_ld/X-3.json")"; x_fail=1; }
 for rr_a in X-3-A1 X-3-A2; do
-  jq -e '.status == "withdrawn" and .withdrawn.by == "Ana" and .withdrawn.decider == "person" and (.withdrawn.reason | contains("fleet") and contains("security"))' \
+  jq -e '.status == "withdrawn" and .withdrawn.by == "Ana" and .withdrawn.decider == "person" and (.withdrawn.at | length) > 0 and (.withdrawn.reason | contains("fleet") and contains("security"))' \
     "$rr_ld/actions/$rr_a.json" >/dev/null 2>&1 || { bad "$rr_a must be withdrawn with a reason naming the move (FR-008) — got $(jq -c '{status, withdrawn}' "$rr_ld/actions/$rr_a.json")"; x_fail=1; }
 done
 jq -e '.consumed_at | length > 0' "$rr_st/X-3-A2.json" >/dev/null 2>&1 || { bad "the withdrawn X-3-A2's approval must be consumed (FR-008, the race's bound)"; x_fail=1; }
@@ -143,11 +143,20 @@ rr_entry X-7 fleet; rr_act X-7-A1 X-7 merge taken 1
 rr_refused "a taken merge action" "X-7-A1 is taken — stop it first" record X-7 --repo security "${rr_sign[@]}"
 # an action file whose .aid would word-split, or names another entry's action file: refused, nothing written there
 rr_entry X-10 fleet; rr_act X-10-A1 X-10 merge pending; jq '.aid = "X-10-A1 OP-9-A1"' "$rr_ld/actions/X-10-A1.json" > "$rr_t/a" && mv "$rr_t/a" "$rr_ld/actions/X-10-A1.json"
-rr_refused "an action whose .aid holds two ids" "invalid action id" record X-10 --repo security "${rr_sign[@]}"
+rr_refused "an action whose .aid holds two ids" "not its own name" record X-10 --repo security "${rr_sign[@]}"
 rm -f "$rr_ld/actions/X-10-A1.json"
 rr_entry X-11 fleet; rr_entry X-12 fleet; rr_act X-12-A1 X-12 merge pending
 rr_act X-11-A1 X-11 merge pending; jq '.aid = "X-12-A1"' "$rr_ld/actions/X-11-A1.json" > "$rr_t/a" && mv "$rr_t/a" "$rr_ld/actions/X-11-A1.json"
-rr_refused "an action whose .aid names another entry's action" "is not X-11's" record X-11 --repo security "${rr_sign[@]}"
+rr_refused "an action whose .aid names another entry's action" "not its own name" record X-11 --repo security "${rr_sign[@]}"
+# a good approved action sorted BEFORE the bad one: the refusal still writes nothing — no withdrawal, no consumed approval
+rr_entry X-13 fleet; rr_act X-13-A1 X-13 merge approved 1; rr_act X-13-A2 X-13 merge pending
+jq '.aid = "X-13-A9"' "$rr_ld/actions/X-13-A2.json" > "$rr_t/a" && mv "$rr_t/a" "$rr_ld/actions/X-13-A2.json"
+rr_refused "a good approved action, then a file whose .aid is another's" "not its own name" record X-13 --repo security "${rr_sign[@]}"
+# two files of the entry with the same .aid: refused, never one action withdrawn twice and the other left open
+rr_act X-13-A2 X-13 merge pending; jq '.aid = "X-13-A1"' "$rr_ld/actions/X-13-A2.json" > "$rr_t/a" && mv "$rr_t/a" "$rr_ld/actions/X-13-A2.json"
+rr_refused "two action files of the entry with one .aid" "not its own name" record X-13 --repo security "${rr_sign[@]}"
+rm -f "$rr_ld/actions/X-13-A1.json" "$rr_ld/actions/X-13-A2.json" "$rr_st/X-13-A1.json"
+rr_refused "--repo given twice" "--repo given twice" record X-2 --repo nosuch --repo security "${rr_sign[@]}"
 printf '{' > "$rr_ld/actions/ZZ-1-A1.json"
 rr_refused "an action file that is not valid JSON" "not valid JSON" record X-2 --repo security "${rr_sign[@]}"
 rm -f "$rr_ld/actions/ZZ-1-A1.json"
@@ -225,13 +234,11 @@ rr_mutant M8 "$rr_lcy" '/^repo_refile()/,/^}/{/^  refile_args_ok "\$@"$/d;}'
 rr_entry X-9 fleet; rr_mut_passes "M8: the standalone check removed" record X-9 --repo security --branch b "${rr_sign[@]}"
 rr_mutant M9 "$rr_lcy" '/^refile_preconditions()/,/^}/{/already filed under/d;}'
 rr_entry X-9 fleet; rr_mut_passes "M9: the same-repo check removed" record X-9 --repo fleet "${rr_sign[@]}"
-rr_mutant M12 "$rr_lcy" '/^refile_withdraw_merges()/,/^}/{/its \.aid names another action file/d;}'
-rr_mut_passes "M12: the file-owner check of a withdrawn aid removed" record X-11 --repo security "${rr_sign[@]}"
+rr_mutant M12 "$rr_lcy" '/^refile_merge_actions()/,/^}/{/not its own name/d;}'
+rr_mut_passes "M12: the .aid-is-its-file check removed" record X-11 --repo security "${rr_sign[@]}"
 jq -e '.status == "withdrawn"' "$rr_ld/actions/X-12-A1.json" >/dev/null 2>&1 || { bad "mutation survived (M12): X-12-A1 was not withdrawn through X-11-A1's .aid"; x_fail=1; }
 rm -f "$rr_ld/actions/X-11-A1.json" "$rr_ld/actions/X-12-A1.json"
-# M10 drops the .entry filter AND the per-aid owner check behind it (M12's line): with the check kept, the glob's extra
-# action would be refused instead of withdrawn, and the filter's removal would be unobservable
-rr_mutant M10 "$rr_lcy" '/^refile_merge_actions()/,/^}/{s/"\$DIR"\/actions\/\*\.json/"$DIR"\/actions\/"$1"-A*.json/;s/\.entry == \$id and //;};/^refile_withdraw_merges()/,/^}/{/its \.aid names another action file/d;}'
+rr_mutant M10 "$rr_lcy" '/^refile_merge_actions()/,/^}/{s/"\$DIR"\/actions\/\*\.json/"$DIR"\/actions\/"$1"-A*.json/;s/\.entry == \$id and //;}'
 rr_entry X-9 fleet; rr_entry X-9-A7 fleet; rr_act X-9-A7-A1 X-9-A7 merge pending
 rr_mut_passes "M10: the .entry filter dropped, the glob back" record X-9 --repo security "${rr_sign[@]}"
 jq -e '.status == "withdrawn"' "$rr_ld/actions/X-9-A7-A1.json" >/dev/null 2>&1 || { bad "mutation survived (M10): X-9-A7's action was not withdrawn by the glob"; x_fail=1; }
