@@ -144,7 +144,11 @@ plan_question_write() {
   [ ! -e "$f" ] && [ ! -L "$f" ] || return 1   # the name is ours to remove on failure only if it was absent
   # one noclobber open writes summary + tail; a failed jq is a refusal (constitution 5) and leaves no staged file.
   # FR-001's 8,000 bytes bind the summary too (HEF-63 verify F3: 2,000 four-byte characters + jq's newline were 8,001)
-  ( set -C -o pipefail; { jq -r '.summary // ""' <<<"$2" && printf '%s' "${5:-}"; } | head -c 8000 > "$f" ) 2>/dev/null && [ -f "$f" ] && [ ! -L "$f" ] \
+  # verify of rework 1, F1: the summary is read first — a failed jq still refuses — and only the write is cut. Under
+  # pipefail a summary longer than head's 8,000 bytes died of SIGPIPE in jq and refused the whole question file
+  # (+o pipefail explicitly: a caller's pipefail — the suite, a launcher — is inherited by the subshell)
+  local qt; qt="$(jq -r '.summary // ""' <<<"$2" 2>/dev/null && printf x)" || return 1; qt="${qt%x}"
+  ( set -C +o pipefail; printf '%s%s' "$qt" "${5:-}" | head -c 8000 > "$f" ) 2>/dev/null && [ -f "$f" ] && [ ! -L "$f" ] \
     || { rm -f "$f"; return 1; }
   [ -n "$qd" ] && plan_regular_place "$f" "$qd/$name" "$qp" && f="$qd/$name"
   printf '%s\n' "$f"

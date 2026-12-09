@@ -362,14 +362,14 @@ au_pq_kill '/an od failure never yields a guessable name/d' od '! au_pq_in "$au_
 au_o="$(au_pq "$REPO/hooks/spec-root-lib.sh" plain TAIL-MARK)"
 au_pq_in "$au_o" && [ "$(tail -c 9 "$au_o")" = TAIL-MARK ] && grep -qF 'text the planner chose' "$au_o" \
   || { bad "the tail argument follows the summary in the placed file (autonomy-followups/FR-001) — got: $(head -c 200 <<<"$au_o")"; au_fail=1; }
-au_pq_kill 's/ && printf .%s. "\${5:-}"//' plain '! au_pq_in "$au_o" || [ "$(tail -c 9 "$au_o")" = TAIL-MARK ]' "the tail dropped from the staged text, yet the placed file still ended with it (FR-001)"
+au_pq_kill 's/printf .%s%s. "\$qt" "\${5:-}"/printf "%s" "$qt"/' plain '! au_pq_in "$au_o" || [ "$(tail -c 9 "$au_o")" = TAIL-MARK ]' "the tail dropped from the staged text, yet the placed file still ended with it (FR-001)"
 au_o="$(au_pq "$REPO/hooks/spec-root-lib.sh" plain "" 'not json')"
 [ -z "$au_o" ] && [ -z "$(ls -A "$au_t/q6/ld")" ] \
   || { bad "a summary jq cannot read is a refusal that leaves the ledger folder empty (autonomy-followups/FR-001) — got: $(head -c 200 <<<"$au_o"); ld: $(ls -A "$au_t/q6/ld" | tr '\n' ' ')"; au_fail=1; }
-sed 's/    || { rm -f "\$f"; return 1; }/    || { return 1; }/' "$REPO/hooks/spec-root-lib.sh" > "$au_t/srl-mut.sh"
-if cmp -s "$au_t/srl-mut.sh" "$REPO/hooks/spec-root-lib.sh"; then bad "autonomy mutation did not apply (spec-root-lib.sh): the failed-jq cleanup"; au_fail=1
-else au_pq "$au_t/srl-mut.sh" plain "" 'not json' >/dev/null; [ -n "$(ls -A "$au_t/q6/ld")" ] && au_mc=$((au_mc + 1)) \
-  || { bad "mutation survived: the failed-jq cleanup removed, yet the ledger folder was still left empty (FR-001)"; au_fail=1; }; fi
+sed 's/ && printf x)" || return 1; qt=/ \&\& printf x)" || true; qt=/' "$REPO/hooks/spec-root-lib.sh" > "$au_t/srl-mut.sh"
+if cmp -s "$au_t/srl-mut.sh" "$REPO/hooks/spec-root-lib.sh"; then bad "autonomy mutation did not apply (spec-root-lib.sh): the failed-jq refusal"; au_fail=1
+else [ -n "$(au_pq "$au_t/srl-mut.sh" plain "" 'not json')" ] && au_mc=$((au_mc + 1)) \
+  || { bad "mutation survived: the failed-jq refusal removed, yet no question file was placed (FR-001)"; au_fail=1; }; fi
 [ "$au_fail" -eq 0 ] && ok "the question file is linked only inside the checked .questions: moved outside at the link (also across filesystems), replaced after it (by a file or a link), a folder at its name, or swapped at the cd, it stays in the ledger folder and nothing is left outside; EXDEV stage names are unguessable and refused without od; the tail is staged with the summary, a failed jq stages nothing; $au_mc mutations caught (autonomy-followups/FR-001..004)"
 
 # --- F23 and F24: a delegated revise reaches the planner as the orchestrator's, and keeps the open segment's cap ---------

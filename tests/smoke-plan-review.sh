@@ -362,12 +362,17 @@ pr_case_budget() {
     [ -f "$qf" ] && [ "$(wc -c < "$qf")" -le 8000 ] \
       || { bad "autonomy-followups/FR-001 (c) a $c-character four-byte summary: the placed file stays ≤ 8,000 bytes (got '$qf', $(wc -c < "$qf" 2>&1) bytes)"; x_fail=1; }
   done
+  # verify of rework 1, F1: a 100,000-byte summary is cut to 8,000 bytes and placed, never refused (main wrote it whole)
+  rm -rf "$t/ld" "$t/.specify/specs/pr/.questions"; qf="$(pr_qtw "$t" "$(jq -nc --arg s "$(head -c 100000 /dev/zero | tr '\0' y)" '{summary: $s}')")"
+  [ -f "$qf" ] && [ "$(wc -c < "$qf")" -eq 8000 ] \
+    || { bad "autonomy-followups/FR-001 (d) a 100,000-byte summary: placed, cut to exactly 8,000 bytes (got '$qf', $(wc -c < "$qf" 2>&1) bytes)"; x_fail=1; }
   rm -rf "$t"
 }
 x_fail=0; pr_case_budget
 [ "$x_fail" = 0 ] && ok "the tail is staged with the summary: 20 rounds and a 4,000-byte summary placed ≤ 8,000 bytes, a 7,500-byte summary too (autonomy-followups/FR-001)"
 pr_mut "autonomy-followups/FR-001 the byte budget ignores the summary" plan-review-lib.sh 's/7600 - /76000 - /' pr_case_budget
 pr_mut "autonomy-followups/FR-001 the staged text not capped at 8,000 bytes" spec-root-lib.sh 's/ | head -c 8000 > "\$f"/ > "$f"/' pr_case_budget
+pr_mut "autonomy-followups/FR-001 the cut back under pipefail (a long summary refused)" spec-root-lib.sh 's/( set -C +o pipefail; printf/( set -C -o pipefail; printf/' pr_case_budget
 pr_case_noappend() { # autonomy-followups/FR-001: no append to the question file remains in the launcher or its lib
   local h="${PR_HOOKS:-$REPO/hooks}" hit
   hit="$(grep -nE 'prr_append_question_tail|>>[[:space:]]*"\$QF"' "$h/session-launch.sh" "$h/plan-review-lib.sh" 2>&1)"

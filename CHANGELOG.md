@@ -136,9 +136,6 @@ it is what caught the hand-bumped era:
   Step 2 covers the wizard stuck after `Successfully updated marketplace` (macOS has no `timeout`), and the
   intro says not to open Claude in the hefesto folder itself, where a stray change makes the next upgrade stop.
 
-## [9.6.1] - 2026-11-30
-
-**Merge-forward fixes: the six defects HEF-58's exhaustive review reproduced on the code shipped in 9.4.4–9.6.0, plus a suite that now fails when a test part calls a command that does not exist.**
 
 ### Fixed
 
@@ -157,6 +154,12 @@ it is what caught the hand-bumped era:
   A CLR heading tagged `{kind: 1}`, in any case or spacing, is now counted; other CLR headings are still skipped.
   The board item counts nine findings but describes only these three. The other six need their text on the board
   before they can be planned.
+
+## [9.6.1] - 2026-11-30
+
+**Merge-forward fixes: the six defects HEF-58's exhaustive review reproduced on the code shipped in 9.4.4–9.6.0, plus a suite that now fails when a test part calls a command that does not exist.**
+
+### Fixed
 
 - **The merge forward's cap counts per PR, whatever the URL's spelling** (HEF-60, merge-forward-fixes FR-001;
   `hooks/ledger-lifecycle.sh`). The cap of 3 compared URLs case-sensitively, so `ledger.sh record <id> --pr
