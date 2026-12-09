@@ -37,8 +37,15 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+## [10.0.0] - 2026-12-09
+
+**You decide four kinds of thing, and the orchestrator decides the rest. Single-lane mode runs as a driver script, and two ledger commands change their spelling, hence the major version.**
+
 ### Upgrade
 
+- **This is a major release:** two ledger commands changed. `supersede` takes its target as `--with <id2>`, since
+  `--by` now names who decided. And `drop`, `fold` and `supersede` need the person's signed form. A script or a habit
+  using the old spellings is refused with a message naming the new one.
 - Run `hefesto-setup.sh` again in each project, in a terminal, and reopen the lanes: it allows the delegable verbs'
   `--by orchestrator` form, keeps an ask rule on their `--reviewed-by-human` form, adds the asks for
   `ledger.sh autonomy grant` and `revoke`, and drops the old `unblock … --merge-sha` and `record … --rfc` asks.
@@ -154,6 +161,20 @@ it is what caught the hand-bumped era:
   A CLR heading tagged `{kind: 1}`, in any case or spacing, is now counted; other CLR headings are still skipped.
   The board item counts nine findings but describes only these three. The other six need their text on the board
   before they can be planned.
+
+### Known issues
+
+Two items were merged at their rework cap. Their reproduced findings are on the board, to be fixed in a 10.0.x
+release:
+- **HEF-62:** `lane-driver.sh` relays raw stderr from ledger and launcher calls in three places, and three tests are
+  missing.
+- **HEF-64:** the rest of HEF-61's and HEF-63's findings:
+  - an HTML-comment spelling that hides a kind-1 question;
+  - the wrapper check looks only at a command's first word;
+  - the 8,000-byte cut can land mid-tag;
+  - a race window that leaves a hard link in the worktree;
+  - test gaps;
+  - board text whose comment stripping silently drops the rest of an item.
 
 ## [9.6.1] - 2026-11-30
 
