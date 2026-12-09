@@ -30,3 +30,5 @@ decision: no
 2. In am_entry_repo print the validated id (the argument entry accepted, or $ID), never the entry's .id field.
 3. Extend T5: under merge_by person / no grant, merge-by --entry <evil-repo id> exits 1 and automerge <id> exits 1 with events/blocked_on unchanged; automerge --if-merged on the INJ\nops entry exits 1 without INJ; merge-by --entry NOPE-1 exits 1; add a mutant moving validation back behind the MB_EFF short-circuit, killed by the person case.
 4. Specify the two-repo fixture honestly: a named fake (e.g. FakeGhPrRepos, or the existing one choosing the upstream clone from -R) whose pr merge merges and pushes in that repo's own bare origin; amx_entry / amx_case writing to the board ledger dir, setting .repo and pr.url acme/ops|acme/ps, running amx; drop am_entry/am_case from Sketch 6's reuse list; state where the fake lives so tests/smoke-automerge.sh stays under 500 code lines.
+
+## Segment — person answer — 2026-12-09 — cap 3

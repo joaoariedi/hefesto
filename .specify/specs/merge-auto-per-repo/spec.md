@@ -122,3 +122,11 @@ signed and every merge into `dev` keeps asking the person.
 
 ## Clarifications
 _None — the owner decision (2026-12-09) fixes the behaviour; D1–D5 record the choices the code left open._
+
+### Session 2026-12-09 — plan review round 3 (owner decision)
+- Q: Plan review hit the cap at round 3 with four changes — apply them, and review again? → A: Apply round 3's
+  four changes as the reviewer stated them: (1) validate the entry and its repo before any short-circuit, in
+  `merge_by_narrow` and `automerge_cmd`; (2) print the validated id; (3) extend T5 with the person/no-grant cases,
+  `--if-merged` on the two-line repo name, an unknown id, and the moved-check mutant; (4) build the two-repo fixture
+  with a named fake CLI that merges and pushes in each repo's own origin. Then approve the plan with no further
+  review round.

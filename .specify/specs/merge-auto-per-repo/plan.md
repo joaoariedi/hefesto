@@ -3,6 +3,7 @@
 <!-- Date: 2026-12-09 -->
 <!-- Revision 1 (2026-12-09): plan review round 1, changes 1–9 -->
 <!-- Revision 2 (2026-12-09): plan review round 2, changes 1–6 -->
+<!-- Revision 3 (2026-12-09): plan review round 3, changes 1–4, applied as stated by the owner's decision -->
 
 ## Research Notes
 - Truth map: `research.md`. No open questions; spec D1–D5 are the decisions.
@@ -47,8 +48,12 @@ grants given before this change (no `person`) stay valid.
   repo outside the grant prints `person`, reason "repo <name> is merged by the person — <reason from the grant's
   person list, or 'the grant does not pin it'>". An entry whose `.repo` the board does not feed is refused (exit 1,
   "ledger: entry <id> records a repo the board does not feed (<board repo names>)" — the entry's value is never
-  echoed; spec D4b).
-- `ledger.sh automerge <id>` on an unpinned repo: exit 2, `human:merge`, output and `auto-merge-skipped` event note
+  echoed, and `<id>` is the validated argument, never the entry's `.id` field; spec D4b). **The entry and its repo
+  are validated first, under every `merge_by`** (round 3, change 1): an unknown id or an unfed repo exits 1 even when
+  the effective mode is `person`, `lane` or no grant.
+- `ledger.sh automerge <id> [--if-merged]`: the entry's repo is validated right after the entry is read, before
+  `--if-merged` and the gate — an unfed repo exits 1 with nothing recorded, under any `merge_by` (round 3, change 1).
+  On a fed but unpinned repo: exit 2, `human:merge`, output and `auto-merge-skipped` event note
   "repo <name> is merged by the person — <reason>".
 
 ## Implementation Approach
@@ -62,14 +67,18 @@ grants given before this change (no `person`) stay valid.
    and person lines into `person`.
 3. `merge_by_resolve:189`: right-hand side becomes `jq -cS '{repos, checks, lane_modes}' <<<"$p"` (round 1, change 1).
 4. `merge_by_cmd` gains `--entry <id>` and calls a named `merge_by_narrow <id>` (round 2, change 6 — keeps
-   `merge_by_cmd` under the complexity delta): when `MB_EFF=auto`, read the entry (read-only `entry`), take its repo
-   through `am_entry_repo` — an **exact** membership test with no pipe (in-repo: `[ "$nm" = . ]`; external:
-   `jq -e --arg n "$nm" '.repos | has($n)' <<<"$BCTX"`), so a multi-line `.repo` never matches one of its lines and
-   no `grep -q` sits under `pipefail` (round 2, change 1); unknown → die without echoing the value (D4b) — and if the
-   grant's `.repos[nm]` is absent set `MB_EFF=person`, `MB_WHY=$(am_person_why …)`.
-5. `automerge_gate:351-352` reads `nm` before any repo check, so it takes `nm` from the same `am_entry_repo`
-   (unknown repo → die, nothing recorded) and uses `am_person_why "$nm" "$AM_GRANT"` as its skip reason. The origin
-   (`automerge_skip_reason:274`) and base (`:276`) checks remain the second layer against a wrong pin.
+   `merge_by_cmd` under the complexity delta): FIRST, under every `MB_EFF`, read the entry (read-only `entry`) and
+   take its repo through `am_entry_repo` (round 3, change 1) — an **exact** membership test with no pipe (in-repo:
+   `[ "$nm" = . ]`; external: `jq -e --arg n "$nm" '.repos | has($n)' <<<"$BCTX"`), so a multi-line `.repo` never
+   matches one of its lines and no `grep -q` sits under `pipefail` (round 2, change 1); unknown → die without echoing
+   the value, naming the validated id argument, never the entry's `.id` field (D4b; round 3, change 2). THEN the
+   short-circuit: only when `MB_EFF=auto`, if the grant's `.repos[nm]` is absent set `MB_EFF=person`,
+   `MB_WHY=$(am_person_why …)`.
+5. `automerge_cmd` calls `am_entry_repo "$e" "$ID"` right after `e=$(entry "$ID")` (`:336`), before `--if-merged`
+   (`automerge_if_merged`) and `automerge_gate` — so nothing is recorded for an unfed repo under any `merge_by`
+   (round 3, change 1); it keeps the name in `AM_NM`. `automerge_gate:351-352` then uses `AM_NM` (no second read of
+   `.repo`) and `am_person_why "$AM_NM" "$AM_GRANT"` as its skip reason. The origin (`automerge_skip_reason:274`) and
+   base (`:276`) checks remain the second layer against a wrong pin.
 6. `merge-auto grant` message: "…merges green PRs into <integrations> (<eligible names>); merged by the person:
    <name> (<reason>), …" — the person clause only when non-empty.
 7. Launcher `:268`: `merge-by --entry "$ID"`. Nothing else in the launcher changes: a person repo now takes the
@@ -84,10 +93,19 @@ grants given before this change (no `person`) stay valid.
 `https://github.com/acme/ops.git` rewritten by `insteadOf` to its own bare repo, `.claude/project-status.json` with
 `branches {"integration": "dev", "environments": ["dev", "stg", "main"]}`, branches `dev`, `stg`, two feature
 branches. `ps`: origin `acme/ps` likewise, no branches block (integration `main`). `amx` = `am` run from the board
-dir with the same `AM_LG` hook; entries in the board's ledger dir (`sld` of the board). **The fake gh** is the
-existing FakeGhPr with **one PR staged at a time** (`am_pr … acme/ops` / `acme/ps`, round 1 change 6): `automerge`
-on a `ps` entry skips at the pin check before it reads any PR, so the log for that call must hold no `pr merge` at
-all, and the `ops` call must log exactly one `pr merge <n> -R acme/ops`.
+dir with the same `AM_LG` hook. Entries: `amx_entry <id> <n> <branch> <repo> [jq filter]` writes to the board's
+ledger dir (`sld` of the board), setting `.repo` and `pr.url`/`prs[0].url` to `https://github.com/acme/<repo>/pull/<n>`;
+`amx_case` is `am_case`'s shape but runs `amx` and reads the board's ledger (round 3, change 4 — `am_entry`/`am_case`
+are NOT reused: they write and read the in-repo fixture's ledger).
+**The fake gh is a named fake, `FakeGhPrRepos`** (round 3, change 4), written by the new part to
+`$am_t/xb/bin/gh` (so `tests/smoke-automerge.sh` gains only the one sourcing line and stays under 500 code lines):
+the FakeGhPr shape (`tests/smoke-automerge.sh:35-57`: `pr view` from a pr.json through -q/--jq, `pr checks`,
+`pr merge` refusing a moved head), but with **one pr.json per repo** at `$am_t/xb/pr-<repo>.json` keyed by the
+`-R owner/repo` or PR-URL argument, and a `pr merge` that merges and pushes in **that repo's own clone of its own
+bare origin** (`$am_t/xb/up-<repo>`, cloned from `$am_t/xb/<repo>.git`). Its log is `$am_t/xb/gh.log`. So SC-002 is
+asserted honestly: after T3 the `ops` bare origin's `dev` holds the merge commit and the `ps` bare origin is
+untouched; the log holds exactly one `pr merge <n> -R acme/ops` and none naming `acme/ps`. `automerge` on a `ps`
+entry skips at the pin check before it reads any PR, so its call logs no `pr merge` at all.
 
 | # | Case | Assertion | FR |
 |---|------|-----------|----|
@@ -95,7 +113,7 @@ all, and the `ops` call must log exactly one `pr merge <n> -R acme/ops`.
 | T2 | grant + merge-by | grant exits 0; `merge-auto show` has `person.ps`; message names `dev` and `ps`; `merge-by` = `auto` | FR-003 |
 | T3 | automerge ops entry | exit 0, entry `merged`, gh.log: exactly one line `pr merge <n> -R acme/ops` | FR-004, SC-002 |
 | T4 | automerge ps entry | exit 2, `human:merge`, output and last `auto-merge-skipped` note contain "repo ps is merged by the person — the integration branch is main"; gh.log has no `pr merge` | FR-004 |
-| T5 | merge-by --entry | `--entry <ops>` → `auto`; `--entry <ps>` → `person`, `--explain` reason names ps; an entry with `.repo = "evil"` exits 1 naming the board's repos (`ops, ps`), not `evil`; an entry with `.repo = "INJ\nops"` (two lines, second a board repo) exits 1 for `merge-by --entry` and for `automerge`, the output never contains `INJ`, and the entry's events and `blocked_on` are unchanged | FR-005 (D4b) |
+| T5 | merge-by --entry, validation first | under a live grant: `--entry <ops>` → `auto`; `--entry <ps>` → `person`, `--explain` reason names ps; an entry with `.repo = "evil"` exits 1 naming the board's repos (`ops, ps`) and the id argument, not `evil`; an entry with `.repo = "INJ\nops"` (two lines, second a board repo) exits 1 for `merge-by --entry`, for `automerge` and for `automerge --if-merged`, the output never contains `INJ`, and the entry's events and `blocked_on` are unchanged; `merge-by --entry NOPE-1` (no such entry) exits 1. **Then under `merge_by: person`, and again with `auto` but no grant** (round 3, change 3): `merge-by --entry <evil-repo id>` exits 1 and `automerge <evil-repo id>` exits 1, events and `blocked_on` unchanged | FR-005 (D4b) |
 | T6 | launcher verify, external board | `session-launch.sh verify` (fake claude, `aml`-style with `AM_SL`, run from the board dir, worktree added in each code repo) on a `ps` entry → `pr`, blocked `human:merge`; on an `ops` entry → `pr`, unblocked | FR-006 |
 | T7 | protected glob | a third repo `api` (integration `dev`, eligible) is added and ops gets `branches.protected: ["dev"]` → preview exits 0, `repos` = `{api}`, `person.ops.reason` contains "matches branches.protected"; with `api` removed too the preview refuses (D5 message names ops and ps) | FR-001, FR-009 |
 | T8 | misconfigurations (ops+ps board) | (a) removing `ps`'s origin refuses the preview naming ps; removing `ops`'s origin refuses naming ops; (b) `ps`'s `.claude/project-status.json` not valid JSON, and separately a `branches` block `branches_model` rejects (the shape `tests/smoke.sh`'s branch-model cases already use for "invalid"), each refuse the whole preview (exit 1, no `person` row); (c) the check `bash x` refuses the preview naming the interpreter wrapper | FR-002 |
@@ -118,6 +136,7 @@ one file `sed`-mutated, applied-check via `cmp`):
 | FR-008 | the no-eligible guard removed | T11: preview exits 0 |
 | FR-005 (D4b) | the exact membership test replaced by `am_repo_names \| grep -qxF -- "$nm"` | T5: `INJ\nops` passes and `INJ` reaches the output |
 | FR-005 (D4b) | the membership check removed | T5: `.repo = "evil"` does not exit 1 |
+| FR-005 (D4b) | validation moved back behind the `MB_EFF` short-circuit in `merge_by_narrow` (round 3, change 3) | T5 person case: `merge-by --entry <evil-repo id>` exits 0 |
 | FR-002 | check programs vetted against no pin (`am_checks_prog_ok "$ch" ""`) | T8c: preview exits 0 |
 
 ## Code Sketches (Mental Alignment)
@@ -161,19 +180,22 @@ if [ "$(jq -cS '{repos, checks, lane_modes}' <<<"$g" 2>/dev/null)" = "$(jq -cS '
 **File:** `hooks/ledger-automerge.sh` (modify at `:192-198`, `:351-352`)
 
 ```bash
-am_entry_repo() { # $1 entry → its repo name, only when the board feeds it (a ledger field is sandbox-writable); else die (D4b)
+am_entry_repo() { # $1 entry, $2 the validated id argument → its repo name, only when the board feeds it (a ledger field is sandbox-writable); else die (D4b)
   local nm; nm=$(jq -r '.repo // "."' <<<"$1")
   if is_external; then jq -e --arg n "$nm" '.repos | has($n)' <<<"$BCTX" >/dev/null 2>&1; else [ "$nm" = . ]; fi \
-    || die "ledger: entry $(jq -r .id <<<"$1") records a repo the board does not feed ($(repo_names))"   # the value never echoed
+    || die "ledger: entry $2 records a repo the board does not feed ($(repo_names))"   # neither .repo nor .id echoed (round 3, change 2)
   printf '%s\n' "$nm"
 }
 am_person_why() { printf 'repo %s is merged by the person — %s\n' "$1" "$(jq -r --arg n "$1" '.person[$n].reason // "the grant does not pin it"' <<<"$2")"; }
-merge_by_narrow() { # $1 entry id — after merge_by_resolve: auto stays auto only when the grant pins the entry's repo
-  local e nm g; [ "$MB_EFF" = auto ] || return 0
-  e=$(entry "$1") || exit 1; nm=$(am_entry_repo "$e") || exit 1; g=$(store_get merge-auto)
+merge_by_narrow() { # $1 entry id — validate first under every merge_by (round 3, change 1), then narrow auto to the entry's repo
+  local e nm g
+  e=$(entry "$1") || exit 1; nm=$(am_entry_repo "$e" "$1") || exit 1
+  [ "$MB_EFF" = auto ] || return 0
+  g=$(store_get merge-auto)
   jq -e --arg n "$nm" '.repos | has($n)' <<<"$g" >/dev/null 2>&1 || { MB_EFF=person; MB_WHY=$(am_person_why "$nm" "$g"); }
 }
-# automerge_gate: nm=$(am_entry_repo "$1") || exit 1; … [ -n "$AM_PIN" ] || am_skip "$(am_person_why "$nm" "$AM_GRANT")"
+# automerge_cmd (:336): e=$(entry "$ID") || exit 1; AM_NM=$(am_entry_repo "$e" "$ID") || exit 1   # before --if-merged and the gate
+# automerge_gate: … AM_PIN=$(jq -c --arg n "$AM_NM" '.repos[$n] // empty' <<<"$AM_GRANT"); [ -n "$AM_PIN" ] || am_skip "$(am_person_why "$AM_NM" "$AM_GRANT")"
 ```
 **Why this shape:** the grant's `repos` is the one source automerge reads too, so the launcher and automerge agree.
 
@@ -188,17 +210,22 @@ MBY=person; case "$ROLE" in verify|deploy) MBY="$("$LEDGER" merge-by --entry "$I
 **File:** `tests/smoke-automerge-repos.sh` (create); `tests/smoke-automerge.sh` (one `.` line beside `smoke-item-kind.sh`)
 
 ```bash
-# guard as tests/smoke-item-kind.sh:11-16 (needs am, am_entry, am_pr, am_case, am_grant, am_merged, am_t)
+# guard as tests/smoke-item-kind.sh:11-16 (needs am, am_grant, am_t, AM_LG; NOT am_entry/am_case — in-repo ledger)
 amx_repo() { # <name> <owner/repo> [branches JSON] — a code repo beside the board, origin rewritten to its own bare repo
-  git init -q --bare -b main "$am_t/xb/$1.git" && git init -q -b main "$am_t/xb/$1" && …insteadOf… ; }
-amx() { (cd "$am_t/xb/board" && HEFESTO_GH_BIN="$am_t/bin/gh" bash "${AM_LG:-$REPO/hooks/ledger.sh}" "$@"); }
+  git init -q --bare -b main "$am_t/xb/$1.git" && git init -q -b main "$am_t/xb/$1" && …insteadOf… \
+    && git clone -q "$am_t/xb/$1.git" "$am_t/xb/up-$1"; }   # the clone FakeGhPrRepos merges and pushes in
+# FakeGhPrRepos → $am_t/xb/bin/gh: repo from -R owner/repo or the PR URL; pr.json = $am_t/xb/pr-<repo>.json;
+# pr merge: head check, then merge + push in $am_t/xb/up-<repo> only; every call logged to $am_t/xb/gh.log
+amx() { (cd "$am_t/xb/board" && HEFESTO_GH_BIN="$am_t/xb/bin/gh" bash "${AM_LG:-$REPO/hooks/ledger.sh}" "$@"); }
+amx_entry() { :; }  # <id> <n> <branch> <repo> [jq] → board ledger dir; .repo, pr.url acme/<repo>
+amx_case()  { :; }  # am_case's assertions over amx and the board's ledger
 jq -e '(.repos | keys) == ["ops"] and .person.ps.reason == "the integration branch is main"' <<<"$(amx merge-auto preview 2>/dev/null | sed '/^sha256/d')"
 ```
 
 ## Constitution Compliance
 - [x] **Principle 1** (payload not under `.claude/`): only `hooks/`, `commands/`, `docs/`, `tests/` change.
 - [x] **Principle 2** (namespaced commands): no new command; `merge-by` gains a flag.
-- [x] **Principle 3** (mutation-tested guards, tool-call assertions): nine mutants, each with the case that kills it;
+- [x] **Principle 3** (mutation-tested guards, tool-call assertions): twelve mutants, each with the case that kills it;
   merges asserted on the fake gh's log.
 - [x] **Principle 4** (zero-install): bash + jq only.
 - [x] **Principle 5** (helpers fail loudly): no-eligible, misconfiguration and unknown-repo refusals are non-zero with
@@ -218,3 +245,5 @@ jq -e '(.repos | keys) == ["ops"] and .person.ps.reason == "the integration bran
 1. Sketches 1–3 in `hooks/ledger-automerge.sh`; tier 1 of `bash tests/smoke.sh` keeps the existing merge-auto part green.
 2. `tests/smoke-automerge-repos.sh`: fixture, T1–T11, mutants.
 3. Sketches 4–5; usage line, header; docs; orchestrator form; CHANGELOG.
+
+## Reviewed 2026-12-09 — approved by the person
