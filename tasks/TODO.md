@@ -675,3 +675,29 @@ were removed.
 **Done when:**
 - each finding has a regression test that fails before the fix, and a mutant that is caught;
 - the board warning is shown for an item whose stripped text differs from its raw text.
+
+## HEF-65 — auto-merge per repo: a board with a main-only repo can still grant the others
+
+Owner decision 2026-12-09. On an external board with several code repos, `ledger.sh merge-auto preview` refuses the
+whole board as soon as one repo is not eligible (`hooks/ledger-automerge.sh:119`: "repo <name> is not eligible — the
+integration branch is main"). The production board has five repos. Two of them (`ops`, `ui`) integrate into `dev`
+below `stg` and `main`; three (`ps`, `fleet`, `security`) merge straight into `main`. So no grant can be signed, and
+every merge into `dev` keeps asking the person, although those merges are exactly what `merge_by: "auto"` exists for.
+
+**Change:**
+- The preview and the grant cover the eligible repos.
+- The preview lists every other repo as "merged by the person", with the reason.
+- An entry on a repo outside the grant falls back to `human:merge`, as an ungranted repo does today.
+
+The grant's sha pins the set of eligible repos, so making a repo eligible later, or dropping one, asks for the grant
+again. When no repo is eligible, the preview still refuses, saying so.
+
+**Unchanged:** a merge into `main`, an environment branch or a protected branch never auto-merges. On a main-only repo
+that merge is a promotion, and promotions stay the person's (HEF-61, kind 3).
+
+**Done when:**
+- A fixture board with one eligible and one main-only repo previews and grants the eligible one, lists the other as
+  merged by the person, and auto-merges only the eligible repo's PR.
+- A change to the eligible set invalidates the grant.
+- A board with no eligible repo still refuses.
+- Each rule gets a mutant that is caught.
