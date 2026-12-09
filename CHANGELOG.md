@@ -52,6 +52,9 @@ it is what caught the hand-bumped era:
   - The two posting calls (`comment`, `reply`) cannot run twice. They keep stdout and stderr together and print the
     last line that is a bare URL.
   - A test fake that prints the hint on every call, plus two mutants.
+- **The suite passes on macOS again** (`tests/smoke-plan-review.sh`). 10.0.0's "cut back under pipefail" mutant needs
+  a pipe that fails when `head` stops reading, as on Linux. On macOS `/bin/bash` 3.2 that pipe exits 0, so the mutant
+  was equivalent and smoke-macos failed. The mutant now runs only where a probe shows the pipe failing.
 
 ## [10.0.0] - 2026-12-09
 
