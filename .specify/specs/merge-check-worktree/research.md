@@ -28,11 +28,11 @@
 - `hooks/board-lib.sh:19` — `git rev-parse --path-format=absolute --git-common-dir` is the existing way to reach the clone's git dir (also `hefesto-setup.sh:77`).
 
 ## Existing Patterns & Conventions
-- **Sourced parts behind a presence check**: `hooks/ledger.sh:117-118` — `[ -f "$HERE/ledger-recipes.sh" ] || die "…"` then `.`; a new part follows the same shape.
+- **Sourced parts behind a presence check**: `hooks/ledger.sh:117-118` — `[ -f "$HERE/ledger-recipes.sh" ] || die "…"` then `.` (the plan adds no new part: the code folds into `ledger-recipes.sh`, plan R5).
 - **Refusals name the evidence and die**: `die` (`hooks/ledger.sh:26`); refusals quote the offending value, e.g. `hooks/ledger-recipes.sh:122`.
 - **git runs neutralised**: `hef_git_neutral` (`hooks/lane-lib.sh:129`) and `hef_fetch_origin` with an explicit `--upload-pack` (`:134`) — every new git call that fetches uses it, every other runs after `hef_git_neutral`.
 - **Paths inside granted commands** pass `check_path_plain` (`hooks/ledger-recipes.sh:305`): letters, digits, `. _ / ~ + @ -` only.
-- **ledger.sh is unsandboxed in lanes**: `hooks/hefesto-setup.sh:19-21` lists `ledger.sh` in `sandbox.excludedCommands`, so `git worktree add/remove` run from `ledger.sh action take|done|stop` can write `<git-common-dir>/worktrees/`; the check itself runs in the lane's sandbox and only reads the worktree.
+- **ledger.sh is unsandboxed in lanes**: `hooks/hefesto-setup.sh:19-21` lists `ledger.sh` in `sandbox.excludedCommands`, so `git worktree add/remove` run from `ledger.sh action take|done|stop` can write `<git-common-dir>/worktrees/`; the check itself runs in the lane's sandbox and only reads the worktree — unless its program was added with `--unsandboxed-command`, which runs it outside (see Open Questions).
 - **A hefesto-owned area under the git dir has precedent**: 8.x kept the ledger in `<git-common-dir>/hefesto` (`hooks/hefesto-setup.sh:244-248`).
 - **Auto-merge runs unsandboxed** (`hooks/ledger-automerge.sh:14-17`) and has a bounded runner, `AM_TIMEOUT` (`:22`).
 - **Tests assert on the fake gh's invocation log, not on text** (`tests/smoke-automerge.sh:1-10`; constitution 3).
@@ -50,6 +50,10 @@ boundary does change:** auto-merge's checks run unsandboxed (`hooks/ledger-autom
 change their working directory is the PR's tree — content the PR's author controls — instead of the integration
 branch's clone. A bare program that reads its own config from the working directory (`npm test`, `make`) now reads
 the PR's. The owner resolved this in plan review round 1 (answer 11): the merge-auto preview says so and every
-existing grant is re-signed once (spec FR-010). Lane checks run in the lane's sandbox, so for them only the files
-read change, not the rights. Answer 10 closes the other gap: a lane check that does not name `{repo_path}` would
+existing grant is re-signed once (spec FR-010). A lane check normally runs in the lane's sandbox, so for it only the
+files read change, not the rights — **except** a check whose program the person added with `--unsandboxed-command`
+(`hooks/lane-guard.sh:313-318`; `docs/quickstart.md:282-283`; `tests/smoke-merge.sh:102` models
+`changelog-check.sh *` as excluded): it runs outside the sandbox and now reads the PR's tree too. Each lane merge is
+approved per action with the worktree path shown, so this needs no owner decision; the merge form and the docs'
+security paragraphs say it (plan R2). Answer 10 closes the other gap: a lane check that does not name `{repo_path}` would
 still read the shared clone, so it is refused at request (spec FR-011).

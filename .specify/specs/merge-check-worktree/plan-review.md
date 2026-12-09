@@ -27,3 +27,14 @@ decision: no
 4. Add a Risks row and a security criterion for the unsandboxed checkout: a post-checkout hook planted in the clone's .git/hooks must not run at take or in auto-merge (mutant: neutral pins dropped for worktree add). Record the position on filter drivers — neutralise or refuse `filter.*.smudge|process` from the clone's local config for the worktree add, leave global config alone, extend the lane-lib comment to name the checkout class.
 5. Complete the file list: the five helper functions the sketches use (checkwt_repo_dir, checkwt_for_repo, checkwt_drop_list, checkwt_am_cleanup, checkwt_trap_chain), plus commands/hef.orchestrate.md:256-257, docs/install.md:402-403 and docs/architecture.md:176 for the new pinned field.
 6. Correct R5's count (about 311 code lines today) and keep the stop-and-report threshold.
+
+## Round 2 — 2026-12-09 — REVISE_PLAN
+decision: no
+1. Replace the per-repo step-range attribution in `checkwt_for_action` with an action-wide rule for kinds merge|train: derive each head's path; die if any non-`gh pr merge` command carries none of the derived paths as a path prefix, or names another `/hefesto-checks/` path; create a worktree for each repo whose path some command carries. Drop `checkwt_repo_checks` (or, if kept, die when a command cannot be attributed). Add to SC-018: a hand-written `kind: train` scope with free step text and a check naming the shared clone is refused at take.
+2. Run the same command rule in `checkwt_verify_action` (at heads), not only existence and HEAD, so an action taken before the upgrade stops there. Extend FR-013/FR-014 and SC-019 with that case.
+3. Make `checkwt_sweep` remove nothing when `checkwt_open_heads` fails (check its exit code); add a case and mutant to SC-015 (an unreadable action file → the open action's tree survives).
+4. Correct research.md's trust-boundary paragraph and R2: a lane check added with `--unsandboxed-command` runs outside the sandbox and now reads the PR's tree. Add a Risks row, say it in commands/hef.orchestrate.md:240 and the security paragraph of docs/quickstart.md, docs/quickstart.pt-BR.md and docs/install.md. Drop research.md's stale "a new part follows the same shape" line.
+5. One complete SC-to-file table (every SC-001..SC-023 in exactly one file, agreeing with the spec's Validation Method column); split the main test file by path up front (auto-merge, lane/train, security) or add R5's stop-and-split rule for it; list every part in the tests/smoke.sh row.
+6. Rewrite 8b's hang fixture: a `git` wrapper first on PATH that sleeps on `fetch` (shared with SC-013), not an origin URL.
+7. `checkwt_filters_refuse`: `git config --local --includes --get-regexp …`, exit code above 1 → die. Split `checkwt_make` so each function stays at or under complexity 10.
+8. State whether `scope_fetch`'s origin fetch is under FR-015's 300 s bound; bound it in scope_fetch/train_fetch or amend R4's sentence.
