@@ -42,4 +42,10 @@ _None._ Every design choice has an answer in the code or the item text (see spec
 - `is_person_sub` (`hooks/lane-lib.sh:66`) DOES change (plan review round 1, finding 1): `tests/smoke-signatures.sh:199-203` asserts every `LEDGER_SIGN_FLAG` entry is a person sub, so `record --repo` joins the `release|record` flag list there; `caller_gate` (`hooks/ledger.sh:296-302`) and lane-guard then refuse a stage lane's `record <id> --repo` even unsigned. lane-guard's `SIGN_FLAGS` (`hooks/lane-guard.sh:184`) does not change: adding `--repo` there would also hit `init --repo` and `branches --repo`, and the signed form already needs a plain `--reviewed-by-human`.
 - Action filtering: by `.entry == $id`, never by the file-name glob alone — `valid_id` admits `X-1-A7`, whose actions `X-1-A7-A1.json` match `X-1-A*` (round 1, finding 2; the right shape is `forward_merge_action_refuse`, `hooks/ledger-lifecycle.sh:288-293`).
 - `action take` (`hooks/ledger-actions.sh:179-187`) takes no claim lock and runs `scope_fetch` between its status check and its `taken` write, so a re-file cannot exclude it by locking (round 1, finding 4).
+- The re-file clears only `verified_head`/`verified_in` and the entry's merge actions; other repo-dependent fields are
+  kept (round 3, finding 3): `.worktree` (checked against the repo's top by `hooks/session-launch.sh:272-275`),
+  `.spec_root` (an app folder of the repo, `hooks/ledger-lanes.sh:274-275`, fixed once `spec_dir` is recorded) and
+  `.branch`. The success line names each recorded one with its `record` re-record option.
+- `is_person_sub`'s flag list keeps `--body-file|--body-from-board|--rfc` adjacent: `tests/smoke-signatures.sh:206-207`
+  mutates `|--body-from-board|` and greps for `--body-file|--rfc) return 0`, so `--repo` goes after `--reviewed-by-human`.
 - `LEDGER_OLD_FLAG` is not extended: an older root's ledger has no `--repo` on `record` (usage refuses it).

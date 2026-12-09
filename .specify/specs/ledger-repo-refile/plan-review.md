@@ -26,3 +26,5 @@ decision: no
 3. Correct "exactly two things" in Research Notes and add a Risks row for `.worktree` (`session-launch.sh:272-275`) and `.spec_root` (`hooks/ledger-lanes.sh:274-275`). Have the success line and the `docs/hooks.md` row name a recorded `.worktree`/`.branch`/`.spec_root` as kept, with the `record` option that re-records each.
 4. Tests: give one refusal case (the owned entry, say) an approved merge action, and `cmp` its approval-store record before and after (FR-005).
 5. Principle 3 line: state that the in-lock `refuse_closed`, the in-repo check and the empty-name check carry no mutant and why, or drop the redundant in-lock `refuse_closed`.
+
+## Segment — person answer — 2026-12-09 — cap 3

@@ -121,4 +121,13 @@ event, and clears everything derived from the old repo.
 
 ## Clarifications
 <!-- Max 3 [NEEDS CLARIFICATION] markers allowed, each tagged with exactly one {kind: …} (step 5) -->
-_None yet._
+### Session 2026-12-09 (owner decision on plan review round 3)
+- Q: Plan review hit its cap of 3 with five round-3 findings open — how to proceed? → A: Apply the five findings as
+  the reviewer stated them, then approve the plan with no further review round:
+  1. `--repo` goes into lane-lib's signature-flag list (`is_person_sub`) so `tests/smoke-signatures.sh` still applies,
+     without editing that test.
+  2. `HAVE_REPO` and `RREPO` are initialised with the other `record` variables, and the hand-off ends with `exit $?`.
+  3. The research note is corrected; a Risks row covers `.worktree` and `.spec_root`, both named as kept, with the
+     `record` option that re-records each.
+  4. A refusal case holds an approved merge action and compares its approval record before and after.
+  5. The Principle 3 line states the three checks that carry no mutant (in-lock `refuse_closed`, in-repo, empty name).
