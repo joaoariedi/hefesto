@@ -120,26 +120,37 @@ spec_dir_abs() {
 # symlinked .questions or one resolving outside the root falls back to the ledger folder; the file is written in the
 # ledger folder and hard-linked into place (plan_regular_place), so anything planted at the file name itself — a link
 # to a file, a dangling link, a FIFO or a link to one — is refused too, and the ledger copy is the question file.
+# HEF-63 (autonomy-followups FR-001): a 5th argument, the review tail, follows the summary in the staged file, so the
+# whole text is written before placement and nothing opens the placed name afterwards (it could be a link by then).
 plan_question_write() {
-  local sd root qd ts name f; sd="$(spec_dir_abs "$1" "$3")"; root="$(jq -r '.worktree // empty' <<<"$1")"; root="${root:-$3}"
+  local sd root qd qp ts name f; sd="$(spec_dir_abs "$1" "$3")"; root="$(jq -r '.worktree // empty' <<<"$1")"; root="${root:-$3}"
   ts="$(date +%s)"; name="$(jq -r .id <<<"$1").question-$ts.md"
   # the spec folder itself is checked against the root before the mkdir, so a spec folder linked outside gets no
-  # .questions directory created there either (round 4 pre-review note)
-  if [ -n "$sd" ] && [ -n "$root" ] && [ -d "$sd" ] && root="$(cd "$root" 2>/dev/null && pwd -P)" && qd="$(cd "$sd" 2>/dev/null && pwd -P)" \
+  # .questions directory created there either (round 4 pre-review note). Physical paths by getcwd (env pwd -P), the
+  # primitive plan_cwd_is compares against, so the plain path is never refused over a spelling difference (NR-002)
+  if [ -n "$sd" ] && [ -n "$root" ] && [ -d "$sd" ] && root="$(cd "$root" 2>/dev/null && env pwd -P)" && qd="$(cd "$sd" 2>/dev/null && env pwd -P)" \
       && [ -n "$root" ] && [ "${qd#"$root"/}" != "$qd" ] && [ ! -L "$sd/.questions" ] && mkdir -p "$sd/.questions" 2>/dev/null; then
-    qd="$(cd "$sd/.questions" 2>/dev/null && pwd -P)"
-    { [ -n "$qd" ] && [ -n "$root" ] && [ ! -L "$sd/.questions" ] && [ "${qd#"$root"/}" != "$qd" ]; } && qd="$sd/.questions" || qd=""
+    qd="$(cd "$sd/.questions" 2>/dev/null && env pwd -P)"; qp="$qd"   # qp: the physical .questions checked inside the root
+    { [ -n "$qd" ] && [ -n "$root" ] && [ ! -L "$sd/.questions" ] && [ "${qd#"$root"/}" != "$qd" ]; } && qd="$sd/.questions" || { qd=""; qp=""; }
   else qd=""; fi
   # the folder ignores itself (`*` matches its own .gitignore too): an untracked question file kept `git worktree
   # remove` from removing the worktree (rc 128) and could ride into the PR on a `git add -A` (verify review F3).
   # A .gitignore that is not a regular file (a link, a FIFO) is refused, and then the ledger folder is used instead
   if [ -n "$qd" ] && [ ! -e "$qd/.gitignore" ] && [ ! -L "$qd/.gitignore" ]; then
-    { printf '*\n' | plan_regular_write "$4/.$name.gitignore" "$qd/.gitignore"; } || qd=""
+    { printf '*\n' | plan_regular_write "$4/.$name.gitignore" "$qd/.gitignore" "$qp"; } || qd=""
   fi
   [ -z "$qd" ] || { [ -f "$qd/.gitignore" ] && [ ! -L "$qd/.gitignore" ] && grep -qx '\*' "$qd/.gitignore" 2>/dev/null; } || qd=""
   f="$4/$name"
-  ( set -C; jq -r '.summary // ""' <<<"$2" > "$f" ) 2>/dev/null && [ -f "$f" ] && [ ! -L "$f" ] || return 1
-  [ -n "$qd" ] && plan_regular_place "$f" "$qd/$name" && f="$qd/$name"
+  [ ! -e "$f" ] && [ ! -L "$f" ] || return 1   # the name is ours to remove on failure only if it was absent
+  # one noclobber open writes summary + tail; a failed jq is a refusal (constitution 5) and leaves no staged file.
+  # FR-001's 8,000 bytes bind the summary too (HEF-63 verify F3: 2,000 four-byte characters + jq's newline were 8,001)
+  # verify of rework 1, F1: the summary is read first — a failed jq still refuses — and only the write is cut. Under
+  # pipefail a summary longer than head's 8,000 bytes died of SIGPIPE in jq and refused the whole question file
+  # (+o pipefail explicitly: a caller's pipefail — the suite, a launcher — is inherited by the subshell)
+  local qt; qt="$(jq -r '.summary // ""' <<<"$2" 2>/dev/null && printf x)" || return 1; qt="${qt%x}"
+  ( set -C +o pipefail; printf '%s%s' "$qt" "${5:-}" | head -c 8000 > "$f" ) 2>/dev/null && [ -f "$f" ] && [ ! -L "$f" ] \
+    || { rm -f "$f"; return 1; }
+  [ -n "$qd" ] && plan_regular_place "$f" "$qd/$name" "$qp" && f="$qd/$name"
   printf '%s\n' "$f"
 }
 # plan_regular_place <staged file> <dest> → 0 when <dest> is now that regular file (Amendment A4, verify of rework 2 F5):
@@ -150,19 +161,50 @@ plan_question_write() {
 # Across filesystems link(2) fails (EXDEV: the ledger under ~/.cache, the worktree on another disk), and no question
 # file was ever placed there (verify of rework 3 F5): then the text is copied under an unguessable name in <dest>'s own
 # folder — created by noclobber, so on a fresh name O_EXCL refuses anything planted there — and that copy is linked.
-plan_regular_place() {
-  local t rc
-  if ! ln -n "$1" "$2" 2>/dev/null; then
-    [ ! -e "$2" ] && [ ! -L "$2" ] || return 1
-    t="${2%/*}/.stage.$$.$RANDOM$RANDOM"
-    ( set -C; cat "$1" > "$t" ) 2>/dev/null && [ -f "$t" ] && [ ! -L "$t" ] && ln -n "$t" "$2" 2>/dev/null; rc=$?
-    rm -f "$t"; [ "$rc" -eq 0 ] || return 1
-  fi
-  [ -f "$2" ] && [ ! -L "$2" ] || return 1
+# HEF-63 (autonomy-followups FR-002..004): the folder was checked inside the root before this call, and a planner could
+# swap it for a link in between — the hard link then landed outside. So the work happens in a subshell pinned to the
+# checked physical folder (<3>): link(2) resolves ./<name> against the cwd's inode, which no later rename redirects.
+# After the link, ./<name> must be a regular file, no link, the staged file itself (-ef), and the cwd still the checked
+# folder (one moved out of the root after the cd shows here); otherwise the link it made is removed, the staged copy kept.
+# The cwd is read by getcwd (env pwd -P), not bash's builtin, which re-resolves the path string remembered at the cd —
+# a swap back after the chdir would fool it. T001: derived from bash's pwd -P (sh_physpath of the remembered $PWD) and
+# not measured in the implementing session (its sandbox refused script runs); R7's builtin mutant settles it in tier 1.
+plan_cwd_is() { [ "$(env pwd -P 2>/dev/null)" = "$1" ]; }
+plan_pinned_ok() { # <staged> <./name> <physical folder> → 0 when ./name is the staged file and the cwd is still the folder
+  [ -f "$2" ] && [ ! -L "$2" ] && [ "$1" -ef "$2" ] && plan_cwd_is "$3"
+}
+# plan_link_new <source> <./name> → 0 when ln made ./name; 2 when ./name is a folder: ln -n puts the link inside it
+# (./name/<source's basename>, which rm -f ./name never removes — HEF-63 verify F2), so that link is removed; 1 otherwise.
+# Checked after link(2), not before: a test first would leave the window between it and the link open.
+plan_link_new() {
+  local in="$2/${1##*/}"
+  ln -n "$1" "$2" 2>/dev/null || return 1
+  [ -d "$2" ] && [ ! -L "$2" ] || return 0
+  [ "$1" -ef "$in" ] && rm -f "$in"
+  return 2
+}
+plan_regular_place() { # <staged, absolute> <dest> <physical folder, required>
+  local n="${2##*/}" rc
+  [ -n "$3" ] || return 1
+  ( cd "$3" 2>/dev/null && plan_cwd_is "$3" || exit 1
+    plan_link_new "$1" "./$n"; rc=$?
+    if [ "$rc" -eq 0 ]; then plan_pinned_ok "$1" "./$n" "$3" || { rm -f "./$n"; exit 1; }
+    elif [ "$rc" -eq 1 ]; then plan_stage_link "$1" "./$n" "$3"; else exit 1; fi ) || return 1
   rm -f "$1"
 }
-plan_regular_write() { # <staged path in the ledger folder> <dest> < text → 0 when <dest> holds the text as a regular file
-  ( set -C; cat > "$1" ) 2>/dev/null && [ -f "$1" ] && [ ! -L "$1" ] && plan_regular_place "$1" "$2" && return 0
+# EXDEV: one exclusive open (noclobber on a name checked absent) under an unguessable name, linked, verified as above;
+# the stage name is removed on every path, and the link made from it too when a check fails
+plan_stage_link() { # <staged> <./name> <physical folder> — runs inside plan_regular_place's pinned subshell
+  local s t rc; s="$(od -An -N8 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
+  case "$s" in *[!0-9a-f]*|'') return 1 ;; esac; [ "${#s}" -eq 16 ] || return 1   # an od failure never yields a guessable name
+  t="./.stage.$s"
+  [ ! -e "$2" ] && [ ! -L "$2" ] && [ ! -e "$t" ] && [ ! -L "$t" ] || return 1
+  ( set -C; cat "$1" > "$t" ) 2>/dev/null && [ -f "$t" ] && [ ! -L "$t" ] && plan_link_new "$t" "$2"; rc=$?
+  [ "$rc" -ne 0 ] || plan_pinned_ok "$t" "$2" "$3" || { rm -f "$2"; rc=1; }
+  rm -f "$t"; return "$rc"
+}
+plan_regular_write() { # <staged path in the ledger folder> <dest> <physical folder> < text → 0 when <dest> holds the text
+  ( set -C; cat > "$1" ) 2>/dev/null && [ -f "$1" ] && [ ! -L "$1" ] && plan_regular_place "$1" "$2" "$3" && return 0
   rm -f "$1" 2>/dev/null; return 1
 }
 
