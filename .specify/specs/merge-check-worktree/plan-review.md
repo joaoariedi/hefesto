@@ -16,3 +16,5 @@ decision: yes
 9. Bound the auto-merge fetch and worktree creation with `AM_TIMEOUT`.
 10. [DECISION] Lane-path checks that do not name `{repo_path}` still run in the shared clone: refuse them at `request --merge/--train`, or keep them and document the difference from auto-merge in FR-011.
 11. [DECISION] FR-010 keeps existing merge-auto grants valid although their unsandboxed checks now run in the PR's tree: keep that, or change the preview so the person re-grants once.
+
+## Segment — person answer — 2026-12-09 — cap 3

@@ -92,8 +92,8 @@ worktree is the clone's freshly fetched remote ref, while `CHANGELOG.md` is the 
 | FR-007 | Creating a check worktree first removes any hefesto merge-check worktree of that repo that no open (approved or taken) action and no running auto-merge owns — so a run that died leaves nothing behind after the next one. Only paths under the hefesto-owned directory of FR-006 are ever removed. | P2 | US4 |
 | FR-008 | The shared clone's checked-out branch, `HEAD`, index and working tree are unchanged by the check run (the worktree is added and removed; nothing is checked out, reset or fast-forwarded in the clone). | P1 | US1, US3 |
 | FR-009 | With no merge checks configured, no worktree is created on any path. | P2 | US6 |
-| FR-010 | The merge-auto grant keeps pinning the repo's clone path (`automerge_preview`); the worktree path is derived at run time and never part of the grant, so an existing grant still matches after this change. | P1 | US1 |
-| FR-011 | The orchestrator's merge form and `docs/quickstart.md` / `docs/quickstart.pt-BR.md` / `docs/install.md` say that `{repo_path}` is a worktree at the PR's pinned head, not the shared clone. | P2 | US1 |
+| FR-010 | The merge-auto preview (`automerge_preview`) states that the checks run in a worktree of the PR's pinned head (a new pinned field, compared by `merge_by_resolve` with the grant), and its note says the same. A grant given before this change therefore no longer matches the preview: `merge_by auto` behaves as `person` until the person signs the new preview once. The worktree path itself is derived at run time and never part of the grant. | P1 | US1 |
+| FR-011 | `ledger.sh request <id> --merge` and `request <OP-n> --train …` refuse, failing closed, any configured merge check that does not name `{repo_path}` — a lane runs its checks as granted commands in its own working directory, so such a check would still read the shared clone. The refusal names the offending command and the expected placeholder. The orchestrator's merge form and `docs/quickstart.md` / `docs/quickstart.pt-BR.md` / `docs/install.md` say that `{repo_path}` is a worktree at the PR's pinned head, not the shared clone, and that a lane merge check must name it. (Auto-merge runs its checks with the worktree as working directory, so it does not need the placeholder.) | P1 | US1 |
 | FR-012 | `CHANGELOG.md` gains an `[Unreleased]` entry naming the change. | P2 | US1 |
 
 ## Success Criteria
@@ -107,7 +107,14 @@ worktree is the clone's freshly fetched remote ref, while `CHANGELOG.md` is the 
 | SC-005 | After each of: pass + merge, check failure, timeout, head moved, state-step stop, `action stop`, `action done`, the worktree directory is gone and `git worktree list` does not name it. | tier-1 smoke, one assertion per path |
 | SC-006 | An unfetchable pinned head (or a `git worktree add` that fails) refuses: auto-merge exit 3 with "merge check worktree:", a lane `take` dies, and no check and no merge run. | tier-1 smoke |
 | SC-007 | A stale check worktree left by a dead run is removed by the next creation; a non-hefesto worktree of the same clone survives. | tier-1 smoke |
-| SC-008 | Each rule has a mutant that the suite catches: (M1) `{repo_path}` back to the clone → SC-001 or SC-003 red; (M2) the worktree checked out at the clone's HEAD instead of the pinned SHA → SC-001 red; (M3) removal dropped on the failure path → SC-005 red; (M4) creation failure falls through to the checks → SC-006 red; (M5) the stale-worktree sweep removes outside the hefesto-owned directory → SC-007 red; (M6) the pre-check fetch dropped in auto-merge → SC-003 red. | mutants listed in the smoke file header, run by hand and recorded in the PR (constitution 3) |
+| SC-008 | Each rule has a mutant that the suite catches: (M1) `{repo_path}` back to the clone → SC-001 or SC-003 red; (M2) the worktree checked out at the clone's HEAD instead of the pinned SHA → SC-001 red; (M3) removal dropped on the failure path → SC-005 red; (M4) creation failure falls through to the checks → SC-006 red; (M5) the stale-worktree sweep removes outside the hefesto-owned directory → SC-007 red; (M6) the pre-check fetch dropped in auto-merge → SC-003 red; (M7) the `refs/pull/<n>/head` fetch dropped → SC-012 red; (M8) the `HEAD == pinned sha` verification dropped → SC-013 red; (M9) the worktree created with no checks configured → SC-014 red; (M10) the sweep ignores owners (open actions, live pids) → SC-015 red; (M11) and (M12) see SC-010, SC-011; (M13–M16) the bounded-root guards of SC-016, one per guard. | mutants listed in the smoke file header, run by hand and recorded in the PR (constitution 3) |
+| SC-010 | `request --merge` and `request --train` with a configured check that does not name `{repo_path}` exit non-zero naming the command and `{repo_path}`, and draft no action; the same config under auto-merge still runs. Mutant M11 (the refusal dropped) → red. | tier-1 smoke in `tests/smoke-checkwt.sh` |
+| SC-011 | A merge-auto grant given on the pre-change preview (its JSON without the new field) resolves to `person` with the "no longer matches" reason, and a grant on the new preview resolves to `auto`. Mutant M12 (the new field left out of the comparison) → red. | tier-1 smoke in `tests/smoke-checkwt.sh` |
+| SC-012 | A fork-shaped PR whose head exists on origin only as `refs/pull/<n>/head` (on no branch) is fetched by that ref, the worktree is at the pinned head, and the US1 check refuses / the US2 check passes there. | tier-1 smoke in `tests/smoke-checkwt.sh` |
+| SC-013 | When the worktree's `HEAD` after creation is not the pinned sha (a fixture `git` wrapper that adds it at another commit), creation refuses (auto-merge exit 3 "merge check worktree:", lane `take` dies) and the path is gone. | tier-1 smoke |
+| SC-014 | With `orchestrate.merge.checks` empty, `request --merge`, `take`, a train and auto-merge create no `hefesto-checks` directory and `git worktree list` gains no entry (FR-009). | tier-1 smoke |
+| SC-015 | The sweep keeps the worktree of an approved or taken action and an `auto-*-<pid>` whose pid is alive, and removes one whose action is stopped/done and one whose pid is dead. | tier-1 smoke |
+| SC-016 | Removal and the sweep refuse to act when `hefesto-checks` is a symlink or its physical path is not `<common>/hefesto-checks`; act only on names matching `<sha40>` or `auto-<sha40>-<pid>`; never follow a symlinked entry (its target survives). | tier-1 smoke in `tests/smoke-checkwt-security.sh` |
 | SC-009 | `bash tests/smoke.sh` tier 1 and `shellcheck` on the changed hooks pass. | CI / local run |
 
 ## Decisions (made here, no best-practice ambiguity)
@@ -120,8 +127,18 @@ worktree is the clone's freshly fetched remote ref, while `CHANGELOG.md` is the 
 - **D3 — fork PRs.** The pinned head is fetched by `refs/pull/<n>/head` when it is not already local; GitHub serves
   that ref for every PR, so no separate fork remote is added.
 - **D4 — no new placeholder.** `{repo_path}` changes meaning; no `{worktree}` is added, so existing configs and the
-  merge-auto grant (FR-010) keep working.
+  merge-auto grant is re-signed once (FR-010).
 
 ## Clarifications
-_None._ The item's owner decision (2026-12-09) fixes the behaviour; where the worktree lives and which verb creates
-it are implementation choices bounded by FR-004, FR-006 and FR-007.
+The item's owner decision (2026-12-09) fixes the behaviour; where the worktree lives and which verb creates it are
+implementation choices bounded by FR-004, FR-006 and FR-007.
+
+### Session 2026-12-09 (plan review round 1, owner's answers)
+- Q: Lane-path checks that do not name `{repo_path}` still run in the shared clone — refuse them, or keep them and
+  document the difference? → A: Refuse them. `request --merge/--train` rejects any lane check command that does not
+  name `{repo_path}`, failing closed with a message naming the offending command and the expected placeholder
+  (FR-011, SC-010, mutant M11).
+- Q: Existing merge-auto grants stay valid although their unsandboxed checks now run in the PR's tree — keep that,
+  or make the person re-grant once? → A: Re-grant once. The merge-auto grant preview says the checks run in a
+  worktree of the PR's pinned head; an existing grant no longer matches the preview and the person signs once more
+  (FR-010 replaced, SC-011, mutant M12).

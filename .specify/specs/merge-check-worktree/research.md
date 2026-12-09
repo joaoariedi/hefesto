@@ -45,4 +45,11 @@
 - *Fork PRs*: when `git cat-file -e <sha>^{commit}` fails after `hef_fetch_origin`, fetch `refs/pull/<n>/head` from origin (same `--upload-pack` pin).
 
 ## Open Questions
-_None._ No `{kind: 1}` choice: the owner's decision (HEF-67, 2026-12-09) fixes the mechanism (a worktree at the pinned head), and ledger.sh already runs outside the lane sandbox, so no trust boundary changes.
+_None._ The owner's decision (HEF-67, 2026-12-09) fixes the mechanism (a worktree at the pinned head). **A trust
+boundary does change:** auto-merge's checks run unsandboxed (`hooks/ledger-automerge.sh:14-17`), and with this
+change their working directory is the PR's tree — content the PR's author controls — instead of the integration
+branch's clone. A bare program that reads its own config from the working directory (`npm test`, `make`) now reads
+the PR's. The owner resolved this in plan review round 1 (answer 11): the merge-auto preview says so and every
+existing grant is re-signed once (spec FR-010). Lane checks run in the lane's sandbox, so for them only the files
+read change, not the rights. Answer 10 closes the other gap: a lane check that does not name `{repo_path}` would
+still read the shared clone, so it is refused at request (spec FR-011).
