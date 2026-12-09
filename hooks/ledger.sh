@@ -787,7 +787,7 @@ case "$SUB" in
       --rework-consumed) rework_consumed_set ;;   # the implement launcher's, on a rework run's pr: rulings stamped, row closed (HEF-57 FR-010); ledger-rework.sh
       --rework-asked) rework_asked_add "${2:-}"; shift ;;   # the launcher's, after it blocks an open rework row (HEF-57 FR-010); ledger-rework.sh
       --rfc) RFC=1 ;;
-      --repo) RREPO="${2:-}"; HAVE_REPO=1; shift ;;   # HEF-66: a person's re-file, handed off below before record_decider
+      --repo) HAVE_REPO=1; case "${2:-}" in --*) RREPO="" ;; *) RREPO="${2:-}"; [ $# -lt 2 ] || shift ;; esac ;;   # HEF-66: a person's re-file, handed off below before record_decider; an option is never its value (the empty-name refusal names it)
       --rfc-snapshot) am_is_launcher || die "ledger record $ID: --rfc-snapshot is the launcher's own record — only session-launch.sh writes it (HEFESTO_LAUNCHER=1, no session id); re-pin with --rfc and a decider form"   # HEF-61: its ask is gone
         [ -f "${2:-}" ] || die "ledger record $ID: --rfc-snapshot needs the launcher's copy of the RFC"; rfc_pin "$2"; shift ;;   # the launcher's: no decider form
       *) usage ;; esac; shift; done

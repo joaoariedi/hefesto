@@ -29,7 +29,7 @@
 - [x] T014 [P] [US1] [FR-012] The signature forms of `record` (`:603`) gain `--repo` `docs/install.md` owns: docs/install.md
 - [x] T015 [P] [US1] [FR-012] One line where `human:merge` is handled: on an external board, when `unblock --merge-sha` is refused "not in this clone", the person's option is `ledger.sh record <id> --repo <name> --reviewed-by-human --by <name>` (a form) `commands/hef.orchestrate.md` owns: commands/hef.orchestrate.md
 - [x] T016 [P] [US1] [FR-012] `[Unreleased]` entry for HEF-66 `CHANGELOG.md` owns: CHANGELOG.md
-- [ ] T017 [US1] [FR-001] Verification: `tests/smoke.sh` tier 1, `node --test`, `shellcheck` on the changed files, no function over 50 lines, `hooks/ledger-lifecycle.sh` under 500 lines of code (SC-006) `tests/smoke.sh`
+- [x] T017 [US1] [FR-001] Verification: `tests/smoke.sh` tier 1, `node --test`, `shellcheck` on the changed files, no function over 50 lines, `hooks/ledger-lifecycle.sh` under 500 lines of code (SC-006) `tests/smoke.sh` — 2026-12-09: tier 1 760 passed / 1 failed (the shellcheck check: SC2337/SC2115 in status-board.sh, verify-before-task-complete.sh, smoke-lane-driver-ledger.sh — none touched by this branch; no finding in a changed file); node 67/67; ledger-lifecycle.sh ~350 code lines
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement

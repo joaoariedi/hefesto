@@ -157,6 +157,7 @@ rr_act X-13-A2 X-13 merge pending; jq '.aid = "X-13-A1"' "$rr_ld/actions/X-13-A2
 rr_refused "two action files of the entry with one .aid" "not its own name" record X-13 --repo security "${rr_sign[@]}"
 rm -f "$rr_ld/actions/X-13-A1.json" "$rr_ld/actions/X-13-A2.json" "$rr_st/X-13-A1.json"
 rr_refused "--repo given twice" "--repo given twice" record X-2 --repo nosuch --repo security "${rr_sign[@]}"
+rr_refused "--repo followed by an option, no name" "--repo is empty" record X-2 --repo "${rr_sign[@]}"
 printf '{' > "$rr_ld/actions/ZZ-1-A1.json"
 rr_refused "an action file that is not valid JSON" "not valid JSON" record X-2 --repo security "${rr_sign[@]}"
 rm -f "$rr_ld/actions/ZZ-1-A1.json"

@@ -477,6 +477,9 @@ sg_gd_want orchestrator "$LGL record LT-2 \\--body-from-board" deny
 sg_gd_want orchestrator "$LGL forward LT-2 --verdict behind \"--past-cap\" --by Ana" deny
 sg_gd_want orchestrator "$LGL forward LT-2 --verdict behind"$'\t'"--past-cap --by Ana" deny
 sg_gd_want orchestrator "$LGL release LT-2 --reviewed-by-'human' --by Ana" deny
+# ledger-repo-refile/FR-010: the re-file asks even unsigned (`record * --repo*`), so a quoted --repo is denied too
+sg_gd_want orchestrator "$LGL record LT-2 \"--repo\" security" deny
+sg_gd_want orchestrator "$LGL record LT-2 --repo security --reviewed-by-human --by Ana" none
 sg_gd_want orchestrator "$SG_PW \"reply\" 7 --body-file b.md" deny
 sg_gd_want orchestrator "$LGL unblock LT-2 --merge-sha abc123" none
 sg_gd_want orchestrator "$LGL unblock LT-2 --reviewed-by-human --by \"Ana Lima\"" none

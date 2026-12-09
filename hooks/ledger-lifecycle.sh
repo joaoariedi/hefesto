@@ -198,7 +198,8 @@ handoff_refuse_merged() {
 refile_args_ok() { # record's arguments → dies unless they are one --repo and the person's form only (pairs: a value is never an option)
   local n=0
   while [ $# -gt 0 ]; do case "$1" in
-    --repo) n=$((n + 1)); [ "$n" = 1 ] || die "ledger record $ID: --repo given twice — a re-file names one repo"; shift ;;
+    --repo) n=$((n + 1)); [ "$n" = 1 ] || die "ledger record $ID: --repo given twice — a re-file names one repo"
+      case "${2:-}" in --*) ;; *) shift ;; esac ;;   # as record's parse: an option after --repo is not its value
     --by|--decision-kind) shift ;; --reviewed-by-human) ;;
     *) die "ledger record $ID: --repo stands alone — a re-file is one signed decision (got $1)" ;; esac; [ $# -eq 0 ] || shift; done
 }
@@ -226,14 +227,17 @@ refile_preconditions() { # $1 entry JSON, $2 from, $3 to — the refusals the lo
 }
 refile_withdraw_merges() { # $1 id, $2 reason → withdraws the entry's pending/approved merge actions and consumes each
   # approval (op_withdraw_pending's shape); prints their aids, comma-separated
-  local aids a out=""
+  local aids a j out=""
   aids=$(refile_merge_actions "$1" '.status == "pending" or .status == "approved"') || exit 1
   # one aid per line, never word-split; each is its own file's name (checked by refile_merge_actions, before this write)
   while IFS= read -r a; do
     [ -n "$a" ] || continue
-    jq --arg by "$RBY" --arg why "$2" --argjson d "$(decider_json)" \
-      '.status = "withdrawn" | .withdrawn = ({by: $by} + $d + {at: (now | todate), reason: $why})' "$(action_file "$a")" | action_put "$a" || exit 1
     store_consume "$a" "$2" || exit 1   # the bound of an unlocked take racing the move (plan Risks): no grant without it
+    # the status is read again: an unlocked take that wrote `taken` since the listing is left for the post-write re-read
+    j=$(jq --arg by "$RBY" --arg why "$2" --argjson d "$(decider_json)" 'if .status == "pending" or .status == "approved"
+      then .status = "withdrawn" | .withdrawn = ({by: $by} + $d + {at: (now | todate), reason: $why}) else empty end' "$(action_file "$a")") || exit 1
+    [ -n "$j" ] || continue
+    action_put "$a" <<<"$j" || exit 1
     out="${out:+$out, }$a"
   done <<<"$aids"
   printf '%s\n' "$out"
