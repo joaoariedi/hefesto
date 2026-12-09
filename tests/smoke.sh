@@ -7135,6 +7135,7 @@ grep -qF '/sandbox' "$REPO/docs/install.md" || { bad "install.md no longer tells
 # lanes-parity (9.1): this file is over the 500-line limit, so the new checks live in a sourced part.
 . "$REPO/tests/smoke-lifecycle.sh"
 . "$REPO/tests/smoke-lifecycle-ops.sh"   # part 2: ops, board branch models, docs
+. "$REPO/tests/smoke-repo-refile.sh"     # part 2r: a person re-files an entry under another board repo (HEF-66 ledger-repo-refile)
 . "$REPO/tests/smoke-lane-grants.sh"     # part 3: lane-guard grants for excluded commands (FR-015, NR-002)
 . "$REPO/tests/smoke-changelog-check.sh"  # part 4: CHANGELOG placement and version (FR-025, FR-026, NR-006)
 . "$REPO/tests/smoke-recipes.sh"          # part 5: deploy recipes as one lane action (US7, FR-014, FR-017, FR-018, NR-003)

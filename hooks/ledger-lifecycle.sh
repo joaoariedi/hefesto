@@ -187,6 +187,82 @@ handoff_refuse_merged() {
     || die "ledger handoff $1: merged — ask the orchestrator to reopen it first (ledger.sh reopen $1 --reason-file <f> --reviewed-by-human --by <name>: the person's form)"
 }
 
+# --- record <id> --repo <name>: re-file an entry under another board repo (HEF-66) ---------------------------------
+# On an external board init writes .repo once; an entry filed under the wrong repo never passes human:merge, because
+# merge_evidence (cd_entry_repo) and a drafted merge action's {repo_path} look in the wrong clone. A person's decision
+# (is_person_sub, setup's ask rule `record * --repo*`), standalone, refused while owned or while a merge action is
+# taken. It clears what the old repo derived — the verified head, the entry's pending/approved merge actions and their
+# approvals — and keeps .branch/.worktree/.spec_root/.prs[]: recorded facts, named in the success line to re-record.
+# Every refusal comes before the first write. With set -uo pipefail and no -e, a die inside $(…) ends only the
+# subshell: every call site assigns, then `|| exit 1`, then tests the value (forward_merge_action_refuse's shape).
+refile_args_ok() { # record's arguments → dies unless they are --repo and the person's form only (pairs: a value is never an option)
+  while [ $# -gt 0 ]; do case "$1" in
+    --repo|--by|--decision-kind) shift ;; --reviewed-by-human) ;;
+    *) die "ledger record $ID: --repo stands alone — a re-file is one signed decision (got $1)" ;; esac; [ $# -eq 0 ] || shift; done
+}
+refile_merge_actions() { # $1 id, $2 a jq status filter → the aids of the entry's merge actions in that status, one per
+  # line; rc 1 (the message on stderr) on an unreadable action file — never read as "none found" (constitution 5)
+  set -- "$1" "$2" "$DIR"/actions/*.json; [ -f "${3:-}" ] || return 0
+  local id="$1" st="$2"; shift 2
+  # by .entry, never the file glob <id>-A*: that also matches an entry X-1-A7's actions (plan round 1, finding 2)
+  jq -rs --arg id "$id" 'map(select(.entry == $id and .scope.kind == "merge" and ('"$st"'))) | .[].aid' "$@" \
+    || { echo "ledger record $id: an action in $DIR/actions is not valid JSON — repair or remove it" >&2; return 1; }
+}
+refile_preconditions() { # $1 entry JSON, $2 from, $3 to — the refusals the locked entry decides (FR-004)
+  local t
+  [ "$(jq -r '.owner == null' <<<"$1")" = true ] || die "ledger record $ID: it is owned ($(jq -r '.owner.session_name // "?"' <<<"$1")) — release the claim first (ledger.sh release $ID --reviewed-by-human --by <name>)"
+  [ "$2" != "$3" ] || die "ledger record $ID: already filed under $3 — nothing to re-file"
+  t=$(refile_merge_actions "$ID" '.status == "taken"') || exit 1
+  [ -z "$t" ] || die "ledger record $ID: the merge action ${t//$'\n'/, } is taken — stop it first (ledger.sh action stop <aid> …): it runs its checks in the $2 clone"
+}
+refile_withdraw_merges() { # $1 id, $2 reason → withdraws the entry's pending/approved merge actions and consumes each
+  # approval (op_withdraw_pending's shape); prints their aids, comma-separated
+  local aids a out=""
+  aids=$(refile_merge_actions "$1" '.status == "pending" or .status == "approved"') || exit 1
+  # one aid per line, never word-split; the file the aid names must be this entry's (an .aid naming another file is refused)
+  while IFS= read -r a; do
+    [ -n "$a" ] || continue; valid_aid "$a"
+    [ "$(jq -r '.entry // ""' "$(action_file "$a")" 2>/dev/null)" = "$1" ] || die "ledger record $1: action $a is not $1's (its .aid names another action file) — repair $DIR/actions"
+    jq --arg by "$RBY" --arg why "$2" --argjson d "$(decider_json)" \
+      '.status = "withdrawn" | .withdrawn = ({by: $by} + $d + {at: (now | todate), reason: $why})' "$(action_file "$a")" | action_put "$a" || exit 1
+    store_consume "$a" "$2" || exit 1   # the bound of an unlocked take racing the move (plan Risks): no grant without it
+    out="${out:+$out, }$a"
+  done <<<"$aids"
+  printf '%s\n' "$out"
+}
+refile_cleared() { # $1 entry JSON before the reset, $2 the withdrawn aids → the cleared list, or "nothing to clear"
+  local c; c=$(jq -r 'if (.pr.verified_head // .pr.verified_in // null) != null then "verified head" else "" end' <<<"$1")
+  c="${c}${2:+${c:+, }withdrew $2}"; printf '%s\n' "${c:-nothing to clear}"
+}
+refile_kept() { # $1 entry JSON → "; kept: …" for each recorded .worktree/.branch/.spec_root with its re-record option
+  local k
+  k=$(jq -r --arg id "$ID" '[(if .worktree then "worktree (re-record: ledger.sh record \($id) --worktree <w>)" else empty end),
+    (if .branch then "branch (--branch <b>)" else empty end),
+    (if .spec_root then "spec_root (--spec-root <app|.>, only until spec_dir is recorded)" else empty end)] | join(", ")' <<<"$1") || return 0
+  [ -z "$k" ] || printf '; kept: %s' "$k"
+}
+repo_refile() { # $1 the new repo name, then record's arguments (HEF-66) — person-only; refusals before any write
+  local to="$1" from e w cleared t; shift
+  refile_args_ok "$@"
+  decider_gate_person_only human:repo record   # a worker, a stage lane, the unsigned form, --by orchestrator
+  is_external || die "ledger record $ID: --repo given, but the board is in-repo (no repos map in $(project_config || echo .claude/project-status.json)) — nothing to re-file"
+  [ -n "$to" ] || die "ledger record $ID: --repo is empty — expected one of: $(repo_names) (status-board.sh --item-repo $ID names it)"
+  jq -e --arg r "$to" '.repos | has($r)' <<<"$BCTX" >/dev/null || die "ledger record $ID: --repo '$to' is not a repo the board feeds ($(repo_names))"
+  claim_lock "record $ID --repo"; e=$(entry "$ID") || exit 1; refuse_closed record "$ID" "$e"   # atomic against claim
+  from=$(jq -r '.repo // ""' <<<"$e"); refile_preconditions "$e" "$from" "$to"
+  # actions before the entry: a failed entry write then leaves only withdrawn actions (re-drafted, never run)
+  w=$(refile_withdraw_merges "$ID" "entry re-filed $from → $to") || exit 1
+  cleared=$(refile_cleared "$e" "$w")
+  e=$(jq --arg f "$from" --arg t "$to" --arg n "cleared: $cleared" --argjson dz "$(decider_json)" \
+    "$(am_vh_clear_jq)"' | .repo = $t | .events = ((.events // []) + [{kind: "repo-changed", at: (now | todate), from: $f, to: $t, note: $n} + $dz])' <<<"$e") \
+    || die "ledger record $ID: cannot build the re-filed entry — withdrew ${w:-nothing}; the entry is unchanged"
+  write_entry "$ID" <<<"$e" || exit 1; forward_unlock
+  # action take holds no lock: a take that wrote meanwhile is named here (a later one finds its approval consumed)
+  t=$(refile_merge_actions "$ID" '.status == "taken"') || exit 1
+  [ -z "$t" ] || die "ledger record $ID: re-filed to $to, but ${t//$'\n'/, } was taken meanwhile and runs in the $from clone — stop it: ledger.sh action stop <aid> …"
+  echo "$ID re-filed: $from → $to (cleared: $cleared)$(refile_kept "$e")"
+}
+
 # --- forward: a PR behind or conflicting with its base goes back to the build stage (merge-forward, HEF-31) --------
 # The second backward move beside reopen, and a mechanical one: git decides, not the caller (the `deployed` precedent)
 # — pr-watch.sh state is read again here and only a live conflict/behind moves the entry, so no caller can pull a

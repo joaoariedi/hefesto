@@ -38,6 +38,7 @@ usage: ledger.sh <subcommand> …
     <decider> (HEF-61) is exactly one of: --reviewed-by-human --by <name> [--decision-kind <1-4|name>] (the person, a dialog) or --by orchestrator (delegated: classified, under the autonomy grant)
   run <id> --role <role> --exit <n> --usd <x> [--session-id <s>]   records the run, releases owner
   record <id> [--worktree w] [--branch b] [--route r] [--pr url] [--spec-dir d] [--body-file f] [--item-kind k [--reviewed-by-human --by <name>]] [--rfc <decider>] [--body-from-board] [--spec-root <app|.>]   (--spec-root: the owning app, or . for the top, until spec_dir is recorded; --body-file / --body-from-board re-hash the item, person-only; --rfc pins its RFC; one person form signs --rfc --item-kind)
+  record <id> --repo <name> --reviewed-by-human --by <name> [--decision-kind k]   external board: re-file the entry under another board repo, alone and person-only; clears its verified head and withdraws its open merge actions
   register <id> --ref <column>#<id>                     route, detect the kind and init in one call; an existing entry is left untouched
   questions <id>                                        the planner's open questions (human:clarify, human:plan-review), delimited as data
   answer <id> <decider> [--file f]                       the answers (stdin or --file) → copied, hashed; clears clarify / plan-review
@@ -761,6 +762,7 @@ case "$SUB" in
     setf() { E=$(jq --arg v "$2" "$1" <<<"$E") && [ -n "$E" ] || die "ledger record $ID: cannot set $1 to '$2'"; }
     NEWKIND=""; HAVE_KIND=0; REVIEWED=0; RBY=""; HAVE_SIG=0   # the kind is applied after the loop (HEF-54)
     RFC=0; RBODY=0; DKIND=""; VARGS=("$@")   # HEF-61: --rfc is pinned after the loop, once record_decider named the decider
+    HAVE_REPO=0; RREPO=""   # HEF-66: --repo re-files the entry (repo_refile, ledger-lifecycle.sh); set -u needs them on every call
     while [ $# -gt 0 ]; do case "$1" in
       --body-file) [ -f "${2:-}" ] || die "ledger record $ID: body file not found: '${2:-}'"; RBODY=1; setf '.source.body_sha256 = $v' "$({ sha256sum 2>/dev/null || shasum -a 256; } < "$2" | cut -c1-64)"; shift ;;
       --worktree) setf '.worktree = $v' "${2:-}"; shift ;;
@@ -785,9 +787,13 @@ case "$SUB" in
       --rework-consumed) rework_consumed_set ;;   # the implement launcher's, on a rework run's pr: rulings stamped, row closed (HEF-57 FR-010); ledger-rework.sh
       --rework-asked) rework_asked_add "${2:-}"; shift ;;   # the launcher's, after it blocks an open rework row (HEF-57 FR-010); ledger-rework.sh
       --rfc) RFC=1 ;;
+      --repo) RREPO="${2:-}"; HAVE_REPO=1; shift ;;   # HEF-66: a person's re-file, handed off below before record_decider
       --rfc-snapshot) am_is_launcher || die "ledger record $ID: --rfc-snapshot is the launcher's own record — only session-launch.sh writes it (HEFESTO_LAUNCHER=1, no session id); re-pin with --rfc and a decider form"   # HEF-61: its ask is gone
         [ -f "${2:-}" ] || die "ledger record $ID: --rfc-snapshot needs the launcher's copy of the RFC"; rfc_pin "$2"; shift ;;   # the launcher's: no decider form
       *) usage ;; esac; shift; done
+    # HEF-66: the re-file re-reads the entry under the lock and refuses every other option, so E's edits are dropped;
+    # its status is the command's (exit $?), never a blanket 0
+    [ "$HAVE_REPO" = 0 ] || { repo_refile "$RREPO" ${VARGS[@]+"${VARGS[@]}"}; exit $?; }
     record_decider "$RFC" "$HAVE_KIND" "$RBODY" ${VARGS[@]+"${VARGS[@]}"}   # ledger-lanes.sh (HEF-61): before any write
     [ "$RFC" = 0 ] || rfc_pin
     [ "$HAVE_KIND$HAVE_SIG" = 00 ] || [ "$HAVE_KIND$RFC" = 01 ] || item_kind_set "$HAVE_KIND" "$NEWKIND"   # ledger-automerge.sh: the signed downgrade

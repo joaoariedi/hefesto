@@ -600,7 +600,7 @@ For the short path — install, one lane or four, a new or a running project —
      orchestrator lane. The records carry `by`, `decider`, and `autonomy_class` or `decision_kind`.
    - **Person-only**, `--by orchestrator` refused: `drop <id> --reason-file <f>`, `fold <id> --into <id2> --reason-file
      <f>`, `supersede <id> --with <id2> --reason-file <f>` and `reopen <id> --reason-file <f>`, each with
-     `--reviewed-by-human --by <name>`; `record --body-file|--body-from-board|--item-kind`; the plan approval and the
+     `--reviewed-by-human --by <name>`; `record --body-file|--body-from-board|--item-kind|--repo`; the plan approval and the
      intake clear; `forward|rework --past-cap`; `merge-auto grant|revoke` and `autonomy grant|revoke`.
    - **The grant.** Config alone delegates nothing. `ledger.sh autonomy preview` prints what a grant pins, with its
      sha256: the kinds, `hosts`, the `reversible` and `channels` command patterns, `read_paths`, the fixed reads and

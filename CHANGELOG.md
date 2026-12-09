@@ -37,6 +37,21 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+### Added
+
+- **A person re-files an entry under the right board repo** (HEF-66; `hooks/ledger.sh`, `hooks/ledger-lifecycle.sh`,
+  `hooks/hefesto-setup.sh`, `hooks/lane-lib.sh`, `docs/hooks.md`, `docs/install.md`, `commands/hef.orchestrate.md`). On an
+  external board an entry's `repo` was written once, by `init`, so an entry filed under the wrong repo could never pass
+  `human:merge`: `unblock --merge-sha` looked for the merge in the wrong clone ("not in this clone"). `ledger.sh record
+  <id> --repo <name> --reviewed-by-human --by <name>` moves it.
+  - Person-only and alone: a worker, a stage lane, the unsigned form, `--by orchestrator` and `--repo` beside any other
+    `record` option are refused. Setup adds the ask rule `record * --repo*`, so even the unsigned spelling shows a dialog.
+  - It is refused, with nothing written, for a name outside the board's `repos` map, an in-repo board, the repo the entry
+    is already under, an owned or closed entry, a `taken` merge action, or an action file that is not valid JSON.
+  - The move resets what the old repo derived: the verified head goes, the entry's `pending`/`approved` merge actions
+    are withdrawn and their approvals consumed, and a `repo-changed` event records the move. `.worktree`, `.branch` and
+    `.spec_root` are kept; the success line names each one with the option that re-records it.
+
 ## [10.0.1] - 2026-12-09
 
 **A hotfix: lane merges stopped because the GitHub CLI 2.106 began printing a hint on stderr that `pr-watch.sh` read as part of its JSON.**
