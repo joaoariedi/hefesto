@@ -372,7 +372,11 @@ x_fail=0; pr_case_budget
 [ "$x_fail" = 0 ] && ok "the tail is staged with the summary: 20 rounds and a 4,000-byte summary placed ≤ 8,000 bytes, a 7,500-byte summary too (autonomy-followups/FR-001)"
 pr_mut "autonomy-followups/FR-001 the byte budget ignores the summary" plan-review-lib.sh 's/7600 - /76000 - /' pr_case_budget
 pr_mut "autonomy-followups/FR-001 the staged text not capped at 8,000 bytes" spec-root-lib.sh 's/ | head -c 8000 > "\$f"/ > "$f"/' pr_case_budget
-pr_mut "autonomy-followups/FR-001 the cut back under pipefail (a long summary refused)" spec-root-lib.sh 's/( set -C +o pipefail; printf/( set -C -o pipefail; printf/' pr_case_budget
+# The mutant differs from the code only where a builtin printf writing past head's 8,000 bytes fails the pipe (SIGPIPE,
+# as on Linux). On macOS /bin/bash 3.2 that pipe exits 0, so there the mutant is equivalent (CI smoke-macos, #243).
+if ! ( set -o pipefail; printf '%s' "$(head -c 100000 /dev/zero | tr '\0' y)" | head -c 8000 >/dev/null ) 2>/dev/null; then
+  pr_mut "autonomy-followups/FR-001 the cut back under pipefail (a long summary refused)" spec-root-lib.sh 's/( set -C +o pipefail; printf/( set -C -o pipefail; printf/' pr_case_budget
+else ok "the cut-under-pipefail mutant is equivalent on this platform (the pipe does not fail) — not run"; fi
 pr_case_noappend() { # autonomy-followups/FR-001: no append to the question file remains in the launcher or its lib
   local h="${PR_HOOKS:-$REPO/hooks}" hit
   hit="$(grep -nE 'prr_append_question_tail|>>[[:space:]]*"\$QF"' "$h/session-launch.sh" "$h/plan-review-lib.sh" 2>&1)"
