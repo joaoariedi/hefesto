@@ -265,7 +265,9 @@ INTEG="$(jq -r .integration <<<"$BM")"; PROT="$(jq -r '.protected | join(", ")' 
 PR_BASE_RULE=""; "$LEDGER" branches --configured 2>/dev/null && PR_BASE_RULE="Open the PR against $INTEG (gh pr create --base $INTEG). "
 # HEF-30 FR-001/FR-010: merge_by resolved by the helper (auto only under a person's matching grant); a refusal stops
 # the launch — never read as "person"
-MBY=person; case "$ROLE" in verify|deploy) MBY="$("$LEDGER" merge-by)" || die "session-launch $ROLE $ID: ledger.sh merge-by failed (see above) — fix orchestrate.merge_by" ;; esac
+# HEF-65 FR-006: resolved for THIS entry — auto only when the grant pins its repo, so a verify pass on a repo the
+# person merges blocks human:merge at once
+MBY=person; case "$ROLE" in verify|deploy) MBY="$("$LEDGER" merge-by --entry "$ID")" || die "session-launch $ROLE $ID: ledger.sh merge-by failed (see above) — fix orchestrate.merge_by" ;; esac
 cd "$CALLER_PWD" || die "session-launch: cannot return to $CALLER_PWD"
 # The worktree is derived, never taken from the entry (a ledger field is sandbox-writable): the recorded value
 # must be the derived one, and it is entered only after wt_branch has checked its git pointer.

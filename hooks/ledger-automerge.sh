@@ -5,7 +5,8 @@
 # globals and helpers (DIR, BCTX, ID, E, GH, HERE, die, entry, write_entry, cfgp, branches_model, merge_evidence,
 # gh_pr_fact, store_get/store_put/store_dir, merge_checks_get, merge_repo_ctx, check_path_plain, SCOPE_JQ_DEFS).
 #
-#   merge-by [--explain]                                         person | lane | auto, resolved (FR-001, FR-003)
+#   merge-by [--explain] [--entry <id>]                          person | lane | auto, resolved (FR-001, FR-003); --entry
+#                                                                narrows auto to the entry's repo (HEF-65 FR-005)
 #   merge-auto preview | grant --sha <12+ hex> --reviewed-by-human --by <name> | revoke --reviewed-by-human --by <name> | show
 #   automerge <id> [--if-merged] [--before-babysit]              0 merged · 2 skipped (human:merge) · 3 blocked ci|conflict
 #                                                                · 4 pending (--before-babysit: also red/behind/conflict)
@@ -15,6 +16,9 @@
 # and the deploy launcher runs this unsandboxed. So a person's grant, in the approvals store outside every sandbox,
 # pins per board repo its path, origin and integration branch, plus the merge checks — "pinned at grant, compared
 # at run". Config `auto` with no grant, or with any pinned value changed since, resolves to `person` (NR-003).
+# Per repo (HEF-65): the grant pins only the ELIGIBLE repos under `repos`; a repo whose integration branch is main/master,
+# the final environment or a branches.protected match is listed under `person` with its reason, and its entries fall back
+# to human:merge (`merge-by --entry <id>` says which). The preview refuses only when no repo is eligible.
 
 # Always the bundled run-bounded.sh, never a PATH lookup (verify gate 2026-11-09, scan MEDIUM): automerge runs
 # unsandboxed, so a `timeout`/`gtimeout` a lane wrote earlier on PATH would run with the launcher's rights. It also
@@ -98,10 +102,16 @@ am_origin_of() { # $1 repo path → "owner/repo" of its configured origin (the r
   [[ "$u" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || return 1
   tr '[:upper:]' '[:lower:]' <<<"$u"
 }
-am_int_ineligible() { # $1 repo path, $2 integration branch → prints why it may not take an auto-merge; empty when it may
-  local blk rc bm p
+am_int_invalid() { # $1 repo path → why its branch model is a misconfiguration (D1: refuses the whole preview); empty when sound
+  # defence in depth (HEF-65 plan round 2, change 3): merge_repo_ctx normally dies on these first
+  local blk rc bm
   blk=$(cd "$1" && branches_block); rc=$?; [ "$rc" -ne 2 ] || { echo "its branches block is not valid JSON"; return; }
-  bm=$(branches_model "$blk" 2>&1) || { echo "its branch model is invalid: $bm"; return; }
+  bm=$(branches_model "$blk" 2>&1) || echo "its branch model is invalid: $bm"
+}
+am_int_ineligible() { # $1 repo path, $2 integration branch → prints why it may not take an auto-merge; empty when it may
+  # call after am_int_invalid: a block or model that does not resolve is a misconfiguration, never "ineligible"
+  local blk bm p
+  blk=$(cd "$1" && branches_block); bm=$(branches_model "$blk" 2>/dev/null) || return 0
   case "$2" in main|master) echo "the integration branch is $2"; return ;; esac
   [ "$2" != "$(jq -r .final <<<"$bm")" ] || { echo "the integration branch $2 is the final environment (no branches block means trunk on main)"; return; }
   # the user-declared globs, read from the RAW block: the effective .protected always holds the integration branch
@@ -110,14 +120,22 @@ am_int_ineligible() { # $1 repo path, $2 integration branch → prints why it ma
     case "$2" in $p) echo "the integration branch $2 matches branches.protected '$p'"; return ;; esac
   done < <(jq -r '(.protected // [])[]' <<<"${blk##*"$BR_SEP"}" 2>/dev/null)
 }
-automerge_repo_pin() { # $1 board repo name ("." in-repo) → {name, path, origin, integration} as one line, or die naming why
+automerge_repo_pin() { # $1 board repo name ("." in-repo) → one JSON line: an eligible pin {name, path, origin, integration},
+  # or a person row {name, integration, reason, person: true} (HEF-65 FR-001); dies on a misconfiguration (D1, FR-002)
   local e ctx p int o why
   if [ "$1" = . ]; then e='{}'; else e=$(jq -nc --arg r "$1" '{repo: $r}'); fi
   ctx=$(merge_repo_ctx "$e" "ledger merge-auto preview") || exit 1; IFS=$'\t' read -r p int <<<"$ctx"
   o=$(am_origin_of "$p") || die "ledger merge-auto preview: repo $1 ($p) has no GitHub origin (remote.origin.url) — auto-merge pins it"
+  why=$(am_int_invalid "$p")
+  [ -z "$why" ] || die "ledger merge-auto preview: repo $1 is misconfigured — $why"
   why=$(am_int_ineligible "$p" "$int")
-  [ -z "$why" ] || die "ledger merge-auto preview: repo $1 is not eligible — $why; auto-merge only merges into an integration branch below the environments"
+  if [ -n "$why" ]; then jq -nc --arg n "$1" --arg i "$int" --arg w "$why" '{name: $n, integration: $i, reason: $w, person: true}'; return 0; fi
   jq -nc --arg n "$1" --arg p "$p" --arg o "$o" --arg i "$int" '{name: $n, path: $p, origin: $o, integration: $i}'
+}
+am_none_eligible_msg() { # $1 the person rows (one JSON line each) → the D5 refusal text, naming every repo and its reason
+  # an in-repo board keeps "repo . is not eligible — <why>" (tests/smoke-automerge.sh's D2 cases read it)
+  if ! is_external; then jq -rs '.[0] | "repo . is not eligible — \(.reason)"' <<<"$1"; return 0; fi
+  jq -rs '"no repo is eligible for auto-merge — " + (map("\(.name): \(.reason)") | join("; "))' <<<"$1"
 }
 # A pinned check runs OUTSIDE the sandbox (ledger.sh is in sandbox.excludedCommands), from the main checkout every lane
 # can write — so its program must never be a file a lane can write. An ALLOWLIST, because no list of writable places is
@@ -161,16 +179,21 @@ am_checks_prog_ok() { # $1 checks JSON, $2 the pins (one JSON line each) → die
     done < <(jq -r '.[]' <<<"$1")
   done <<<"$2"
 }
-automerge_preview() { # → {repos: {<name>: {path, origin, integration}}, checks: […], lane_modes: {…}} as one line, or die
-  local ch nm pin pins="" lm
+automerge_preview() { # → {repos: {<name>: {path, origin, integration}}, person: {<name>: {integration, reason}}, checks: […],
+  # lane_modes: {…}} as one line, or die — while at least one repo is eligible (HEF-65 FR-001, FR-008)
+  local ch nm pin pins="" el pr lm
   ch=$(merge_checks_get "ledger merge-auto preview") || exit 1
   while IFS= read -r nm; do pin=$(automerge_repo_pin "$nm") || exit 1; pins="$pins$pin"$'\n'; done < <(am_repo_names)
-  am_checks_prog_ok "$ch" "$pins"   # re-run by every merge-by resolve: a grant can never pin such a check
+  el=$(jq -c 'select(.person | not)' <<<"$pins"); pr=$(jq -c 'select(.person)' <<<"$pins")
+  [ -n "$el" ] || die "ledger merge-auto preview: $(am_none_eligible_msg "$pr"); auto-merge only merges into an integration branch below the environments"
+  # vetted against the eligible pins only: a check never runs on a person repo
+  am_checks_prog_ok "$ch" "$el"   # re-run by every merge-by resolve: a grant can never pin such a check
   # the stage lane modes are pinned too (code review 2026-11-13): an interactive build lane's own verify outcome
   # (session-launch.sh --prepare/--finish) records the verified head, and orchestrate.lane_mode sits in the
   # lane-writable config — a flip from worker after the grant must re-ask the person, never merge unseen
   lm=$(lane_modes) || exit 1
-  printf '%s' "$pins" | jq -sc --argjson ch "$ch" --argjson lm "$lm" '{repos: (map({(.name): {path, origin, integration}}) | add // {}), checks: $ch, lane_modes: $lm}'
+  printf '%s' "$pins" | jq -sc --argjson ch "$ch" --argjson lm "$lm" '{repos: (map(select(.person | not) | {(.name): {path, origin, integration}}) | add // {}),
+    person: (map(select(.person) | {(.name): {integration, reason}}) | add // {}), checks: $ch, lane_modes: $lm}'
 }
 # a jq program that drops the verified head from the current PR (through .prs[-1], as verified_head_set writes it)
 # shellcheck disable=SC2016  # a jq program
@@ -186,12 +209,35 @@ merge_by_resolve() { # sets MB_CONF, MB_EFF, MB_WHY; dies on a value that is not
   g=$(store_get merge-auto)
   [ -n "$g" ] || { MB_WHY="no grant — a person turns it on: ledger.sh merge-auto preview, then merge-auto grant"; return 0; }
   p=$(automerge_preview 2>/dev/null) || { MB_WHY="ledger.sh merge-auto preview refuses now (run it to see why)"; return 0; }
-  if [ "$(jq -cS '{repos, checks, lane_modes}' <<<"$g" 2>/dev/null)" = "$(jq -cS . <<<"$p")" ]; then MB_EFF=auto
+  # both sides projected (HEF-65 D3, FR-007): the eligible set and its pins are what the grant pins; `person` is
+  # informational, so a grant given before HEF-65 (no person key) stays valid
+  if [ "$(jq -cS '{repos, checks, lane_modes}' <<<"$g" 2>/dev/null)" = "$(jq -cS '{repos, checks, lane_modes}' <<<"$p")" ]; then MB_EFF=auto
   else MB_WHY="the grant no longer matches: a repo path, origin, integration branch, merge check or lane mode changed since it was given"; fi
 }
-merge_by_cmd() { # [--explain]
-  local ex=0; while [ $# -gt 0 ]; do case "$1" in --explain) ex=1 ;; *) usage ;; esac; shift; done
+am_entry_repo() { # $1 entry, $2 the validated id argument → its repo name, only when the board feeds it; else die (D4b)
+  # a ledger field is sandbox-writable: an EXACT membership test (no pipe, so a multi-line .repo never matches one of
+  # its lines), and neither .repo nor the entry's .id is echoed — only the id argument (HEF-65 plan round 3, change 2)
+  local nm; nm=$(jq -r '.repo // "."' <<<"$1")
+  if is_external; then jq -e --arg n "$nm" '.repos | has($n)' <<<"$BCTX" >/dev/null 2>&1; else [ "$nm" = . ]; fi \
+    || die "ledger: entry $2 records a repo the board does not feed ($(repo_names))"
+  printf '%s\n' "$nm"
+}
+am_person_why() { # $1 repo name, $2 the grant → why a person merges that repo's PRs (HEF-65 FR-004, FR-005)
+  printf 'repo %s is merged by the person — %s\n' "$1" "$(jq -r --arg n "$1" '.person[$n].reason // "the grant does not pin it"' <<<"$2" 2>/dev/null)"
+}
+merge_by_narrow() { # $1 entry id — validate first under every merge_by (HEF-65 plan round 3, change 1), then narrow auto
+  # to the entry's repo: auto only when the grant pins it (D4)
+  local e nm g
+  e=$(entry "$1") || exit 1; nm=$(am_entry_repo "$e" "$1") || exit 1
+  [ "$MB_EFF" = auto ] || return 0
+  g=$(store_get merge-auto)
+  jq -e --arg n "$nm" '.repos | has($n)' <<<"$g" >/dev/null 2>&1 || { MB_EFF=person; MB_WHY=$(am_person_why "$nm" "$g"); }
+}
+merge_by_cmd() { # [--explain] [--entry <id>]
+  local ex=0 eid=""
+  while [ $# -gt 0 ]; do case "$1" in --explain) ex=1 ;; --entry) eid="${2:-}"; [ -n "$eid" ] || usage; shift ;; *) usage ;; esac; shift; done
   merge_by_resolve
+  [ -z "$eid" ] || merge_by_narrow "$eid"
   if [ "$ex" = 1 ]; then jq -nc --arg c "$MB_CONF" --arg e "$MB_EFF" --arg r "$MB_WHY" '{configured: $c, effective: $e, reason: (if $r == "" then null else $r end)}'; return 0; fi
   [ -z "$MB_WHY" ] || echo "merge_by auto behaves as person: $MB_WHY" >&2
   echo "$MB_EFF"
@@ -220,7 +266,9 @@ merge_auto_cmd() {
       p=$(automerge_preview) || exit 1; h=$(am_sha "$p")
       [[ "$sha" =~ ^[0-9a-f]{12,64}$ ]] && [[ "$h" == "$sha"* ]] || die "ledger merge-auto grant: --sha '$sha' is not the preview's sha256 ($(cut -c1-12 <<<"$h")…) — show the preview again and ask"
       jq -c --arg h "$h" --arg by "$RBY" '. + {sha256: $h, by: $by, at: (now | todate)}' <<<"$p" | store_put merge-auto || exit 1
-      echo "merge-auto granted by $RBY (sha256 ${h:0:12}) — merge_by auto merges green PRs into $(jq -r '[.repos[].integration] | unique | join(", ")' <<<"$p")" ;;
+      # HEF-65 FR-003: the eligible repos by name, and the person clause only when a repo stays with the person
+      echo "merge-auto granted by $RBY (sha256 ${h:0:12}) — merge_by auto merges green PRs into $(jq -r '([.repos[].integration] | unique | join(", ")) + (if (.repos | keys) == ["."] then "" else " (" + (.repos | keys | join(", ")) + ")" end)
+        + (if (.person // {}) == {} then "" else "; merged by the person: " + ([.person | to_entries[] | "\(.key) (\(.value.reason))"] | join(", ")) end)' <<<"$p")" ;;
     revoke)
       am_person_only revoke
       if [ -f "$(store_dir)/merge-auto.json" ]; then rm -f "$(store_dir)/merge-auto.json" || die "ledger merge-auto revoke: cannot remove the grant"; echo "merge-auto revoked by $RBY"
@@ -330,16 +378,19 @@ automerge_run_checks() { # $1 pinned path, $2 base, $3 grant → 0 all pass; els
 }
 automerge_cmd() { # <id> [--if-merged] [--before-babysit] — the gate (FR-005, FR-007, FR-009), then the merge (FR-006, FR-008)
   ID="${1:-}"; [ -n "$ID" ] || usage; shift
-  local ifm=0 e AM_PRE=0   # AM_PRE: read by am_red (bash's dynamic scope)
+  local ifm=0 e AM_PRE=0 AM_NM   # AM_PRE: read by am_red, AM_NM by automerge_gate (bash's dynamic scope)
   while [ $# -gt 0 ]; do case "$1" in --if-merged) ifm=1 ;; --before-babysit) AM_PRE=1 ;; *) usage ;; esac; shift; done
   am_not_worker "automerge $ID"
   e=$(entry "$ID") || exit 1
+  # HEF-65 D4b: an entry on a repo the board does not feed is refused here, before --if-merged and the gate — under
+  # any merge_by, nothing recorded
+  AM_NM=$(am_entry_repo "$e" "$ID") || exit 1
   [ "$ifm" = 0 ] || automerge_if_merged "$e"
   automerge_gate "$e"
   automerge_merge "$e"
 }
 automerge_gate() { # $1 entry — returns when it may be merged, setting AM_GRANT AM_PIN AM_R AM_N AM_URL; else exits 1|2|3|4
-  local bk nm
+  local bk
   bk=$(jq -r '.blocked_on.kind // empty' <<<"$1")
   # ci and conflict are the babysitter's own blocks (automerge sets them too): after its `mergeable` they are
   # re-evaluated here, every precondition below re-runs — a stale ci would otherwise cost a Retry (verify review).
@@ -348,8 +399,9 @@ automerge_gate() { # $1 entry — returns when it may be merged, setting AM_GRAN
   [ "$(jq -r .phase <<<"$1")" = pr ] || die "ledger automerge $ID: phase $(jq -r .phase <<<"$1") — only an entry at pr is merged"
   merge_by_resolve
   [ "$MB_EFF" = auto ] || am_skip "merge_by is $MB_CONF${MB_WHY:+ — $MB_WHY}"
-  AM_GRANT=$(store_get merge-auto); nm=$(jq -r '.repo // "."' <<<"$1"); AM_PIN=$(jq -c --arg n "$nm" '.repos[$n] // empty' <<<"$AM_GRANT")
-  [ -n "$AM_PIN" ] || am_skip "the grant pins no repo '$nm'"
+  # AM_NM: automerge_cmd's validated repo name (HEF-65 D4b) — never a second read of .repo
+  AM_GRANT=$(store_get merge-auto); AM_PIN=$(jq -c --arg n "$AM_NM" '.repos[$n] // empty' <<<"$AM_GRANT")
+  [ -n "$AM_PIN" ] || am_skip "$(am_person_why "$AM_NM" "$AM_GRANT")"
   read -r AM_R AM_N AM_URL <<<"$(am_pr_of "$1")"; [ -n "${AM_URL:-}" ] || exit 1
   am_live_ok "$1"
 }
