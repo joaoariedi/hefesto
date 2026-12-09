@@ -162,3 +162,8 @@ implementation choices bounded by FR-004, FR-006 and FR-007.
   SC-020's wrapper sleeps only on the call under test, one lane and one auto-merge case; take's refusals name
   `--supersedes <aid>` and the upgrade is done with no merge or train action taken (FR-012, FR-013); SC-023 gains the
   `[include]` and config-error cases (M26, M27); SC-021 names how the prior trap is installed.
+
+### Session 2026-12-09 (owner's plan approval)
+- Q: plan.md revision 5 carries round 3's changes applied at the cap — review again or accept? → A: Accepted as it
+  stands. Plan review is closed with the owner's cap decision recorded as `## Reviewed` in plan.md; no further review
+  round; the item moves on to tasks.

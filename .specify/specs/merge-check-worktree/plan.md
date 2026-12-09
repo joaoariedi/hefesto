@@ -466,3 +466,6 @@ Mutant M12 (`check_tree` left out of the comparison's key list, so an old grant'
 4. Run tier 1 (`bash tests/smoke.sh`), shellcheck, and `lizard` on the changed hooks where installed (every new
    function ≤ 50 lines, complexity ≤ 10); apply mutants M1–M28 by hand, confirm each goes red, record them.
 5. Docs (FR-010, FR-011) and the CHANGELOG `[Unreleased]` entry (FR-012).
+
+## Reviewed 2026-12-09 — approved by the person
+Owner decision at the 3-round cap: revision 5 (round 3 changes 1-6 applied) accepted as it stands; no further review round.
