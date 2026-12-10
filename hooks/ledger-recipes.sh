@@ -509,7 +509,8 @@ checkwt_named() { grep -qE "(^|[ =])$(checkwt_re "$1")(/|$| )" <<<"$2"; }   # $1
 checkwt_for_action() { # $1 action, $2 verb — take: one worktree per head a check names; all or nothing (FR-013)
   checkwt_kind_ok "$1" || return 0
   local hp cmds why made="" k sha dir p; CHECKWT_ACTION="$1"
-  hp=$(checkwt_heads_paths "$1") || exit 1; cmds=$(checkwt_action_cmds "$1"); [ -n "$cmds" ] || return 0   # FR-009
+  # FR-009 first: no checks, no head resolution — a train with no checks never meets the origin match (review finding)
+  cmds=$(checkwt_action_cmds "$1"); [ -n "$cmds" ] || return 0; hp=$(checkwt_heads_paths "$1") || exit 1
   why=$(checkwt_cmds_ok "$(cut -f4 <<<"$hp")" "$cmds") \
     || die "ledger action $2 $AID: $why — every check must name one of: $(cut -f4 <<<"$hp" | tr '\n' ' ')(FR-013) — $(checkwt_way_out "$1")"
   while IFS=$'\t' read -r k sha dir p; do checkwt_named "$p" "$cmds" || continue
@@ -526,7 +527,7 @@ checkwt_verify_fail() { # $1 action, $2 reason, $3 evidence — a merge stops (m
 checkwt_verify_action() { # $1 action — heads: the command rule again, then each named worktree exists at its pinned head
   checkwt_kind_ok "$1" || return 0
   local hp cmds why k sha dir p got; CHECKWT_ACTION="$1"
-  hp=$(checkwt_heads_paths "$1") || exit 1; cmds=$(checkwt_action_cmds "$1"); [ -n "$cmds" ] || return 0
+  cmds=$(checkwt_action_cmds "$1"); [ -n "$cmds" ] || return 0; hp=$(checkwt_heads_paths "$1") || exit 1
   why=$(checkwt_cmds_ok "$(cut -f4 <<<"$hp")" "$cmds") || checkwt_verify_fail "$1" "merge check worktree missing or moved" "$why"
   while IFS=$'\t' read -r k sha dir p; do checkwt_named "$p" "$cmds" || continue
     got=$( [ -d "$p" ] && [ ! -L "$p" ] && git -C "$p" rev-parse HEAD 2>/dev/null )

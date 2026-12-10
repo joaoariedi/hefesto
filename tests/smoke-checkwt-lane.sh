@@ -61,7 +61,7 @@ ckw_no "step 1 on a closed PR" "not mergeable" app action step HEF-3-A1 1 --evid
 ckw_act app HEF-3-A1 '.status == "stopped"' || { bad "SC-005: a non-mergeable state must stop the merge action"; x_fail=1; }
 ckw_gone "SC-005 state-step stop" app "$ckw_w3"
 # merge-check-worktree/FR-007 — the sweep at the next creation: stale trees go, owned ones and a person's worktree stay
-ckw_root="$CKW_T/app/.git/hefesto-checks"; ckw_dead="$( (exit 0) & echo $! )"; wait 2>/dev/null
+ckw_root="$CKW_T/app/.git/hefesto-checks"; ckw_dead="$( (exit 0) & echo $! )"
 ckw_s4="$(ckw_sha app stg)"; ckw_snc="$(ckw_sha app nocl)"
 ckw_entry app HEF-4 24 adds "$ckw_s2" lane; ckw_pr 24 app adds "$ckw_s2"
 ckw_ok "request HEF-4 --merge" app request HEF-4 --to repo-deployer --merge
