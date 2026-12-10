@@ -52,9 +52,9 @@ CKW_CL_REWORD=$'# Changelog\n\n## [Unreleased]\n\n## [1.0.0] - 2026-01-02 (rewor
 CKW_CL_ADDS=$'# Changelog\n\n## [Unreleased]\n- a new thing\n\n## [1.0.0] - 2026-01-01\n- first release\n'
 CKW_CL_FORK=$'# Changelog\n\n## [Unreleased]\n- from a fork\n\n## [1.0.0] - 2026-01-01\n- first release\n'
 ckw_g() { git -C "$1" -c user.email=t@t -c user.name=t "${@:2}"; }
-ckw_branch() { # ckw_branch <clone> <branch> <CHANGELOG text | - (leave it, touch NOTES.md) | rm> — a PR branch off dev, pushed
+ckw_branch() { # ckw_branch <clone> <branch> <CHANGELOG text | - (leave it, add NOTES-<branch>.md, one file per branch so two such PRs never conflict) | rm> — a PR branch off dev, pushed
   local w="$1"; git -C "$w" checkout -q -b "$2" dev || return 1
-  case "$3" in -) echo "$2" > "$w/NOTES.md"; ckw_g "$w" add NOTES.md ;; rm) ckw_g "$w" rm -q CHANGELOG.md ;;
+  case "$3" in -) echo "$2" > "$w/NOTES-$2.md"; ckw_g "$w" add "NOTES-$2.md" ;; rm) ckw_g "$w" rm -q CHANGELOG.md ;;
                *) printf '%s' "$3" > "$w/CHANGELOG.md"; ckw_g "$w" add CHANGELOG.md ;; esac
   ckw_g "$w" commit -q -m "$2" && git -C "$w" push -q origin "$2" 2>/dev/null && git -C "$w" checkout -q dev
 }
