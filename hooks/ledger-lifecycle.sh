@@ -204,16 +204,21 @@ refile_args_ok() { # record's arguments → dies unless they are one --repo and 
     *) die "ledger record $ID: --repo stands alone — a re-file is one signed decision (got $1)" ;; esac; [ $# -eq 0 ] || shift; done
 }
 refile_merge_actions() { # $1 id, $2 a jq status filter → the aids of the entry's merge actions in that status, one per
-  # line; rc 1 (the message on stderr) on an unreadable action file, or one whose .aid is not its own file name — never
+  # line; rc 1 (the message on stderr) on an unreadable or empty action file, or one whose .aid is not its own file name — never
   # read as "none found" (constitution 5). The writes go to the file the .aid names, so the whole list is checked here,
   # before the caller's first write (HEF-66 review: a per-aid check inside the write loop refused after a write)
   set -- "$1" "$2" "$DIR"/actions/*.json; [ -f "${3:-}" ] || return 0
-  local id="$1" st="$2" rows f a; shift 2
-  # by .entry, never the file glob <id>-A*: that also matches an entry X-1-A7's actions (plan round 1, finding 2)
-  rows=$(jq -r --arg id "$id" 'select(.entry == $id and .scope.kind == "merge" and ('"$st"')) | [input_filename, (.aid | tostring)] | @tsv' "$@") \
+  local id="$1" st="$2" rows f m a; shift 2
+  # by .entry, never the file glob <id>-A*: that also matches an entry X-1-A7's actions (plan round 1, finding 2).
+  # One row per JSON value read, matched or not: an empty or whitespace-only file yields none and exit 0 from jq, so a
+  # file with no row is refused below — never read as "no actions" (HEF-66 verify round 1, US3 #10 / FR-005)
+  rows=$(jq -r --arg id "$id" '[input_filename, (if .entry == $id and .scope.kind == "merge" and ('"$st"') then "1" else "0" end),
+    (.aid | tostring)] | @tsv' "$@") \
     || { echo "ledger record $id: an action in $DIR/actions is not valid JSON — repair or remove it" >&2; return 1; }
-  while IFS=$'\t' read -r f a; do
-    [ -n "$f" ] || continue
+  f=$(LC_ALL=C comm -23 <(printf '%s\n' "$@" | LC_ALL=C sort) <(cut -f1 <<<"$rows" | LC_ALL=C sort -u) | head -n 1)
+  [ -z "$f" ] || { echo "ledger record $id: $f holds no action (empty) — repair or remove it" >&2; return 1; }
+  while IFS=$'\t' read -r f m a; do
+    [ "$m" = 1 ] || continue
     { [ "$a" = "$(basename "$f" .json)" ] && [[ "$a" =~ ^[A-Za-z][A-Za-z0-9_-]*-A[0-9]+$ ]]; } || { echo "ledger record $id: $f holds .aid '$a', not its own name — repair or remove it" >&2; return 1; }
     printf '%s\n' "$a"
   done <<<"$rows"

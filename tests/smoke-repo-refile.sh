@@ -161,6 +161,12 @@ rr_refused "--repo followed by an option, no name" "--repo is empty" record X-2 
 printf '{' > "$rr_ld/actions/ZZ-1-A1.json"
 rr_refused "an action file that is not valid JSON" "not valid JSON" record X-2 --repo security "${rr_sign[@]}"
 rm -f "$rr_ld/actions/ZZ-1-A1.json"
+# an empty (0-byte) and a whitespace-only action file: jq reads neither as an error, so each is refused by name (US3 #10)
+rr_entry X-14 fleet; : > "$rr_ld/actions/ZZ-1-A2.json"
+rr_refused "an empty action file" "ZZ-1-A2.json holds no action (empty)" record X-14 --repo security "${rr_sign[@]}"
+printf ' \n' > "$rr_ld/actions/ZZ-1-A2.json"
+rr_refused "a whitespace-only action file" "ZZ-1-A2.json holds no action (empty)" record X-14 --repo security "${rr_sign[@]}"
+rm -f "$rr_ld/actions/ZZ-1-A2.json"
 # the in-repo board: no repos map, so --repo is refused there (its own ledger)
 rr_in() { (cd "$rr_t/inrepo" && env -u HEFESTO_WORKER -u CLAUDE_CODE_SESSION_ID -u HEFESTO_LAUNCHER -u HEFESTO_TRUSTED_TOP -u HEFESTO_TRUSTED_BOARD \
   -u HEFESTO_LEDGER_DIR bash "$REPO/hooks/ledger.sh" "$@" </dev/null); }
@@ -169,7 +175,7 @@ cp "$(sld "$rr_t/inrepo")/X-8.json" "$rr_t/x8.before"
 rr_o="$(rr_in record X-8 --repo security "${rr_sign[@]}" 2>&1)" && { bad "--repo on an in-repo board must be refused (FR-002)"; x_fail=1; }
 grep -qF "the board is in-repo" <<<"$rr_o" || { bad "the in-repo refusal must say the board is in-repo — got: $(head -c 300 <<<"$rr_o")"; x_fail=1; }
 cmp -s "$(sld "$rr_t/inrepo")/X-8.json" "$rr_t/x8.before" || { bad "the in-repo refusal must leave X-8 byte-identical (FR-005)"; x_fail=1; }
-[ "$x_fail" -eq 0 ] && ok "an unknown or empty name, the unsigned and the delegated form, a worker, a stage lane, --branch beside --repo, the same repo, a closed entry, an owned entry (its approval unconsumed), a taken merge action, an action .aid that splits or names another entry's file, an unreadable action file and an in-repo board are each refused with their own message, nothing written (ledger-repo-refile/FR-002 ledger-repo-refile/FR-003 ledger-repo-refile/FR-004 ledger-repo-refile/FR-005)"
+[ "$x_fail" -eq 0 ] && ok "an unknown or empty name, the unsigned and the delegated form, a worker, a stage lane, --branch beside --repo, the same repo, a closed entry, an owned entry (its approval unconsumed), a taken merge action, an action .aid that splits or names another entry's file, an unreadable or empty action file and an in-repo board are each refused with their own message, nothing written (ledger-repo-refile/FR-002 ledger-repo-refile/FR-003 ledger-repo-refile/FR-004 ledger-repo-refile/FR-005)"
 
 # --- FR-012: the docs name the form where a person and the orchestrator look for it -----------------------------------------
 head_ "ledger-repo-refile: the CHANGELOG, hooks.md, install.md and the orchestrator name the re-file (HEF-66 FR-012)"
@@ -239,10 +245,14 @@ rr_mutant M12 "$rr_lcy" '/^refile_merge_actions()/,/^}/{/not its own name/d;}'
 rr_mut_passes "M12: the .aid-is-its-file check removed" record X-11 --repo security "${rr_sign[@]}"
 jq -e '.status == "withdrawn"' "$rr_ld/actions/X-12-A1.json" >/dev/null 2>&1 || { bad "mutation survived (M12): X-12-A1 was not withdrawn through X-11-A1's .aid"; x_fail=1; }
 rm -f "$rr_ld/actions/X-11-A1.json" "$rr_ld/actions/X-12-A1.json"
+rr_mutant M13 "$rr_lcy" '/^refile_merge_actions()/,/^}/{/holds no action (empty)/d;}'
+rr_entry X-9 fleet; : > "$rr_ld/actions/ZZ-1-A2.json"
+rr_mut_passes "M13: the empty-action-file check removed" record X-9 --repo security "${rr_sign[@]}"
+rm -f "$rr_ld/actions/ZZ-1-A2.json"
 rr_mutant M10 "$rr_lcy" '/^refile_merge_actions()/,/^}/{s/"\$DIR"\/actions\/\*\.json/"$DIR"\/actions\/"$1"-A*.json/;s/\.entry == \$id and //;}'
 rr_entry X-9 fleet; rr_entry X-9-A7 fleet; rr_act X-9-A7-A1 X-9-A7 merge pending
 rr_mut_passes "M10: the .entry filter dropped, the glob back" record X-9 --repo security "${rr_sign[@]}"
 jq -e '.status == "withdrawn"' "$rr_ld/actions/X-9-A7-A1.json" >/dev/null 2>&1 || { bad "mutation survived (M10): X-9-A7's action was not withdrawn by the glob"; x_fail=1; }
 RR_LG=""
-[ "$x_fail" -eq 0 ] && ok "twelve mutants each flip their own outcome: an unknown name, the unsigned form, a worker, a kept verified head, a kept approved action, an owned entry, a taken action moved (then named by the re-read), both removed, --branch beside --repo, the same repo, another entry's action withdrawn by the glob, and by a foreign .aid (ledger-repo-refile/FR-011)"
+[ "$x_fail" -eq 0 ] && ok "thirteen mutants each flip their own outcome: an unknown name, the unsigned form, a worker, a kept verified head, a kept approved action, an owned entry, a taken action moved (then named by the re-read), both removed, --branch beside --repo, the same repo, another entry's action withdrawn by the glob, by a foreign .aid, and an empty action file read as none (ledger-repo-refile/FR-011)"
 rm -rf "$rr_t"
