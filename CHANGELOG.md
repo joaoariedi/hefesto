@@ -53,6 +53,25 @@ it is what caught the hand-bumped era:
 - The grant stays valid while the eligible repos and their pins, the checks and the lane modes are unchanged. A
   change confined to the person list does not ask again. A grant given before this change stays valid.
 
+## [10.0.1] - 2026-12-09
+
+**A hotfix: lane merges stopped because the GitHub CLI 2.106 began printing a hint on stderr that `pr-watch.sh` read as part of its JSON.**
+
+### Fixed
+
+- **`pr-watch.sh` reads past the GitHub CLI's new stderr hint** (`hooks/pr-watch.sh`). gh 2.106 prints a "hint: … gh
+  event listen …" block on stderr after a PR read. pr-watch captured some reads with `2>&1`, so the hint landed in front
+  of the JSON, `jq` failed, and `pr-watch.sh state` died on every PR. That stopped every lane merge, because a merge
+  action's first step is `state`.
+  - Reads (`state`, `resolve`, the checks fallback, `threads`) now take stdout alone. When one fails, it runs again
+    for its stderr, with the hint lines dropped.
+  - The two posting calls (`comment`, `reply`) cannot run twice. They keep stdout and stderr together and print the
+    last line that is a bare URL.
+  - A test fake that prints the hint on every call, plus two mutants.
+- **The suite passes on macOS again** (`tests/smoke-plan-review.sh`). 10.0.0's "cut back under pipefail" mutant needs
+  a pipe that fails when `head` stops reading, as on Linux. On macOS `/bin/bash` 3.2 that pipe exits 0, so the mutant
+  was equivalent and smoke-macos failed. The mutant now runs only where a probe shows the pipe failing.
+
 ## [10.0.0] - 2026-12-09
 
 **You decide four kinds of thing, and the orchestrator decides the rest. Single-lane mode runs as a driver script, and two ledger commands change their spelling, hence the major version.**

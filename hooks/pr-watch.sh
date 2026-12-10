@@ -34,6 +34,15 @@ if [ -f "$HEF_LL" ]; then
 fi
 
 die() { echo "$*" >&2; exit 1; }
+# gh 2.106 (2026-12) prints a "hint: … gh event listen …" block on stderr after pr create/view and the like. A read
+# whose stderr was captured with 2>&1 got that text in front of its JSON, jq failed, and `state` died on every PR,
+# which stopped every lane merge. Reads now take stdout alone; only when one fails is it run again, for its stderr,
+# with the hint lines (`hint:` and their indented continuations) dropped. A rerun is harmless: these are reads.
+# No temp file: `claude plugin eval` leaves nothing writable (see checks_json).
+gh_err() { "$GH" "$@" 2>&1 >/dev/null | grep -v -e '^hint:' -e '^[[:space:]]' | tail -1; }
+# a posting call (comment, reply) cannot run twice, so its stdout and stderr stay together, and the URL it printed is
+# the last line that is a URL and nothing else (the hint's own URL sits inside an indented line)
+gh_url() { grep -E '^https?://[^[:space:]]+$' <<<"$1" | tail -1; }
 usage() { sed -n '/^#   --check/,/^#   fixes/p' "$0" | sed 's/^#   /  /' >&2; echo "usage: pr-watch.sh <subcommand> …" >&2; exit 2; }
 
 # One gh resolution, at entry (FR-027, lane-lib.sh gh_bin). A copy run without lane-lib.sh beside it (the mutation
@@ -124,8 +133,8 @@ safe() { tr -cd 'A-Za-z0-9._/@:#-' <<<"$1" | head -c 200; }
 
 pr_json() { # $1 pr or ""
   local out
-  out=$("$GH" pr view ${1:+"$1"} --json number,url,headRefName,baseRefName,headRefOid,state,isDraft 2>&1) \
-    || die "pr-watch resolve: no pull request${1:+ $1} for this branch — open one with /hefesto:hef.pr ($(tail -1 <<<"$out"))"
+  out=$("$GH" pr view ${1:+"$1"} --json number,url,headRefName,baseRefName,headRefOid,state,isDraft 2>/dev/null) \
+    || die "pr-watch resolve: no pull request${1:+ $1} for this branch — open one with /hefesto:hef.pr ($(gh_err pr view ${1:+"$1"} --json number))"
   printf '%s' "$out"
 }
 
@@ -137,10 +146,13 @@ checks_json() { # $1 pr → the raw array; "no checks reported" → []
   # of 9.1.1: the stop was blank when they disagreed).
   local again out; out="$("$GH" pr checks "$1" --json name,bucket,link,workflow 2>/dev/null)"
   if [ -z "$out" ]; then
-    again="$("$GH" pr checks "$1" --json name,bucket,link,workflow 2>&1)"
+    again="$("$GH" pr checks "$1" --json name,bucket,link,workflow 2>/dev/null)"
     if jq -e 'type == "array"' <<<"$again" >/dev/null 2>&1; then out="$again"
-    elif grep -qi 'no checks reported' <<<"$again"; then out='[]'
-    else die "pr-watch checks $1: ${again:-gh printed nothing}"; fi
+    else
+      again="$("$GH" pr checks "$1" --json name,bucket,link,workflow 2>&1 >/dev/null)"   # its stderr alone: the reason
+      if grep -qi 'no checks reported' <<<"$again"; then out='[]'
+      else again="$(grep -v -e '^hint:' -e '^[[:space:]]' <<<"$again" | tail -1)"; die "pr-watch checks $1: ${again:-gh printed nothing}"; fi
+    fi
   fi
   printf '%s' "$out"
 }
@@ -202,16 +214,18 @@ cmd_failed_log() {
 # --- threads + issue comments, fetched once into ALL = {threads: […], issue: […]} --------------------
 fetch_all() { # $1 pr
   local rv owner name q tj ic
-  rv=$("$GH" repo view --json owner,name 2>&1) || die "pr-watch: gh repo view failed: $rv"
+  rv=$("$GH" repo view --json owner,name 2>/dev/null) || die "pr-watch: gh repo view failed: $(gh_err repo view --json owner,name)"
   owner=$(jq -r .owner.login <<<"$rv"); name=$(jq -r .name <<<"$rv")
   q='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved path line comments(first:50){pageInfo{hasNextPage} nodes{author{login} body createdAt url}}}}}}}'
-  tj=$("$GH" api graphql -f query="$q" -f owner="$owner" -f name="$name" -F number="$1" 2>&1) || die "pr-watch threads $1: gh api graphql failed: $tj"
+  tj=$("$GH" api graphql -f query="$q" -f owner="$owner" -f name="$name" -F number="$1" 2>/dev/null) \
+    || die "pr-watch threads $1: gh api graphql failed: $(gh_err api graphql -f query="$q" -f owner="$owner" -f name="$name" -F number="$1")"
   jq -e '.data.repository.pullRequest.reviewThreads.nodes' >/dev/null 2>&1 <<<"$tj" || die "pr-watch threads $1: unexpected GraphQL shape: $(head -c 200 <<<"$tj")"
   [ "$(jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage' <<<"$tj")" = false ] \
     || die "pr-watch threads $1: more than 100 review threads — the babysitter stops here; handle the PR by hand"
   [ "$(jq -r '[.data.repository.pullRequest.reviewThreads.nodes[].comments.pageInfo.hasNextPage] | any' <<<"$tj")" = false ] \
     || die "pr-watch threads $1: a thread has more than 50 comments — handle it by hand"
-  ic=$("$GH" api "repos/$owner/$name/issues/$1/comments" --paginate --slurp 2>&1) || die "pr-watch threads $1: gh api issues/$1/comments failed: $ic"
+  ic=$("$GH" api "repos/$owner/$name/issues/$1/comments" --paginate --slurp 2>/dev/null) \
+    || die "pr-watch threads $1: gh api issues/$1/comments failed: $(gh_err api "repos/$owner/$name/issues/$1/comments" --paginate --slurp)"
   ALL=$(jq -n --argjson t "$tj" --argjson i "$ic" '{threads: $t.data.repository.pullRequest.reviewThreads.nodes, issue: ($i | flatten)}') \
     || die "pr-watch threads $1: could not combine the thread and comment payloads"
 }
@@ -258,8 +272,10 @@ post() { # $1 pr, $2 thread id or "", $3 body file
     # -f, never -F: -F reads @path as a file and coerces numbers, so a reply starting "@reviewer" would fail.
     url=$("$GH" api graphql -f query='mutation($t:ID!,$b:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$t,body:$b}){comment{url}}}' \
           -f t="$2" -f b="$(cat "$d/body.md")" --jq '.data.addPullRequestReviewThreadReply.comment.url' 2>&1) || die "pr-watch reply $1: gh api failed: $url"
+    url="$(gh_url "$url")"; [ -n "$url" ] || die "pr-watch reply $1: gh printed no comment URL"
   else
     url=$("$GH" pr comment "$1" --body-file "$d/body.md" 2>&1) || die "pr-watch comment $1: gh pr comment failed: $url"
+    url="$(gh_url "$url")"; [ -n "$url" ] || die "pr-watch comment $1: gh printed no comment URL"
   fi
   echo "$url"
 }
@@ -275,8 +291,8 @@ cmd_post() { # $1 reply|comment, $2 pr, rest
 cmd_state() {
   local pr="$1" ckj ck cn view
   ckj=$(checks_json "$pr" | checks_state false) || exit 1; ck=$(jq -r .state <<<"$ckj"); cn=$(jq -r .checks <<<"$ckj")
-  view=$("$GH" pr view "$pr" --json number,url,state,isDraft,mergeable,mergeStateStatus,reviewDecision,headRefName,baseRefName,headRefOid 2>&1) \
-    || die "pr-watch state $pr: gh pr view failed: $(tail -1 <<<"$view")"
+  view=$("$GH" pr view "$pr" --json number,url,state,isDraft,mergeable,mergeStateStatus,reviewDecision,headRefName,baseRefName,headRefOid 2>/dev/null) \
+    || die "pr-watch state $pr: gh pr view failed: $(gh_err pr view "$pr" --json number)"
   jq -c --arg ck "$ck" --argjson cn "$cn" '. + {checks: $ck, verdict: (
       if .state != "OPEN" then "closed"
       elif .mergeStateStatus == "DIRTY" then "conflict"
