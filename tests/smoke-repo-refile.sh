@@ -353,6 +353,17 @@ rr_mutant M19 ledger-actions.sh '/^approve_action()/,/^}/{/claim_lock "approve/d
 mkdir -p "$rr_ld/.claim.lock"
 rr_mut_passes "M19: approve's claim lock removed" approve X-22-A1 --sha "$RR_S" "${rr_appr[@]}"
 rmdir "$rr_ld/.claim.lock" 2>/dev/null
+# the re-file's own side of that lock (HEF-66 verify round 4, B1): while a claim, a forward or an approve holds it, the
+# re-file waits, then is refused as `ledger record <id> --repo` with nothing written — no withdrawal, no consumed approval,
+# no move; with its claim_lock removed (M20) it re-files under the held lock
+RR_LG=""; rr_entry X-23 fleet "$rr_pr"; rr_act X-23-A1 X-23 merge approved 1; mkdir "$rr_ld/.claim.lock"
+rr_refused "a re-file while another writer holds the claim lock" "ledger record X-23 --repo: $rr_ld/.claim.lock is held" record X-23 --repo security "${rr_sign[@]}"
+[ -d "$rr_ld/.claim.lock" ] || { bad "a re-file refused on a held lock must leave that lock to its holder"; x_fail=1; }
+rr_mutant M20 "$rr_lcy" '/^repo_refile()/,/^}/s/^  claim_lock "record \$ID --repo"; /  /'
+mkdir -p "$rr_ld/.claim.lock"
+rr_mut_passes "M20: the re-file's claim lock removed" record X-23 --repo security "${rr_sign[@]}"
+[ "$(jq -r .repo "$rr_ld/X-23.json")" = security ] || { bad "mutation survived (M20): X-23 did not move under the held lock without claim_lock"; x_fail=1; }
+rmdir "$rr_ld/.claim.lock" 2>/dev/null
 RR_LG=""
-[ "$x_fail" -eq 0 ] && ok "approve re-reads the status under the claim lock: a withdrawal that landed after its first read is refused with nothing written, and it waits out a held lock then refuses; M18 (the re-read removed) and M19 (the lock removed) each approve (ledger-repo-refile/FR-008 ledger-repo-refile/FR-011)"
+[ "$x_fail" -eq 0 ] && ok "approve re-reads the status under the claim lock: a withdrawal that landed after its first read is refused with nothing written, and it waits out a held lock then refuses; the re-file waits out a held lock then refuses as 'ledger record <id> --repo', nothing written; M18 (the re-read removed), M19 (approve's lock removed) and M20 (the re-file's lock removed) each pass (ledger-repo-refile/FR-008 ledger-repo-refile/FR-011)"
 rm -rf "$rr_t"
