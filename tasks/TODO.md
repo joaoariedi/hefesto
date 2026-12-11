@@ -921,6 +921,16 @@ This item tracks the work on the framework's board; the code lives in the UI's o
 **Later, each its own item:** signing from the browser; spoken status and a sound on a pending decision; a city view
 of the repository and its documents.
 
+**Screens (owner decision 2026-12-11):** the UI is used on desktop, tablet and phone, so responsiveness is planned
+from the first version, not added later. The repository is `hefesto-ui`.
+- Every view works at phone, tablet and desktop widths, with touch as a first-class input (no action that needs
+  hover or a right click).
+- On a phone the pending decisions and the board come first; the board is one column at a time, still grouped by
+  category and ordered by priority.
+- The office and any other 3D view degrade on a small or weak device: a 2D or list form of the same information,
+  never a blank panel.
+- Each view's test runs at the three widths.
+
 **Constraints:**
 - The UI's server binds loopback only, reads through HEF-73's commands only, and never holds a way to run a
   person-only command.
