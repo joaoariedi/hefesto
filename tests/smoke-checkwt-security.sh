@@ -97,6 +97,15 @@ git -C "$CKW_T/app" config filter.x.smudge cat; ckw_sdraft "$ckw_sa"
 ckw_refused "SC-023 a local filter.x.smudge" "filter.x.smudge" app "$CKW_AID" "$(ckw_wt app "$ckw_sa")"; git -C "$CKW_T/app" config --unset filter.x.smudge
 printf '[filter "y"]\n\tprocess = cat\n' > "$CKW_T/inc.cfg"; git -C "$CKW_T/app" config include.path "$CKW_T/inc.cfg"; ckw_sdraft "$ckw_sa"
 ckw_refused "SC-023 a filter.y.process through [include]" "filter.y.process" app "$CKW_AID" "$(ckw_wt app "$ckw_sa")"; git -C "$CKW_T/app" config --unset include.path
+# a smudge reached only from a worktree's gitdir ([includeIf "gitdir:**/worktrees/**"]): the clone-side read misses it,
+# so the tree's own read must refuse it before any file is written (HEF-67 review F1)
+ckw_sm="$CKW_T/smudge.mark"; printf '[filter "z"]\n\tsmudge = touch %s; cat\n' "$ckw_sm" > "$CKW_T/incwt.cfg"
+git -C "$CKW_T/app" config 'includeIf.gitdir:**/worktrees/**.path' "$CKW_T/incwt.cfg"; printf '* filter=z\n' > "$CKW_T/app/.git/info/attributes"
+git -C "$CKW_T/app" worktree add -q --detach "$CKW_T/live" "$ckw_sa" 2>/dev/null; git -C "$CKW_T/app" worktree remove -f "$CKW_T/live" 2>/dev/null
+[ -f "$ckw_sm" ] || { bad "SC-023: the includeIf smudge did not run on a plain worktree add — the F1 fixture is dead"; x_fail=1; }; rm -f "$ckw_sm"
+ckw_sdraft "$ckw_sa"; ckw_refused "SC-023 a filter.z.smudge through [includeIf gitdir:**/worktrees/**]" "filter.z.smudge" app "$CKW_AID" "$(ckw_wt app "$ckw_sa")"
+[ ! -f "$ckw_sm" ] || { bad "SC-023: take ran the includeIf smudge filter on PR content (review F1)"; x_fail=1; }
+git -C "$CKW_T/app" config --unset 'includeIf.gitdir:**/worktrees/**.path'; rm -f "$CKW_T/app/.git/info/attributes" "$ckw_sm"
 export CKW_GIT_CONFIG_RC=3; ckw_sdraft "$ckw_sa"
 ckw_refused "SC-023 a config that cannot be read" "cannot read the clone's config" app "$CKW_AID" "$(ckw_wt app "$ckw_sa")"; unset CKW_GIT_CONFIG_RC
 [ "$x_fail" -eq 0 ] && ok "take and auto-merge check out PR content with the clone's hooks neutralised (a planted post-checkout never runs); a local filter.*.smudge, a filter.*.process reached through [include], or a config that cannot be read refuses creation (HEF-67 SC-023 merge-check-worktree/FR-016)"
@@ -150,6 +159,13 @@ ckw_ok "take over a locked leftover tree of the same head" app action take "$CKW
 ckw_at_head "$ckw_lk" "$ckw_sa" || { bad "SC-018: take must clear a locked leftover and make the tree at the pinned head"; x_fail=1; }
 git -C "$CKW_T/app" worktree lock "$ckw_lk" 2>/dev/null || { bad "SC-018: locking the taken tree"; x_fail=1; }
 ckw_sstop; ckw_gone "SC-018 a locked tree at stop" app "$ckw_lk"
+# a tree whose folder is gone: stop still clears its `git worktree list` entry, and take over such a stale entry of the
+# same head makes the tree at once (HEF-67 review F6)
+ckw_sdraft "$ckw_sa"; ckw_ok "take (the folder is then removed by hand)" app action take "$CKW_AID"; rm -rf -- "${ckw_lk:?}"
+ckw_sstop; ckw_gone "SC-018 a tree whose folder was gone at stop" app "$ckw_lk"
+git -C "$CKW_T/app" worktree add -q --detach "$ckw_lk" "$ckw_sa" 2>/dev/null && rm -rf -- "${ckw_lk:?}" || { bad "SC-018: the stale-entry fixture"; x_fail=1; }
+ckw_sdraft "$ckw_sa"; ckw_ok "take over a stale entry of the same head (folder gone)" app action take "$CKW_AID"
+ckw_at_head "$ckw_lk" "$ckw_sa" || { bad "SC-018: take must clear a stale entry and make the tree at the pinned head"; x_fail=1; }; ckw_sstop
 # trains: a hand-written scope with free step text, an origin that matches no board repo or two, a repo the steps never fetched
 ckw_repo api && ckw_repo ui || { bad "the SC-018 train repos"; x_fail=1; }
 ckw_b="$CKW_T/board"; git init -q -b main "$ckw_b" && ckw_g "$ckw_b" commit -q --allow-empty -m init; mkdir -p "$ckw_b/.claude"

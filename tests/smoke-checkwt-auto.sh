@@ -38,6 +38,10 @@
 #   M26 checkwt_filters_refuse: --includes dropped                                              → SC-023
 #   M27 checkwt_filters_refuse: an exit above 1 read as "none" (`[ "$rc" = 0 ] || return 0`)    → SC-023
 #   M28 checkwt_train_match / checkwt_fetched_ok: the zero/many-match and not-fetched checks dropped → SC-018
+#   M29 checkwt_add_verify: the in-tree checkwt_filters_found dropped (includeIf gitdir smudge)  → SC-023
+#   M30 checkwt_drop_action / checkwt_make: a gone folder skipped (`[ ! -e "$p" ] ||`)            → SC-018
+#   M31 checkwt_head_at: `git -C <path> rev-parse HEAD` alone (a plain folder accepted)          → SC-019
+#   M32 automerge_run_checks: the `cd "$1"` into the tree dropped                                → SC-010
 
 if [ -z "${REPO:-}" ] || [ -z "${SMOKE_HOME:-}" ] || [ "$HOME" != "$SMOKE_HOME" ] || ! declare -F ok bad head_ sld >/dev/null; then
   if declare -F bad >/dev/null; then bad "tests/smoke-checkwt-auto.sh: source it from tests/smoke.sh (needs REPO, SMOKE_HOME as HOME, ok, bad, head_, sld)"

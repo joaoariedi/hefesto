@@ -122,6 +122,14 @@ ckw_merge_ready app HEF-10 27 nochg "$ckw_s3"; git -C "$CKW_T/app" worktree remo
 ckw_no "heads with the worktree removed (SC-019)" "merge check worktree missing or moved" app action heads HEF-10-A1
 ckw_act app HEF-10-A1 '.status == "stopped" and .outcome.reason == "merge check worktree missing or moved" and (.outcome.evidence | contains("hefesto-checks"))' \
   || { bad "SC-019: a missing worktree must stop the merge action, the reason naming it (mutant M19)"; x_fail=1; }
+# a plain folder where the tree was, the clone checked out at the pinned head: rev-parse in that folder answers with
+# the CLONE's HEAD, which equals the pin — still not a worktree (review F7)
+ckw_merge_ready app HEF-13 30 reword "$ckw_s1"; git -C "$CKW_T/app" worktree remove -f "$ckw_w1" >/dev/null 2>&1; mkdir -p "$ckw_w1"
+git -C "$CKW_T/app" checkout -q --detach "$ckw_s1" 2>/dev/null; [ "$(git -C "$ckw_w1" rev-parse HEAD 2>/dev/null)" = "$ckw_s1" ] \
+  || { bad "SC-019: rev-parse in the plain folder must answer the clone's HEAD (the F7 fixture is dead)"; x_fail=1; }
+ckw_no "heads with a plain folder in place of the worktree (SC-019)" "merge check worktree missing or moved" app action heads HEF-13-A1
+git -C "$CKW_T/app" checkout -q dev 2>/dev/null
+ckw_act app HEF-13-A1 '.status == "stopped"' || { bad "SC-019: a plain folder in place of the tree must stop the merge action"; x_fail=1; }
 ckw_merge_ready app HEF-11 28 nocl "$ckw_snc"; git -C "$(ckw_wt app "$ckw_snc")" checkout -q --detach "$ckw_s4" 2>/dev/null
 ckw_no "heads with the worktree's HEAD moved (SC-019)" "merge check worktree missing or moved" app action heads HEF-11-A1
 ckw_gone "SC-019 a stopped action's moved tree" app "$(ckw_wt app "$ckw_snc")"
@@ -147,8 +155,11 @@ ckw_auto "SC-005 auto-merge check timeout" svc HEF-3 3 ci "timed out after 600 s
 grep -qx 600 "$CKW_T/rb.args" 2>/dev/null || { bad "SC-005: the timeout case must run under the 600 s bound (the shim saw: $(cat "$CKW_T/rb.args" 2>/dev/null))"; x_fail=1; }
 unset CKW_LG CKW_RB_SCALE
 # merge-check-worktree/FR-011: auto-merge runs in the tree, so a check without {repo_path} still runs there
-ckw_cfg svc auto '["test -f CHANGELOG.md"]'; ckw_grant svc
-ckw_entry svc HEF-4 64 reword "$(ckw_sha svc reword)" auto; ckw_pr 64 svc reword "$(ckw_sha svc reword)"
+# — the file exists only in the PR's head, never in the shared clone (where ledger.sh runs): dropping the cd into the
+# tree (ledger-automerge.sh automerge_run_checks) makes it fail (HEF-67 review F16: `test -f CHANGELOG.md` passed in both)
+[ ! -e "$CKW_T/svc/NOTES-nochg.md" ] || { bad "SC-010: NOTES-nochg.md must not be in the shared clone (the fixture is dead)"; x_fail=1; }
+ckw_cfg svc auto '["test -f NOTES-nochg.md"]'; ckw_grant svc
+ckw_entry svc HEF-4 64 nochg "$(ckw_sha svc nochg)" auto; ckw_pr 64 svc nochg "$(ckw_sha svc nochg)"
 ckw_auto "SC-010 an auto-merge check without {repo_path}" svc HEF-4 0 none "merged HEF-4"
 # merge-check-worktree/FR-009 — no checks: no hefesto-checks directory and no new git worktree, lane or auto
 ckw_repo plain || { bad "the plain fixture repo"; x_fail=1; }
