@@ -6,7 +6,7 @@
 # copy and the base's own debt blocked the merge ("0 → 3 functions over the limits", "543 lines of code … it had 457").
 # Covers FR-001..FR-005, FR-007, FR-008: a file identical to a MERGE_HEAD copy is skipped, any other is compared with
 # the worse parent, nothing changes outside a merge — on REAL conflicted merges (a stub lizard counts
-# LIZARD_VIOLATION markers, fl_gen writes lines of code), plus the `git -C` and linked-worktree edges and eight mutants.
+# LIZARD_VIOLATION markers, fl_gen writes lines of code), plus the `git -C` and linked-worktree edges and twelve mutants.
 #
 # SOURCED by tests/smoke.sh after part 21r3, never run on its own. Uses fl_gen from the "File length delta gate"
 # block and QBC. Every fixture asserts its own size and that MERGE_HEAD exists, so a fixture that builds the wrong
@@ -80,6 +80,18 @@ mg_xrepo() { # $1 dir, then lines/markers for HEAD (feat), MERGE_HEAD (main) and
     bad "fixture: the staged x.py in $1 must differ from HEAD's and MERGE_HEAD's copies"; mg_fail=1
   fi
 }
+# merge-commit-delta-gates/FR-007 — as mg_xrepo, but the resolution of x.py is left in the working tree, never
+# `git add`ed: x.py stays unmerged in the index, the file `commit -a` records and STAGED does not list (review F4)
+mg_urepo() { # $1 dir, then lines/markers for HEAD, MERGE_HEAD and the unstaged resolution; sets mg_dir
+  mg_dir="$1"; mkdir -p "$1"
+  ( cd "$1" && git init -q . && git checkout -q -b main && printf 'base = 0\n' > x.py && printf 'c\n' > c.txt && git add . && mg_commit base \
+    && git checkout -q -b feat && mg_marks x.py "$2" "$3" h && printf 'feat\n' > c.txt && git add . && mg_commit feat \
+    && git checkout -q main && mg_marks x.py "$4" "$5" m && printf 'main\n' > c.txt && git add . && mg_commit main \
+    && git checkout -q feat && { mg_g merge -q main || true; } \
+    && mg_marks x.py "$6" "$7" r && printf 'resolved\n' > c.txt && git add c.txt ) >/dev/null 2>&1
+  mg_expect_lines "$1/x.py" "$6"; mg_expect_merge "$1" || return 0
+  [ -n "$(git -C "$1" ls-files -u -- x.py 2>/dev/null)" ] || { bad "fixture: x.py in $1 must still be unmerged in the index"; mg_fail=1; }
+}
 mg_check() { # $1 what must hold, then the case function — run against the real hook
   local w="$1"; shift
   "$@" "$QBC" || { bad "$w (rc=$rc: ${mg_o:0:400})"; mg_fail=1; }
@@ -106,6 +118,7 @@ mg_xrepo "$mg_t/t8" 480 0 490 0 501 0; mg_r8="$mg_dir"
 mg_xrepo "$mg_t/t9" 480 1 490 1 490 1; mg_r9="$mg_dir"
 mg_xrepo "$mg_t/t10" 3 0 3 2 3 2; mg_r10="$mg_dir"
 mg_xrepo "$mg_t/t11" 3 2 3 0 3 2; mg_r11="$mg_dir"
+mg_urepo "$mg_t/t19" 3 1 3 1 3 2; mg_r19="$mg_dir"
 
 # --- the cases: each takes the hook to run and succeeds when the case holds ---
 # merge-commit-delta-gates/FR-002 — T1 (and T12): the base's own file passes, with no error and no advisory naming it
@@ -130,6 +143,20 @@ mg_c14() { mg_run "$mg_r13" "$1"; [ "$rc" = 0 ] && ! grep -qE 'got worse|now has
 # merge-commit-delta-gates/FR-002 — T15: `commit -a` with a base-only symlink: its working-tree blob is the link's
 # target string, not big.py's 543 lines, so it is the merged-in copy and passes (code review F3)
 mg_c15() { mg_run "$mg_r15" "$1" 'git commit -am "feat: m"'; [ "$rc" = 0 ] && ! grep -qE 'got worse|now has|link\.py|big\.py' <<<"$mg_o"; }
+# merge-commit-delta-gates/FR-002 — T16: the -a the shell passes is what counts — a quoted "-a", and git's own
+# abbreviation --inc naming big.py, each record the grown working tree and are judged (code review round 2, F1)
+mg_c16() { mg_run "$mg_r13" "$1" 'git commit "-a" -m "feat: m"'; [ "$rc" = 2 ] && grep -qF 'big.py (3 → 4 functions over the limits' <<<"$mg_o" \
+  && mg_run "$mg_r13" "$1" 'git commit --inc -m "feat: m" big.py' && [ "$rc" = 2 ] && grep -qF 'big.py (3 → 4 functions over the limits' <<<"$mg_o"; }
+# merge-commit-delta-gates/FR-002 — T17: an -a after a multi-line message, inline and as the repo's heredoc style with
+# an odd quote in its body, is still read (code review round 2, F2)
+mg_c17() { mg_run "$mg_r13" "$1" $'git commit -m "feat: m\n\nbody" -a'; [ "$rc" = 2 ] && grep -qF 'big.py (3 → 4 functions over the limits' <<<"$mg_o" \
+  && mg_run "$mg_r13" "$1" $'git commit -m "$(cat <<\'EOF\'\nfeat: m\n\nit\'s a "quote\nEOF\n)" -a' && [ "$rc" = 2 ] && grep -qF 'big.py (3 → 4 functions over the limits' <<<"$mg_o"; }
+# merge-commit-delta-gates/FR-002 — T18: `commit -i c.txt` records c.txt's working tree only; big.py's commit copy is
+# the staged base's own, so it passes whatever its working tree holds (code review round 2, F3)
+mg_c18() { mg_run "$mg_r13" "$1" 'git commit -i -m "feat: m" c.txt'; [ "$rc" = 0 ] && ! grep -qE 'got worse|now has|big\.py' <<<"$mg_o"; }
+# merge-commit-delta-gates/FR-003 — T19: `commit -a` with x.py still unmerged records its working tree (2 functions
+# where each parent had 1), so it is judged and blocked (code review round 2, F4)
+mg_c19() { mg_run "$mg_r19" "$1" 'git commit -a -m "feat: m"'; [ "$rc" = 2 ] && grep -qF 'x.py (1 → 2 functions over the limits' <<<"$mg_o"; }
 
 mg_check "T1: a merge commit passes the base's over-limit file (3 markers, 543 lines) with no error and no advisory" mg_c1
 mg_check "T2: the same merge passes when committed with git -C <dir> from an unrelated folder" mg_c2
@@ -143,6 +170,10 @@ mg_check "T11: HEAD 2 / MERGE_HEAD 0 functions, resolution 2 — passes" mg_c11
 mg_check "T13: git commit -a in a merge, merged-in copy staged but the working tree grown 3 → 4 — blocked" mg_c13
 mg_check "T14: a plain git commit of the same tree records the merged-in copy — passes" mg_c14
 mg_check "T15: git commit -am with a base-only symlink (link.py → big.py) — passes" mg_c15
+mg_check "T16: a quoted \"-a\" and the abbreviation --inc <big.py> are read as options — blocked 3 → 4" mg_c16
+mg_check "T17: an -a after a multi-line message (inline, and a heredoc with an odd quote) is read — blocked 3 → 4" mg_c17
+mg_check "T18: commit -i c.txt records big.py's staged base copy — passes" mg_c18
+mg_check "T19: commit -a with x.py still unmerged is judged on the worse parent — blocked 1 → 2" mg_c19
 
 # --- the mutants: each on its own copy beside the hook's sourced helpers, each proven applied, each must go red ---
 # merge-commit-delta-gates/FR-008
@@ -170,8 +201,12 @@ fi
 mg_mut "M3 (parents MERGE_HEAD only)" "$QBC" "$mg_md/m3.sh" 's/^DG_PARENTS="HEAD \$DG_MERGE"$/DG_PARENTS="$DG_MERGE"/' mg_c11
 mg_mut "M4 (merge detection off)" "$QBC" "$mg_md/m4.sh" 's/^if \[ -n "\$dg_mh" \] && \[ -f "\$dg_mh" \]; then/if false; then/' mg_c1
 mg_mut "M5 (first MERGE_HEAD line only)" "$QBC" "$mg_md/m5.sh" 's/grep -E "\$DG_HEX" "\$dg_mh"/head -n 1 "$dg_mh" | grep -E "$DG_HEX"/' mg_c4
-mg_mut "M6 (identity on the index alone, working tree ignored)" "$QBC" "$mg_md/m6.sh" '/\[ -z "\$DG_RECORDS_WT" \] || \[ "\$(dg_wt_blob/d' mg_c13
-mg_mut "M7 (working tree compared on every commit)" "$QBC" "$mg_md/m7.sh" 's/^DG_RECORDS_WT=""$/DG_RECORDS_WT=1/' mg_c14
+mg_mut "M6 (identity on the index alone, working tree ignored)" "$QBC" "$mg_md/m6.sh" '/^  ! dg_records_wt "\$1" || \[ "\$(dg_wt_blob/d' mg_c13
+mg_mut "M7 (working tree compared on every commit)" "$QBC" "$mg_md/m7.sh" 's/^    \*) return 1 ;;$/    *) return 0 ;;/' mg_c14
+mg_mut "M9 (options read from the first line only)" "$QBC" "$mg_md/m9.sh" 's/^dg_split_command "\$COMMAND"; dg_commit_options$/dg_split_command "${COMMAND%%$'"'"'\\n'"'"'*}"; dg_commit_options/' mg_c17
+mg_mut "M10 (-i records every file)" "$QBC" "$mg_md/m10.sh" 's/^    list) grep -qxF -- "\$1" <<<"\$DG_WT_LIST" ;;$/    list) return 0 ;;/' mg_c18
+mg_mut "M11 (unmerged files not measured)" "$QBC" "$mg_md/m11.sh" 's/^if \[ -n "\$DG_MERGE" \] && \[ -n "\$DG_WT" \]; then$/if false; then/' mg_c19
+mg_mut "M12 (quotes kept on the words)" "$QBC" "$mg_md/m12.sh" "s/^    '\"') DG_STACK=d; DGH=1 ;;\$/    '\"') DGW+='\"'; DG_STACK=d; DGH=1 ;;/" mg_c16
 mg_mut "M8 (symlink read through)" "$QBC" "$mg_md/m8.sh" 's/^  if \[ -L "\$CWD\/\$1" \]; then/  if false; then/' mg_c15
 
 # --- US2: after the merge is committed, the branch's own growth is judged exactly as before ---
@@ -200,5 +235,5 @@ mg_doc="$(sed -n '/^## \[Unreleased\]/,/^## \[[0-9]/p' "$REPO/CHANGELOG.md")"
   || { bad "FR-009: .claude/rules/code-quality.md's delta-gate paragraph must state the merge rule (a merge commit, the worse parent, a file identical to its merged-in copy skipped)"; mg_fail=1; }
 
 rm -rf -- "${mg_t:?}"
-[ "$mg_fail" -eq 0 ] && [ "$mg_caught" -eq 8 ] && ok "merge commit delta gates: the base's own file passes (T1, git -C T2, linked worktree T3, octopus T4); the branch's growth is still judged (T5 3 → 4 blocks, T6 543 → 560 advises); a resolution is judged on the worse parent (T7–T11); identity proven with parents at HEAD (T12); commit -a with a grown working tree is judged (T13), a plain commit of the staged base copy is not (T14); a base-only symlink passes commit -a (T15); 8 mutants caught"
-[ "$mg_fail" -eq 0 ] && [ "$mg_caught" -ne 8 ] && bad "merge commit delta gates: $mg_caught of 8 mutants caught"
+[ "$mg_fail" -eq 0 ] && [ "$mg_caught" -eq 12 ] && ok "merge commit delta gates: the base's own file passes (T1, git -C T2, linked worktree T3, octopus T4); the branch's growth is still judged (T5 3 → 4 blocks, T6 543 → 560 advises); a resolution is judged on the worse parent (T7–T11); identity proven with parents at HEAD (T12); commit -a with a grown working tree is judged (T13), a plain commit of the staged base copy is not (T14); a base-only symlink passes commit -a (T15); options read as the shell splits them (quoted -a, --inc T16; -a after a multi-line message T17); -i judges only its paths (T18); an unmerged file under commit -a is judged (T19); 12 mutants caught"
+[ "$mg_fail" -eq 0 ] && [ "$mg_caught" -ne 12 ] && bad "merge commit delta gates: $mg_caught of 12 mutants caught"

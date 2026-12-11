@@ -62,15 +62,19 @@ it is what caught the hand-bumped era:
   - The parents are `HEAD` plus every commit in `MERGE_HEAD`, found with `git rev-parse --git-path`, so a linked
     worktree and `git -C` work.
   - A file whose recorded copy is identical to a `MERGE_HEAD` commit's is skipped by both gates: no error, no
-    advisory. A plain commit records the staged copy; `git commit -a`/`-i` records the working tree, so there a grown
-    working tree is still judged, and a symlink is compared by its target string, not the file it points to.
+    advisory. A plain commit records the staged copy; `git commit -a` records every file's working tree and
+    `git commit -i <paths>` the named files', so there a grown working tree is still judged, and a symlink is compared
+    by its target string, not the file it points to. The options are read as the shell splits the command (a quoted
+    `"-a"`, git's abbreviations such as `--inc`, an `-a` after a multi-line or heredoc message), and a conflicted
+    file never `git add`ed is measured when `-a` (or `-i` naming it) records it.
   - Any other file is compared with the worse parent's count; the comparisons themselves are unchanged, and outside a
     merge nothing changes.
   - A new test part (`tests/smoke-merge-gates.sh`) builds real conflicted merges, including `git -C`, a linked
-    worktree, an octopus `MERGE_HEAD` and `git commit -a`, a base-only symlink, with eight mutants: identity off (with
-    the parents at `HEAD` only), parents at `HEAD` only, parents at `MERGE_HEAD` only, merge detection off, only the
-    first `MERGE_HEAD` line read, identity on the index alone, the working tree compared on a plain commit, and a
-    symlink read through.
+    worktree, an octopus `MERGE_HEAD` and `git commit -a`/`-i`, a base-only symlink and an unmerged file, with twelve
+    mutants: identity off (with the parents at `HEAD` only), parents at `HEAD` only, parents at `MERGE_HEAD` only,
+    merge detection off, only the first `MERGE_HEAD` line read, identity on the index alone, the working tree compared
+    on a plain commit, a symlink read through, options read from the first line only, `-i` recording every file,
+    unmerged files not measured, and quotes kept on the words.
 
 ## [10.0.1] - 2026-12-09
 

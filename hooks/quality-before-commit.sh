@@ -181,10 +181,6 @@ fi
 # advisory: it is the base's debt, not this commit's. Zero-dependency baseline: none
 # exists for this check, so it runs only where lizard is present — and when it is not, says so (#115: a gate
 # that cannot run must not look like a gate that passed).
-CX_FILES=$(echo "$STAGED" | grep -E '\.(py|js|jsx|ts|tsx|go|rs|java|kt|rb|c|cc|cpp|h|hpp|cs|swift|php|scala|lua)$' || true)
-if [ -n "$CX_FILES" ] && ! command -v lizard &>/dev/null; then
-  ADVISORY="${ADVISORY:+$ADVISORY; }quality gate: the function length/complexity check was SKIPPED — lizard is not installed (pip install lizard); tell the person"
-fi
 # HEF-68: in a merge commit HEAD is the branch, so a file only the base changed was judged against the branch's old
 # copy and the base's own debt blocked the merge. Both delta gates below therefore take their parents from here: HEAD
 # plus every commit in MERGE_HEAD (several in an octopus). MERGE_HEAD is found through git, never as .git/MERGE_HEAD,
@@ -197,19 +193,143 @@ if [ -n "$dg_mh" ] && [ -f "$dg_mh" ]; then
   DG_MERGE="$(grep -E "$DG_HEX" "$dg_mh" | tr '\n' ' ' || true)"
 fi
 DG_PARENTS="HEAD $DG_MERGE"
-# `commit -a`/`-i` record the working tree's copy, a plain commit the index's (spec D3: the identity rule reads what
-# the merge commit records). Read from the commit's own options, up to `--`; in a short-option cluster the letters
-# after one that takes a value (-m, -F, -C, -c, -t, -S, -u) are that value. A partial commit (-o, paths) git refuses
-# in a merge. A false match (`-a` inside a split -m message) only judges the file — the stricter side (HEF-68 F5)
-DG_RECORDS_WT=""
-for dg_w in "${CW[@]:ci+1}"; do
-  case "$dg_w" in
-    --) break ;;
-    --all|--include) DG_RECORDS_WT=1 ;;
-    --*) ;;
-    -*) dg_w="${dg_w#-}"; dg_w="${dg_w%%[mFCctSu]*}"; case "$dg_w" in *[ai]*) DG_RECORDS_WT=1 ;; esac ;;
+# `commit -a` records every tracked file's working-tree copy, `commit -i <paths>` the named paths', a plain commit the
+# index's (spec D3: the identity rule reads what the merge commit records). The options are read from the command as
+# the shell splits it: the first-line word split above kept a quoted "-a" as no option and never saw an -a after a
+# multi-line message (HEF-68 code review round 2, F1/F2). Quotes are removed at the top level; "…", $( ) and a
+# here-document body stay inside the word they belong to; the scan ends where the command does (; & | or a newline).
+# A word the split gets wrong only judges a file — the stricter side (HEF-68 F5).
+DG_HEREDOC_RE="^<<-?[[:space:]]*['\"]?([A-Za-z0-9_]+)['\"]?"
+DG_LONG_VALUE=' --message --file --author --date --reuse-message --reedit-message --fixup --squash --cleanup --template --trailer --pathspec-from-file'
+dg_flush() { # the word being read is complete: keep it, unless it is a redirection's target
+  if [ -n "$DGH" ]; then
+    if [ -n "$DG_SKIPNEXT" ]; then DG_SKIPNEXT=""; else DG_WORDS+=("$DGW"); fi
+  fi
+  DGW=""; DGH=""
+}
+dg_single() { # at a ' : its content up to the closing ' is literal (kept with its quotes inside "…" or $( ))
+  local rest="${DGS:DGI+1}" body
+  body="${rest%%\'*}"; DGI=$((DGI + ${#body} + 1)); DGH=1
+  if [ -n "$DG_STACK" ]; then DGW+="'$body'"; else DGW+="$body"; fi
+}
+dg_heredoc_open() { # at "<<": note the here-document's delimiter and move past it → 1 when it is not one
+  [[ "${DGS:DGI}" =~ $DG_HEREDOC_RE ]] || return 1
+  DG_HD="${BASH_REMATCH[1]}"; DGI=$((DGI + ${#BASH_REMATCH[0]} - 1))
+}
+dg_heredoc_skip() { # at the newline after "<<EOF": move to the newline that ends the EOF line — the body is no word
+  local j=$((DGI + 1)) line nl=$'\n' tab=$'\t'
+  while [ "$j" -lt "${#DGS}" ]; do
+    line="${DGS:j}"; line="${line%%"$nl"*}"; j=$((j + ${#line} + 1))
+    [ "${line#"${line%%[!$tab]*}"}" = "$DG_HD" ] && break   # <<- strips leading tabs; << is read the same way
+  done
+  DGI=$((j - 1)); DG_HD=""
+}
+dg_redirect() { # at < or > outside quotes: a here-document notes its delimiter; any other target is not a word
+  if [[ "$DGW" =~ ^[0-9]*$ ]]; then DGW=""; DGH=""; fi   # the descriptor of 2>file
+  dg_flush
+  dg_heredoc_open && return 0
+  case "${DGS:DGI+1:1}" in '&'|'>'|'<'|'|') DGI=$((DGI + 1)) ;; esac
+  DG_SKIPNEXT=1
+}
+dg_top() { # $1 a character outside any quote → 1 where the command ends
+  case "$1" in
+    ' '|$'\t') dg_flush ;;
+    $'\n'|';'|'&'|'|'|')') if [ -n "$DG_HD" ]; then dg_heredoc_skip; fi; return 1 ;;
+    "'") dg_single ;;
+    '"') DG_STACK=d; DGH=1 ;;
+    '\') DGI=$((DGI + 1)); if [ "${DGS:DGI:1}" != $'\n' ]; then DGW+="${DGS:DGI:1}"; DGH=1; fi ;;
+    '<'|'>') dg_redirect ;;
+    '$') if [ "${DGS:DGI+1:1}" = '(' ]; then DG_STACK=s; DGI=$((DGI + 1)); DGW+='$('; else DGW+='$'; fi; DGH=1 ;;
+    *) DGW+="$1"; DGH=1 ;;
   esac
-done
+}
+dg_nested() { # $1 a character inside "…" (d) or $( ) (s): kept in the word; only the outer double quotes go
+  case "${DG_STACK#"${DG_STACK%?}"}$1" in
+    'd"') DG_STACK="${DG_STACK%?}"; if [ -n "$DG_STACK" ]; then DGW+='"'; fi; return ;;
+    'd\'|'s\') DGI=$((DGI + 1)); DGW+="${DGS:DGI:1}"; return ;;
+    ?'$') if [ "${DGS:DGI+1:1}" = '(' ]; then DG_STACK+=s; DGI=$((DGI + 1)); DGW+='$('; return; fi ;;
+    's(') DG_STACK+=s ;;
+    's)') DG_STACK="${DG_STACK%?}" ;;
+    's"') DG_STACK+=d ;;
+    "s'") dg_single; return ;;
+    's<') dg_heredoc_open && return ;;
+    s$'\n') if [ -n "$DG_HD" ]; then dg_heredoc_skip; return; fi ;;
+  esac
+  DGW+="$1"
+}
+dg_split_command() { # $1 the command → DG_WORDS, the words of its first simple command
+  DGS="$1"; DGI=0; DGW=""; DGH=""; DG_STACK=""; DG_HD=""; DG_SKIPNEXT=""; DG_WORDS=()
+  while [ "$DGI" -lt "${#DGS}" ]; do
+    if [ -n "$DG_STACK" ]; then dg_nested "${DGS:DGI:1}"; elif ! dg_top "${DGS:DGI:1}"; then break; fi
+    DGI=$((DGI + 1))
+  done
+  dg_flush
+}
+dg_long() { # $1 a long option, abbreviated as git allows → 0 when it takes the next word as its value
+  case "--all" in "$1"*) DG_WT=all ;; esac
+  case "--include" in "$1"*) DG_INC=1 ;; esac
+  case "--pathspec-from-file" in "$1"*) DG_INC_FILE=1 ;; esac
+  case "$DG_LONG_VALUE" in *" $1"*) return 0 ;; esac
+  return 1
+}
+dg_short() { # $1 a short-option cluster without its dash → 0 when its last letter takes the next word as its value
+  local k=0 c
+  while [ "$k" -lt "${#1}" ]; do
+    c="${1:k:1}"; k=$((k + 1))
+    case "$c" in
+      a) DG_WT=all ;;
+      i) DG_INC=1 ;;
+      m|F|C|c|t) [ "$k" -eq "${#1}" ]; return ;;   # the rest of the cluster, or else the next word, is its value
+      S|u) return 1 ;;                              # an optional value, attached only
+    esac
+  done
+  return 1
+}
+dg_commit_options() { # DG_WORDS → DG_WT: all (-a), list (-i: DG_WT_LIST, the named files) or "" (the index)
+  local j=0 w skip="" ddash=""
+  DG_WT=""; DG_INC=""; DG_INC_FILE=""; DG_PATHS=(); DG_WT_LIST=""
+  while [[ "${DG_WORDS[j]:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do j=$((j + 1)); done
+  [ "${DG_WORDS[j]:-}" = git ] && j=$((j + 1))
+  while [ "${DG_WORDS[j]:-}" = -C ] || [ "${DG_WORDS[j]:-}" = -c ]; do j=$((j + 2)); done
+  [ "${DG_WORDS[j]:-}" = commit ] || { DG_WT=all; return 0; }   # not read as the hook read it: the stricter side
+  for w in "${DG_WORDS[@]:j+1}"; do
+    if [ -n "$skip" ]; then skip=""; continue; fi
+    if [ -n "$ddash" ]; then DG_PATHS+=("$w"); continue; fi
+    case "$w" in
+      --) ddash=1 ;;
+      --*=*) dg_long "${w%%=*}" || true ;;
+      --?*) if dg_long "$w"; then skip=1; fi ;;
+      -?*) if dg_short "${w#-}"; then skip=1; fi ;;
+      *) DG_PATHS+=("$w") ;;
+    esac
+  done
+  [ "$DG_WT" = all ] || [ -z "$DG_INC" ] && return 0
+  [ -z "$DG_INC_FILE" ] || { DG_WT=all; return 0; }
+  # the pathspecs are relative to the folder the commit runs in, $CWD; git's own matching names the files
+  DG_WT_LIST="$(git -C "$CWD" ls-files --full-name -- ${DG_PATHS[@]+"${DG_PATHS[@]}"} 2>/dev/null)" || { DG_WT=all; return 0; }
+  DG_WT=list
+}
+dg_records_wt() { # $1 path → 0 when this commit records the file's working-tree copy
+  case "$DG_WT" in
+    all) return 0 ;;
+    list) grep -qxF -- "$1" <<<"$DG_WT_LIST" ;;
+    *) return 1 ;;
+  esac
+}
+dg_split_command "$COMMAND"; dg_commit_options
+# A conflicted file never `git add`ed is unmerged in the index, so STAGED (ACM) does not list it — yet `commit -a`, or
+# `-i` naming it, records its working tree. Neither gate measured it (HEF-68 code review round 2, F4); in a merge
+# they now do. Outside a merge the gates' file list is STAGED, as before.
+DG_FILES="$STAGED"
+if [ -n "$DG_MERGE" ] && [ -n "$DG_WT" ]; then
+  while IFS= read -r dg_u; do
+    if [ -n "$dg_u" ] && dg_records_wt "$dg_u"; then DG_FILES="$DG_FILES"$'\n'"$dg_u"; fi
+  done < <(git -C "$CWD" ls-files -u --full-name 2>/dev/null | cut -f2 | sort -u)
+fi
+CX_FILES=$(echo "$DG_FILES" | grep -E '\.(py|js|jsx|ts|tsx|go|rs|java|kt|rb|c|cc|cpp|h|hpp|cs|swift|php|scala|lua)$' || true)
+if [ -n "$CX_FILES" ] && ! command -v lizard &>/dev/null; then
+  ADVISORY="${ADVISORY:+$ADVISORY; }quality gate: the function length/complexity check was SKIPPED — lizard is not installed (pip install lizard); tell the person"
+fi
 dg_wt_blob() { # $1 path → the blob git records from the working-tree entry; a symlink's is its target, not the file
   # it points to — hash-object on the path reads through the link (HEF-68 code review, F3)
   if [ -L "$CWD/$1" ]; then printf '%s' "$(readlink "$CWD/$1")" | git -C "$CWD" hash-object --stdin
@@ -218,9 +338,9 @@ dg_wt_blob() { # $1 path → the blob git records from the working-tree entry; a
 dg_from_merge() { # $1 path → 0 when the blob this commit records is a MERGE_HEAD commit's copy: the base's file
   local idx p; [ -n "$DG_MERGE" ] || return 1
   idx="$(git -C "$CWD" rev-parse -q --verify ":$1" 2>/dev/null)" || return 1
-  # ...and, for `commit -a`/`-i`, the working tree holds that same blob: that commit records the working tree, so a
-  # merged-in index copy with a grown working-tree file must still be judged (HEF-68 code review, F1)
-  [ -z "$DG_RECORDS_WT" ] || [ "$(dg_wt_blob "$1" 2>/dev/null || true)" = "$idx" ] || return 1
+  # ...and, where `commit -a`/`-i` records this file's working tree, that holds the same blob: a merged-in index copy
+  # with a grown working-tree file must still be judged (HEF-68 code review, F1)
+  ! dg_records_wt "$1" || [ "$(dg_wt_blob "$1" 2>/dev/null || true)" = "$idx" ] || return 1
   for p in $DG_MERGE; do
     [ "$(git -C "$CWD" rev-parse -q --verify "$p:$1" 2>/dev/null || true)" = "$idx" ] && return 0
   done
@@ -267,7 +387,7 @@ code_lines() { # $1 file, $2 extension
     *) grep -cvE '^[[:space:]]*($|//|/\*|\*)' "$1" ;;
   esac
 }
-LEN_FILES=$(echo "$STAGED" | grep -E '\.(sh|bash|py|js|jsx|ts|tsx|go|rs|java|kt|rb|c|cc|cpp|h|hpp|cs|swift|php|scala|lua)$' || true)
+LEN_FILES=$(echo "$DG_FILES" | grep -E '\.(sh|bash|py|js|jsx|ts|tsx|go|rs|java|kt|rb|c|cc|cpp|h|hpp|cs|swift|php|scala|lua)$' || true)
 if [ -n "$LEN_FILES" ]; then
   while IFS= read -r f; do
     [ -f "$CWD/$f" ] || continue
