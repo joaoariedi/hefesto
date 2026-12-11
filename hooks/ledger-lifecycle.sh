@@ -266,11 +266,22 @@ refile_approvals_ok() { # $1 id, $2 aids one per line → rc 1 (the message on s
       || { echo "ledger record $1: the approval of $a ($p) is unreadable or not one JSON object — repair or remove it" >&2; return 1; }
   done <<<"$2"
 }
+refile_writable_ok() { # $1 id, $2 aids one per line → rc 1 (the message on stderr) when a folder the withdrawal writes in
+  # — the actions folder, the approval store — is not writable: store_consume came before action_put's refusal there, so
+  # a refused re-file consumed the approval (HEF-66 verify round 3 review, B1 / FR-005). An absent store holds no approval.
+  local d
+  [ -n "$2" ] || return 0
+  for d in "$DIR/actions" "$(store_dir)"; do
+    [ -e "$d" ] || [ -L "$d" ] || continue
+    [ -w "$d" ] || { echo "ledger record $1: $d is not a folder this user can write — repair its permissions" >&2; return 1; }
+  done
+}
 refile_withdraw_merges() { # $1 id, $2 reason → withdraws the entry's pending/approved merge actions and consumes each
   # approval (op_withdraw_pending's shape); prints their aids, comma-separated
   local aids a j out=""
   aids=$(refile_merge_actions "$1" '.status == "pending" or .status == "approved"') || exit 1
   refile_approvals_ok "$1" "$aids" || exit 1
+  refile_writable_ok "$1" "$aids" || exit 1
   # one aid per line, never word-split; each is its own file's name (checked by refile_merge_actions, before this write)
   while IFS= read -r a; do
     [ -n "$a" ] || continue

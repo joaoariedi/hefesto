@@ -199,6 +199,15 @@ if [ "$(id -u)" != 0 ]; then
 fi
 rr_entry X-18 fleet '.pr = {url: "u"} | .prs = {a: 1}'; rr_act X-18-A1 X-18 merge approved 1
 rr_refused "an entry whose .prs is malformed" "is malformed) — nothing written" record X-18 --repo security "${rr_sign[@]}"
+# HEF-66 verify round 3 review, B1: a folder the withdrawal writes in that it can read but not write — refused before the
+# approval is consumed, never consumed and then refused at the action write (FR-005)
+if [ "$(id -u)" != 0 ]; then
+  rr_entry X-19 fleet; rr_act X-19-A1 X-19 merge approved 1; chmod 500 "$rr_ld/actions"
+  rr_refused "an actions folder it cannot write" "actions is not a folder this user can write" record X-19 --repo security "${rr_sign[@]}"
+  chmod 700 "$rr_ld/actions"; chmod 500 "$rr_st"
+  rr_refused "an approval store it cannot write" "is not a folder this user can write" record X-19 --repo security "${rr_sign[@]}"
+  chmod 700 "$rr_st"
+fi
 # the in-repo board: no repos map, so --repo is refused there (its own ledger)
 rr_in() { (cd "$rr_t/inrepo" && env -u HEFESTO_WORKER -u CLAUDE_CODE_SESSION_ID -u HEFESTO_LAUNCHER -u HEFESTO_TRUSTED_TOP -u HEFESTO_TRUSTED_BOARD \
   -u HEFESTO_LEDGER_DIR bash "$REPO/hooks/ledger.sh" "$@" </dev/null); }
@@ -207,7 +216,7 @@ cp "$(sld "$rr_t/inrepo")/X-8.json" "$rr_t/x8.before"
 rr_o="$(rr_in record X-8 --repo security "${rr_sign[@]}" 2>&1)" && { bad "--repo on an in-repo board must be refused (FR-002)"; x_fail=1; }
 grep -qF "the board is in-repo" <<<"$rr_o" || { bad "the in-repo refusal must say the board is in-repo — got: $(head -c 300 <<<"$rr_o")"; x_fail=1; }
 cmp -s "$(sld "$rr_t/inrepo")/X-8.json" "$rr_t/x8.before" || { bad "the in-repo refusal must leave X-8 byte-identical (FR-005)"; x_fail=1; }
-[ "$x_fail" -eq 0 ] && ok "an unknown or empty name, the unsigned and the delegated form, a worker, a stage lane, --branch beside --repo, the same repo, a closed entry, an owned entry (its approval unconsumed), a taken merge action, an action .aid that splits or names another entry's file, an unreadable or empty action file, a directory or broken link as the first action file, a later action's corrupt, empty or unreadable approval, an actions folder or approval store it cannot read, a malformed entry and an in-repo board are each refused with their own message, nothing written (ledger-repo-refile/FR-002 ledger-repo-refile/FR-003 ledger-repo-refile/FR-004 ledger-repo-refile/FR-005)"
+[ "$x_fail" -eq 0 ] && ok "an unknown or empty name, the unsigned and the delegated form, a worker, a stage lane, --branch beside --repo, the same repo, a closed entry, an owned entry (its approval unconsumed), a taken merge action, an action .aid that splits or names another entry's file, an unreadable or empty action file, a directory or broken link as the first action file, a later action's corrupt, empty or unreadable approval, an actions folder or approval store it cannot read or write, a malformed entry and an in-repo board are each refused with their own message, nothing written (ledger-repo-refile/FR-002 ledger-repo-refile/FR-003 ledger-repo-refile/FR-004 ledger-repo-refile/FR-005)"
 
 # --- FR-012: the docs name the form where a person and the orchestrator look for it -----------------------------------------
 head_ "ledger-repo-refile: the CHANGELOG, hooks.md, install.md and the orchestrator name the re-file (HEF-66 FR-012)"
@@ -297,6 +306,53 @@ jq -e '.status == "withdrawn"' "$rr_ld/actions/X-16-A1.json" >/dev/null 2>&1 || 
 rr_mutant M16 "$rr_lcy" '/^refile_preconditions()/,/^}/{/refile_entry_build/d;/is malformed/d;}'
 RR_O="$(rr record X-18 --repo security "${rr_sign[@]}" 2>&1)" && { bad "M16: the malformed entry must still end the re-file non-zero"; x_fail=1; }
 jq -e '.status == "withdrawn"' "$rr_ld/actions/X-18-A1.json" >/dev/null 2>&1 || { bad "mutation survived (M16): X-18-A1 was not withdrawn before the entry build refused"; x_fail=1; }
+if [ "$(id -u)" != 0 ]; then
+  rr_mutant M17 "$rr_lcy" '/^refile_withdraw_merges()/,/^}/{/refile_writable_ok/d;}'
+  chmod 500 "$rr_ld/actions"
+  RR_O="$(rr record X-19 --repo security "${rr_sign[@]}" 2>&1)" && { bad "M17: the read-only actions folder must still end the re-file non-zero"; x_fail=1; }
+  chmod 700 "$rr_ld/actions"
+  jq -e '.consumed_at | length > 0' "$rr_st/X-19-A1.json" >/dev/null 2>&1 || { bad "mutation survived (M17): X-19-A1's approval was not consumed before the action write refused"; x_fail=1; }
+fi
 RR_LG=""
-[ "$x_fail" -eq 0 ] && ok "sixteen mutants each flip their own outcome: a directory first read as no actions, a write before a later approval's refusal, a write before the entry build's refusal, an unknown name, the unsigned form, a worker, a kept verified head, a kept approved action, an owned entry, a taken action moved (then named by the re-read), both removed, --branch beside --repo, the same repo, another entry's action withdrawn by the glob, by a foreign .aid, and an empty action file read as none (ledger-repo-refile/FR-011)"
+[ "$x_fail" -eq 0 ] && ok "sixteen mutants each flip their own outcome (seventeen where a folder can be made read-only): an approval consumed before a read-only actions folder refused, a directory first read as no actions, a write before a later approval's refusal, a write before the entry build's refusal, an unknown name, the unsigned form, a worker, a kept verified head, a kept approved action, an owned entry, a taken action moved (then named by the re-read), both removed, --branch beside --repo, the same repo, another entry's action withdrawn by the glob, by a foreign .aid, and an empty action file read as none (ledger-repo-refile/FR-011)"
+
+# --- approve racing the re-file (HEF-66 verify round 3 review, B2 B3) ----------------------------------------------------------
+head_ "ledger-repo-refile: an approve racing the re-file never re-approves a withdrawn action (HEF-66 FR-005 FR-008 FR-011)"
+x_fail=0
+# ledger-repo-refile/FR-008 ledger-repo-refile/FR-011
+printf '%s\n' '{"title": "a deploy step", "steps": ["run it"]}' > "$rr_t/sc.json"
+cat > "$rr_t/race.sh" <<'EOF'
+jq '.status = "withdrawn"' "$1" > "$1.t" && mv "$1.t" "$1"
+EOF
+rr_req() { # rr_req <entry> → a pending non-merge action <entry>-A1 drafted by request; RR_S, its hash
+  rr_entry "$1" fleet
+  RR_O="$(rr request "$1" --to deployer --scope-file "$rr_t/sc.json" 2>&1)" || { bad "the approve fixture: request $1 must pass — got: $(head -c 300 <<<"$RR_O")"; x_fail=1; }
+  RR_S="$(jq -r .sha256 "$rr_ld/actions/$1-A1.json")"
+}
+rr_appr=(--to deployer --title "a deploy step" "${rr_sign[@]}")
+# the re-file's withdrawal lands between approve's first read and its writes: RR_RACE runs there, in a copy of the helper
+# whose only change is that hook (R0) — the real guard refuses; with the guard removed (M18) the withdrawn action is approved
+rr_race_sed='/^  claim_lock "approve /i\
+  [ -z "${RR_RACE:-}" ] || bash "$RR_RACE" "$(action_file "$AID")"
+'
+rr_mutant R0 ledger-actions.sh "$rr_race_sed"
+rr_req X-20
+RR_O="$(RR_ENV="RR_RACE=$rr_t/race.sh" rr approve X-20-A1 --sha "$RR_S" "${rr_appr[@]}" 2>&1)" && { bad "an approve whose action was withdrawn meanwhile must be refused"; x_fail=1; }
+grep -qF "it changed while it was checked (now withdrawn)" <<<"$RR_O" || { bad "the racing approve's refusal must name the change — got: $(head -c 300 <<<"$RR_O")"; x_fail=1; }
+[ ! -e "$rr_st/X-20-A1.json" ] || { bad "an approve refused after a withdrawal must write no approval (FR-005)"; x_fail=1; }
+jq -e '.status == "withdrawn"' "$rr_ld/actions/X-20-A1.json" >/dev/null 2>&1 || { bad "the racing approve must leave X-20-A1 withdrawn — got $(jq -c .status "$rr_ld/actions/X-20-A1.json")"; x_fail=1; }
+rr_mutant M18 ledger-actions.sh "$rr_race_sed"'/^approve_action()/,/^}/{/= pending \] \\$/d;/changed while it was checked/d;}'
+rr_req X-21
+RR_ENV="RR_RACE=$rr_t/race.sh" rr_mut_passes "M18: approve's status re-read removed" approve X-21-A1 --sha "$RR_S" "${rr_appr[@]}"
+jq -e '.status == "approved"' "$rr_ld/actions/X-21-A1.json" >/dev/null 2>&1 || { bad "mutation survived (M18): the withdrawn X-21-A1 was not re-approved without the re-read"; x_fail=1; }
+# the re-read and the writes sit under the claim lock the re-file holds across its withdrawal (B2): while it is held,
+# approve waits, then is refused and writes nothing; with the lock removed (M19) it approves under a running re-file
+RR_LG=""; rr_req X-22; mkdir "$rr_ld/.claim.lock"
+rr_refused "an approve while a re-file holds the claim lock" "is held" approve X-22-A1 --sha "$RR_S" "${rr_appr[@]}"
+rr_mutant M19 ledger-actions.sh '/^approve_action()/,/^}/{/claim_lock "approve/d;}'
+mkdir -p "$rr_ld/.claim.lock"
+rr_mut_passes "M19: approve's claim lock removed" approve X-22-A1 --sha "$RR_S" "${rr_appr[@]}"
+rmdir "$rr_ld/.claim.lock" 2>/dev/null
+RR_LG=""
+[ "$x_fail" -eq 0 ] && ok "approve re-reads the status under the claim lock: a withdrawal that landed after its first read is refused with nothing written, and it waits out a held lock then refuses; M18 (the re-read removed) and M19 (the lock removed) each approve (ledger-repo-refile/FR-008 ledger-repo-refile/FR-011)"
 rm -rf "$rr_t"

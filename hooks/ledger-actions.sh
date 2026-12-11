@@ -158,12 +158,15 @@ approve_action() { # globals: AID SHA ATO ATITLE IRREV REVIEWED RBY DKIND
   fi
   dz=$(decider_json)   # FR-009: decider, autonomy_class (delegated), decision_kind (the person's, when given)
   # approve holds no lock and writes from the copy read above: a withdrawal that landed meanwhile (a re-file, HEF-66
-  # verify round 3, F2) would be overwritten by `approved` with a fresh grant. Read the status again, just before the writes.
+  # verify round 3, F2) would be overwritten by `approved` with a fresh grant. Read the status again, just before the writes,
+  # under the claim lock the re-file holds across its withdrawal: an unlocked re-read still raced it (round 3 review, B2)
+  claim_lock "approve $AID"
   [ "$(jq -r .status "$(action_file "$AID")" 2>/dev/null)" = pending ] \
     || die "ledger approve $AID: it changed while it was checked (now $(jq -r .status "$(action_file "$AID")" 2>/dev/null || echo unreadable)) — nothing approved; show it again"
   jq -n --arg aid "$AID" --arg h "$h" --arg to "$ATO" --arg by "$RBY" --argjson ir "$IRREV" --argjson dz "$dz" \
     '{aid: $aid, sha256: $h, to: $to, by: $by, at: (now | todate), irreversible_confirmed: ($ir == 1), consumed_at: null} + $dz' | store_put "$AID" || exit 1
   jq --arg by "$RBY" --argjson dz "$dz" '.status = "approved" | .approved_by = $by | .approved_at = (now | todate) | . + ($dz | del(.by))' <<<"$a" | action_put "$AID" || exit 1
+  forward_unlock
   echo "$AID approved by $RBY for $ATO — ring that lane"
 }
 
