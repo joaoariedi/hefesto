@@ -6,7 +6,7 @@
 # copy and the base's own debt blocked the merge ("0 → 3 functions over the limits", "543 lines of code … it had 457").
 # Covers FR-001..FR-005, FR-007, FR-008: a file identical to a MERGE_HEAD copy is skipped, any other is compared with
 # the worse parent, nothing changes outside a merge — on REAL conflicted merges (a stub lizard counts
-# LIZARD_VIOLATION markers, fl_gen writes lines of code), plus the `git -C` and linked-worktree edges and five mutants.
+# LIZARD_VIOLATION markers, fl_gen writes lines of code), plus the `git -C` and linked-worktree edges and eight mutants.
 #
 # SOURCED by tests/smoke.sh after part 21r3, never run on its own. Uses fl_gen from the "File length delta gate"
 # block and QBC. Every fixture asserts its own size and that MERGE_HEAD exists, so a fixture that builds the wrong
@@ -50,12 +50,13 @@ mg_run_c() { mg_run "$mg_elsewhere" "${2:-$QBC}" "git -C $1 commit -m \"feat: m\
 # merge-commit-delta-gates/FR-007 — main has big.py (3 markers, 543 lines of code); feat never touched it (0, 457);
 # both edit c.txt → a real conflicted `git merge main` on feat, c.txt resolved and staged. Branch `side` (from main:
 # big.py 4 markers, 560 lines) is committed BEFORE the merge starts, for T4: git refuses to switch branches mid-merge.
-mg_repo() { # $1 dir, $2 "wt" to run the merge in a linked worktree; sets mg_dir to where the merge is in progress
+mg_repo() { # $1 dir, $2 "wt" to run the merge in a linked worktree, "link" for main to also add link.py → big.py; sets mg_dir
   local r="$1/r"; mg_dir="$r"; [ "${2:-}" = wt ] && mg_dir="$1/w"
   mkdir -p "$r"
   ( cd "$r" && git init -q . && git checkout -q -b main && fl_gen big.py 457 && printf 'c\n' > c.txt && git add . && mg_commit base \
     && git checkout -q -b feat && printf 'feat\n' > c.txt && git add c.txt && mg_commit feat-c \
-    && git checkout -q main && mg_marks big.py 543 3 v && printf 'main\n' > c.txt && git add . && mg_commit base-grew \
+    && git checkout -q main && mg_marks big.py 543 3 v && printf 'main\n' > c.txt && { [ "${2:-}" != link ] || ln -s big.py link.py; } \
+    && git add . && mg_commit base-grew \
     && git checkout -q -b side && mg_marks big.py 560 4 s && git add big.py && mg_commit side \
     && git checkout -q feat ) >/dev/null 2>&1
   if [ "${2:-}" = wt ]; then git -C "$r" checkout -q main >/dev/null 2>&1; git -C "$r" worktree add -q "$mg_dir" feat >/dev/null 2>&1; fi
@@ -96,6 +97,10 @@ mg_repo "$mg_t/t13"; mg_r13="$mg_dir"
 ( cd "$mg_r13" && mg_marks big.py 560 4 w ) >/dev/null 2>&1
 [ "$(git -C "$mg_r13" rev-parse -q --verify :big.py 2>/dev/null || true)" = "$(git -C "$mg_r13" rev-parse -q --verify MERGE_HEAD:big.py 2>/dev/null || true)" ] \
   && mg_expect_lines "$mg_r13/big.py" 560 || { bad "fixture: T13's index must hold MERGE_HEAD's big.py while the working tree holds 560 lines"; mg_fail=1; }
+# T15: main also adds link.py, a symlink to big.py — a base-only symlink, whose blob is its target string
+mg_repo "$mg_t/t15" link; mg_r15="$mg_dir"
+[ -L "$mg_r15/link.py" ] && [ "$(git -C "$mg_r15" rev-parse -q --verify :link.py 2>/dev/null || true)" = "$(git -C "$mg_r15" rev-parse -q --verify MERGE_HEAD:link.py 2>/dev/null || true)" ] \
+  || { bad "fixture: T15's link.py must be a symlink staged as MERGE_HEAD's copy"; mg_fail=1; }
 mg_xrepo "$mg_t/t7" 3 1 3 1 3 2; mg_r7="$mg_dir"
 mg_xrepo "$mg_t/t8" 480 0 490 0 501 0; mg_r8="$mg_dir"
 mg_xrepo "$mg_t/t9" 480 1 490 1 490 1; mg_r9="$mg_dir"
@@ -119,6 +124,12 @@ mg_c11() { mg_run "$mg_r11" "$1"; [ "$rc" = 0 ]; }
 # merge-commit-delta-gates/FR-002 — T13: `git commit -a` in a merge with the merged-in copy staged and a grown working
 # tree is judged, not skipped: the identity rule holds only when the working tree is that same copy (code review F1)
 mg_c13() { mg_run "$mg_r13" "$1" 'git commit -a -m "feat: m"'; [ "$rc" = 2 ] && grep -qF 'big.py (3 → 4 functions over the limits' <<<"$mg_o"; }
+# merge-commit-delta-gates/FR-002 — T14: the same tree, a plain `git commit` (no -a): it records the staged copy, the
+# base's own, so it passes whatever the unstaged working tree holds (spec D3, plan.md; code review F5)
+mg_c14() { mg_run "$mg_r13" "$1"; [ "$rc" = 0 ] && ! grep -qE 'got worse|now has|big\.py' <<<"$mg_o"; }
+# merge-commit-delta-gates/FR-002 — T15: `commit -a` with a base-only symlink: its working-tree blob is the link's
+# target string, not big.py's 543 lines, so it is the merged-in copy and passes (code review F3)
+mg_c15() { mg_run "$mg_r15" "$1" 'git commit -am "feat: m"'; [ "$rc" = 0 ] && ! grep -qE 'got worse|now has|link\.py|big\.py' <<<"$mg_o"; }
 
 mg_check "T1: a merge commit passes the base's over-limit file (3 markers, 543 lines) with no error and no advisory" mg_c1
 mg_check "T2: the same merge passes when committed with git -C <dir> from an unrelated folder" mg_c2
@@ -130,6 +141,8 @@ mg_check "T9: a resolution equal to the worse parent (1 function, 490 lines) pas
 mg_check "T10: HEAD 0 / MERGE_HEAD 2 functions, resolution 2 — passes" mg_c10
 mg_check "T11: HEAD 2 / MERGE_HEAD 0 functions, resolution 2 — passes" mg_c11
 mg_check "T13: git commit -a in a merge, merged-in copy staged but the working tree grown 3 → 4 — blocked" mg_c13
+mg_check "T14: a plain git commit of the same tree records the merged-in copy — passes" mg_c14
+mg_check "T15: git commit -am with a base-only symlink (link.py → big.py) — passes" mg_c15
 
 # --- the mutants: each on its own copy beside the hook's sourced helpers, each proven applied, each must go red ---
 # merge-commit-delta-gates/FR-008
@@ -157,7 +170,9 @@ fi
 mg_mut "M3 (parents MERGE_HEAD only)" "$QBC" "$mg_md/m3.sh" 's/^DG_PARENTS="HEAD \$DG_MERGE"$/DG_PARENTS="$DG_MERGE"/' mg_c11
 mg_mut "M4 (merge detection off)" "$QBC" "$mg_md/m4.sh" 's/^if \[ -n "\$dg_mh" \] && \[ -f "\$dg_mh" \]; then/if false; then/' mg_c1
 mg_mut "M5 (first MERGE_HEAD line only)" "$QBC" "$mg_md/m5.sh" 's/grep -E "\$DG_HEX" "\$dg_mh"/head -n 1 "$dg_mh" | grep -E "$DG_HEX"/' mg_c4
-mg_mut "M6 (identity on the index alone, working tree ignored)" "$QBC" "$mg_md/m6.sh" '/git -C "\$CWD" hash-object -- "\$CWD\/\$1"/d' mg_c13
+mg_mut "M6 (identity on the index alone, working tree ignored)" "$QBC" "$mg_md/m6.sh" '/\[ -z "\$DG_RECORDS_WT" \] || \[ "\$(dg_wt_blob/d' mg_c13
+mg_mut "M7 (working tree compared on every commit)" "$QBC" "$mg_md/m7.sh" 's/^DG_RECORDS_WT=""$/DG_RECORDS_WT=1/' mg_c14
+mg_mut "M8 (symlink read through)" "$QBC" "$mg_md/m8.sh" 's/^  if \[ -L "\$CWD\/\$1" \]; then/  if false; then/' mg_c15
 
 # --- US2: after the merge is committed, the branch's own growth is judged exactly as before ---
 # merge-commit-delta-gates/FR-004 merge-commit-delta-gates/FR-005 — T5 complexity blocks 3 → 4; T6 the length gate
@@ -185,5 +200,5 @@ mg_doc="$(sed -n '/^## \[Unreleased\]/,/^## \[[0-9]/p' "$REPO/CHANGELOG.md")"
   || { bad "FR-009: .claude/rules/code-quality.md's delta-gate paragraph must state the merge rule (a merge commit, the worse parent, a file identical to its merged-in copy skipped)"; mg_fail=1; }
 
 rm -rf -- "${mg_t:?}"
-[ "$mg_fail" -eq 0 ] && [ "$mg_caught" -eq 6 ] && ok "merge commit delta gates: the base's own file passes (T1, git -C T2, linked worktree T3, octopus T4); the branch's growth is still judged (T5 3 → 4 blocks, T6 543 → 560 advises); a resolution is judged on the worse parent (T7–T11); identity proven with parents at HEAD (T12); commit -a with a grown working tree is judged (T13); 6 mutants caught"
-[ "$mg_fail" -eq 0 ] && [ "$mg_caught" -ne 6 ] && bad "merge commit delta gates: $mg_caught of 6 mutants caught"
+[ "$mg_fail" -eq 0 ] && [ "$mg_caught" -eq 8 ] && ok "merge commit delta gates: the base's own file passes (T1, git -C T2, linked worktree T3, octopus T4); the branch's growth is still judged (T5 3 → 4 blocks, T6 543 → 560 advises); a resolution is judged on the worse parent (T7–T11); identity proven with parents at HEAD (T12); commit -a with a grown working tree is judged (T13), a plain commit of the staged base copy is not (T14); a base-only symlink passes commit -a (T15); 8 mutants caught"
+[ "$mg_fail" -eq 0 ] && [ "$mg_caught" -ne 8 ] && bad "merge commit delta gates: $mg_caught of 8 mutants caught"

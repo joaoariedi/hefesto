@@ -197,12 +197,30 @@ if [ -n "$dg_mh" ] && [ -f "$dg_mh" ]; then
   DG_MERGE="$(grep -E "$DG_HEX" "$dg_mh" | tr '\n' ' ' || true)"
 fi
 DG_PARENTS="HEAD $DG_MERGE"
-dg_from_merge() { # $1 path → 0 when its STAGED blob is a MERGE_HEAD commit's copy: the base's file, not this commit's
+# `commit -a`/`-i` record the working tree's copy, a plain commit the index's (spec D3: the identity rule reads what
+# the merge commit records). Read from the commit's own options, up to `--`; in a short-option cluster the letters
+# after one that takes a value (-m, -F, -C, -c, -t, -S, -u) are that value. A partial commit (-o, paths) git refuses
+# in a merge. A false match (`-a` inside a split -m message) only judges the file — the stricter side (HEF-68 F5)
+DG_RECORDS_WT=""
+for dg_w in "${CW[@]:ci+1}"; do
+  case "$dg_w" in
+    --) break ;;
+    --all|--include) DG_RECORDS_WT=1 ;;
+    --*) ;;
+    -*) dg_w="${dg_w#-}"; dg_w="${dg_w%%[mFCctSu]*}"; case "$dg_w" in *[ai]*) DG_RECORDS_WT=1 ;; esac ;;
+  esac
+done
+dg_wt_blob() { # $1 path → the blob git records from the working-tree entry; a symlink's is its target, not the file
+  # it points to — hash-object on the path reads through the link (HEF-68 code review, F3)
+  if [ -L "$CWD/$1" ]; then printf '%s' "$(readlink "$CWD/$1")" | git -C "$CWD" hash-object --stdin
+  else git -C "$CWD" hash-object -- "$CWD/$1"; fi
+}
+dg_from_merge() { # $1 path → 0 when the blob this commit records is a MERGE_HEAD commit's copy: the base's file
   local idx p; [ -n "$DG_MERGE" ] || return 1
   idx="$(git -C "$CWD" rev-parse -q --verify ":$1" 2>/dev/null)" || return 1
-  # ...and the working tree holds that same blob: the gates measure the working tree, and `git commit -a` records it,
-  # so a merged-in index copy with a grown working-tree file must still be judged (HEF-68 code review, F1)
-  [ "$(git -C "$CWD" hash-object -- "$CWD/$1" 2>/dev/null || true)" = "$idx" ] || return 1
+  # ...and, for `commit -a`/`-i`, the working tree holds that same blob: that commit records the working tree, so a
+  # merged-in index copy with a grown working-tree file must still be judged (HEF-68 code review, F1)
+  [ -z "$DG_RECORDS_WT" ] || [ "$(dg_wt_blob "$1" 2>/dev/null || true)" = "$idx" ] || return 1
   for p in $DG_MERGE; do
     [ "$(git -C "$CWD" rev-parse -q --verify "$p:$1" 2>/dev/null || true)" = "$idx" ] && return 0
   done
