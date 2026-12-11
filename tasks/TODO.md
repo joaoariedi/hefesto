@@ -701,3 +701,76 @@ that merge is a promotion, and promotions stay the person's (HEF-61, kind 3).
 - A change to the eligible set invalidates the grant.
 - A board with no eligible repo still refuses.
 - Each rule gets a mutant that is caught.
+
+## HEF-66 — `ledger.sh record <id> --repo <name>`: re-file an entry registered under the wrong repo
+
+Owner decision 2026-12-09, reported by a production orchestrator lane. On an external board an entry's repo is set
+only at `init --repo` (`hooks/ledger.sh:32`), and `record` has no repo option (`:40`). One entry was registered under
+repo `fleet`, but its PR lives in another repo of the board, `security`. As a result:
+- `unblock <id> --merge-sha <sha>` checks the merge commit in the `fleet` clone and refuses ("merge commit … is not in
+  this clone"), although the PR merged;
+- the merge action's checks ran `-C <fleet>` for a `security` PR.
+
+The entry stays on `human:merge`, and the only fix today would be a hand edit of the ledger, which the person's
+settings deny (correctly).
+
+**Change:**
+- Add `ledger.sh record <id> --repo <name>`. `<name>` must be a key of the board's `repos` map, and on a board with no
+  repo map it is refused.
+- The command is **person-only** (`--reviewed-by-human --by <name>`, a dialog). Moving an entry to another repo
+  changes where its merge evidence is checked, so a lane must not be able to redirect it.
+- It is refused inside a worker.
+- It records an event naming the old and new repo.
+- It clears what was derived from the old repo (a recorded verified head, pinned merge actions), so nothing stale is
+  checked against the new clone.
+- `hefesto-setup.sh` puts the flag form in the ask set.
+
+**Done when:**
+- An entry filed under the wrong repo is re-filed with the signed form, and `unblock --merge-sha` then finds the merge
+  in the right clone.
+- An unknown repo name, the unsigned form, and a call from a worker are each refused.
+- Each refusal and the derived-state reset has a mutant that is caught.
+
+## HEF-67 — merge checks run against the PR's own tree, not the shared clone
+
+Owner decision 2026-12-09, reported by a production orchestrator lane. `orchestrate.merge.checks` (for example
+`changelog-check.sh -C {repo_path} placement --base origin/{base}`) runs in the repo's shared clone:
+- When that clone was 255 commits behind `dev`, the check failed on `dev`'s own released heading.
+- After a fast-forward it passed, but it compared `dev` with itself, so it never looked at the PR's change.
+
+**Change:**
+- Run each merge check in a worktree checked out at the PR's pinned head (the head the gates passed at), with
+  `{repo_path}` pointing at that worktree.
+- Remove the worktree afterwards on every path.
+- A failure to create it is a refusal with the reason, never a pass.
+
+**Done when:**
+- A PR whose CHANGELOG edits a released section is refused by the placement check, although the shared clone is
+  clean.
+- A PR that only adds under `[Unreleased]` passes.
+- A stale shared clone no longer fails a correct PR.
+- Each rule has a mutant that is caught.
+
+## HEF-68 — the commit hook's delta gates block a merge commit for files only the base changed
+
+Owner decision 2026-12-09 (kind: bug, in 10.0.2), reported by a production orchestrator lane. The complexity and
+file-length delta gates in `hooks/quality-before-commit.sh` (around `:193` and `:227`) compare each staged file with
+`HEAD:$f`. During a merge commit (a PR branch merging its base), HEAD is the branch, so a file the base changed is
+compared with the branch's old copy:
+- A file already over the limits on the base counts as "made worse by this commit", although the branch never
+  touched it.
+- Seen twice in one day: a test file at "0 -> 3 functions over the limits", and a module at "543 lines of code (limit
+  500; it had 457)", both the base's own.
+- A merge that auto-commits (no conflict) never runs the hook, so the same base merge passes or fails depending on
+  whether it conflicted.
+
+**Change:**
+- When `MERGE_HEAD` exists, a staged file identical to its `MERGE_HEAD` copy is never blocked by a delta gate.
+- Any other file is compared with the worse of its two parents' copies, so a branch's own growth is still judged.
+- Outside a merge, behaviour is unchanged.
+
+**Done when:**
+- A repo where the base has an over-limit file, and a branch merges the base: the merge commit passes.
+- On that branch, a commit that grows the file is still blocked.
+- A merge commit whose conflict resolution grows a file beyond both parents is blocked.
+- Each rule has a mutant that is caught.
