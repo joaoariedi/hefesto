@@ -64,7 +64,7 @@ ckw_cfg aut auto '["test -d {repo_path}"]'; ckw_grant aut
 ckw_entry aut HEF-1 81 pr "$ckw_bogus" auto; ckw_pr 81 aut pr "$ckw_bogus"
 ckw_auto "SC-006 an unfetchable head (auto)" aut HEF-1 3 ci "merge check worktree:"
 ckw_entry aut HEF-2 82 adds "$(ckw_sha aut adds)" auto; ckw_pr 82 aut adds "$(ckw_sha aut adds)"
-export CKW_GIT_MISHEAD="$(ckw_sha aut nochg)"; ckw_auto "SC-013 a worktree at another commit (auto)" aut HEF-2 3 ci "is not the pinned head"; unset CKW_GIT_MISHEAD
+CKW_GIT_MISHEAD="$(ckw_sha aut nochg)"; export CKW_GIT_MISHEAD; ckw_auto "SC-013 a worktree at another commit (auto)" aut HEF-2 3 ci "is not the pinned head"; unset CKW_GIT_MISHEAD
 [ "$x_fail" -eq 0 ] && ok "lane take dies (approval unused, way out named, no tree) and auto-merge blocks ci 'merge check worktree:' (no merge, no tree) when the head cannot be fetched, git worktree add fails, or the tree is not at the pinned head; git's error is relayed as one clean line ≤ 300 chars (HEF-67 SC-006 SC-013 SC-022 merge-check-worktree/FR-003 FR-005)"
 
 # --- SC-020: every git call this change adds is bounded at 300 s ----------------------------------------------------------
@@ -112,8 +112,16 @@ rm -f "$ckw_root"; mkdir -p "$ckw_root/keepme" "$CKW_T/victim"; touch "$ckw_root
 ckw_sdraft "$ckw_sa"; ckw_ok "take (the sweep meets a foreign name and a link)" app action take "$CKW_AID"
 { [ -f "$ckw_root/keepme/f" ] && [ -L "$ckw_root/$ckw_sn0" ] && [ -f "$CKW_T/victim/f" ]; } \
   || { bad "SC-016: the sweep must leave a name that is not <sha40>/auto-<sha40>-<pid> and never follow a linked entry (mutants M15, M16)"; x_fail=1; }
-ckw_sstop; rm -rf "$ckw_root/keepme" "$ckw_root/$ckw_sn0"
-[ "$x_fail" -eq 0 ] && ok "a hefesto-checks that is a link or a file refuses at request (the link's target untouched); the sweep leaves a foreign name and a linked entry with its target (HEF-67 SC-016 merge-check-worktree/FR-006 FR-007)"
+ckw_sstop; rm -rf "${ckw_root:?}/keepme" "${ckw_root:?}/$ckw_sn0"
+# mutant M5: a hand-written taken action whose head climbs out of the root ("../<sha40>") — its stop removes nothing
+# outside hefesto-checks, though the folder's name has the <sha40> shape
+ckw_esc="$CKW_T/app/.git/$ckw_bogus"; ckw_hf="$(sld "$CKW_T/app")/actions/HEF-1-A99.json"; mkdir -p "$ckw_root" "$ckw_esc" && touch "$ckw_esc/keep"
+jq -n --arg s "../$ckw_bogus" '{aid: "HEF-1-A99", entry: "HEF-1", to: "repo-deployer", status: "taken", scope: {kind: "merge", heads: {"acme/app#21": $s}}}' > "$ckw_hf"
+ckw_ok "action stop of a taken action whose head leaves the root" app action stop HEF-1-A99 --step 0 --reason-file "$ckw_rf"
+ckw_act app HEF-1-A99 '.status == "stopped"' || { bad "SC-016: the escaping action's stop must run (the M5 case is dead otherwise)"; x_fail=1; }
+[ -f "$ckw_esc/keep" ] || { bad "SC-016: a drop must never remove outside hefesto-checks, even a <sha40>-named folder (mutant M5)"; x_fail=1; }
+rm -rf -- "${ckw_esc:?}" "$ckw_hf"
+[ "$x_fail" -eq 0 ] && ok "a hefesto-checks that is a link or a file refuses at request (the link's target untouched); the sweep leaves a foreign name and a linked entry with its target; a stop never removes outside the root (HEF-67 SC-016 merge-check-worktree/FR-006 FR-007)"
 
 # --- SC-018: take's action-wide command rule and the train's fail-closed repo resolution -------------------------------------
 head_ "merge-check-worktree: take accepts only checks naming this action's trees; a train head resolves to exactly one fetched repo (HEF-67 SC-018)"
@@ -126,6 +134,22 @@ ckw_sdraft "$ckw_sa" ".scope.commands[0].cmd += \" $CKW_T/app/.git/hefesto-check
 ckw_refused "SC-018 a check naming another /hefesto-checks/ path" "does not own" app "$CKW_AID" "$(ckw_wt app "$ckw_sa")"
 ckw_sdraft "$ckw_sa" ".scope.commands[0].cmd = \"changelog-check.sh -C $CKW_T/app placement --base origin/dev\""
 ckw_refused "SC-018 a merge draft whose check names the shared clone" "names none of this action" app "$CKW_AID" "$(ckw_wt app "$ckw_sa")"
+# <tree>/../../.. resolves to the shared clone: a word under a check tree never climbs out of it through '..'
+ckw_sdraft "$ckw_sa" ".scope.commands[0].cmd = \"changelog-check.sh -C $(ckw_wt app "$ckw_sa")/../../.. placement --base origin/dev\""
+ckw_refused "SC-018 a check that leaves its tree through .." "through '..'" app "$CKW_AID" "$(ckw_wt app "$ckw_sa")"
+# merge-check-worktree/FR-011 as take reads it: -C{repo_path} is refused at request, never accepted there and refused at take
+ckw_cfg app lane '["make -C{repo_path} check"]'; ckw_nx="$(sld "$CKW_T/app")/actions/HEF-1-A$((ckw_sn + 1)).json"
+ckw_no "request --merge with -C{repo_path}" "make -C{repo_path} check' does not name {repo_path}" app request HEF-1 --to repo-deployer --merge --supersedes "HEF-1-A$ckw_sn"
+[ ! -e "$ckw_nx" ] || { bad "SC-018: a request refused for -C{repo_path} must draft nothing"; x_fail=1; }
+ckw_cfg app lane '["changelog-check.sh -C {repo_path} placement --base origin/{base}"]'
+# a locked leftover tree of the same head is cleared at take, and a locked tree is removed at stop
+ckw_sdraft "$ckw_sa"; ckw_lk="$(ckw_wt app "$ckw_sa")"
+git -C "$CKW_T/app" worktree add -q --detach "$ckw_lk" "$ckw_sa" 2>/dev/null && git -C "$CKW_T/app" worktree lock "$ckw_lk" 2>/dev/null \
+  || { bad "SC-018: the locked leftover fixture"; x_fail=1; }
+ckw_ok "take over a locked leftover tree of the same head" app action take "$CKW_AID"
+ckw_at_head "$ckw_lk" "$ckw_sa" || { bad "SC-018: take must clear a locked leftover and make the tree at the pinned head"; x_fail=1; }
+git -C "$CKW_T/app" worktree lock "$ckw_lk" 2>/dev/null || { bad "SC-018: locking the taken tree"; x_fail=1; }
+ckw_sstop; ckw_gone "SC-018 a locked tree at stop" app "$ckw_lk"
 # trains: a hand-written scope with free step text, an origin that matches no board repo or two, a repo the steps never fetched
 ckw_repo api && ckw_repo ui || { bad "the SC-018 train repos"; x_fail=1; }
 ckw_b="$CKW_T/board"; git init -q -b main "$ckw_b" && ckw_g "$ckw_b" commit -q --allow-empty -m init; mkdir -p "$ckw_b/.claude"
@@ -162,5 +186,5 @@ ckw_tdraft --scope-file "$(ckw_hand '["api: state — by hand", "ui: by hand"]' 
   "{\"acme/api#31\": \"$ckw_ta\", \"acme/ui#32\": \"$ckw_tu\"}")"
 ckw_refused "SC-018 a train check naming a repo its steps never fetched" "acme/ui#32's repo is not one this train's steps fetched" board "OP-1-A$ckw_tn" "$(ckw_wt api "$ckw_ta")"
 ckw_gone "SC-018 no tree for the unfetched repo" ui "$(ckw_wt ui "$ckw_tu")"
-[ "$x_fail" -eq 0 ] && ok "take accepts {repo_path}/sub and --flag={repo_path}; refuses (approval unused, --supersedes named, no tree) a check naming another /hefesto-checks/ path, a merge draft or a hand-written train naming the shared clone, a train head matching zero or two board origins, and a check on a repo the steps never fetched (HEF-67 SC-018 merge-check-worktree/FR-013)"
+[ "$x_fail" -eq 0 ] && ok "take accepts {repo_path}/sub and --flag={repo_path}; refuses (approval unused, --supersedes named, no tree) a check naming another /hefesto-checks/ path, a merge draft or a hand-written train naming the shared clone, a check leaving its tree through '..'; request refuses -C{repo_path}; a locked tree is cleared at take and removed at stop; a train head matching zero or two board origins, and a check on a repo the steps never fetched (HEF-67 SC-018 merge-check-worktree/FR-013)"
 rm -rf -- "${ckw_sct:?}"

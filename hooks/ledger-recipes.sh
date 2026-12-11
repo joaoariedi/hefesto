@@ -446,6 +446,9 @@ checkwt_make() { # $1 repo dir, $2 sha40, $3 PR n, $4 path → 0, or dies with t
 checkwt_drop() { # $1 repo dir, $2 path — cleanup: never fails the caller, never acts outside the root
   local r; r=$(checkwt_root "$1") || { echo "merge check worktree: refusing to remove $2: $r" >&2; return 0; }
   [ "${2%/*}" = "$r" ] && checkwt_name_ok "${2##*/}" && [ ! -L "$2" ] || { echo "merge check worktree: refusing to remove $2" >&2; return 0; }
+  # a locked tree survives `remove --force` and `prune`, and its stale entry refuses every later `worktree add` of the
+  # same head — so it is unlocked first (HEF-67 review: two retries both died on a locked check tree)
+  git -C "$1" worktree unlock "$2" >/dev/null 2>&1
   git -C "$1" worktree remove --force "$2" >/dev/null 2>&1; rm -rf -- "$2"; git -C "$1" worktree prune >/dev/null 2>&1; return 0
 }
 checkwt_open_heads() { # → the pinned shas of approved and taken actions, one per line; non-zero when any action file is unreadable
@@ -495,7 +498,9 @@ checkwt_cmds_ok() { # $1 derived paths, $2 commands → 0, or prints why (FR-013
     while IFS= read -r p; do [ -n "$p" ] && checkwt_named "$p" "$c" && hit=1; done <<<"$1"
     [ "$hit" = 1 ] || { echo "the check '$c' names none of this action's merge check worktrees (a draft from before HEF-67, or a hand-written scope, would read the shared clone)"; return 1; }
     read -r -a ws <<<"$c"
-    for w in "${ws[@]}"; do case "$w" in *"/hefesto-checks/"*) checkwt_word_ours "$w" "$1" || { echo "the check '$c' names $w, a merge check worktree this action does not own"; return 1; } ;; esac; done
+    for w in "${ws[@]}"; do case "$w" in *"/hefesto-checks/"*) checkwt_word_ours "$w" "$1" || { echo "the check '$c' names $w, a merge check worktree this action does not own"; return 1; }
+      # <tree>/../../.. is the shared clone again: a path under a check tree never climbs out of it (HEF-67 review)
+      case "$w/" in */../*) echo "the check '$c' names $w, which leaves its merge check worktree through '..'"; return 1 ;; esac ;; esac; done
   done <<<"$2"
 }
 checkwt_heads_paths() { # $1 action → "<owner/repo#n>\t<sha>\t<repo dir>\t<path>" per pinned head, or dies naming the value
@@ -551,6 +556,8 @@ checkwt_trap_chain() { # reads the current EXIT trap through a file (no $(trap -
   trap "checkwt_am_cleanup${prior:+; $prior}" EXIT
 }
 merge_checks_name_repo_path() { # $1 checks JSON, $2 request flag → returns, or dies naming the first check without {repo_path} (FR-011)
-  local bad; bad=$(jq -r '[.[] | select(contains("{repo_path}") | not)] | first // empty' <<<"$1")
-  [ -z "$bad" ] || die "ledger request $ID $2: the merge check '$bad' does not name {repo_path} — a lane runs it in its own folder, so it would read the shared clone, not the PR; write {repo_path} where the check takes its repo (FR-011)"
+  # named as take's rule reads it (checkwt_named, FR-013): at a word's start or after '=', then '/', a space or the end —
+  # so `-C{repo_path}`, which take would refuse after the approval, is refused here instead (HEF-67 review)
+  local bad; bad=$(jq -r '[.[] | select(test("(^|[ =])\\{repo_path\\}(/|$| )") | not)] | first // empty' <<<"$1")
+  [ -z "$bad" ] || die "ledger request $ID $2: the merge check '$bad' does not name {repo_path} as a word of its own (at a word's start or after '=') — a lane runs it in its own folder, so it would read the shared clone, not the PR; write {repo_path} where the check takes its repo (FR-011)"
 }

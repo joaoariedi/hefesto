@@ -66,17 +66,19 @@ ckw_s4="$(ckw_sha app stg)"; ckw_snc="$(ckw_sha app nocl)"
 ckw_entry app HEF-4 24 adds "$ckw_s2" lane; ckw_pr 24 app adds "$ckw_s2"
 ckw_ok "request HEF-4 --merge" app request HEF-4 --to repo-deployer --merge
 ckw_approve app HEF-4-A1 >/dev/null 2>&1 || { bad "approve HEF-4-A1 must pass"; x_fail=1; }
-for ckw_p in "$ckw_snc:$ckw_snc" "$ckw_s4:$ckw_s4" "$ckw_s1:$ckw_s1" "auto-$ckw_s1-$ckw_dead:$ckw_s1" "auto-$ckw_s1-$$:$ckw_s1"; do
+for ckw_p in "$ckw_snc:$ckw_snc" "$ckw_s4:$ckw_s4" "$ckw_s3:$ckw_s3" "$ckw_s1:$ckw_s1" "auto-$ckw_s1-$ckw_dead:$ckw_s1" "auto-$ckw_s1-$$:$ckw_s1"; do
   git -C "$CKW_T/app" worktree add -q --detach "$ckw_root/${ckw_p%%:*}" "${ckw_p#*:}" 2>/dev/null || { bad "the sweep fixture: worktree ${ckw_p%%:*}"; x_fail=1; }
 done
 git -C "$CKW_T/app" worktree add -q "$CKW_T/mine" -b mine dev 2>/dev/null || { bad "the sweep fixture: a person's own worktree"; x_fail=1; }
 jq -n --arg s "$ckw_s4" '{aid: "HEF-9-A1", entry: "HEF-9", status: "approved", scope: {kind: "merge", heads: {"acme/app#99": $s}}}' > "$ckw_ld/actions/HEF-9-A1.json"
+jq -n --arg s "$ckw_s3" '{aid: "HEF-9-A2", entry: "HEF-9", status: "taken", scope: {kind: "merge", heads: {"acme/app#98": $s}}}' > "$ckw_ld/actions/HEF-9-A2.json"
 ckw_ok "take HEF-4-A1 (the sweep runs)" app action take HEF-4-A1
-rm -f "$ckw_ld/actions/HEF-9-A1.json"
+rm -f "$ckw_ld/actions/HEF-9-A1.json" "$ckw_ld/actions/HEF-9-A2.json"
 ckw_gone "SC-007 a stale tree no action owns" app "$ckw_root/$ckw_snc"
 ckw_gone "SC-015 a tree whose action is stopped" app "$ckw_root/$ckw_s1"
 ckw_gone "SC-015 an auto tree whose pid is dead" app "$ckw_root/auto-$ckw_s1-$ckw_dead"
 ckw_at_head "$ckw_root/$ckw_s4" "$ckw_s4" || { bad "SC-015: the sweep must keep the tree of an approved action (merge-check-worktree/FR-007)"; x_fail=1; }
+ckw_at_head "$ckw_root/$ckw_s3" "$ckw_s3" || { bad "SC-015: the sweep must keep the tree of a taken action (merge-check-worktree/FR-007)"; x_fail=1; }
 ckw_at_head "$ckw_root/auto-$ckw_s1-$$" "$ckw_s1" || { bad "SC-015: the sweep must keep an auto tree whose pid is alive"; x_fail=1; }
 { [ -d "$CKW_T/mine" ] && ckw_listed app "$CKW_T/mine"; } || { bad "SC-007: a worktree hefesto did not create must survive the sweep"; x_fail=1; }
 ckw_w4="$ckw_w2"; ckw_at_head "$ckw_w4" "$ckw_s2" || { bad "SC-004: take HEF-4-A1 must create its own worktree"; x_fail=1; }
@@ -94,8 +96,8 @@ ckw_ok "take HEF-5-A1 with an unreadable action file" app action take HEF-5-A1
 rm -f "$ckw_ld/actions/ZZZ-A1.json"
 ckw_at_head "$ckw_root/$ckw_snc" "$ckw_snc" || { bad "SC-015: an unreadable action file must make the sweep remove nothing (mutant M25)"; x_fail=1; }
 ckw_ok "action stop HEF-5-A1" app action stop HEF-5-A1 --step 0 --reason-file "$ckw_rf"
-for ckw_p in "$ckw_root/$ckw_snc" "$ckw_root/$ckw_s4" "$ckw_root/auto-$ckw_s1-$$" "$CKW_T/mine"; do git -C "$CKW_T/app" worktree remove -f "$ckw_p" >/dev/null 2>&1; done
-[ "$x_fail" -eq 0 ] && ok "lane merge: {repo_path} is the worktree at the pinned head in the drafted scope, take creates it (the check refuses US1, passes US2), action stop / a moved head / a state-step stop / done remove it; the sweep drops unowned, stopped and dead-pid trees, keeps an approved action's, a live pid's and a person's worktree, and removes nothing when an action file is unreadable (HEF-67 SC-004 SC-005 SC-007 SC-015 merge-check-worktree/FR-001 FR-004 FR-006 FR-007)"
+for ckw_p in "$ckw_root/$ckw_snc" "$ckw_root/$ckw_s4" "$ckw_root/$ckw_s3" "$ckw_root/auto-$ckw_s1-$$" "$CKW_T/mine"; do git -C "$CKW_T/app" worktree remove -f "$ckw_p" >/dev/null 2>&1; done
+[ "$x_fail" -eq 0 ] && ok "lane merge: {repo_path} is the worktree at the pinned head in the drafted scope, take creates it (the check refuses US1, passes US2), action stop / a moved head / a state-step stop / done remove it; the sweep drops unowned, stopped and dead-pid trees, keeps an approved or taken action's, a live pid's and a person's worktree, and removes nothing when an action file is unreadable (HEF-67 SC-004 SC-005 SC-007 SC-015 merge-check-worktree/FR-001 FR-004 FR-006 FR-007)"
 
 # --- SC-010, SC-012, SC-019: the {repo_path} refusal, fork heads, heads re-verification ---------------------------------
 head_ "merge-check-worktree: a lane check without {repo_path} is refused; a fork head is fetched by its PR ref; heads re-verifies (HEF-67 SC-010 SC-012 SC-019)"
@@ -171,7 +173,11 @@ ckw_pr 31 api adds "$ckw_ta" stg; ckw_pr 32 ui adds "$ckw_tu" stg
 ckw_train() { ckw_lg board request OP-1 --to repo-deployer --train app --env stg --pr api=31 --pr ui=32 "$@"; }
 # SC-014 on a train: no checks → no tree
 ckw_tcfg '[]'; ckw_train >/dev/null 2>&1 || { bad "a train with no checks must be drafted"; x_fail=1; }
-ckw_approve board OP-1-A1 >/dev/null 2>&1 && ckw_ok "take OP-1-A1 (no checks)" board action take OP-1-A1
+# merge-check-worktree/FR-009 — no checks, no head resolution: ui's origin renamed after the draft (it matches no board
+# repo now) must not fail take, as the origin match would (mutant M9)
+git -C "$CKW_T/ui" remote set-url origin https://github.com/acme/ui-moved.git && git -C "$CKW_T/ui" config --add "url.$CKW_T/ui.git.insteadOf" https://github.com/acme/ui-moved.git
+ckw_approve board OP-1-A1 >/dev/null 2>&1 && ckw_ok "take OP-1-A1 (no checks, ui's origin renamed)" board action take OP-1-A1
+git -C "$CKW_T/ui" remote set-url origin https://github.com/acme/ui.git
 { [ ! -e "$CKW_T/api/.git/hefesto-checks" ] && [ ! -e "$CKW_T/ui/.git/hefesto-checks" ]; } || { bad "SC-014: a train with no merge checks must create no hefesto-checks directory"; x_fail=1; }
 ckw_ok "action stop OP-1-A1" board action stop OP-1-A1 --step 0 --reason-file "$ckw_rf"
 # SC-010 on a train

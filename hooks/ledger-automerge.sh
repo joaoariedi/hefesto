@@ -369,6 +369,7 @@ automerge_check_tree() { # $1 pinned repo path, $2 verified head → sets AM_WT,
   local out
   out=$(checkwt_bounded "$1" fetch --upload-pack=git-upload-pack --prune origin) || am_block ci "merge check worktree: $(checkwt_reason_text "$out")" 3
   out=$( (checkwt_path "$1" "$2" auto) 2>&1 ) || am_block ci "merge check worktree: $(checkwt_reason_text "$out")" 3
+  # shellcheck disable=SC2034  # read by checkwt_am_cleanup (ledger-recipes.sh), the EXIT trap's cleanup
   CHECKWT_AM_REPO="$1"; CHECKWT_AM_PATH="$out"; checkwt_trap_chain
   out=$( (checkwt_make "$1" "$2" "$AM_N" "$CHECKWT_AM_PATH") 2>&1 ) || am_block ci "merge check worktree: $(checkwt_reason_text "$out")" 3
   AM_WT="$CHECKWT_AM_PATH"
