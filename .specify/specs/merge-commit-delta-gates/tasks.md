@@ -25,7 +25,7 @@ Every test below cites its requirement as `merge-commit-delta-gates/FR-NNN` (the
 
 ## Phase 4: Polish
 - [x] T013 [P] [FR-009] Hook comments at the complexity gate (`:178`) and the length gate (`:209`): a merge commit compares with the worse parent and skips a file identical to its merged-in copy (HEF-68) `hooks/quality-before-commit.sh` owns: hooks/quality-before-commit.sh
-- [ ] T014 [P] [FR-009] Delta-gate paragraph: the same rule in prose `.claude/rules/code-quality.md` owns: .claude/rules/code-quality.md
+- [x] T014 [P] [FR-009] Delta-gate paragraph: the same rule in prose `.claude/rules/code-quality.md` owns: .claude/rules/code-quality.md
 - [x] T015 [P] [FR-009] `[Unreleased]` → `### Fixed` entry for HEF-68 (what blocked, what changed, the five mutants) `CHANGELOG.md` owns: CHANGELOG.md
 - [ ] T016 [FR-005] [FR-006] Full tier 1 of `tests/smoke.sh` with 0 failures (including the macOS portability guard and shellcheck of the hook); `git diff --stat` touches only the SC-004 files; `graphify update .` `tests/smoke.sh`
 
