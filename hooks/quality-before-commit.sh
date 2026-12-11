@@ -197,9 +197,12 @@ DG_PARENTS="HEAD $DG_MERGE"
 # index's (spec D3: the identity rule reads what the merge commit records). The options are read from the command as
 # the shell splits it: the first-line word split above kept a quoted "-a" as no option and never saw an -a after a
 # multi-line message (HEF-68 code review round 2, F1/F2). Quotes are removed at the top level; "…", $( ) and a
-# here-document body stay inside the word they belong to; the scan ends where the command does (; & | or a newline).
-# A word the split gets wrong only judges a file — the stricter side (HEF-68 F5).
-DG_HEREDOC_RE="^<<-?[[:space:]]*['\"]?([A-Za-z0-9_]+)['\"]?"
+# here-document body stay inside the word they belong to; the scan ends where the command does (; | && || or a
+# newline). Whatever the split cannot read for certain sets DG_LOST and the commit counts as `-a` — the stricter side,
+# which only judges a file (HEF-68 F5): an unquoted $ or {, a backtick, $'…', <( ), a lone & (&>), a here-document
+# delimiter it cannot parse, a quote left open, a pathspec holding an expansion. Round 3 found each of those hiding an
+# -a when the split guessed instead (HEF-68 code review round 3). It runs in a merge only: nothing else reads it.
+DG_HEREDOC_RE="^<<-?[[:space:]]*[\\\\]?['\"]?([A-Za-z0-9_.-]+)['\"]?([[:space:]);|&]|$)"
 DG_LONG_VALUE=' --message --file --author --date --reuse-message --reedit-message --fixup --squash --cleanup --template --trailer --pathspec-from-file'
 dg_flush() { # the word being read is complete: keep it, unless it is a redirection's target
   if [ -n "$DGH" ]; then
@@ -210,11 +213,14 @@ dg_flush() { # the word being read is complete: keep it, unless it is a redirect
 dg_single() { # at a ' : its content up to the closing ' is literal (kept with its quotes inside "…" or $( ))
   local rest="${DGS:DGI+1}" body
   body="${rest%%\'*}"; DGI=$((DGI + ${#body} + 1)); DGH=1
+  [ "$body" != "$rest" ] || DG_LOST=1   # never closed
   if [ -n "$DG_STACK" ]; then DGW+="'$body'"; else DGW+="$body"; fi
 }
-dg_heredoc_open() { # at "<<": note the here-document's delimiter and move past it → 1 when it is not one
-  [[ "${DGS:DGI}" =~ $DG_HEREDOC_RE ]] || return 1
-  DG_HD="${BASH_REMATCH[1]}"; DGI=$((DGI + ${#BASH_REMATCH[0]} - 1))
+dg_heredoc_open() { # at "<": a here-document notes its delimiter and moves past it → 1 when it is not "<<"
+  [ "${DGS:DGI:2}" = '<<' ] || return 1
+  [ "${DGS:DGI:3}" != '<<<' ] || return 1
+  if ! [[ "${DGS:DGI}" =~ $DG_HEREDOC_RE ]]; then DG_LOST=1; return 0; fi
+  DG_HD="${BASH_REMATCH[1]}"; DGI=$((DGI + ${#BASH_REMATCH[0]} - ${#BASH_REMATCH[2]} - 1))
 }
 dg_heredoc_skip() { # at the newline after "<<EOF": move to the newline that ends the EOF line — the body is no word
   local j=$((DGI + 1)) line nl=$'\n' tab=$'\t'
@@ -228,18 +234,20 @@ dg_redirect() { # at < or > outside quotes: a here-document notes its delimiter;
   if [[ "$DGW" =~ ^[0-9]*$ ]]; then DGW=""; DGH=""; fi   # the descriptor of 2>file
   dg_flush
   dg_heredoc_open && return 0
-  case "${DGS:DGI+1:1}" in '&'|'>'|'<'|'|') DGI=$((DGI + 1)) ;; esac
+  case "${DGS:DGI+1:1}" in '(') DG_LOST=1 ;; '&'|'>'|'<'|'|') DGI=$((DGI + 1)) ;; esac   # <( ) or >( ): lost
   DG_SKIPNEXT=1
 }
 dg_top() { # $1 a character outside any quote → 1 where the command ends
   case "$1" in
     ' '|$'\t') dg_flush ;;
-    $'\n'|';'|'&'|'|'|')') if [ -n "$DG_HD" ]; then dg_heredoc_skip; fi; return 1 ;;
+    $'\n'|';'|'|') if [ -n "$DG_HD" ]; then dg_heredoc_skip; fi; return 1 ;;
+    '&') [ "${DGS:DGI+1:1}" = '&' ] || DG_LOST=1; return 1 ;;   # && ends it; a lone & (&>file -a) does not
+    ')'|'`'|'{') DG_LOST=1; return 1 ;;
     "'") dg_single ;;
     '"') DG_STACK=d; DGH=1 ;;
     '\') DGI=$((DGI + 1)); if [ "${DGS:DGI:1}" != $'\n' ]; then DGW+="${DGS:DGI:1}"; DGH=1; fi ;;
     '<'|'>') dg_redirect ;;
-    '$') if [ "${DGS:DGI+1:1}" = '(' ]; then DG_STACK=s; DGI=$((DGI + 1)); DGW+='$('; else DGW+='$'; fi; DGH=1 ;;
+    '$') DG_LOST=1; return 1 ;;   # an unquoted expansion ($X, ${X:--a}, $(…), $'…') can become any option
     *) DGW+="$1"; DGH=1 ;;
   esac
 }
@@ -247,7 +255,9 @@ dg_nested() { # $1 a character inside "…" (d) or $( ) (s): kept in the word; o
   case "${DG_STACK#"${DG_STACK%?}"}$1" in
     'd"') DG_STACK="${DG_STACK%?}"; if [ -n "$DG_STACK" ]; then DGW+='"'; fi; return ;;
     'd\'|'s\') DGI=$((DGI + 1)); DGW+="${DGS:DGI:1}"; return ;;
-    ?'$') if [ "${DGS:DGI+1:1}" = '(' ]; then DG_STACK+=s; DGI=$((DGI + 1)); DGW+='$('; return; fi ;;
+    ?'$') if [ "${DGS:DGI+1:1}" = '(' ]; then DG_STACK+=s; DGI=$((DGI + 1)); DGW+='$('; return; fi
+          if [ "${DGS:DGI+1:1}" = "'" ] && [ "${DG_STACK%d}" = "$DG_STACK" ]; then DG_LOST=1; fi ;;   # $'…' in $( )
+    ?'`') DG_LOST=1 ;;
     's(') DG_STACK+=s ;;
     's)') DG_STACK="${DG_STACK%?}" ;;
     's"') DG_STACK+=d ;;
@@ -258,11 +268,12 @@ dg_nested() { # $1 a character inside "…" (d) or $( ) (s): kept in the word; o
   DGW+="$1"
 }
 dg_split_command() { # $1 the command → DG_WORDS, the words of its first simple command
-  DGS="$1"; DGI=0; DGW=""; DGH=""; DG_STACK=""; DG_HD=""; DG_SKIPNEXT=""; DG_WORDS=()
+  DGS="$1"; DGI=0; DGW=""; DGH=""; DG_STACK=""; DG_HD=""; DG_SKIPNEXT=""; DG_LOST=""; DG_WORDS=()
   while [ "$DGI" -lt "${#DGS}" ]; do
     if [ -n "$DG_STACK" ]; then dg_nested "${DGS:DGI:1}"; elif ! dg_top "${DGS:DGI:1}"; then break; fi
     DGI=$((DGI + 1))
   done
+  if [ -n "$DG_STACK" ] || [ -n "$DG_HD" ]; then DG_LOST=1; fi   # a quote, $( or here-document left open
   dg_flush
 }
 dg_long() { # $1 a long option, abbreviated as git allows → 0 when it takes the next word as its value
@@ -300,9 +311,10 @@ dg_commit_options() { # DG_WORDS → DG_WT: all (-a), list (-i: DG_WT_LIST, the 
       --*=*) dg_long "${w%%=*}" || true ;;
       --?*) if dg_long "$w"; then skip=1; fi ;;
       -?*) if dg_short "${w#-}"; then skip=1; fi ;;
-      *) DG_PATHS+=("$w") ;;
+      *) DG_PATHS+=("$w"); case "$w" in *'$'*|*'`'*) DG_LOST=1 ;; esac ;;   # "$(echo x.py)" names no file here
     esac
   done
+  [ -z "$DG_LOST" ] || { DG_WT=all; return 0; }
   [ "$DG_WT" = all ] || [ -z "$DG_INC" ] && return 0
   [ -z "$DG_INC_FILE" ] || { DG_WT=all; return 0; }
   # the pathspecs are relative to the folder the commit runs in, $CWD; git's own matching names the files
@@ -316,15 +328,17 @@ dg_records_wt() { # $1 path → 0 when this commit records the file's working-tr
     *) return 1 ;;
   esac
 }
-dg_split_command "$COMMAND"; dg_commit_options
-# A conflicted file never `git add`ed is unmerged in the index, so STAGED (ACM) does not list it — yet `commit -a`, or
-# `-i` naming it, records its working tree. Neither gate measured it (HEF-68 code review round 2, F4); in a merge
-# they now do. Outside a merge the gates' file list is STAGED, as before.
+DG_WT=""
+if [ -n "$DG_MERGE" ]; then dg_split_command "$COMMAND"; dg_commit_options; fi
+# STAGED (index against HEAD, ACM) misses two kinds of file `commit -a`, or `-i` naming it, records from the working
+# tree: a conflicted file never `git add`ed (unmerged in the index — HEF-68 code review round 2, F4) and a tracked file
+# changed only in the working tree (index = HEAD — round 3). Neither gate measured them; in a merge they now do.
+# Outside a merge the gates' file list is STAGED, as before.
 DG_FILES="$STAGED"
 if [ -n "$DG_MERGE" ] && [ -n "$DG_WT" ]; then
   while IFS= read -r dg_u; do
-    if [ -n "$dg_u" ] && dg_records_wt "$dg_u"; then DG_FILES="$DG_FILES"$'\n'"$dg_u"; fi
-  done < <(git -C "$CWD" ls-files -u --full-name 2>/dev/null | cut -f2 | sort -u)
+    if [ -n "$dg_u" ] && ! grep -qxF -- "$dg_u" <<<"$STAGED" && dg_records_wt "$dg_u"; then DG_FILES="$DG_FILES"$'\n'"$dg_u"; fi
+  done < <({ git -C "$CWD" diff --name-only 2>/dev/null; git -C "$CWD" ls-files -u --full-name 2>/dev/null | cut -f2; } | sort -u)
 fi
 CX_FILES=$(echo "$DG_FILES" | grep -E '\.(py|js|jsx|ts|tsx|go|rs|java|kt|rb|c|cc|cpp|h|hpp|cs|swift|php|scala|lua)$' || true)
 if [ -n "$CX_FILES" ] && ! command -v lizard &>/dev/null; then

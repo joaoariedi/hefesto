@@ -65,16 +65,18 @@ it is what caught the hand-bumped era:
     advisory. A plain commit records the staged copy; `git commit -a` records every file's working tree and
     `git commit -i <paths>` the named files', so there a grown working tree is still judged, and a symlink is compared
     by its target string, not the file it points to. The options are read as the shell splits the command (a quoted
-    `"-a"`, git's abbreviations such as `--inc`, an `-a` after a multi-line or heredoc message), and a conflicted
-    file never `git add`ed is measured when `-a` (or `-i` naming it) records it.
+    `"-a"`, git's abbreviations such as `--inc`, an `-a` after a multi-line or heredoc message); a command the hook
+    cannot read for certain (an unquoted expansion, `$'…'`, `<( )`, `&>`, an open quote) counts as `-a`. A conflicted
+    file never `git add`ed, and a tracked file changed only in the working tree, are measured when `-a` (or `-i`
+    naming it) records them.
   - Any other file is compared with the worse parent's count; the comparisons themselves are unchanged, and outside a
     merge nothing changes.
   - A new test part (`tests/smoke-merge-gates.sh`) builds real conflicted merges, including `git -C`, a linked
-    worktree, an octopus `MERGE_HEAD` and `git commit -a`/`-i`, a base-only symlink and an unmerged file, with twelve
+    worktree, an octopus `MERGE_HEAD` and `git commit -a`/`-i`, a base-only symlink and an unmerged file, with fourteen
     mutants: identity off (with the parents at `HEAD` only), parents at `HEAD` only, parents at `MERGE_HEAD` only,
     merge detection off, only the first `MERGE_HEAD` line read, identity on the index alone, the working tree compared
-    on a plain commit, a symlink read through, options read from the first line only, `-i` recording every file,
-    unmerged files not measured, and quotes kept on the words.
+    on a plain commit, a symlink read through, an unreadable command trusted, `-i` recording every file, unmerged
+    files not measured, quotes kept on the words, `--all` not read, and working-tree-only files not measured.
 
 ## [10.0.1] - 2026-12-09
 
