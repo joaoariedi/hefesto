@@ -290,7 +290,9 @@ qualquer jeito. Enquanto a suíte roda, o verify dela ocupa uma das vagas de `ma
   fica fixado — por repositório o caminho, o `origin` e a branch de integração, e as verificações literais — e
   **Turn on** é o seu `ledger.sh merge-auto grant` (o diálogo de permissão dele). Mudou qualquer um desses, a
   pergunta volta. Um ambiente, `main`/`master` ou uma branch protegida nunca entram sozinhos (sem bloco `branches`
-  a branch de integração é a `main`, então o auto nunca se aplica); um head que mudou, um gate que não passou ou
+  a branch de integração é a `main`, então o auto nunca se aplica); num board que alimenta vários repositórios a
+  autorização cobre os elegíveis, e o preview lista os outros como merge seu, com o motivo — os PRs deles chegam a
+  você no formulário de merge. Um head que mudou, um gate que não passou ou
   uma verificação que falhou voltam para você no formulário de merge. Uma verificação de merge é dividida nos
   espaços e roda sem shell. Para desligar: `ledger.sh merge-auto revoke`.
 - **O seu nome, uma vez.** O setup grava `"decider"` em `orchestrate` a partir de `git config user.name` quando ele

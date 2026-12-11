@@ -405,13 +405,16 @@ For the short path — install, one lane or four, a new or a running project —
    budget per PR; `merge_by` — `person` (the default: you merge on GitHub), `lane` (the orchestrator drafts a
    merge action for the deploy lane, approved by you as a form) or `auto` (the deploy stage merges a green PR into
    the integration branch itself, through `ledger.sh automerge`, once you granted it: `ledger.sh merge-auto preview`
-   shows what a grant pins — per repo its path, `origin` and integration branch, the merge checks, and `check_tree`
-   (the checks run in a worktree of the PR's pinned head; a grant from before that no longer matches — re-grant once) — and
+   shows what a grant pins — per eligible repo its path, `origin` and integration branch, the merge checks, and
+   `check_tree` (the checks run in a worktree of the PR's pinned head; a grant from before that no longer matches —
+   re-grant once) — and
    `ledger.sh merge-auto grant --sha <12> --reviewed-by-human --by <name>` records it outside every sandbox; any
    pinned value that changes makes `ledger.sh merge-by` resolve `person` again until you re-grant, and
    `ledger.sh merge-auto revoke --reviewed-by-human --by <name>` turns it off; `main`/`master`,
-   an environment or a protected integration branch is never eligible; any other value is refused, and stops the
-   launch); every PR waiting on you is asked in one merge form per pass; `merge.checks`, the commands a lane merge
+   an environment or a protected integration branch is never eligible — on a board that feeds several repos such a
+   repo is listed under `person` with its reason and its PRs stay yours to merge (`ledger.sh merge-by --entry <id>`
+   says which way an entry goes), and the preview refuses only when no repo is eligible; any other value is
+   refused, and stops the launch); every PR waiting on you is asked in one merge form per pass; `merge.checks`, the commands a lane merge
    or an auto-merge runs first (`{repo_path}` and `{base}` placeholders; `{repo_path}` is a temporary worktree of the
    PR at its pinned head, never the shared clone, so a lane merge check must name it — a request with one that does
    not is refused; split on whitespace and run without a

@@ -577,5 +577,6 @@ am_case "a verified head with no recorded provenance" HEF-31 2 human:merge "reco
 [ "$x_fail" -eq 0 ] && ok "the verified head is the head the verify run started at — a commit during a worker run or between --prepare and --finish records none; a head with no provenance is skipped (HEF-30 FR-004 NR-004)"
 
 . "$REPO/tests/smoke-item-kind.sh"   # part 13b: the signed kind downgrade and the intake kind (HEF-54)
+. "$REPO/tests/smoke-automerge-repos.sh"   # part 13c: the per-repo grant on an external board (HEF-65)
 git -C "$am_w" worktree prune 2>/dev/null
 rm -rf -- "${am_t:?}"; rm -f "$HOME"/.cache/hefesto/sessions/sid-am-*-0001.json
