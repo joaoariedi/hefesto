@@ -374,9 +374,15 @@ pr_mut "autonomy-followups/FR-001 the byte budget ignores the summary" plan-revi
 pr_mut "autonomy-followups/FR-001 the staged text not capped at 8,000 bytes" spec-root-lib.sh 's/ | head -c 8000 > "\$f"/ > "$f"/' pr_case_budget
 # The mutant differs from the code only where a builtin printf writing past head's 8,000 bytes fails the pipe (SIGPIPE,
 # as on Linux). On macOS /bin/bash 3.2 that pipe exits 0, so there the mutant is equivalent (CI smoke-macos, #243).
-if ! ( set -o pipefail; printf '%s' "$(head -c 100000 /dev/zero | tr '\0' y)" | head -c 8000 >/dev/null ) 2>/dev/null; then
+# On macOS the pipe is a race: it failed in one run and not in the next (CI smoke-macos on #249, the mutant "survived"
+# after the probe said it would not). So the mutant runs only where the pipe fails every time, ten out of ten.
+pr_pipe_fails=1; pr_big="$(head -c 100000 /dev/zero | tr '\0' y)"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if ( set -o pipefail; printf '%s' "$pr_big" | head -c 8000 >/dev/null ) 2>/dev/null; then pr_pipe_fails=0; break; fi
+done; unset pr_big
+if [ "$pr_pipe_fails" = 1 ] && [ "$(uname -s)" != Darwin ]; then
   pr_mut "autonomy-followups/FR-001 the cut back under pipefail (a long summary refused)" spec-root-lib.sh 's/( set -C +o pipefail; printf/( set -C -o pipefail; printf/' pr_case_budget
-else ok "the cut-under-pipefail mutant is equivalent on this platform (the pipe does not fail) — not run"; fi
+else ok "the cut-under-pipefail mutant is equivalent or a race on this platform (the pipe does not fail every time) — not run"; fi
 pr_case_noappend() { # autonomy-followups/FR-001: no append to the question file remains in the launcher or its lib
   local h="${PR_HOOKS:-$REPO/hooks}" hit
   hit="$(grep -nE 'prr_append_question_tail|>>[[:space:]]*"\$QF"' "$h/session-launch.sh" "$h/plan-review-lib.sh" 2>&1)"
