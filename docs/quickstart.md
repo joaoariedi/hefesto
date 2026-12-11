@@ -273,8 +273,9 @@ once.
   it pins — per repo its path, `origin` and integration branch, and the checks verbatim — and **Turn on** is your
   `ledger.sh merge-auto grant` (its permission dialog). Change any of those and it is asked again. An environment,
   `main`/`master` or a protected branch never auto-merges (with no `branches` block the integration branch is `main`,
-  so auto never applies); a moved head, a gate that did not pass or a failing check comes back to you as the merge
-  form. A merge check is split on whitespace and run without a shell. Turn it off with `ledger.sh merge-auto revoke`.
+  so auto never applies); on a board that feeds several repos the grant covers the eligible ones, and the preview
+  lists the others as merged by you, with the reason — their PRs come to you as the merge form. A moved head, a gate
+  that did not pass or a failing check comes back to you as the merge form. A merge check is split on whitespace and run without a shell. Turn it off with `ledger.sh merge-auto revoke`.
 - **Your name, once.** Setup writes `"decider"` under `orchestrate` from `git config user.name` when it is absent
   (never over yours); the orchestrator records your decisions with it and stops asking your name.
 

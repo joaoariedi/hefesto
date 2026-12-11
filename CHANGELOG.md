@@ -37,6 +37,22 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+### Changed
+
+- **Auto-merge is granted per repo (HEF-65).** On a board that feeds several repositories, one repo whose integration
+  branch is `main`, the final environment or a `branches.protected` match no longer refuses the whole
+  `ledger.sh merge-auto preview`. The preview and the grant pin the eligible repos under `repos` and list every
+  other repo under `person`, with its integration branch and reason. The grant message names both. An entry on a
+  person repo falls back to `human:merge` (exit 2, "repo <name> is merged by the person — <reason>"), and
+  `gh pr merge` never runs for it. The preview still refuses when no repo is eligible, naming each repo and its
+  reason, and on a misconfiguration (no GitHub origin, an invalid branch model, a refused merge check).
+- **`ledger.sh merge-by --entry <id>`** resolves `auto` only when the grant pins that entry's repo. Otherwise it
+  resolves `person`, naming the repo. The verify and deploy launcher ask it for their entry, so a verify pass on a
+  person repo blocks `human:merge` at once. An entry whose repo the board does not feed is refused by `merge-by
+  --entry` and by `automerge`, under every `merge_by`, before anything is recorded. Its value is never echoed.
+- The grant stays valid while the eligible repos and their pins, the checks and the lane modes are unchanged. A
+  change confined to the person list does not ask again. A grant given before this change stays valid.
+
 ## [10.0.1] - 2026-12-09
 
 **A hotfix: lane merges stopped because the GitHub CLI 2.106 began printing a hint on stderr that `pr-watch.sh` read as part of its JSON.**
