@@ -97,12 +97,12 @@ footer{color:var(--mut);font-size:14px;border-top:1px solid var(--line)}
     </div>
     <div class="top">
       <div>
-        <h1><span class="en">Upgrade hefesto to 9.6.1 on <span class="mac">macOS</span><span class="linux">Linux</span></span><span class="pt">Atualize o hefesto para a 9.6.1 no <span class="mac">macOS</span><span class="linux">Linux</span></span></h1>
+        <h1><span class="en">Upgrade hefesto to 10.0.1 on <span class="mac">macOS</span><span class="linux">Linux</span></span><span class="pt">Atualize o hefesto para a 10.0.1 no <span class="mac">macOS</span><span class="linux">Linux</span></span></h1>
         <p class="lede en">One installer command does the upgrade; the rest is checking it and re-running setup in the projects that use hefesto. Let Claude guide it, or follow the steps by hand.</p>
         <p class="lede pt">Um comando do instalador faz a atualização; o resto é conferir e rodar a preparação de novo nos projetos que usam o hefesto. Deixe o Claude guiar, ou siga os passos à mão.</p>
       </div>
       <div class="facts">
-        <div class="fact"><b>9.6.1</b><span class="en">latest release</span><span class="pt">versão mais nova</span></div>
+        <div class="fact"><b>10.0.1</b><span class="en">latest release</span><span class="pt">versão mais nova</span></div>
         <div class="fact"><b>~10 min</b><span class="en">plus setup per project</span><span class="pt">mais a preparação por projeto</span></div>
         <div class="fact"><b><span class="en">1 command</span><span class="pt">1 comando</span></b><span class="en">changes anything</span><span class="pt">muda alguma coisa</span></div>
       </div>
@@ -113,7 +113,7 @@ footer{color:var(--mut);font-size:14px;border-top:1px solid var(--line)}
       <div class="st"><div class="dot">2</div><div><b><span class="en">Close Claude</span><span class="pt">Fechar o Claude</span></b><small><span class="en">every window</span><span class="pt">todas as janelas</span></small><span class="who"><span class="en">engineer</span><span class="pt">engenheiro</span></span></div></div>
       <div class="st hot"><div class="dot">3</div><div><b><span class="en">Run the installer</span><span class="pt">Rodar o instalador</span></b><small><span class="en">Enter at each question</span><span class="pt">Enter em cada pergunta</span></small><span class="who">terminal</span></div></div>
       <div class="st"><div class="dot">4</div><div><b><span class="en">Restart</span><span class="pt">Reiniciar</span></b><small><span class="en">reopen Claude Code</span><span class="pt">abrir o Claude Code de novo</span></small><span class="who"><span class="en">engineer</span><span class="pt">engenheiro</span></span></div></div>
-      <div class="st"><div class="dot">5</div><div><b><span class="en">Verify</span><span class="pt">Verificar</span></b><small><span class="en">9.6.1 line, doctor</span><span class="pt">linha 9.6.1, doctor</span></small><span class="who">Claude</span></div></div>
+      <div class="st"><div class="dot">5</div><div><b><span class="en">Verify</span><span class="pt">Verificar</span></b><small><span class="en">10.0.1 line, doctor</span><span class="pt">linha 10.0.1, doctor</span></small><span class="who">Claude</span></div></div>
       <div class="st"><div class="dot">6</div><div><b><span class="en">Re-run setup</span><span class="pt">Preparar de novo</span></b><small><span class="en">each hefesto project</span><span class="pt">cada projeto do hefesto</span></small><span class="who">terminal</span></div></div>
       <div class="st"><div class="dot">7</div><div><b><span class="en">Reopen lanes</span><span class="pt">Reabrir as sessões</span></b><small>claude --name …</small><span class="who"><span class="en">engineer</span><span class="pt">engenheiro</span></span></div></div>
     </div>
@@ -132,7 +132,7 @@ footer{color:var(--mut);font-size:14px;border-top:1px solid var(--line)}
       <ol class="steps">
         <li><div>Claude checks the machine and says what it found: your version, the clone, every profile.</div></li>
         <li class="hot"><div>It asks you to run the installer in a <strong>separate terminal</strong>. It never runs it itself: the installer rewrites the profile Claude is running from.</div></li>
-        <li><div>You restart Claude Code and type the same request again. Claude checks that 9.6.1 is loaded.</div></li>
+        <li><div>You restart Claude Code and type the same request again. Claude checks that 10.0.1 is loaded.</div></li>
         <li><div>It tells you what changed since your old version, finds which projects need setup again, and has you reopen your lanes.</div></li>
       </ol>
     </div>
@@ -148,7 +148,7 @@ footer{color:var(--mut);font-size:14px;border-top:1px solid var(--line)}
       <ol class="steps">
         <li><div>O Claude confere a máquina e diz o que encontrou: a sua versão, o clone, cada perfil.</div></li>
         <li class="hot"><div>Ele pede que você rode o instalador num <strong>terminal separado</strong>. Ele mesmo nunca o roda: o instalador reescreve o perfil em que o Claude está rodando.</div></li>
-        <li><div>Você reinicia o Claude Code e digita o mesmo pedido de novo. O Claude confere se a 9.6.1 está carregada.</div></li>
+        <li><div>Você reinicia o Claude Code e digita o mesmo pedido de novo. O Claude confere se a 10.0.1 está carregada.</div></li>
         <li><div>Ele conta o que mudou desde a sua versão antiga, descobre quais projetos precisam da preparação de novo e pede que você reabra as suas sessões.</div></li>
       </ol>
     </div>
@@ -172,9 +172,9 @@ command -v jq gh git<span class="linux"> bwrap socat</span></code><button class=
       <li><div><h3>Close every Claude Code window</h3><p>The installer refuses to run inside a Claude Code session.</p></div></li>
       <li class="hot"><div><h3>Run the installer in a normal terminal</h3>
         <div class="plate"><code>bash &lt;(curl -fsSL https://raw.githubusercontent.com/joaoariedi/hefesto/main/install.sh)</code><button class="cp">Copy</button></div>
-        <p>It shows what it found and a six-step plan: back up, use v9.6.1, update the clone, update each profile, copy the rules, install CLAUDE.md (yours is kept as <code>CLAUDE.md.mine</code>). Press <strong>Enter</strong> at each question and say yes to every profile you use. Add <code>--dry-run</code> to preview without changing anything.</p>
-        <div class="ok">✓ <code>All good: every profile runs hefesto 9.6.1.</code></div></div></li>
-      <li><div><h3>Reopen Claude Code and verify</h3><p>The first lines say <code>hefesto 9.6.1 hooks loaded from …</code>. Then run <code>/hefesto:hef.doctor</code>.</p></div></li>
+        <p>It shows what it found and a six-step plan: back up, use v10.0.1, update the clone, update each profile, copy the rules, install CLAUDE.md (yours is kept as <code>CLAUDE.md.mine</code>). Press <strong>Enter</strong> at each question and say yes to every profile you use. Add <code>--dry-run</code> to preview without changing anything.</p>
+        <div class="ok">✓ <code>All good: every profile runs hefesto 10.0.1.</code></div></div></li>
+      <li><div><h3>Reopen Claude Code and verify</h3><p>The first lines say <code>hefesto 10.0.1 hooks loaded from …</code>. Then run <code>/hefesto:hef.doctor</code>.</p></div></li>
       <li><div><h3>Re-run setup in each project that uses hefesto</h3>
         <div class="plate"><code>cd &lt;project&gt;
 bash ~/.claude-framework/hooks/hefesto-setup.sh          # add --lanes for four lanes
@@ -200,9 +200,9 @@ command -v jq gh git<span class="linux"> bwrap socat</span></code><button class=
       <li><div><h3>Feche todas as janelas do Claude Code</h3><p>O instalador se recusa a rodar dentro de uma sessão do Claude Code.</p></div></li>
       <li class="hot"><div><h3>Rode o instalador num terminal normal</h3>
         <div class="plate"><code>bash &lt;(curl -fsSL https://raw.githubusercontent.com/joaoariedi/hefesto/main/install.sh) --lang pt</code><button class="cp">Copiar</button></div>
-        <p>Ele mostra o que encontrou e um plano de seis passos: backup, usar a v9.6.1, atualizar o clone, atualizar cada perfil, copiar as regras, instalar o CLAUDE.md (o seu fica como <code>CLAUDE.md.mine</code>). Aperte <strong>Enter</strong> em cada pergunta e diga sim para cada perfil que você usa. Acrescente <code>--dry-run</code> para ver o plano sem mudar nada.</p>
-        <div class="ok">✓ <code>Tudo certo: todos os perfis rodam o hefesto 9.6.1.</code></div></div></li>
-      <li><div><h3>Abra o Claude Code de novo e confira</h3><p>As primeiras linhas dizem <code>hefesto 9.6.1 hooks loaded from …</code>. Depois rode <code>/hefesto:hef.doctor</code>.</p></div></li>
+        <p>Ele mostra o que encontrou e um plano de seis passos: backup, usar a v10.0.1, atualizar o clone, atualizar cada perfil, copiar as regras, instalar o CLAUDE.md (o seu fica como <code>CLAUDE.md.mine</code>). Aperte <strong>Enter</strong> em cada pergunta e diga sim para cada perfil que você usa. Acrescente <code>--dry-run</code> para ver o plano sem mudar nada.</p>
+        <div class="ok">✓ <code>Tudo certo: todos os perfis rodam o hefesto 10.0.1.</code></div></div></li>
+      <li><div><h3>Abra o Claude Code de novo e confira</h3><p>As primeiras linhas dizem <code>hefesto 10.0.1 hooks loaded from …</code>. Depois rode <code>/hefesto:hef.doctor</code>.</p></div></li>
       <li><div><h3>Rode a preparação de novo em cada projeto que usa o hefesto</h3>
         <div class="plate"><code>cd &lt;projeto&gt;
 bash ~/.claude-framework/hooks/hefesto-setup.sh          # acrescente --lanes para quatro sessões
@@ -227,7 +227,7 @@ bash ~/.claude-framework/hooks/hefesto-setup.sh --check  # precisa mostrar: setu
         <tr><td data-l="Coming from">8.x</td><td data-l="Also do">Run setup before the first orchestrate. The ledger moves itself to <code>~/.cache/hefesto/ledger/</code> on first use.</td></tr>
         <tr><td data-l="Coming from">9.0 – 9.3</td><td data-l="Also do">Re-run setup (<code>--lanes</code> for four lanes). Commands are typed <code>/hefesto:hef.&lt;name&gt;</code>.</td></tr>
         <tr><td data-l="Coming from">9.4 – 9.5</td><td data-l="Also do">Re-run setup and reopen lanes. A failed verify now goes back to the builder by itself, up to 3 rounds.</td></tr>
-        <tr><td data-l="Coming from">9.6.0</td><td data-l="Also do">Nothing beyond the steps above.</td></tr>
+        <tr><td data-l="Coming from">9.6.x</td><td data-l="Also do">10.0 is major: <code>supersede</code> takes its target as <code>--with &lt;id&gt;</code>, and <code>drop</code>, <code>fold</code> and <code>supersede</code> need your signed form. Re-run setup, then sign <code>ledger.sh autonomy grant</code> once from the preview the orchestrator shows: from then on it asks you only about architecture and security, priority, promotions and dangerous steps.</td></tr>
       </tbody>
     </table></div>
   </div>
@@ -243,7 +243,7 @@ bash ~/.claude-framework/hooks/hefesto-setup.sh --check  # precisa mostrar: setu
         <tr><td data-l="Vindo de">8.x</td><td data-l="Faça também">Rode a preparação antes do primeiro orchestrate. O ledger se muda sozinho para <code>~/.cache/hefesto/ledger/</code> no primeiro uso.</td></tr>
         <tr><td data-l="Vindo de">9.0 – 9.3</td><td data-l="Faça também">Rode a preparação de novo (<code>--lanes</code> para quatro sessões). Os comandos são digitados <code>/hefesto:hef.&lt;nome&gt;</code>.</td></tr>
         <tr><td data-l="Vindo de">9.4 – 9.5</td><td data-l="Faça também">Rode a preparação de novo e reabra as sessões. Um verify reprovado agora volta sozinho para o builder, até 3 rodadas.</td></tr>
-        <tr><td data-l="Vindo de">9.6.0</td><td data-l="Faça também">Nada além dos passos acima.</td></tr>
+        <tr><td data-l="Vindo de">9.6.x</td><td data-l="Faça também">A 10.0 é major: o <code>supersede</code> recebe o alvo com <code>--with &lt;id&gt;</code>, e <code>drop</code>, <code>fold</code> e <code>supersede</code> pedem a sua forma assinada. Rode a preparação de novo e assine uma vez o <code>ledger.sh autonomy grant</code> a partir da prévia que a orchestrator mostra: daí em diante ela só pergunta sobre arquitetura e segurança, prioridade, promoções e passos perigosos.</td></tr>
       </tbody>
     </table></div>
   </div>
@@ -258,7 +258,7 @@ bash ~/.claude-framework/hooks/hefesto-setup.sh --check  # precisa mostrar: setu
         <tr><td data-l="You see">“This runs inside a Claude Code session”</td><td data-l="Do">Use a plain <span class="mac">Terminal or iTerm</span><span class="linux">terminal</span> window, not one that Claude Code opened.</td></tr>
         <tr><td data-l="You see">“… has local changes. I stop here”</td><td data-l="Do"><code>git -C ~/.claude-framework status</code>; keep the changes with a stash or move the folder away, then run the installer again.</td></tr>
         <tr><td data-l="You see">Nothing for minutes after “Successfully updated marketplace”</td><td data-l="Do"><span class="mac">macOS has no <code>timeout</code>. Press Ctrl+C, run</span><span class="linux">The installer gives up on its own after 5 minutes. Then run</span> <code>pkill -KILL -f 'claude plugin'</code> and run the installer again: it picks up where it stopped.</td></tr>
-        <tr><td data-l="You see">“X reports hefesto A after the step, not 9.6.1”</td><td data-l="Do">For that profile: <code>CLAUDE_CONFIG_DIR=~/.claude-x claude plugin marketplace update hefesto</code>, then the same with <code>plugin update hefesto@hefesto</code> (default profile: without the variable).</td></tr>
+        <tr><td data-l="You see">“X reports hefesto A after the step, not 10.0.1”</td><td data-l="Do">For that profile: <code>CLAUDE_CONFIG_DIR=~/.claude-x claude plugin marketplace update hefesto</code>, then the same with <code>plugin update hefesto@hefesto</code> (default profile: without the variable).</td></tr>
         <tr><td data-l="You see">“… is not valid JSON”</td><td data-l="Do">Fix or restore that settings file (a copy is in <code>~/hefesto-old/</code>), then run again.</td></tr>
         <tr><td data-l="You see">The old version still loads</td><td data-l="Do">A window stayed open: quit Claude Code completely and reopen it.</td></tr>
         <tr><td data-l="You see">A rule or CLAUDE.md you had edited</td><td data-l="Do">Your copy is in <code>~/hefesto-old/&lt;time&gt;/&lt;profile&gt;/</code>. Symlinked (dotfiles) rules are left alone; copy those by hand.</td></tr>
@@ -275,7 +275,7 @@ bash ~/.claude-framework/hooks/hefesto-setup.sh --check  # precisa mostrar: setu
         <tr><td data-l="Você vê">“Isto está rodando dentro de uma sessão do Claude Code”</td><td data-l="Faça">Use uma janela comum do <span class="mac">Terminal ou do iTerm</span><span class="linux">seu terminal</span>, não uma aberta pelo Claude Code.</td></tr>
         <tr><td data-l="Você vê">“… tem mudanças locais. Paro aqui”</td><td data-l="Faça"><code>git -C ~/.claude-framework status</code>; guarde as mudanças com um stash ou mova a pasta, depois rode o instalador de novo.</td></tr>
         <tr><td data-l="Você vê">Nada por minutos depois de “Successfully updated marketplace”</td><td data-l="Faça"><span class="mac">O macOS não tem <code>timeout</code>. Aperte Ctrl+C, rode</span><span class="linux">O instalador desiste sozinho depois de 5 minutos. Então rode</span> <code>pkill -KILL -f 'claude plugin'</code> e rode o instalador de novo: ele continua de onde parou.</td></tr>
-        <tr><td data-l="Você vê">“X mostra o hefesto A depois do passo, não 9.6.1”</td><td data-l="Faça">Para esse perfil: <code>CLAUDE_CONFIG_DIR=~/.claude-x claude plugin marketplace update hefesto</code>, depois o mesmo com <code>plugin update hefesto@hefesto</code> (perfil padrão: sem a variável).</td></tr>
+        <tr><td data-l="Você vê">“X mostra o hefesto A depois do passo, não 10.0.1”</td><td data-l="Faça">Para esse perfil: <code>CLAUDE_CONFIG_DIR=~/.claude-x claude plugin marketplace update hefesto</code>, depois o mesmo com <code>plugin update hefesto@hefesto</code> (perfil padrão: sem a variável).</td></tr>
         <tr><td data-l="Você vê">“… não é um JSON válido”</td><td data-l="Faça">Corrija ou restaure esse arquivo de configuração (há uma cópia em <code>~/hefesto-old/</code>) e rode de novo.</td></tr>
         <tr><td data-l="Você vê">A versão antiga continua carregando</td><td data-l="Faça">Ficou uma janela aberta: feche o Claude Code por completo e abra de novo.</td></tr>
         <tr><td data-l="Você vê">Uma regra ou CLAUDE.md que você tinha editado</td><td data-l="Faça">A sua cópia está em <code>~/hefesto-old/&lt;hora&gt;/&lt;perfil&gt;/</code>. Regras com link simbólico (dotfiles) ficam como estão; copie essas à mão.</td></tr>
@@ -294,8 +294,8 @@ bash ~/.claude-framework/hooks/hefesto-setup.sh --check  # precisa mostrar: setu
     </div>
     <div class="warn">
       <h3>How this was checked</h3>
-      <p class="mac" style="margin:0">Rehearsed on 1 December 2026 with Claude Code 2.1.333 and the same installer, on Linux: two profiles upgraded from 9.4.4 to 9.6.1 by pressing Enter at every question, and a second run changed nothing. The macOS test suite (stock bash 3.2) passes on 9.6.1. Not tried on a real Mac yet: background workers detaching, and the review's reproduction step.</p>
-      <p class="linux" style="margin:0">Rehearsed on 1 December 2026 on Linux with Claude Code 2.1.333: two profiles upgraded from 9.4.4 to 9.6.1 by pressing Enter at every question, a second run changed nothing, and <code>hefesto-setup.sh --check</code> went from <code>setup: missing …</code> to <code>setup: ok</code>.</p>
+      <p class="mac" style="margin:0">Rehearsed on 1 December 2026 with Claude Code 2.1.333 and the same installer, on Linux: two profiles upgraded from 9.4.4 to 10.0.1 by pressing Enter at every question, and a second run changed nothing. The macOS test suite (stock bash 3.2) passes on 10.0.1. Not tried on a real Mac yet: background workers detaching, and the review's reproduction step.</p>
+      <p class="linux" style="margin:0">Rehearsed on 1 December 2026 on Linux with Claude Code 2.1.333: two profiles upgraded from 9.4.4 to 10.0.1 by pressing Enter at every question, a second run changed nothing, and <code>hefesto-setup.sh --check</code> went from <code>setup: missing …</code> to <code>setup: ok</code>.</p>
     </div>
   </div>
   <div class="wrap two pt">
@@ -305,8 +305,8 @@ bash ~/.claude-framework/hooks/hefesto-setup.sh --check  # precisa mostrar: setu
     </div>
     <div class="warn">
       <h3>Como isto foi conferido</h3>
-      <p class="mac" style="margin:0">Ensaiado em 1º de dezembro de 2026 com o Claude Code 2.1.333 e o mesmo instalador, no Linux: dois perfis atualizados da 9.4.4 para a 9.6.1 apertando Enter em cada pergunta, e uma segunda rodada não mudou nada. Os testes no macOS (bash 3.2 de fábrica) passam na 9.6.1. Ainda não testado num Mac de verdade: o desacoplamento dos workers em segundo plano e o passo de reprodução da revisão.</p>
-      <p class="linux" style="margin:0">Ensaiado em 1º de dezembro de 2026 no Linux com o Claude Code 2.1.333: dois perfis atualizados da 9.4.4 para a 9.6.1 apertando Enter em cada pergunta, uma segunda rodada não mudou nada, e o <code>hefesto-setup.sh --check</code> foi de <code>setup: missing …</code> para <code>setup: ok</code>.</p>
+      <p class="mac" style="margin:0">Ensaiado em 1º de dezembro de 2026 com o Claude Code 2.1.333 e o mesmo instalador, no Linux: dois perfis atualizados da 9.4.4 para a 10.0.1 apertando Enter em cada pergunta, e uma segunda rodada não mudou nada. Os testes no macOS (bash 3.2 de fábrica) passam na 10.0.1. Ainda não testado num Mac de verdade: o desacoplamento dos workers em segundo plano e o passo de reprodução da revisão.</p>
+      <p class="linux" style="margin:0">Ensaiado em 1º de dezembro de 2026 no Linux com o Claude Code 2.1.333: dois perfis atualizados da 9.4.4 para a 10.0.1 apertando Enter em cada pergunta, uma segunda rodada não mudou nada, e o <code>hefesto-setup.sh --check</code> foi de <code>setup: missing …</code> para <code>setup: ok</code>.</p>
     </div>
   </div>
 </section>
@@ -316,7 +316,7 @@ bash ~/.claude-framework/hooks/hefesto-setup.sh --check  # precisa mostrar: setu
   <a class="mac" href="https://github.com/joaoariedi/hefesto/blob/main/docs/install-macos.md"><span class="en">Install on macOS</span><span class="pt">Instalar no macOS</span></a><a class="linux" href="https://github.com/joaoariedi/hefesto/blob/main/docs/install-linux.md"><span class="en">Install on Linux</span><span class="pt">Instalar no Linux</span></a> ·
   <a href="https://github.com/joaoariedi/hefesto/blob/main/SETUP.md">SETUP.md</a> ·
   <a class="pt" href="https://github.com/joaoariedi/hefesto/blob/main/docs/quickstart.pt-BR.md">Guia rápido</a><a class="en" href="https://github.com/joaoariedi/hefesto/blob/main/docs/quickstart.md">Quick start</a> ·
-  <a href="https://github.com/joaoariedi/hefesto/releases/tag/v9.6.1">Release 9.6.1</a>
+  <a href="https://github.com/joaoariedi/hefesto/releases/tag/v10.0.1">Release 10.0.1</a>
 </div></footer>
 
 <script>

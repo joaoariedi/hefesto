@@ -37,8 +37,60 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+### Changed
+
+- **Auto-merge is granted per repo (HEF-65).** On a board that feeds several repositories, one repo whose integration
+  branch is `main`, the final environment or a `branches.protected` match no longer refuses the whole
+  `ledger.sh merge-auto preview`. The preview and the grant pin the eligible repos under `repos` and list every
+  other repo under `person`, with its integration branch and reason. The grant message names both. An entry on a
+  person repo falls back to `human:merge` (exit 2, "repo <name> is merged by the person — <reason>"), and
+  `gh pr merge` never runs for it. The preview still refuses when no repo is eligible, naming each repo and its
+  reason, and on a misconfiguration (no GitHub origin, an invalid branch model, a refused merge check).
+- **`ledger.sh merge-by --entry <id>`** resolves `auto` only when the grant pins that entry's repo. Otherwise it
+  resolves `person`, naming the repo. The verify and deploy launcher ask it for their entry, so a verify pass on a
+  person repo blocks `human:merge` at once. An entry whose repo the board does not feed is refused by `merge-by
+  --entry` and by `automerge`, under every `merge_by`, before anything is recorded. Its value is never echoed.
+- The grant stays valid while the eligible repos and their pins, the checks and the lane modes are unchanged. A
+  change confined to the person list does not ask again. A grant given before this change stays valid.
+
+### Fixed
+
+- **A builder's question to the person now lands in the ledger** (#184; `hooks/session-launch-forward.sh`). An
+  implement run or lane that ends `blocked` on a person (`human:clarify`, or no kind, which is `human:intake`) writes
+  its question (or summary) to `<ledger>/<id>.question-<n>.md` and sets `blocked_on.question_path`, as the planner
+  already did. Only merge-forward and rework runs did it: a plain run recorded `question_path: null`,
+  `ledger.sh questions <id>` exited 1, and the orchestrator had to read the builder session's scratchpad.
+  `ledger.sh questions <id>` (`hooks/ledger-lanes.sh`) now serves any `human:*` block but `human:merge`, so a
+  `human:intake` question prints too.
+
+## [10.0.1] - 2026-12-09
+
+**A hotfix: lane merges stopped because the GitHub CLI 2.106 began printing a hint on stderr that `pr-watch.sh` read as part of its JSON.**
+
+### Fixed
+
+- **`pr-watch.sh` reads past the GitHub CLI's new stderr hint** (`hooks/pr-watch.sh`). gh 2.106 prints a "hint: … gh
+  event listen …" block on stderr after a PR read. pr-watch captured some reads with `2>&1`, so the hint landed in front
+  of the JSON, `jq` failed, and `pr-watch.sh state` died on every PR. That stopped every lane merge, because a merge
+  action's first step is `state`.
+  - Reads (`state`, `resolve`, the checks fallback, `threads`) now take stdout alone. When one fails, it runs again
+    for its stderr, with the hint lines dropped.
+  - The two posting calls (`comment`, `reply`) cannot run twice. They keep stdout and stderr together and print the
+    last line that is a bare URL.
+  - A test fake that prints the hint on every call, plus two mutants.
+- **The suite passes on macOS again** (`tests/smoke-plan-review.sh`). 10.0.0's "cut back under pipefail" mutant needs
+  a pipe that fails when `head` stops reading, as on Linux. On macOS `/bin/bash` 3.2 that pipe exits 0, so the mutant
+  was equivalent and smoke-macos failed. The mutant now runs only where a probe shows the pipe failing.
+
+## [10.0.0] - 2026-12-09
+
+**You decide four kinds of thing, and the orchestrator decides the rest. Single-lane mode runs as a driver script, and two ledger commands change their spelling, hence the major version.**
+
 ### Upgrade
 
+- **This is a major release:** two ledger commands changed. `supersede` takes its target as `--with <id2>`, since
+  `--by` now names who decided. And `drop`, `fold` and `supersede` need the person's signed form. A script or a habit
+  using the old spellings is refused with a message naming the new one.
 - Run `hefesto-setup.sh` again in each project, in a terminal, and reopen the lanes: it allows the delegable verbs'
   `--by orchestrator` form, keeps an ask rule on their `--reviewed-by-human` form, adds the asks for
   `ledger.sh autonomy grant` and `revoke`, and drops the old `unblock … --merge-sha` and `record … --rfc` asks.
@@ -136,15 +188,38 @@ it is what caught the hand-bumped era:
   Step 2 covers the wizard stuck after `Successfully updated marketplace` (macOS has no `timeout`), and the
   intro says not to open Claude in the hefesto folder itself, where a stray change makes the next upgrade stop.
 
+
 ### Fixed
 
-- **A builder's question to the person now lands in the ledger** (#184; `hooks/session-launch-forward.sh`). An
-  implement run or lane that ends `blocked` on a person (`human:clarify`, or no kind, which is `human:intake`) writes
-  its question (or summary) to `<ledger>/<id>.question-<n>.md` and sets `blocked_on.question_path`, as the planner
-  already did. Only merge-forward and rework runs did it: a plain run recorded `question_path: null`,
-  `ledger.sh questions <id>` exited 1, and the orchestrator had to read the builder session's scratchpad.
-  `ledger.sh questions <id>` (`hooks/ledger-lanes.sh`) now serves any `human:*` block but `human:merge`, so a
-  `human:intake` question prints too.
+- **Three HEF-61 follow-ups: the plan question file and an answered kind-1 clarification** (HEF-63,
+  autonomy-followups FR-001..006; `hooks/spec-root-lib.sh`, `hooks/plan-review-lib.sh`, `hooks/session-launch.sh`,
+  `hooks/ledger-autonomy.sh`). (1) The `human:plan-review` review tail was appended with `>>` to the question file
+  after it was placed under `.questions/`, following a link planted there in between. The launcher now composes the
+  tail first, and `plan_question_write` stages summary + tail in one open in the ledger folder before placement.
+  `prr_append_question_tail` is now `prr_question_tail_text`, which only prints. (2) Placement checked the folder and
+  then linked by path, so a `.questions` swapped for a link in between received the file. `plan_regular_place` now
+  links from inside a subshell pinned to the checked physical folder, then confirms that the name is the staged file
+  (`-ef`) and that the working directory, read by getcwd, is still that folder. On a mismatch it removes the link it
+  made and keeps the ledger copy. The cross-filesystem stage name is now 16 random hex digits from `/dev/urandom`
+  instead of `$$.$RANDOM`, and the file is created in one exclusive open. (3) An answered `### CLR-n … {kind: 1}`
+  heading was skipped as an answered record, so a block whose other questions were all `{kind: none}` was delegated.
+  A CLR heading tagged `{kind: 1}`, in any case or spacing, is now counted; other CLR headings are still skipped.
+  The board item counts nine findings but describes only these three. The other six need their text on the board
+  before they can be planned.
+
+### Known issues
+
+Two items were merged at their rework cap. Their reproduced findings are on the board, to be fixed in a 10.0.x
+release:
+- **HEF-62:** `lane-driver.sh` relays raw stderr from ledger and launcher calls in three places, and three tests are
+  missing.
+- **HEF-64:** the rest of HEF-61's and HEF-63's findings:
+  - an HTML-comment spelling that hides a kind-1 question;
+  - the wrapper check looks only at a command's first word;
+  - the 8,000-byte cut can land mid-tag;
+  - a race window that leaves a hard link in the worktree;
+  - test gaps;
+  - board text whose comment stripping silently drops the rest of an item.
 
 ## [9.6.1] - 2026-11-30
 

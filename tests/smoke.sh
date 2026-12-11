@@ -2929,6 +2929,7 @@ pw_head="$(git -C "$pw_repo" rev-parse HEAD)"; pw_other="$(git -C "$pw_repo" rev
 cat > "$pw_bin/gh" <<GHEOF
 #!/bin/bash
 echo "\$*" >> "$pw_log"
+[ -f "$pw_bin/hint" ] && printf 'hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:\n    gh event listen --resource https://github.com/acme/app/pull/7 --event com.github.pull_request.state.changed.v1\n' >&2
 case "\$*" in
   "auth status"*) exit 0 ;;
   "repo view --json owner,name") echo '{"owner":{"login":"acme"},"name":"app"}' ;;
@@ -2943,7 +2944,7 @@ case "\$*" in
                          cat "$pw_fx/checks.json"; exit 1 ;;
   "run view 99 --log-failed") seq 1 200 ;;
   "run view 98 --log-failed") echo "run 98 not found" >&2; exit 1 ;;
-  "api graphql"*) case "\$*" in *addPullRequestReviewThreadReply*) echo "\$*" >> "$pw_bin/posted"; echo '{"data":{"addPullRequestReviewThreadReply":{"comment":{"url":"https://x/reply"}}}}' ;; *) cat "$pw_fx/threads.json" ;; esac ;;
+  "api graphql"*) case "\$*" in *addPullRequestReviewThreadReply*) echo "\$*" >> "$pw_bin/posted"; echo 'https://x/reply' ;; *) cat "$pw_fx/threads.json" ;; esac ;;
   "api repos/acme/app/issues/7/comments --paginate --slurp") cat "$pw_fx/issue.json" ;;
   "pr comment 7 --body-file "*) cp "\${@: -1}" "$pw_bin/comment-body"; echo "https://x/comment" ;;
   *) echo "unexpected gh call: \$*" >&2; exit 3 ;;
@@ -3145,6 +3146,26 @@ pw_out="$(pw reply 7 --thread T1 --body-file "$pw_bin/body-bad" 2>&1)"; pw_rc=$?
 { [ "$pw_rc" -ne 0 ] && grep -qF 'gitleaks' <<<"$pw_out" && [ ! -s "$pw_bin/posted" ]; } || { bad "pr-watch reply must refuse a body gitleaks flags and post nothing (rc=$pw_rc)"; pw_fail=1; }
 pw_out="$(pw comment 7 --body-file "$pw_bin/body-ok" 2>&1)"; pw_rc=$?
 { [ "$pw_rc" -eq 0 ] && [ "$(tail -1 "$pw_bin/comment-body")" = '_hef.babysit_' ]; } || { bad "pr-watch comment must post the body with the marker as its last line (rc=$pw_rc)"; pw_fail=1; }
+# gh 2.106 prints a "hint: … gh event listen …" block on stderr after a PR read. pr-watch captured some reads with 2>&1,
+# so the hint landed in front of the JSON and `state` died on every PR, which stopped every lane merge (reported by a
+# production orchestrator lane, 2026-12-09). The fake now prints that hint on every call.
+pw_hint_case() { # → 0 when state, resolve, threads, comment and reply all read past the hint
+  touch "$pw_bin/hint"; local ok=0 o
+  pw_checks "$PW_PASS"; pw_view OPEN feature/x main "$pw_head" false CLEAN
+  [ "$(pw state 7 2>/dev/null | jq -r .verdict)" = mergeable ] || ok=1
+  o="$(pw resolve 7 2>/dev/null)"; jq -e '.number == 7' >/dev/null 2>&1 <<<"$o" || ok=1
+  o="$(pw threads 7 2>/dev/null)"; [ -n "$o" ] || ok=1
+  o="$(pw comment 7 --body-file "$pw_bin/body-ok" 2>/dev/null)"; [ "$(tail -1 <<<"$o")" = https://x/comment ] || ok=1
+  : > "$pw_bin/posted"; o="$(pw reply 7 --thread T1 --body-file "$pw_bin/body-ok" 2>/dev/null)"; [ "$(tail -1 <<<"$o")" = https://x/reply ] || ok=1
+  rm -f "$pw_bin/hint"; return "$ok"
+}
+pw_hint_case || { bad "pr-watch with gh's stderr hint: state, resolve, threads, comment and reply must read past it (gh 2.106)"; pw_fail=1; }
+for pw_m in 's/,headRefName,baseRefName,headRefOid 2>\/dev\/null) \\$/,headRefName,baseRefName,headRefOid 2>\&1) \\/' \
+            's/^gh_url() { grep -E .*$/gh_url() { printf "%s" "$1"; }/'; do
+  sed "$pw_m" "$PW" > "$pw_bin/pw-mut.sh"
+  if cmp -s "$pw_bin/pw-mut.sh" "$PW"; then bad "pr-watch hint mutation did not apply: $pw_m"; pw_fail=1
+  elif PW_BIN="$pw_bin/pw-mut.sh" pw_hint_case; then bad "mutation survived: a gh hint read with its stderr ($pw_m)"; pw_fail=1; fi
+done; rm -f "$pw_bin/pw-mut.sh"
 # a post leaves no temp dir behind: tmpd's own cleanup entry was made inside $(…) and lost (2026-10-30)
 pw_tq="$(mktemp -d)"; pw_out="$(export TMPDIR="$pw_tq"; pw comment 7 --body-file "$pw_bin/body-ok" 2>&1)"; pw_rc=$?
 { [ "$pw_rc" -eq 0 ] && [ -z "$(ls -A "$pw_tq")" ]; } || { bad "pr-watch comment must remove its temp dir (rc=$pw_rc, left: $(ls -A "$pw_tq" | head -3 | tr '\n' ' '))"; pw_fail=1; }

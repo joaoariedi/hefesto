@@ -265,7 +265,9 @@ INTEG="$(jq -r .integration <<<"$BM")"; PROT="$(jq -r '.protected | join(", ")' 
 PR_BASE_RULE=""; "$LEDGER" branches --configured 2>/dev/null && PR_BASE_RULE="Open the PR against $INTEG (gh pr create --base $INTEG). "
 # HEF-30 FR-001/FR-010: merge_by resolved by the helper (auto only under a person's matching grant); a refusal stops
 # the launch — never read as "person"
-MBY=person; case "$ROLE" in verify|deploy) MBY="$("$LEDGER" merge-by)" || die "session-launch $ROLE $ID: ledger.sh merge-by failed (see above) — fix orchestrate.merge_by" ;; esac
+# HEF-65 FR-006: resolved for THIS entry — auto only when the grant pins its repo, so a verify pass on a repo the
+# person merges blocks human:merge at once
+MBY=person; case "$ROLE" in verify|deploy) MBY="$("$LEDGER" merge-by --entry "$ID")" || die "session-launch $ROLE $ID: ledger.sh merge-by failed (see above) — fix orchestrate.merge_by" ;; esac
 cd "$CALLER_PWD" || die "session-launch: cannot return to $CALLER_PWD"
 # The worktree is derived, never taken from the entry (a ledger field is sandbox-writable): the recorded value
 # must be the derived one, and it is entered only after wt_branch has checked its git pointer.
@@ -369,9 +371,10 @@ case "$ROLE" in
                # HEF-61 (owner's decision (c) on code review F14, Amendment A1 group H): under the spec folder, so a
                # block whose every question is {kind: none} can be answered by the orchestrator (the classifier reads
                # only a question file inside spec_dir); with no spec folder yet, the ledger folder (always asked)
-               QF="$(plan_question_write "$("$LEDGER" show "$ID")" "$SO" "$TOP" "$("$LEDGER" dir)")" || QF=""
-               # HEF-21 FR-009: the review rounds and the open findings, inside the 8,000 bytes `ledger.sh questions` shows
-               [ -z "$QF" ] || [ "$K" != human:plan-review ] || prr_append_question_tail "$QF" "$WT" "$(spec_dir_abs "$("$LEDGER" show "$ID")" "$TOP")"
+               # HEF-21 FR-009: the review rounds and the open findings, inside the 8,000 bytes `ledger.sh questions` shows —
+               # composed first and staged with the summary, never appended to the placed file (HEF-63)
+               QT=""; [ "$K" != human:plan-review ] || QT="$(prr_question_tail_text "$SO" "$WT" "$(spec_dir_abs "$("$LEDGER" show "$ID")" "$TOP")")"
+               QF="$(plan_question_write "$("$LEDGER" show "$ID")" "$SO" "$TOP" "$("$LEDGER" dir)" "$QT")" || QF=""
                "$LEDGER" block "$ID" --kind "$K" ${QF:+--question "$QF"} >/dev/null || exit 1 ;;
       *)       "$LEDGER" show "$ID"; die "session-launch plan $ID: the planner reported outcome 'failed' (exit $RC) — phase stays intake; ledger.sh next --stage plan will pick it up again and the planner resumes from what was recorded" ;;
     esac ;;
@@ -579,6 +582,15 @@ EOF
     fi
     # HEF-30 FR-010 (D4b): under resolved auto, a hand merge is recorded, then the merge helper runs before any
     # babysitter — merged (0) or skipped to human:merge (2) launches nothing; blocked (3) or pending (4) babysits
+    # HEF-65: an entry verified while its repo was pinned stays at pr UNBLOCKED; once merge-by --entry resolves person
+    # for it (the repo turned person, a grant revoked) nothing above records a person's hand merge — record it here
+    if [ "$MBY" != auto ] && [ "$DRY" != 1 ] && [ -z "$(jq -r '.blocked_on.kind // empty' <<<"$E")" ]; then
+      # only a recorded merge short-circuits: open (5) or unreadable (1) babysits as before
+      if "$LEDGER" automerge "$ID" --if-merged >/dev/null 2>&1; then
+        echo "session-launch deploy $ID: PR #$PRN was merged by hand — recorded, phase merged; nothing to babysit" >&2
+        [ "$MODE" != prepare ] || echo "done: PR #$PRN is merged — recorded, nothing to prepare"; "$LEDGER" show "$ID"; exit 0
+      fi
+    fi
     if [ "$MBY" = auto ] && [ "$DRY" != 1 ]; then AMRC=0; "$LEDGER" automerge "$ID" --if-merged >&2 || { "$LEDGER" automerge "$ID" --before-babysit >&2 || AMRC=$?; }
       case "$AMRC" in 0|2) [ "$MODE" != prepare ] || echo "done: $ID — the auto-merge pass recorded it; nothing to prepare"; "$LEDGER" show "$ID"; exit 0 ;; 3|4) ;; *) exit 1 ;; esac; fi
     [ "$CAP_HIT" = 0 ] || [ "$MODE" != run ] || die "$CAP_MSG"

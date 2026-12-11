@@ -327,16 +327,75 @@ pr_case_e2e() {
 }
 x_fail=0; pr_case_e2e
 [ "$x_fail" = 0 ] && ok "a fake planner driving the real helper: revise ×3 → approve reaches tasks; a decision and the cap block human:plan-review with the review log in the question (FR-010 a–c, FR-009)"
-pr_mut "FR-009 the question tail dropped from transcribe" session-launch.sh 's/|| prr_append_question_tail "\$QF"/|| : "$QF"/' pr_case_e2e
-pr_mut "autonomy-policy/FR-007 the question file back in the ledger folder" spec-root-lib.sh 's/qd="\$sd\/.questions" || qd=""/qd="" || qd=""/' pr_case_e2e
+# autonomy-followups/FR-001: the tail reaches the file only as plan_question_write's 5th argument (HEF-63)
+pr_mut "FR-009 the question tail dropped from transcribe" session-launch.sh 's/ dir)" "\$QT")" || QF=""/ dir)")" || QF=""/' pr_case_e2e
+pr_mut "autonomy-policy/FR-007 the question file back in the ledger folder" spec-root-lib.sh 's/qd="\$sd\/.questions" || { qd=""; qp=""; }/qd="" || { qd=""; qp=""; }/' pr_case_e2e
+
+# --- HEF-63: the tail is staged with the summary, inside the budget; nothing appends to the placed file ----------------
+# autonomy-followups/FR-001
+head_ "the plan-review question file: summary + tail written before placement, ≤ 8,000 bytes; no append to it (HEF-63, autonomy-followups/FR-001)"
+pr_rounds_of() { # repo n width — n REVISE_PLAN rounds, each with a findings line of <width> zeros (also used by (h) below)
+  local i; for i in $(seq "$2"); do printf "%0${3}d\n" 0 > "$1/.specify/specs/pr/.review-findings.md"
+    pr_h "$1" --spec-dir .specify/specs/pr --verdict REVISE_PLAN --findings-file .specify/specs/pr/.review-findings.md >/dev/null; done
+}
+pr_qtw() { # repo outcome-JSON → the path the launcher's two calls place: the tail composed first, staged with the summary
+  local h="${PR_HOOKS:-$REPO/hooks}"; mkdir -p "$1/ld"
+  # shellcheck disable=SC1091  # the real libs or a mutant's mirror
+  ( . "$h/plan-review-lib.sh" && . "$h/spec-root-lib.sh" || exit 1
+    plan_question_write "$(jq -nc --arg w "$1" '{id: "HEF-9", worktree: $w, spec_dir: ".specify/specs/pr"}')" "$2" "$1" "$1/ld" \
+      "$(prr_question_tail_text "$2" "$1" "$1/.specify/specs/pr")" ) 2>/dev/null
+}
+pr_case_budget() {
+  local t qf; t="$(pr_repo)"
+  pr_h "$t" --spec-dir .specify/specs/pr --person-input review >/dev/null   # an unbounded person review holds 20 rounds
+  pr_rounds_of "$t" 20 3700
+  qf="$(pr_qtw "$t" "$(jq -nc --arg s "$(printf 'é%.0s' $(seq 2000))" '{summary: $s}')")"
+  [ "${qf#"$t/.specify/specs/pr/.questions/"}" != "$qf" ] && [ "$(wc -c < "$qf")" -le 8000 ] && grep -qF '## Round 20' "$qf" \
+    && [ "$(tail -n 1 "$qf" | cut -c 1-10)" = 'Full log: ' ] \
+    || { bad "autonomy-followups/FR-001 (a) a 4,000-byte summary + 20 rounds: the placed file holds the tail, ≤ 8,000 bytes (got '$qf', $(wc -c < "$qf" 2>&1) bytes)"; x_fail=1; }
+  rm -rf "$t/ld" "$t/.specify/specs/pr/.questions"; qf="$(pr_qtw "$t" "$(jq -nc --arg s "$(printf 'x%.0s' $(seq 7500))" '{summary: $s}')")"
+  [ -f "$qf" ] && [ "$(wc -c < "$qf")" -le 8000 ] \
+    || { bad "autonomy-followups/FR-001 (b) a 7,500-byte summary: the placed file stays ≤ 8,000 bytes (got '$qf', $(wc -c < "$qf" 2>&1) bytes)"; x_fail=1; }
+  # verify F3: four-byte characters — 1,990 leave the tail a budget <= 0, 2,000 are 8,000 bytes before jq's newline
+  local c; for c in 1990 2000; do
+    rm -rf "$t/ld" "$t/.specify/specs/pr/.questions"; qf="$(pr_qtw "$t" "$(jq -nc --arg s "$(printf '\360\235\220\261%.0s' $(seq "$c"))" '{summary: $s}')")"
+    [ -f "$qf" ] && [ "$(wc -c < "$qf")" -le 8000 ] \
+      || { bad "autonomy-followups/FR-001 (c) a $c-character four-byte summary: the placed file stays ≤ 8,000 bytes (got '$qf', $(wc -c < "$qf" 2>&1) bytes)"; x_fail=1; }
+  done
+  # verify of rework 1, F1: a 100,000-byte summary is cut to 8,000 bytes and placed, never refused (main wrote it whole)
+  rm -rf "$t/ld" "$t/.specify/specs/pr/.questions"; qf="$(pr_qtw "$t" "$(jq -nc --arg s "$(head -c 100000 /dev/zero | tr '\0' y)" '{summary: $s}')")"
+  [ -f "$qf" ] && [ "$(wc -c < "$qf")" -eq 8000 ] \
+    || { bad "autonomy-followups/FR-001 (d) a 100,000-byte summary: placed, cut to exactly 8,000 bytes (got '$qf', $(wc -c < "$qf" 2>&1) bytes)"; x_fail=1; }
+  rm -rf "$t"
+}
+x_fail=0; pr_case_budget
+[ "$x_fail" = 0 ] && ok "the tail is staged with the summary: 20 rounds and a 4,000-byte summary placed ≤ 8,000 bytes, a 7,500-byte summary too (autonomy-followups/FR-001)"
+pr_mut "autonomy-followups/FR-001 the byte budget ignores the summary" plan-review-lib.sh 's/7600 - /76000 - /' pr_case_budget
+pr_mut "autonomy-followups/FR-001 the staged text not capped at 8,000 bytes" spec-root-lib.sh 's/ | head -c 8000 > "\$f"/ > "$f"/' pr_case_budget
+# The mutant differs from the code only where a builtin printf writing past head's 8,000 bytes fails the pipe (SIGPIPE,
+# as on Linux). On macOS /bin/bash 3.2 that pipe exits 0, so there the mutant is equivalent (CI smoke-macos, #243).
+# On macOS the pipe is a race: it failed in one run and not in the next (CI smoke-macos on #249, the mutant "survived"
+# after the probe said it would not). So the mutant runs only where the pipe fails every time, ten out of ten.
+pr_pipe_fails=1; pr_big="$(head -c 100000 /dev/zero | tr '\0' y)"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if ( set -o pipefail; printf '%s' "$pr_big" | head -c 8000 >/dev/null ) 2>/dev/null; then pr_pipe_fails=0; break; fi
+done; unset pr_big
+if [ "$pr_pipe_fails" = 1 ] && [ "$(uname -s)" != Darwin ]; then
+  pr_mut "autonomy-followups/FR-001 the cut back under pipefail (a long summary refused)" spec-root-lib.sh 's/( set -C +o pipefail; printf/( set -C -o pipefail; printf/' pr_case_budget
+else ok "the cut-under-pipefail mutant is equivalent or a race on this platform (the pipe does not fail every time) — not run"; fi
+pr_case_noappend() { # autonomy-followups/FR-001: no append to the question file remains in the launcher or its lib
+  local h="${PR_HOOKS:-$REPO/hooks}" hit
+  hit="$(grep -nE 'prr_append_question_tail|>>[[:space:]]*"\$QF"' "$h/session-launch.sh" "$h/plan-review-lib.sh" 2>&1)"
+  [ -z "$hit" ] || { bad "autonomy-followups/FR-001: nothing may append to the placed question file — found: $(head -c 300 <<<"$hit")"; x_fail=1; }
+}
+x_fail=0; pr_case_noappend
+[ "$x_fail" = 0 ] && ok "no prr_append_question_tail and no >> \"\$QF\" in session-launch.sh or plan-review-lib.sh (autonomy-followups/FR-001)"
+pr_mut "autonomy-followups/FR-001 the old post-placement append re-added" session-launch.sh \
+  's/ dir)" "\$QT")" || QF=""$/ dir)" "$QT")" || QF=""; [ -z "$QF" ] || prr_append_question_tail "$QF" "$WT" ""/' pr_case_noappend
 
 # --- (h) the question tail's skip paths and its byte budget (FR-009) --------------------------------------------------
 head_ "prr_question_tail: a note for a symlink or an outside spec dir, nothing without a log, inside 8,000 bytes (FR-009)"
 pr_tail() { bash -c '. "$1"; shift; prr_question_tail "$@"' _ "${PR_HOOKS:-$REPO/hooks}/plan-review-lib.sh" "$@"; }
-pr_rounds_of() { # repo n width — n REVISE_PLAN rounds, each with a findings line of <width> zeros
-  local i; for i in $(seq "$2"); do printf "%0${3}d\n" 0 > "$1/.specify/specs/pr/.review-findings.md"
-    pr_h "$1" --spec-dir .specify/specs/pr --verdict REVISE_PLAN --findings-file .specify/specs/pr/.review-findings.md >/dev/null; done
-}
 pr_case_h() {
   local t o qf; t="$(pr_repo)"
   [ -z "$(pr_tail "$t" "$t/.specify/specs/pr" 7000)" ] || { bad "FR-009 (h) no log → nothing appended, not even a note"; x_fail=1; }
@@ -349,11 +408,16 @@ pr_case_h() {
   qf="$t/q.md"; printf 'é%.0s' $(seq 2000) > "$qf"
   pr_tail "$t" "$t/.specify/specs/pr" "$(( 7600 - $(wc -c < "$qf") ))" >> "$qf"
   [ "$(wc -c < "$qf")" -le 8000 ] && grep -qF '## Round 20' "$qf" || { bad "FR-009 (h) 20 rounds + a 2,000-é summary stay ≤ 8,000 bytes with the rounds shown (got $(wc -c < "$qf") bytes)"; x_fail=1; }
+  # HEF-63 verify F3 (autonomy-followups/FR-001): a budget the headers and the Full log line cannot fit prints nothing
+  o="$(pr_tail "$t" "$t/.specify/specs/pr" -361)"; [ -z "$o" ] || { bad "FR-009 (h) a budget <= 0 prints nothing (got $(printf '%s' "$o" | wc -c) bytes)"; x_fail=1; }
+  o="$(pr_tail "$t" "$(mktemp -d)" 10)"; [ -z "$o" ] || { bad "FR-009 (h) a note longer than the budget is not printed: '$o'"; x_fail=1; }
   rm -rf "$t"
 }
 x_fail=0; pr_case_h
 [ "$x_fail" = 0 ] && ok "the question tail: one note for a symlinked log or an outside spec dir, nothing without a log, ≤ 8,000 bytes with 20 rounds and a multibyte summary (FR-009)"
 pr_mut "FR-009 the byte budget cut dropped" plan-review-lib.sh 's/head -c "\$left"/cat/g' pr_case_h
+pr_mut "autonomy-followups/FR-001 a budget <= 0 still prints the headers" plan-review-lib.sh 's/\[ "\$left" -gt 0 \] || return 0/[ "$left" -gt 0 ] || left=0/' pr_case_h
+pr_mut "autonomy-followups/FR-001 a note ignores the budget" plan-review-lib.sh 's/ -gt "\$3" \] || printf/ -gt 99999 ] || printf/' pr_case_h
 rm -rf "$pr_bin" "$pr_cfg"
 
 # --- FR-011 the docs name the key, the subcommand, the lib and the log --------------------------------------------------
