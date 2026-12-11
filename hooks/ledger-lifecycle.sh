@@ -207,8 +207,12 @@ refile_merge_actions() { # $1 id, $2 a jq status filter → the aids of the entr
   # line; rc 1 (the message on stderr) on an unreadable or empty action file, or one whose .aid is not its own file name — never
   # read as "none found" (constitution 5). The writes go to the file the .aid names, so the whole list is checked here,
   # before the caller's first write (HEF-66 review: a per-aid check inside the write loop refused after a write)
-  set -- "$1" "$2" "$DIR"/actions/*.json; [ -f "${3:-}" ] || return 0
+  set -- "$1" "$2" "$DIR"/actions/*.json
+  # no match leaves the pattern itself, which names nothing; a first match that is a directory or a broken link is
+  # refused below, never read as "no actions" (HEF-66 verify round 2, F1: `[ -f "$3" ] || return 0` skipped them all)
+  [ -e "$3" ] || [ -L "$3" ] || return 0
   local id="$1" st="$2" rows f m a; shift 2
+  for f in "$@"; do [ -f "$f" ] || { echo "ledger record $id: $f is not a regular file (a directory or a broken link) — repair or remove it" >&2; return 1; }; done
   # by .entry, never the file glob <id>-A*: that also matches an entry X-1-A7's actions (plan round 1, finding 2).
   # One row per JSON value read, matched or not: an empty or whitespace-only file yields none and exit 0 from jq, so a
   # file with no row is refused below — never read as "no actions" (HEF-66 verify round 1, US3 #10 / FR-005)
@@ -230,10 +234,23 @@ refile_preconditions() { # $1 entry JSON, $2 from, $3 to — the refusals the lo
   t=$(refile_merge_actions "$ID" '.status == "taken"') || exit 1
   [ -z "$t" ] || die "ledger record $ID: the merge action ${t//$'\n'/, } is taken — stop it first (ledger.sh action stop <aid> …): it runs its checks in the $2 clone"
 }
+refile_approvals_ok() { # $1 id, $2 aids one per line → rc 1 (the message on stderr) when an approval record the withdrawal
+  # would consume is unreadable or not one JSON object: store_consume dies on it, so a later aid's bad record refused
+  # after an earlier aid was withdrawn (HEF-66 verify round 2, F2 / FR-005). Every record is checked before the first
+  # write; an absent one is no approval, an unreadable one is never read as none (constitution 5).
+  local a p
+  while IFS= read -r a; do
+    [ -n "$a" ] || continue; p="$(store_dir)/$a.json"
+    [ -e "$p" ] || [ -L "$p" ] || continue
+    { [ -f "$p" ] && [ -r "$p" ] && jq -se 'length == 1 and (.[0] | type == "object")' "$p" >/dev/null 2>&1; } \
+      || { echo "ledger record $1: the approval of $a ($p) is unreadable or not one JSON object — repair or remove it" >&2; return 1; }
+  done <<<"$2"
+}
 refile_withdraw_merges() { # $1 id, $2 reason → withdraws the entry's pending/approved merge actions and consumes each
   # approval (op_withdraw_pending's shape); prints their aids, comma-separated
   local aids a j out=""
   aids=$(refile_merge_actions "$1" '.status == "pending" or .status == "approved"') || exit 1
+  refile_approvals_ok "$1" "$aids" || exit 1
   # one aid per line, never word-split; each is its own file's name (checked by refile_merge_actions, before this write)
   while IFS= read -r a; do
     [ -n "$a" ] || continue
