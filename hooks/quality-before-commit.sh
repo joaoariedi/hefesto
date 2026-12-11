@@ -200,6 +200,9 @@ DG_PARENTS="HEAD $DG_MERGE"
 dg_from_merge() { # $1 path → 0 when its STAGED blob is a MERGE_HEAD commit's copy: the base's file, not this commit's
   local idx p; [ -n "$DG_MERGE" ] || return 1
   idx="$(git -C "$CWD" rev-parse -q --verify ":$1" 2>/dev/null)" || return 1
+  # ...and the working tree holds that same blob: the gates measure the working tree, and `git commit -a` records it,
+  # so a merged-in index copy with a grown working-tree file must still be judged (HEF-68 code review, F1)
+  [ "$(git -C "$CWD" hash-object -- "$CWD/$1" 2>/dev/null || true)" = "$idx" ] || return 1
   for p in $DG_MERGE; do
     [ "$(git -C "$CWD" rev-parse -q --verify "$p:$1" 2>/dev/null || true)" = "$idx" ] && return 0
   done
