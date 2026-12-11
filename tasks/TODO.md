@@ -889,6 +889,18 @@ through commands, never by parsing ledger files or column files. Most of it exis
   narrated events as JSON lines.
 - `docs/hooks.md` documents these as the stable read contract, with a version field in each output.
 
+**Added by the owner's decisions of 2026-12-11 (HEF-74's category guide and "always current"):**
+- `status-board.sh --json` also carries each item's `subject` (and sub-subject), `size`, and the person it waits on.
+  The subjects, their order of dispatch and the rule that places an item come from a new `subjects` block of the
+  board config; an item no rule places is reported as unplaced, never guessed.
+- `ledger.sh lanes --json` reports, per lane and for the orchestrator: name, role, whether its session is running,
+  the entry and stage it holds, since when, and whether the claim is stale or its lease dead.
+- `ledger.sh branches --json` gains, per repository, the version and head of each environment branch and the commits
+  it is ahead of the final one.
+- `ledger.sh watch --json` prints one line per change (an entry, an action, a run's start or end, a lane's state, a
+  board file) and keeps running, so a UI follows the pipeline without polling every file. Every read output carries
+  the time of its data.
+
 **Done when:**
 - A board with glyph categories and P-levels round-trips through `--json` with every item's category and priority.
 - `decisions --json` lists a plan approval, a merge and a pending action, each with its kind and its command.
@@ -920,6 +932,34 @@ This item tracks the work on the framework's board; the code lives in the UI's o
 
 **Later, each its own item:** signing from the browser; spoken status and a sound on a pending decision; a city view
 of the repository and its documents.
+
+**Category guide (owner decision 2026-12-11):** the structure of a production board's published status page is the
+reference for how the UI groups and orders work. The UI reproduces it from live data, so that page no longer has to
+be built by hand.
+- **Subjects.** Every item belongs to one subject, and a subject may have sub-subjects. The reference set is:
+  Features (the product owner's requests), Security (access and hardening; backup and recovery; data integrity),
+  Maintainability, Performance, Observability, Infrastructure, Bugs, Docs and process, Product and UX polish. The set
+  and the rule that places an item in a subject come from the board's config, never from the UI's code.
+- **Dispatch order.** The board states the order subjects are worked in (the reference: Features, then Bugs and Data
+  integrity together, then Maintainability, then the rest as equals). The UI shows that order, and inside a subject
+  orders by priority. It is the same order `ledger next` uses (HEF-40).
+- **Subjects at a glance:** one row per subject with its status pill, a status mix bar, and counts for Total, Opened
+  (queued or planning), Blocked (waits for a person), Building (implement, verify or PR), Releasing (merged, not yet
+  in the final environment) and Done, plus the work left as hours and sessions from each item's size (S, M, L, XL;
+  an unsized item is counted as M and flagged).
+- **Releases now:** per repository, the version on each environment branch, how many commits it is ahead of the
+  final one, and how many items sit there.
+- **Waiting for an answer:** grouped by who must answer, each row with its kind (question, decision, merge, answer)
+  and its age, oldest first.
+- **Each subject's section:** one line per item (id, title, status, version, request, approval, priority and size)
+  that unfolds to the item's text, PRs and board position; then a folded backlog and a folded history.
+
+**Always current (owner decision 2026-12-11):** the UI shows the running pipeline as it is now, never a snapshot.
+- **The orchestrator and every lane** are always on screen: the lane's name and role, idle or working, the item and
+  stage it holds, since when, and a mark when a claim is older than the board's stale threshold or its lease is dead.
+- A change in the ledger, an action, a run's stream or the board's files reaches the open page within a few seconds,
+  with no reload. The page states the time of its data, and says so plainly when it has lost its source.
+- A lane or orchestrator session that is not running is shown as not running, not as idle.
 
 **Screens (owner decision 2026-12-11):** the UI is used on desktop, tablet and phone, so responsiveness is planned
 from the first version, not added later. The repository is `hefesto-ui`.
