@@ -186,6 +186,19 @@ if [ "$(id -u)" != 0 ]; then
   chmod 600 "$rr_st/X-16-A2.json"
 fi
 printf '{' > "$rr_st/X-16-A2.json"   # left corrupt for M15
+# HEF-66 verify round 3: an actions folder it cannot list, an approval store it cannot enter — refused, never read as
+# none (F1, F2); an entry whose .prs is malformed — refused before the withdrawal, not after it (F1 of state/spec)
+if [ "$(id -u)" != 0 ]; then
+  rr_entry X-17 fleet; rr_act X-17-A1 X-17 merge taken 1; chmod 300 "$rr_ld/actions"
+  rr_refused "an actions folder it cannot list" "actions is not a folder this user can read" record X-17 --repo security "${rr_sign[@]}"
+  chmod 700 "$rr_ld/actions"; rr_act X-17-A1 X-17 merge approved 1; chmod 000 "$rr_st"
+  rr_refused "an approval store it cannot enter" "is not a folder this user can read" record X-17 --repo security "${rr_sign[@]}"
+  chmod 700 "$rr_st"
+  jq -e '.status == "approved"' "$rr_ld/actions/X-17-A1.json" >/dev/null 2>&1 || { bad "X-17-A1 must stay approved after the store refusal (FR-005)"; x_fail=1; }
+  rm -f "$rr_ld/actions/X-17-A1.json" "$rr_st/X-17-A1.json"
+fi
+rr_entry X-18 fleet '.pr = {url: "u"} | .prs = {a: 1}'; rr_act X-18-A1 X-18 merge approved 1
+rr_refused "an entry whose .prs is malformed" "is malformed) — nothing written" record X-18 --repo security "${rr_sign[@]}"
 # the in-repo board: no repos map, so --repo is refused there (its own ledger)
 rr_in() { (cd "$rr_t/inrepo" && env -u HEFESTO_WORKER -u CLAUDE_CODE_SESSION_ID -u HEFESTO_LAUNCHER -u HEFESTO_TRUSTED_TOP -u HEFESTO_TRUSTED_BOARD \
   -u HEFESTO_LEDGER_DIR bash "$REPO/hooks/ledger.sh" "$@" </dev/null); }
@@ -194,14 +207,16 @@ cp "$(sld "$rr_t/inrepo")/X-8.json" "$rr_t/x8.before"
 rr_o="$(rr_in record X-8 --repo security "${rr_sign[@]}" 2>&1)" && { bad "--repo on an in-repo board must be refused (FR-002)"; x_fail=1; }
 grep -qF "the board is in-repo" <<<"$rr_o" || { bad "the in-repo refusal must say the board is in-repo — got: $(head -c 300 <<<"$rr_o")"; x_fail=1; }
 cmp -s "$(sld "$rr_t/inrepo")/X-8.json" "$rr_t/x8.before" || { bad "the in-repo refusal must leave X-8 byte-identical (FR-005)"; x_fail=1; }
-[ "$x_fail" -eq 0 ] && ok "an unknown or empty name, the unsigned and the delegated form, a worker, a stage lane, --branch beside --repo, the same repo, a closed entry, an owned entry (its approval unconsumed), a taken merge action, an action .aid that splits or names another entry's file, an unreadable or empty action file, a directory or broken link as the first action file, a later action's corrupt, empty or unreadable approval and an in-repo board are each refused with their own message, nothing written (ledger-repo-refile/FR-002 ledger-repo-refile/FR-003 ledger-repo-refile/FR-004 ledger-repo-refile/FR-005)"
+[ "$x_fail" -eq 0 ] && ok "an unknown or empty name, the unsigned and the delegated form, a worker, a stage lane, --branch beside --repo, the same repo, a closed entry, an owned entry (its approval unconsumed), a taken merge action, an action .aid that splits or names another entry's file, an unreadable or empty action file, a directory or broken link as the first action file, a later action's corrupt, empty or unreadable approval, an actions folder or approval store it cannot read, a malformed entry and an in-repo board are each refused with their own message, nothing written (ledger-repo-refile/FR-002 ledger-repo-refile/FR-003 ledger-repo-refile/FR-004 ledger-repo-refile/FR-005)"
 
 # --- FR-012: the docs name the form where a person and the orchestrator look for it -----------------------------------------
 head_ "ledger-repo-refile: the CHANGELOG, hooks.md, install.md and the orchestrator name the re-file (HEF-66 FR-012)"
 x_fail=0
 # ledger-repo-refile/FR-012
 rr_docs() { # rr_docs <repo root> → one line per doc that does not name the form (empty: all do)
-  local u; u="$(sed -n '/^## \[Unreleased\]/,/^## \[[0-9]/p' "$1/CHANGELOG.md")"
+  # [Unreleased] through the release before HEF-66 (10.0.1), never "the next heading": a release cut moves the entry
+  # under its own version heading and must not fail its own suite
+  local u; u="$(sed -n '/^## \[Unreleased\]/,/^## \[10\.0\.1\]/p' "$1/CHANGELOG.md")"
   { grep -qF 'HEF-66' <<<"$u" && grep -qF -- '--repo <name> --reviewed-by-human' <<<"$u"; } || echo "CHANGELOG.md [Unreleased]: no HEF-66 entry naming the --repo form"
   grep -qF 'record <id> --repo <name>' "$1/docs/hooks.md" && grep -qF 're-record with `--worktree`/`--branch`/`--spec-root`' "$1/docs/hooks.md" \
     || echo "docs/hooks.md: the ledger.sh row does not name record <id> --repo <name> and what it keeps"
@@ -279,6 +294,9 @@ rmdir "$rr_ld/actions/00-A1.json"; rm -f "$rr_ld/actions/X-9-A1.json" "$rr_st/X-
 rr_mutant M15 "$rr_lcy" '/^refile_withdraw_merges()/,/^}/{/refile_approvals_ok/d;}'
 RR_O="$(rr record X-16 --repo security "${rr_sign[@]}" 2>&1)" && { bad "M15: the corrupt approval must still end the re-file non-zero"; x_fail=1; }
 jq -e '.status == "withdrawn"' "$rr_ld/actions/X-16-A1.json" >/dev/null 2>&1 || { bad "mutation survived (M15): X-16-A1 was not withdrawn before X-16-A2's corrupt approval refused"; x_fail=1; }
+rr_mutant M16 "$rr_lcy" '/^refile_preconditions()/,/^}/{/refile_entry_build/d;/is malformed/d;}'
+RR_O="$(rr record X-18 --repo security "${rr_sign[@]}" 2>&1)" && { bad "M16: the malformed entry must still end the re-file non-zero"; x_fail=1; }
+jq -e '.status == "withdrawn"' "$rr_ld/actions/X-18-A1.json" >/dev/null 2>&1 || { bad "mutation survived (M16): X-18-A1 was not withdrawn before the entry build refused"; x_fail=1; }
 RR_LG=""
-[ "$x_fail" -eq 0 ] && ok "fifteen mutants each flip their own outcome: a directory first read as no actions, a write before a later approval's refusal, an unknown name, the unsigned form, a worker, a kept verified head, a kept approved action, an owned entry, a taken action moved (then named by the re-read), both removed, --branch beside --repo, the same repo, another entry's action withdrawn by the glob, by a foreign .aid, and an empty action file read as none (ledger-repo-refile/FR-011)"
+[ "$x_fail" -eq 0 ] && ok "sixteen mutants each flip their own outcome: a directory first read as no actions, a write before a later approval's refusal, a write before the entry build's refusal, an unknown name, the unsigned form, a worker, a kept verified head, a kept approved action, an owned entry, a taken action moved (then named by the re-read), both removed, --branch beside --repo, the same repo, another entry's action withdrawn by the glob, by a foreign .aid, and an empty action file read as none (ledger-repo-refile/FR-011)"
 rm -rf "$rr_t"

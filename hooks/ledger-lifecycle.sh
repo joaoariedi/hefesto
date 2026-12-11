@@ -203,10 +203,18 @@ refile_args_ok() { # record's arguments → dies unless they are one --repo and 
     --by|--decision-kind) shift ;; --reviewed-by-human) ;;
     *) die "ledger record $ID: --repo stands alone — a re-file is one signed decision (got $1)" ;; esac; [ $# -eq 0 ] || shift; done
 }
+refile_dir_ok() { # $1 id, $2 a folder → rc 1 (the message on stderr) when it exists but is no folder it can list and
+  # enter; an absent folder holds nothing. Its contents read as missing otherwise (constitution 5).
+  [ -e "$2" ] || [ -L "$2" ] || return 0
+  [ -d "$2" ] && [ -r "$2" ] && [ -x "$2" ] && return 0
+  echo "ledger record $1: $2 is not a folder this user can read — repair its permissions" >&2; return 1
+}
 refile_merge_actions() { # $1 id, $2 a jq status filter → the aids of the entry's merge actions in that status, one per
   # line; rc 1 (the message on stderr) on an unreadable or empty action file, or one whose .aid is not its own file name — never
   # read as "none found" (constitution 5). The writes go to the file the .aid names, so the whole list is checked here,
   # before the caller's first write (HEF-66 review: a per-aid check inside the write loop refused after a write)
+  # a folder it cannot list leaves the glob unmatched: refused, never read as "no actions" (HEF-66 verify round 3, F1)
+  refile_dir_ok "$1" "$DIR/actions" || return 1
   set -- "$1" "$2" "$DIR"/actions/*.json
   # no match leaves the pattern itself, which names nothing; a first match that is a directory or a broken link is
   # refused below, never read as "no actions" (HEF-66 verify round 2, F1: `[ -f "$3" ] || return 0` skipped them all)
@@ -233,12 +241,24 @@ refile_preconditions() { # $1 entry JSON, $2 from, $3 to — the refusals the lo
   [ "$2" != "$3" ] || die "ledger record $ID: already filed under $3 — nothing to re-file"
   t=$(refile_merge_actions "$ID" '.status == "taken"') || exit 1
   [ -z "$t" ] || die "ledger record $ID: the merge action ${t//$'\n'/, } is taken — stop it first (ledger.sh action stop <aid> …): it runs its checks in the $2 clone"
+  # the entry is built once here, before any write: a malformed .pr/.prs/.events refused after the withdrawal had
+  # already withdrawn actions and consumed approvals (HEF-66 verify round 3, F1 / FR-005). The real build after the
+  # withdrawal differs only in its note, a string.
+  refile_entry_build "$1" "$2" "$3" "" >/dev/null 2>&1 \
+    || die "ledger record $ID: cannot build the re-filed entry (its .pr, .prs or .events is malformed) — nothing written"
+}
+refile_entry_build() { # $1 entry JSON, $2 from, $3 to, $4 the event's note → the re-filed entry (FR-006, FR-007)
+  jq --arg f "$2" --arg t "$3" --arg n "$4" --argjson dz "$(decider_json)" \
+    "$(am_vh_clear_jq)"' | .repo = $t | .events = ((.events // []) + [{kind: "repo-changed", at: (now | todate), from: $f, to: $t, note: $n} + $dz])' <<<"$1"
 }
 refile_approvals_ok() { # $1 id, $2 aids one per line → rc 1 (the message on stderr) when an approval record the withdrawal
   # would consume is unreadable or not one JSON object: store_consume dies on it, so a later aid's bad record refused
   # after an earlier aid was withdrawn (HEF-66 verify round 2, F2 / FR-005). Every record is checked before the first
   # write; an absent one is no approval, an unreadable one is never read as none (constitution 5).
-  local a p
+  local a p d
+  [ -n "$2" ] || return 0
+  # a store (or its parent) it cannot enter hides every record: refused, never read as none (verify round 3, F2)
+  d=$(store_dir); refile_dir_ok "$1" "$(dirname "$d")" && refile_dir_ok "$1" "$d" || return 1
   while IFS= read -r a; do
     [ -n "$a" ] || continue; p="$(store_dir)/$a.json"
     [ -e "$p" ] || [ -L "$p" ] || continue
@@ -287,8 +307,7 @@ repo_refile() { # $1 the new repo name, then record's arguments (HEF-66) — per
   # actions before the entry: a failed entry write then leaves only withdrawn actions (re-drafted, never run)
   w=$(refile_withdraw_merges "$ID" "entry re-filed $from → $to") || exit 1
   cleared=$(refile_cleared "$e" "$w")
-  e=$(jq --arg f "$from" --arg t "$to" --arg n "cleared: $cleared" --argjson dz "$(decider_json)" \
-    "$(am_vh_clear_jq)"' | .repo = $t | .events = ((.events // []) + [{kind: "repo-changed", at: (now | todate), from: $f, to: $t, note: $n} + $dz])' <<<"$e") \
+  e=$(refile_entry_build "$e" "$from" "$to" "cleared: $cleared") \
     || die "ledger record $ID: cannot build the re-filed entry — withdrew ${w:-nothing}; the entry is unchanged"
   write_entry "$ID" <<<"$e" || exit 1; forward_unlock
   # action take holds no lock: a take that wrote meanwhile is named here (a later one finds its approval consumed)
