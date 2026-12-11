@@ -1,0 +1,175 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2016  # sed programs and jq programs are single-quoted on purpose
+#
+# merge-commit-delta-gates (HEF-68) smoke checks, part 22: the commit hook's two delta gates (complexity, file length)
+# in a merge commit. HEAD is the branch there, so a file only the base changed was judged against the branch's old
+# copy and the base's own debt blocked the merge ("0 → 3 functions over the limits", "543 lines of code … it had 457").
+# Covers FR-001..FR-005, FR-007, FR-008: a file identical to a MERGE_HEAD copy is skipped, any other is compared with
+# the worse parent, nothing changes outside a merge — on REAL conflicted merges (a stub lizard counts
+# LIZARD_VIOLATION markers, fl_gen writes lines of code), plus the `git -C` and linked-worktree edges and five mutants.
+#
+# SOURCED by tests/smoke.sh after part 21r3, never run on its own. Uses fl_gen from the "File length delta gate"
+# block and QBC. Every fixture asserts its own size and that MERGE_HEAD exists, so a fixture that builds the wrong
+# thing fails loudly instead of letting a case pass vacuously.
+
+if [ -z "${REPO:-}" ] || [ -z "${SMOKE_HOME:-}" ] || [ "$HOME" != "$SMOKE_HOME" ] || [ -z "${QBC:-}" ] || ! declare -F ok bad head_ fl_gen >/dev/null; then
+  if declare -F bad >/dev/null; then bad "tests/smoke-merge-gates.sh: source it from tests/smoke.sh (needs REPO, SMOKE_HOME as HOME, QBC, ok, bad, head_, fl_gen)"
+  else echo "tests/smoke-merge-gates.sh: source it from tests/smoke.sh" >&2; fi
+  # shellcheck disable=SC2317  # reached when the file is executed instead of sourced
+  return 0 2>/dev/null || exit 1
+fi
+
+head_ "Delta gates in a merge commit (HEF-68 merge-commit-delta-gates)"
+# merge-commit-delta-gates/FR-007 — the fixture helpers
+mg_t="$(cd "$(mktemp -d)" && pwd -P)"; mg_b="$mg_t/bin"; mg_elsewhere="$mg_t/elsewhere"; mg_fail=0; mg_caught=0
+mkdir -p "$mg_b" "$mg_elsewhere"
+# the stub lizard of the "Complexity delta gate" block: one warning per LIZARD_VIOLATION marker
+printf '#!/bin/bash\nf="${@: -1}"; n=$(grep -c LIZARD_VIOLATION "$f" 2>/dev/null || true); i=0; while [ "$i" -lt "${n:-0}" ]; do i=$((i+1)); echo "$f:$i: warning: fn$i has 60 NLOC, 12 CCN"; done; exit 0\n' > "$mg_b/lizard"
+chmod +x "$mg_b/lizard"
+mg_cmd='git commit -m "feat: m"'
+mg_g() { git -c user.email=s@t -c user.name=s "$@"; }
+mg_commit() { mg_g commit -q -m "$1"; }
+mg_marks() { # $1 file, $2 lines of code in all, $3 markers among them, $4 marker tag — fl_gen writes "$1" itself, so the markers are appended after it
+  local i=0; fl_gen "$1" $(($2 - $3)); while [ "$i" -lt "$3" ]; do i=$((i + 1)); echo "$4$i = $i  # LIZARD_VIOLATION" >> "$1"; done
+}
+mg_expect_lines() { # $1 file, $2 lines of code — counted like the hook's code_lines: neither blank nor a # comment
+  local n; n="$(grep -cvE '^[[:space:]]*($|#)' "$1" 2>/dev/null || true)"
+  [ "${n:-0}" = "$2" ] && return 0
+  bad "fixture: $1 holds ${n:-0} lines of code, want $2 (a wrong fixture must not pass quietly)"; mg_fail=1; return 1
+}
+mg_expect_merge() { # $1 dir — the merge must have stopped on the conflict with MERGE_HEAD written
+  ( cd "$1" && [ -f "$(git rev-parse --git-path MERGE_HEAD)" ] ) && return 0
+  bad "fixture: the merge in $1 must stop on the conflict with MERGE_HEAD written"; mg_fail=1; return 1
+}
+mg_run() { # $1 cwd, $2 hook copy (default the hook), $3 command (default a plain commit)
+  rc=0; mg_o="$(jq -nc --arg d "$1" --arg c "${3:-$mg_cmd}" '{tool_input:{command:$c},cwd:$d}' \
+    | PATH="$mg_b:/usr/bin:/bin" bash "${2:-$QBC}" 2>&1)" || rc=$?
+}
+mg_run_c() { mg_run "$mg_elsewhere" "${2:-$QBC}" "git -C $1 commit -m \"feat: m\""; }   # T2: -C, the cwd an unrelated dir
+
+# merge-commit-delta-gates/FR-007 — main has big.py (3 markers, 543 lines of code); feat never touched it (0, 457);
+# both edit c.txt → a real conflicted `git merge main` on feat, c.txt resolved and staged. Branch `side` (from main:
+# big.py 4 markers, 560 lines) is committed BEFORE the merge starts, for T4: git refuses to switch branches mid-merge.
+mg_repo() { # $1 dir, $2 "wt" to run the merge in a linked worktree; sets mg_dir to where the merge is in progress
+  local r="$1/r"; mg_dir="$r"; [ "${2:-}" = wt ] && mg_dir="$1/w"
+  mkdir -p "$r"
+  ( cd "$r" && git init -q . && git checkout -q -b main && fl_gen big.py 457 && printf 'c\n' > c.txt && git add . && mg_commit base \
+    && git checkout -q -b feat && printf 'feat\n' > c.txt && git add c.txt && mg_commit feat-c \
+    && git checkout -q main && mg_marks big.py 543 3 v && printf 'main\n' > c.txt && git add . && mg_commit base-grew \
+    && git checkout -q -b side && mg_marks big.py 560 4 s && git add big.py && mg_commit side \
+    && git checkout -q feat ) >/dev/null 2>&1
+  if [ "${2:-}" = wt ]; then git -C "$r" checkout -q main >/dev/null 2>&1; git -C "$r" worktree add -q "$mg_dir" feat >/dev/null 2>&1; fi
+  ( cd "$mg_dir" && { mg_g merge -q main || true; } && printf 'resolved\n' > c.txt && git add c.txt ) >/dev/null 2>&1
+  mg_expect_lines "$mg_dir/big.py" 543; mg_expect_merge "$mg_dir"
+}
+# merge-commit-delta-gates/FR-007 — both parents changed x.py (and c.txt, so the merge always stops); the resolution
+# is written with its own marker tag, so its staged blob differs from every parent's and the identity rule cannot
+# skip it (the trap tests/smoke.sh's "Complexity delta gate" records: identical content runs no gate)
+mg_xrepo() { # $1 dir, then lines/markers for HEAD (feat), MERGE_HEAD (main) and the resolution; sets mg_dir
+  mg_dir="$1"; mkdir -p "$1"
+  ( cd "$1" && git init -q . && git checkout -q -b main && printf 'base = 0\n' > x.py && printf 'c\n' > c.txt && git add . && mg_commit base \
+    && git checkout -q -b feat && mg_marks x.py "$2" "$3" h && printf 'feat\n' > c.txt && git add . && mg_commit feat \
+    && git checkout -q main && mg_marks x.py "$4" "$5" m && printf 'main\n' > c.txt && git add . && mg_commit main \
+    && git checkout -q feat && { mg_g merge -q main || true; } \
+    && mg_marks x.py "$6" "$7" r && printf 'resolved\n' > c.txt && git add x.py c.txt ) >/dev/null 2>&1
+  mg_expect_lines "$1/x.py" "$6"; mg_expect_merge "$1" || return 0
+  local i; i="$(git -C "$1" rev-parse -q --verify :x.py 2>/dev/null || true)"
+  if [ -z "$i" ] || [ "$i" = "$(git -C "$1" rev-parse -q --verify HEAD:x.py 2>/dev/null || true)" ] \
+      || [ "$i" = "$(git -C "$1" rev-parse -q --verify MERGE_HEAD:x.py 2>/dev/null || true)" ]; then
+    bad "fixture: the staged x.py in $1 must differ from HEAD's and MERGE_HEAD's copies"; mg_fail=1
+  fi
+}
+mg_check() { # $1 what must hold, then the case function — run against the real hook
+  local w="$1"; shift
+  "$@" "$QBC" || { bad "$w (rc=$rc: ${mg_o:0:400})"; mg_fail=1; }
+}
+
+# --- the fixtures ---
+mg_repo "$mg_t/t1"; mg_r1="$mg_dir"
+mg_repo "$mg_t/t3" wt; mg_r3="$mg_dir"
+mg_repo "$mg_t/t4"; mg_r4="$mg_dir"
+( cd "$mg_r4" && git checkout side -- big.py && git rev-parse side >> "$(git rev-parse --git-path MERGE_HEAD)" ) >/dev/null 2>&1
+[ "$(grep -c . "$(cd "$mg_r4" && git rev-parse --absolute-git-dir)/MERGE_HEAD" 2>/dev/null || true)" = 2 ] \
+  || { bad "fixture: T4's MERGE_HEAD must list two commits (main, then side)"; mg_fail=1; }
+mg_xrepo "$mg_t/t7" 3 1 3 1 3 2; mg_r7="$mg_dir"
+mg_xrepo "$mg_t/t8" 480 0 490 0 501 0; mg_r8="$mg_dir"
+mg_xrepo "$mg_t/t9" 480 1 490 1 490 1; mg_r9="$mg_dir"
+mg_xrepo "$mg_t/t10" 3 0 3 2 3 2; mg_r10="$mg_dir"
+mg_xrepo "$mg_t/t11" 3 2 3 0 3 2; mg_r11="$mg_dir"
+
+# --- the cases: each takes the hook to run and succeeds when the case holds ---
+# merge-commit-delta-gates/FR-002 — T1 (and T12): the base's own file passes, with no error and no advisory naming it
+mg_c1() { mg_run "$mg_r1" "$1"; [ "$rc" = 0 ] && ! grep -qE 'got worse|now has|big\.py' <<<"$mg_o"; }
+# merge-commit-delta-gates/FR-001 — T2: `git -C <dir> commit` from an unrelated cwd; T3: in a linked worktree
+mg_c2() { mg_run_c "$mg_r1" "$1"; [ "$rc" = 0 ] && ! grep -qF 'big.py' <<<"$mg_o"; }
+mg_c3() { mg_run "$mg_r3" "$1"; [ "$rc" = 0 ] && ! grep -qF 'big.py' <<<"$mg_o"; }
+# merge-commit-delta-gates/FR-001 — T4: an octopus-style MERGE_HEAD, big.py identical to its SECOND commit's copy
+mg_c4() { mg_run "$mg_r4" "$1"; [ "$rc" = 0 ] && ! grep -qF 'big.py' <<<"$mg_o"; }
+# merge-commit-delta-gates/FR-003 merge-commit-delta-gates/FR-004 — T7–T11: a file both parents changed, judged on the worse parent
+mg_c7() { mg_run "$mg_r7" "$1"; [ "$rc" = 2 ] && grep -qF 'x.py (1 → 2 functions over the limits' <<<"$mg_o"; }
+mg_c8() { mg_run "$mg_r8" "$1"; [ "$rc" = 2 ] && grep -qF 'x.py now has 501 lines of code (limit 500, rules/code-quality.md; it had 490)' <<<"$mg_o"; }
+mg_c9() { mg_run "$mg_r9" "$1"; [ "$rc" = 0 ]; }
+mg_c10() { mg_run "$mg_r10" "$1"; [ "$rc" = 0 ]; }
+mg_c11() { mg_run "$mg_r11" "$1"; [ "$rc" = 0 ]; }
+
+mg_check "T1: a merge commit passes the base's over-limit file (3 markers, 543 lines) with no error and no advisory" mg_c1
+mg_check "T2: the same merge passes when committed with git -C <dir> from an unrelated folder" mg_c2
+mg_check "T3: the same merge passes in a linked worktree" mg_c3
+mg_check "T4: a file identical to the second commit of an octopus MERGE_HEAD passes" mg_c4
+mg_check "T7: a resolution with 2 over-limit functions where each parent had 1 is blocked (1 → 2)" mg_c7
+mg_check "T8: a resolution of 501 lines where the parents had 480 and 490 is blocked, naming 490" mg_c8
+mg_check "T9: a resolution equal to the worse parent (1 function, 490 lines) passes" mg_c9
+mg_check "T10: HEAD 0 / MERGE_HEAD 2 functions, resolution 2 — passes" mg_c10
+mg_check "T11: HEAD 2 / MERGE_HEAD 0 functions, resolution 2 — passes" mg_c11
+
+# --- the mutants: each on its own copy beside the hook's sourced helpers, each proven applied, each must go red ---
+# merge-commit-delta-gates/FR-008
+# merge-commit-delta-gates/FR-006 — M1–M3 each edit the ONE DG_PARENTS line, and M1 deletes the one identity call in
+# each gate: the parent list and the identity check are stated once, for both gates; the hook's bash 3.2 portability
+# and its lint are checked by the suite's own macOS guard and shellcheck blocks
+mg_md="$mg_t/mut"; mkdir -p "$mg_md"
+for mg_h in speckit-helper.sh lane-lib.sh host-limits.sh; do ln -s "$REPO/hooks/$mg_h" "$mg_md/$mg_h"; done
+mg_mut() { # $1 name, $2 input, $3 output, $4 sed program, $5 case function that must go red
+  sed "$4" "$2" > "$3"
+  if cmp -s "$2" "$3"; then bad "mutant $1 did not apply"; mg_fail=1; return 1; fi
+  if "$5" "$3"; then bad "mutant survived: $1 — $5 still passed (rc=$rc)"; mg_fail=1; return 1; fi
+  mg_caught=$((mg_caught + 1))
+}
+# M1 (spec D9): the identity rule off AND the maximum at HEAD only — two staged copies, each checked against its input
+sed '/dg_from_merge "\$f" && continue/d' "$QBC" > "$mg_md/m1a.sh"
+if cmp -s "$QBC" "$mg_md/m1a.sh"; then bad "mutant M1 (identity off) did not apply"; mg_fail=1
+else mg_mut "M1 (identity off, parents HEAD only)" "$mg_md/m1a.sh" "$mg_md/m1.sh" 's/^DG_PARENTS="HEAD \$DG_MERGE"$/DG_PARENTS="HEAD"/' mg_c1; fi
+mg_mut "M2 (parents HEAD only)" "$QBC" "$mg_md/m2.sh" 's/^DG_PARENTS="HEAD \$DG_MERGE"$/DG_PARENTS="HEAD"/' mg_c10
+# T12 (spec D9), the other half: with the parents at HEAD only and the identity rule INTACT, the base's file still
+# passes — only the identity rule can pass it there, so a dg_from_merge that never matches turns this red
+if [ ! -f "$mg_md/m2.sh" ] || ! mg_c1 "$mg_md/m2.sh"; then
+  bad "T12: with the parents at HEAD only and the identity rule intact, the base's own big.py must still pass (rc=$rc: ${mg_o:0:400})"; mg_fail=1
+fi
+mg_mut "M3 (parents MERGE_HEAD only)" "$QBC" "$mg_md/m3.sh" 's/^DG_PARENTS="HEAD \$DG_MERGE"$/DG_PARENTS="$DG_MERGE"/' mg_c11
+mg_mut "M4 (merge detection off)" "$QBC" "$mg_md/m4.sh" 's/^if \[ -n "\$dg_mh" \] && \[ -f "\$dg_mh" \]; then/if false; then/' mg_c1
+mg_mut "M5 (first MERGE_HEAD line only)" "$QBC" "$mg_md/m5.sh" 's/grep -E "\$DG_HEX" "\$dg_mh"/head -n 1 "$dg_mh" | grep -E "$DG_HEX"/' mg_c4
+
+# --- US2: after the merge is committed, the branch's own growth is judged exactly as before ---
+# merge-commit-delta-gates/FR-004 merge-commit-delta-gates/FR-005 — T5 complexity blocks 3 → 4; T6 the length gate
+# advises 543 → 560: outside a merge the parent list is HEAD alone, and the existing "Complexity delta gate" and "File
+# length delta gate" blocks of tests/smoke.sh run unmodified against the changed hook
+( cd "$mg_r1" && mg_g commit -q --no-edit ) >/dev/null 2>&1
+( cd "$mg_r1" && [ ! -f "$(git rev-parse --git-path MERGE_HEAD)" ] && [ "$(git rev-list --parents -n 1 HEAD | wc -w)" -eq 3 ] ) \
+  || { bad "fixture: T1's merge must be committed (two parents, no MERGE_HEAD left)"; mg_fail=1; }
+( cd "$mg_r1" && mg_marks big.py 543 4 w && git add big.py ) >/dev/null 2>&1
+mg_run "$mg_r1"
+{ [ "$rc" = 2 ] && grep -qF 'big.py (3 → 4 functions over the limits' <<<"$mg_o"; } \
+  || { bad "T5: after the merge, one more over-limit function in big.py must block 3 → 4 (rc=$rc: ${mg_o:0:400})"; mg_fail=1; }
+( cd "$mg_r1" && mg_marks big.py 560 3 v && git add big.py ) >/dev/null 2>&1
+mg_run "$mg_r1"
+{ [ "$rc" = 0 ] && grep -qF 'big.py is over the 500-line code limit and grew (543 → 560)' <<<"$mg_o"; } \
+  || { bad "T6: after the merge, big.py growing 543 → 560 must pass with the advisory (rc=$rc: ${mg_o:0:400})"; mg_fail=1; }
+
+# merge-commit-delta-gates/FR-009 — the hook's two gate comments and CHANGELOG [Unreleased] state the merge rule
+mg_doc="$(sed -n '/^## \[Unreleased\]/,/^## \[[0-9]/p' "$REPO/CHANGELOG.md")"
+[ "$(grep -c 'In a merge commit' "$QBC")" -ge 2 ] && grep -q 'HEF-68' <<<"$mg_doc" && grep -q 'MERGE_HEAD' <<<"$mg_doc" \
+  || { bad "FR-009: both gate comments in the hook ('In a merge commit') and CHANGELOG [Unreleased] (HEF-68, MERGE_HEAD) must state the merge rule"; mg_fail=1; }
+
+rm -rf -- "${mg_t:?}"
+[ "$mg_fail" -eq 0 ] && [ "$mg_caught" -eq 5 ] && ok "merge commit delta gates: the base's own file passes (T1, git -C T2, linked worktree T3, octopus T4); the branch's growth is still judged (T5 3 → 4 blocks, T6 543 → 560 advises); a resolution is judged on the worse parent (T7–T11); identity proven with parents at HEAD (T12); 5 mutants caught"
+[ "$mg_fail" -eq 0 ] && [ "$mg_caught" -ne 5 ] && bad "merge commit delta gates: $mg_caught of 5 mutants caught"

@@ -176,27 +176,54 @@ fi
 # measured norm for such rules (heym.run, 2026). As a linter they are honoured. lizard is
 # polyglot and its defaults ARE the framework's limits (-C 10 -L 50). The gate is a DELTA, not an
 # absolute cap: a staged file may not have MORE over-limit functions than its HEAD version, so
-# brownfield debt stays visible without blocking unrelated changes. Zero-dependency baseline: none
+# brownfield debt stays visible without blocking unrelated changes. In a merge commit (HEF-68) the version compared
+# with is the WORSE parent's, and a file identical to its merged-in (MERGE_HEAD) copy is skipped — no error, no
+# advisory: it is the base's debt, not this commit's. Zero-dependency baseline: none
 # exists for this check, so it runs only where lizard is present — and when it is not, says so (#115: a gate
 # that cannot run must not look like a gate that passed).
 CX_FILES=$(echo "$STAGED" | grep -E '\.(py|js|jsx|ts|tsx|go|rs|java|kt|rb|c|cc|cpp|h|hpp|cs|swift|php|scala|lua)$' || true)
 if [ -n "$CX_FILES" ] && ! command -v lizard &>/dev/null; then
   ADVISORY="${ADVISORY:+$ADVISORY; }quality gate: the function length/complexity check was SKIPPED — lizard is not installed (pip install lizard); tell the person"
 fi
+# HEF-68: in a merge commit HEAD is the branch, so a file only the base changed was judged against the branch's old
+# copy and the base's own debt blocked the merge. Both delta gates below therefore take their parents from here: HEAD
+# plus every commit in MERGE_HEAD (several in an octopus). MERGE_HEAD is found through git, never as .git/MERGE_HEAD,
+# so a linked worktree and `git -C` work; a relative answer is relative to $CWD. No MERGE_HEAD → HEAD alone, which is
+# the computation from before this change.
+DG_MERGE=""; DG_HEX='^[0-9a-f]{40}([0-9a-f]{24})?$'
+dg_mh="$(git -C "$CWD" rev-parse --git-path MERGE_HEAD 2>/dev/null || true)"
+case "$dg_mh" in ''|/*) ;; *) dg_mh="$CWD/$dg_mh" ;; esac
+if [ -n "$dg_mh" ] && [ -f "$dg_mh" ]; then
+  DG_MERGE="$(grep -E "$DG_HEX" "$dg_mh" | tr '\n' ' ' || true)"
+fi
+DG_PARENTS="HEAD $DG_MERGE"
+dg_from_merge() { # $1 path → 0 when its STAGED blob is a MERGE_HEAD commit's copy: the base's file, not this commit's
+  local idx p; [ -n "$DG_MERGE" ] || return 1
+  idx="$(git -C "$CWD" rev-parse -q --verify ":$1" 2>/dev/null)" || return 1
+  for p in $DG_MERGE; do
+    [ "$(git -C "$CWD" rev-parse -q --verify "$p:$1" 2>/dev/null || true)" = "$idx" ] && return 0
+  done
+  return 1
+}
+cx_count() { lizard -w -C 10 -L 50 "$1" 2>/dev/null | grep -c ': warning:' || true; }   # $1 file (, $2 ext unused)
+dg_before() { # $1 path, $2 measure fn (file, ext → number), $3 ext → the worst parent's number; 0 when no parent has it
+  local p m worst=0 d
+  for p in $DG_PARENTS; do
+    git -C "$CWD" cat-file -e "$p:$1" 2>/dev/null || continue
+    # lizard picks the language by extension; BSD mktemp (macOS) has no --suffix, so a temp dir holds it
+    d="$(mktemp -d)"; git -C "$CWD" show "$p:$1" > "$d/before.$3" 2>/dev/null || true
+    m="$("$2" "$d/before.$3" "$3" || true)"; rm -rf "$d"
+    [ "${m:-0}" -gt "$worst" ] && worst="$m"
+  done
+  echo "$worst"
+}
 if command -v lizard &>/dev/null; then
   if [ -n "$CX_FILES" ]; then
     while IFS= read -r f; do
       [ -f "$CWD/$f" ] || continue
       case "$f" in workflows/workflow.js) continue ;; esac   # the one documented exemption
-      now=$(lizard -w -C 10 -L 50 "$CWD/$f" 2>/dev/null | grep -c ': warning:' || true)
-      before=0
-      if git -C "$CWD" cat-file -e "HEAD:$f" 2>/dev/null; then
-        # lizard picks the language by extension; BSD mktemp (macOS) has no --suffix, so a temp dir holds it
-        cx_dir="$(mktemp -d)"; cx_tmp="$cx_dir/before.${f##*.}"
-        git -C "$CWD" show "HEAD:$f" > "$cx_tmp" 2>/dev/null
-        before=$(lizard -w -C 10 -L 50 "$cx_tmp" 2>/dev/null | grep -c ': warning:' || true)
-        rm -rf "$cx_dir"
-      fi
+      dg_from_merge "$f" && continue   # HEF-68: the base's own copy, merged in — not this commit's to judge
+      now=$(cx_count "$CWD/$f"); before=$(dg_before "$f" cx_count "${f##*.}")
       if [ "${now:-0}" -gt "${before:-0}" ]; then
         ERRORS="${ERRORS}Complexity/length got worse in $f (${before} → ${now} functions over the limits in rules/code-quality.md). "
       fi
@@ -209,7 +236,8 @@ fi
 # functions only, so nothing enforced it. Same delta rule as above: a file that newly crosses 500 is blocked;
 # one already over (brownfield debt) that grows gets an advisory. Comments are recognised by their leading
 # token (# for shell/Python/Ruby, // /* * for the C family, -- for Lua) — a docstring counts as code. The two
-# documented exemptions (rules/code-quality.md) are skipped.
+# documented exemptions (rules/code-quality.md) are skipped. In a merge commit the same parent rule as above (HEF-68):
+# "before" is the worse parent's count, and a file identical to its merged-in copy is skipped.
 code_lines() { # $1 file, $2 extension
   case "$2" in
     sh|bash|py|rb) grep -cvE '^[[:space:]]*($|#)' "$1" ;;
@@ -223,11 +251,8 @@ if [ -n "$LEN_FILES" ]; then
   while IFS= read -r f; do
     [ -f "$CWD/$f" ] || continue
     case "$f" in workflows/workflow.js|install.sh) continue ;; esac
-    ext="${f##*.}"; now=$(code_lines "$CWD/$f" "$ext" || true); before=0
-    if git -C "$CWD" cat-file -e "HEAD:$f" 2>/dev/null; then
-      len_dir="$(mktemp -d)"; git -C "$CWD" show "HEAD:$f" > "$len_dir/before" 2>/dev/null
-      before=$(code_lines "$len_dir/before" "$ext" || true); rm -rf "$len_dir"
-    fi
+    dg_from_merge "$f" && continue   # HEF-68: the base's own copy, merged in — not this commit's to judge
+    ext="${f##*.}"; now=$(code_lines "$CWD/$f" "$ext" || true); before=$(dg_before "$f" code_lines "$ext")
     if [ "${now:-0}" -gt 500 ] && [ "${before:-0}" -le 500 ]; then
       ERRORS="${ERRORS}$f now has ${now} lines of code (limit 500, rules/code-quality.md; it had ${before}) — split it. "
     elif [ "${now:-0}" -gt 500 ] && [ "${now:-0}" -gt "${before:-0}" ]; then

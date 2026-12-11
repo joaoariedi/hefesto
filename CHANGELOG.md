@@ -37,6 +37,21 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+### Fixed
+
+- **The commit hook's delta gates no longer block a merge commit for files only the base changed** (HEF-68,
+  `hooks/quality-before-commit.sh`). In a merge commit `HEAD` is the branch, so the complexity and file-length gates
+  judged a file the base changed against the branch's old copy, and the base's own debt read as "made worse by this
+  commit" ("0 → 3 functions over the limits", "543 lines of code … it had 457") — seen twice in one day on a lane.
+  - The parents are `HEAD` plus every commit in `MERGE_HEAD`, found with `git rev-parse --git-path`, so a linked
+    worktree and `git -C` work.
+  - A file whose staged copy is identical to a `MERGE_HEAD` commit's is skipped by both gates: no error, no advisory.
+  - Any other file is compared with the worse parent's count; the comparisons themselves are unchanged, and outside a
+    merge nothing changes.
+  - A new test part (`tests/smoke-merge-gates.sh`) builds real conflicted merges, including `git -C`, a linked
+    worktree and an octopus `MERGE_HEAD`, with five mutants: identity off (with the parents at `HEAD` only), parents
+    at `HEAD` only, parents at `MERGE_HEAD` only, merge detection off, and only the first `MERGE_HEAD` line read.
+
 ## [10.0.1] - 2026-12-09
 
 **A hotfix: lane merges stopped because the GitHub CLI 2.106 began printing a hint on stderr that `pr-watch.sh` read as part of its JSON.**
