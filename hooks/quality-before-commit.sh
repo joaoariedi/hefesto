@@ -176,29 +176,133 @@ fi
 # measured norm for such rules (heym.run, 2026). As a linter they are honoured. lizard is
 # polyglot and its defaults ARE the framework's limits (-C 10 -L 50). The gate is a DELTA, not an
 # absolute cap: a staged file may not have MORE over-limit functions than its HEAD version, so
-# brownfield debt stays visible without blocking unrelated changes. Zero-dependency baseline: none
+# brownfield debt stays visible without blocking unrelated changes. In a merge commit (HEF-68) the version compared
+# with is the WORSE parent's, and a file whose staged and working-tree copies are both identical to its merged-in
+# (MERGE_HEAD) copy is skipped — no error, no advisory: it is the base's debt, not this commit's. Zero-dependency baseline: none
 # exists for this check, so it runs only where lizard is present — and when it is not, says so (#115: a gate
 # that cannot run must not look like a gate that passed).
-CX_FILES=$(echo "$STAGED" | grep -E '\.(py|js|jsx|ts|tsx|go|rs|java|kt|rb|c|cc|cpp|h|hpp|cs|swift|php|scala|lua)$' || true)
+# HEF-68: in a merge commit HEAD is the branch, so a file only the base changed was judged against the branch's old
+# copy and the base's own debt blocked the merge. Both delta gates below therefore take their parents from here: HEAD
+# plus every commit in MERGE_HEAD (several in an octopus). MERGE_HEAD is found through git, never as .git/MERGE_HEAD,
+# so a linked worktree and `git -C` work; a relative answer is relative to $CWD. No MERGE_HEAD → HEAD alone, which is
+# the computation from before this change.
+DG_MERGE=""; DG_HEX='^[0-9a-f]{40}([0-9a-f]{24})?$'
+dg_mh="$(git -C "$CWD" rev-parse --git-path MERGE_HEAD 2>/dev/null || true)"
+case "$dg_mh" in ''|/*) ;; *) dg_mh="$CWD/$dg_mh" ;; esac
+if [ -n "$dg_mh" ] && [ -f "$dg_mh" ]; then
+  DG_MERGE="$(grep -E "$DG_HEX" "$dg_mh" | tr '\n' ' ' || true)"
+fi
+DG_PARENTS="HEAD $DG_MERGE"
+# HEF-68 review round 4. F1: git names every path from the top of the work tree, so in a merge a working-tree copy is
+# read from there — read as "$CWD/$f", a commit from a subdirectory (its cwd, or `git -C sub`) found no file and let a
+# grown one through. F2: this hook runs outside the sandbox, and the merge-only calls below read working-tree files
+# (`hash-object`, `diff`), which runs the repository's own filter.<driver>.clean/process program; dg_git switches every
+# configured driver off for them (an empty command is git's pass-through; required=false, or git refuses the file).
+# Without the filter a working-tree copy can hash differently from its staged blob (LFS, a CRLF filter): the file is
+# then judged instead of skipped, and its copies measure the same as the merged-in one. F3: a file a parent holds under
+# another name (the branch renamed big.py to large.py, the base grew big.py) is looked up there by that name.
+DG_WT="$CWD"; DG_RN_N=0; DG_FILTER_KEYS=""
+dg_git() { # git, with every configured filter driver off (F2)
+  ( c="${GIT_CONFIG_COUNT:-0}"; case "$c" in ''|*[!0-9]*) c=0 ;; esac
+    while IFS= read -r k; do
+      [ -n "$k" ] || continue
+      case "$k" in *.required) v=false ;; *) v="" ;; esac
+      export "GIT_CONFIG_KEY_$c=$k" "GIT_CONFIG_VALUE_$c=$v"; c=$((c + 1))
+    done <<<"$DG_FILTER_KEYS"
+    export "GIT_CONFIG_COUNT=$c"; exec git "$@" )
+}
+dg_renames() { # → DG_RN_P/OLD/NEW: each parent's renames into the index (F3); a merge only
+  local p st old new
+  for p in $DG_PARENTS; do
+    while IFS= read -r -d '' st; do
+      case "$st" in
+        R*) IFS= read -r -d '' old || break; IFS= read -r -d '' new || break
+            DG_RN_P[DG_RN_N]="$p"; DG_RN_OLD[DG_RN_N]="$old"; DG_RN_NEW[DG_RN_N]="$new"; DG_RN_N=$((DG_RN_N + 1)) ;;
+        *) IFS= read -r -d '' old || break ;;
+      esac
+    done < <(git -C "$CWD" diff-index --cached -M -z --name-status "$p" 2>/dev/null || true)
+  done
+}
+dg_path() { # $1 parent, $2 path → the file's path in that parent: its old name when the parent holds it renamed (F3)
+  local i=0
+  while [ "$i" -lt "$DG_RN_N" ]; do
+    if [ "${DG_RN_P[i]}" = "$1" ] && [ "${DG_RN_NEW[i]}" = "$2" ]; then printf '%s\n' "${DG_RN_OLD[i]}"; return 0; fi
+    i=$((i + 1))
+  done
+  printf '%s\n' "$2"
+}
+if [ -n "$DG_MERGE" ]; then
+  DG_WT="$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null || echo "$CWD")"
+  DG_FILTER_KEYS="$(git -C "$CWD" config --name-only --get-regexp '^filter\..+\.(clean|smudge|process|required)$' 2>/dev/null || true)"
+  dg_renames
+fi
+# HEF-68 amendment A1 (the owner's decision after review round 3): the hook does NOT read the `git commit` command to
+# learn which copy it records. Four review rounds each found new spellings (an -a hidden in an expansion, a
+# here-document, a quote) that a command parser misread. In a merge both copies are judged instead: the file list adds
+# every file whose working-tree copy differs from its staged one (STAGED misses a tracked file changed only in the
+# working tree, and a conflicted file never `git add`ed — `git diff` lists both); a file is skipped only when BOTH
+# copies are a MERGE_HEAD commit's copy, and any other is measured on the worse of its two copies. The accepted cost: a
+# plain commit is blocked when an unstaged edit made a file worse than both parents, and the message says so.
+# Outside a merge the list is STAGED, as before.
+DG_FILES="$STAGED"
+if [ -n "$DG_MERGE" ]; then
+  DG_FILES="$(printf '%s\n' "$STAGED" "$(dg_git -C "$CWD" diff --name-only 2>/dev/null || true)" | grep -v '^$' | sort -u || true)"
+fi
+CX_FILES=$(echo "$DG_FILES" | grep -E '\.(py|js|jsx|ts|tsx|go|rs|java|kt|rb|c|cc|cpp|h|hpp|cs|swift|php|scala|lua)$' || true)
 if [ -n "$CX_FILES" ] && ! command -v lizard &>/dev/null; then
   ADVISORY="${ADVISORY:+$ADVISORY; }quality gate: the function length/complexity check was SKIPPED — lizard is not installed (pip install lizard); tell the person"
 fi
+dg_wt_blob() { # $1 path → the blob git records from the working-tree entry; a symlink's is its target, not the file
+  # it points to — hash-object on the path reads through the link (HEF-68 code review, F3)
+  if [ -L "$DG_WT/$1" ]; then printf '%s' "$(readlink "$DG_WT/$1")" | git -C "$CWD" hash-object --stdin
+  else dg_git -C "$CWD" hash-object -- "$DG_WT/$1"; fi
+}
+dg_from_merge() { # $1 path → 0 when its staged copy AND its working-tree copy are a MERGE_HEAD commit's copy (A1)
+  local idx wt p; [ -n "$DG_MERGE" ] || return 1
+  idx="$(git -C "$CWD" rev-parse -q --verify ":$1" 2>/dev/null)" || return 1   # unmerged, or not in the index: judged
+  wt="$(dg_wt_blob "$1" 2>/dev/null)" || return 1                              # missing from the working tree: judged
+  [ "$wt" = "$idx" ] || return 1   # a merged-in staged copy with a grown working tree is judged (HEF-68 review F1)
+  for p in $DG_MERGE; do
+    [ "$(git -C "$CWD" rev-parse -q --verify "$p:$(dg_path "$p" "$1")" 2>/dev/null || true)" = "$idx" ] && return 0
+  done
+  return 1
+}
+DG_WT_NOTE=" — measured on the unstaged working-tree copy: in a merge the hook judges both copies, whatever the commit records; stash or restore the unstaged change, or stage it and fix it"
+dg_now() { # $1 path, $2 measure fn (file, ext → number), $3 ext → DG_NOW; DG_WT_WORSE=1 when the working tree's copy
+  # is the worse one. Outside a merge: the file in the working tree, as before this change. In a merge (A1): the worse
+  # of the staged copy and the working-tree copy; a symlink's working-tree copy is its target text, never read through
+  local s=0 w=0 d; DG_WT_WORSE=""
+  if [ -z "$DG_MERGE" ]; then DG_NOW="$("$2" "$CWD/$1" "$3" || true)"; return 0; fi
+  if [ -f "$DG_WT/$1" ] && [ ! -L "$DG_WT/$1" ]; then w="$("$2" "$DG_WT/$1" "$3" || true)"; fi
+  if git -C "$CWD" cat-file -e ":$1" 2>/dev/null; then
+    d="$(mktemp -d)"; git -C "$CWD" show ":$1" > "$d/staged.$3" 2>/dev/null || true
+    s="$("$2" "$d/staged.$3" "$3" || true)"; rm -rf "$d"
+  fi
+  DG_NOW="${s:-0}"
+  if [ "${w:-0}" -gt "$DG_NOW" ]; then DG_NOW="$w"; DG_WT_WORSE=1; fi
+}
+cx_count() { lizard -w -C 10 -L 50 "$1" 2>/dev/null | grep -c ': warning:' || true; }   # $1 file (, $2 ext unused)
+dg_before() { # $1 path, $2 measure fn (file, ext → number), $3 ext → the worst parent's number; 0 when no parent has it
+  local p q m worst=0 d
+  for p in $DG_PARENTS; do
+    q="$(dg_path "$p" "$1")"   # outside a merge no rename is followed: the path itself, as before (FR-005)
+    git -C "$CWD" cat-file -e "$p:$q" 2>/dev/null || continue
+    # lizard picks the language by extension; BSD mktemp (macOS) has no --suffix, so a temp dir holds it
+    d="$(mktemp -d)"; git -C "$CWD" show "$p:$q" > "$d/before.$3" 2>/dev/null || true
+    m="$("$2" "$d/before.$3" "$3" || true)"; rm -rf "$d"
+    [ "${m:-0}" -gt "$worst" ] && worst="$m"
+  done
+  echo "$worst"
+}
 if command -v lizard &>/dev/null; then
   if [ -n "$CX_FILES" ]; then
     while IFS= read -r f; do
-      [ -f "$CWD/$f" ] || continue
+      [ -f "$CWD/$f" ] || [ -n "$DG_MERGE" ] || continue   # in a merge a staged copy is judged without a working tree
       case "$f" in workflows/workflow.js) continue ;; esac   # the one documented exemption
-      now=$(lizard -w -C 10 -L 50 "$CWD/$f" 2>/dev/null | grep -c ': warning:' || true)
-      before=0
-      if git -C "$CWD" cat-file -e "HEAD:$f" 2>/dev/null; then
-        # lizard picks the language by extension; BSD mktemp (macOS) has no --suffix, so a temp dir holds it
-        cx_dir="$(mktemp -d)"; cx_tmp="$cx_dir/before.${f##*.}"
-        git -C "$CWD" show "HEAD:$f" > "$cx_tmp" 2>/dev/null
-        before=$(lizard -w -C 10 -L 50 "$cx_tmp" 2>/dev/null | grep -c ': warning:' || true)
-        rm -rf "$cx_dir"
-      fi
+      dg_from_merge "$f" && continue   # HEF-68: the base's own copy, merged in — not this commit's to judge
+      dg_now "$f" cx_count "${f##*.}"; now="$DG_NOW"; before=$(dg_before "$f" cx_count "${f##*.}")
       if [ "${now:-0}" -gt "${before:-0}" ]; then
-        ERRORS="${ERRORS}Complexity/length got worse in $f (${before} → ${now} functions over the limits in rules/code-quality.md). "
+        ERRORS="${ERRORS}Complexity/length got worse in $f (${before} → ${now} functions over the limits in rules/code-quality.md)${DG_WT_WORSE:+$DG_WT_NOTE}. "
       fi
     done <<< "$CX_FILES"
   fi
@@ -209,7 +313,9 @@ fi
 # functions only, so nothing enforced it. Same delta rule as above: a file that newly crosses 500 is blocked;
 # one already over (brownfield debt) that grows gets an advisory. Comments are recognised by their leading
 # token (# for shell/Python/Ruby, // /* * for the C family, -- for Lua) — a docstring counts as code. The two
-# documented exemptions (rules/code-quality.md) are skipped.
+# documented exemptions (rules/code-quality.md) are skipped. In a merge commit the same parent rule as above (HEF-68):
+# "before" is the worse parent's count, "now" the worse of the staged and the working-tree copy, and a file whose two
+# copies are both identical to its merged-in copy is skipped.
 code_lines() { # $1 file, $2 extension
   case "$2" in
     sh|bash|py|rb) grep -cvE '^[[:space:]]*($|#)' "$1" ;;
@@ -218,18 +324,15 @@ code_lines() { # $1 file, $2 extension
     *) grep -cvE '^[[:space:]]*($|//|/\*|\*)' "$1" ;;
   esac
 }
-LEN_FILES=$(echo "$STAGED" | grep -E '\.(sh|bash|py|js|jsx|ts|tsx|go|rs|java|kt|rb|c|cc|cpp|h|hpp|cs|swift|php|scala|lua)$' || true)
+LEN_FILES=$(echo "$DG_FILES" | grep -E '\.(sh|bash|py|js|jsx|ts|tsx|go|rs|java|kt|rb|c|cc|cpp|h|hpp|cs|swift|php|scala|lua)$' || true)
 if [ -n "$LEN_FILES" ]; then
   while IFS= read -r f; do
-    [ -f "$CWD/$f" ] || continue
+    [ -f "$CWD/$f" ] || [ -n "$DG_MERGE" ] || continue
     case "$f" in workflows/workflow.js|install.sh) continue ;; esac
-    ext="${f##*.}"; now=$(code_lines "$CWD/$f" "$ext" || true); before=0
-    if git -C "$CWD" cat-file -e "HEAD:$f" 2>/dev/null; then
-      len_dir="$(mktemp -d)"; git -C "$CWD" show "HEAD:$f" > "$len_dir/before" 2>/dev/null
-      before=$(code_lines "$len_dir/before" "$ext" || true); rm -rf "$len_dir"
-    fi
+    dg_from_merge "$f" && continue   # HEF-68: the base's own copy, merged in — not this commit's to judge
+    ext="${f##*.}"; dg_now "$f" code_lines "$ext"; now="$DG_NOW"; before=$(dg_before "$f" code_lines "$ext")
     if [ "${now:-0}" -gt 500 ] && [ "${before:-0}" -le 500 ]; then
-      ERRORS="${ERRORS}$f now has ${now} lines of code (limit 500, rules/code-quality.md; it had ${before}) — split it. "
+      ERRORS="${ERRORS}$f now has ${now} lines of code (limit 500, rules/code-quality.md; it had ${before}) — split it${DG_WT_WORSE:+$DG_WT_NOTE}. "
     elif [ "${now:-0}" -gt 500 ] && [ "${now:-0}" -gt "${before:-0}" ]; then
       ADVISORY="${ADVISORY:+$ADVISORY; }$f is over the 500-line code limit and grew (${before} → ${now}) — split it when you can"
     fi
