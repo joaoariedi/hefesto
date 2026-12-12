@@ -68,16 +68,22 @@ it is what caught the hand-bumped era:
     file never `git add`ed — is measured on the worse of its staged and working-tree copies.
   - That file is compared with the worse parent's count; the comparisons themselves are unchanged, and outside a
     merge nothing changes.
+  - In a merge the working-tree copy is read from the top of the work tree, so a commit from a subdirectory (its
+    cwd, or `git -C sub`) is judged too; a parent that holds the file under its old name (the branch renamed it) is
+    read by that name; and the repository's own filter drivers never run — the hook runs outside the sandbox.
   - The cost, accepted: in a merge, a plain commit is blocked when an unstaged edit made a file worse than both
     parents. The message says the working-tree copy was measured and names the way out (stash or restore the unstaged
     change, or stage it and fix it).
   - A new test part (`tests/smoke-merge-gates.sh`) builds real conflicted merges, including `git -C`, a linked
     worktree, an octopus `MERGE_HEAD`, a grown working tree under a plain commit and `-a`, a base-only symlink, an
-    unmerged file, working-tree-only files and a staged copy missing from the working tree, with fourteen mutants:
+    unmerged file, working-tree-only files, a staged copy missing from the working tree, a commit from a subdirectory,
+    a clean filter, a file the branch renamed, and an unstaged edit outside a merge, with eighteen mutants:
     identity off (with the parents at `HEAD` only), parents at `HEAD` only, parents at `MERGE_HEAD` only, merge
     detection off, only the first `MERGE_HEAD` line read, identity on the staged copy alone, the working-tree copy not
     measured, a symlink read through, working-tree changes not listed, each gate reading the staged list only, the
-    staged copy not measured, a file missing from the working tree skipped, and an unmerged file not judged.
+    staged copy not measured, a file missing from the working tree skipped, an unmerged file not judged, the merge
+    file list used outside a merge, the filter drivers left on, renames not followed, and the working tree read from
+    the cwd.
 
 ## [10.0.1] - 2026-12-09
 

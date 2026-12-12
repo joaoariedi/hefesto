@@ -193,6 +193,49 @@ if [ -n "$dg_mh" ] && [ -f "$dg_mh" ]; then
   DG_MERGE="$(grep -E "$DG_HEX" "$dg_mh" | tr '\n' ' ' || true)"
 fi
 DG_PARENTS="HEAD $DG_MERGE"
+# HEF-68 review round 4. F1: git names every path from the top of the work tree, so in a merge a working-tree copy is
+# read from there — read as "$CWD/$f", a commit from a subdirectory (its cwd, or `git -C sub`) found no file and let a
+# grown one through. F2: this hook runs outside the sandbox, and the merge-only calls below read working-tree files
+# (`hash-object`, `diff`), which runs the repository's own filter.<driver>.clean/process program; dg_git switches every
+# configured driver off for them (an empty command is git's pass-through; required=false, or git refuses the file).
+# Without the filter a working-tree copy can hash differently from its staged blob (LFS, a CRLF filter): the file is
+# then judged instead of skipped, and its copies measure the same as the merged-in one. F3: a file a parent holds under
+# another name (the branch renamed big.py to large.py, the base grew big.py) is looked up there by that name.
+DG_WT="$CWD"; DG_RN_N=0; DG_FILTER_KEYS=""
+dg_git() { # git, with every configured filter driver off (F2)
+  ( c="${GIT_CONFIG_COUNT:-0}"; case "$c" in ''|*[!0-9]*) c=0 ;; esac
+    while IFS= read -r k; do
+      [ -n "$k" ] || continue
+      case "$k" in *.required) v=false ;; *) v="" ;; esac
+      export "GIT_CONFIG_KEY_$c=$k" "GIT_CONFIG_VALUE_$c=$v"; c=$((c + 1))
+    done <<<"$DG_FILTER_KEYS"
+    export "GIT_CONFIG_COUNT=$c"; exec git "$@" )
+}
+dg_renames() { # → DG_RN_P/OLD/NEW: each parent's renames into the index (F3); a merge only
+  local p st old new
+  for p in $DG_PARENTS; do
+    while IFS= read -r -d '' st; do
+      case "$st" in
+        R*) IFS= read -r -d '' old || break; IFS= read -r -d '' new || break
+            DG_RN_P[DG_RN_N]="$p"; DG_RN_OLD[DG_RN_N]="$old"; DG_RN_NEW[DG_RN_N]="$new"; DG_RN_N=$((DG_RN_N + 1)) ;;
+        *) IFS= read -r -d '' old || break ;;
+      esac
+    done < <(git -C "$CWD" diff-index --cached -M -z --name-status "$p" 2>/dev/null || true)
+  done
+}
+dg_path() { # $1 parent, $2 path → the file's path in that parent: its old name when the parent holds it renamed (F3)
+  local i=0
+  while [ "$i" -lt "$DG_RN_N" ]; do
+    if [ "${DG_RN_P[i]}" = "$1" ] && [ "${DG_RN_NEW[i]}" = "$2" ]; then printf '%s\n' "${DG_RN_OLD[i]}"; return 0; fi
+    i=$((i + 1))
+  done
+  printf '%s\n' "$2"
+}
+if [ -n "$DG_MERGE" ]; then
+  DG_WT="$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null || echo "$CWD")"
+  DG_FILTER_KEYS="$(git -C "$CWD" config --name-only --get-regexp '^filter\..+\.(clean|smudge|process|required)$' 2>/dev/null || true)"
+  dg_renames
+fi
 # HEF-68 amendment A1 (the owner's decision after review round 3): the hook does NOT read the `git commit` command to
 # learn which copy it records. Four review rounds each found new spellings (an -a hidden in an expansion, a
 # here-document, a quote) that a command parser misread. In a merge both copies are judged instead: the file list adds
@@ -203,7 +246,7 @@ DG_PARENTS="HEAD $DG_MERGE"
 # Outside a merge the list is STAGED, as before.
 DG_FILES="$STAGED"
 if [ -n "$DG_MERGE" ]; then
-  DG_FILES="$(printf '%s\n' "$STAGED" "$(git -C "$CWD" diff --name-only 2>/dev/null || true)" | grep -v '^$' | sort -u || true)"
+  DG_FILES="$(printf '%s\n' "$STAGED" "$(dg_git -C "$CWD" diff --name-only 2>/dev/null || true)" | grep -v '^$' | sort -u || true)"
 fi
 CX_FILES=$(echo "$DG_FILES" | grep -E '\.(py|js|jsx|ts|tsx|go|rs|java|kt|rb|c|cc|cpp|h|hpp|cs|swift|php|scala|lua)$' || true)
 if [ -n "$CX_FILES" ] && ! command -v lizard &>/dev/null; then
@@ -211,8 +254,8 @@ if [ -n "$CX_FILES" ] && ! command -v lizard &>/dev/null; then
 fi
 dg_wt_blob() { # $1 path → the blob git records from the working-tree entry; a symlink's is its target, not the file
   # it points to — hash-object on the path reads through the link (HEF-68 code review, F3)
-  if [ -L "$CWD/$1" ]; then printf '%s' "$(readlink "$CWD/$1")" | git -C "$CWD" hash-object --stdin
-  else git -C "$CWD" hash-object -- "$CWD/$1"; fi
+  if [ -L "$DG_WT/$1" ]; then printf '%s' "$(readlink "$DG_WT/$1")" | git -C "$CWD" hash-object --stdin
+  else dg_git -C "$CWD" hash-object -- "$DG_WT/$1"; fi
 }
 dg_from_merge() { # $1 path → 0 when its staged copy AND its working-tree copy are a MERGE_HEAD commit's copy (A1)
   local idx wt p; [ -n "$DG_MERGE" ] || return 1
@@ -220,7 +263,7 @@ dg_from_merge() { # $1 path → 0 when its staged copy AND its working-tree copy
   wt="$(dg_wt_blob "$1" 2>/dev/null)" || return 1                              # missing from the working tree: judged
   [ "$wt" = "$idx" ] || return 1   # a merged-in staged copy with a grown working tree is judged (HEF-68 review F1)
   for p in $DG_MERGE; do
-    [ "$(git -C "$CWD" rev-parse -q --verify "$p:$1" 2>/dev/null || true)" = "$idx" ] && return 0
+    [ "$(git -C "$CWD" rev-parse -q --verify "$p:$(dg_path "$p" "$1")" 2>/dev/null || true)" = "$idx" ] && return 0
   done
   return 1
 }
@@ -230,7 +273,7 @@ dg_now() { # $1 path, $2 measure fn (file, ext → number), $3 ext → DG_NOW; D
   # of the staged copy and the working-tree copy; a symlink's working-tree copy is its target text, never read through
   local s=0 w=0 d; DG_WT_WORSE=""
   if [ -z "$DG_MERGE" ]; then DG_NOW="$("$2" "$CWD/$1" "$3" || true)"; return 0; fi
-  if [ -f "$CWD/$1" ] && [ ! -L "$CWD/$1" ]; then w="$("$2" "$CWD/$1" "$3" || true)"; fi
+  if [ -f "$DG_WT/$1" ] && [ ! -L "$DG_WT/$1" ]; then w="$("$2" "$DG_WT/$1" "$3" || true)"; fi
   if git -C "$CWD" cat-file -e ":$1" 2>/dev/null; then
     d="$(mktemp -d)"; git -C "$CWD" show ":$1" > "$d/staged.$3" 2>/dev/null || true
     s="$("$2" "$d/staged.$3" "$3" || true)"; rm -rf "$d"
@@ -240,11 +283,12 @@ dg_now() { # $1 path, $2 measure fn (file, ext → number), $3 ext → DG_NOW; D
 }
 cx_count() { lizard -w -C 10 -L 50 "$1" 2>/dev/null | grep -c ': warning:' || true; }   # $1 file (, $2 ext unused)
 dg_before() { # $1 path, $2 measure fn (file, ext → number), $3 ext → the worst parent's number; 0 when no parent has it
-  local p m worst=0 d
+  local p q m worst=0 d
   for p in $DG_PARENTS; do
-    git -C "$CWD" cat-file -e "$p:$1" 2>/dev/null || continue
+    q="$(dg_path "$p" "$1")"   # outside a merge no rename is followed: the path itself, as before (FR-005)
+    git -C "$CWD" cat-file -e "$p:$q" 2>/dev/null || continue
     # lizard picks the language by extension; BSD mktemp (macOS) has no --suffix, so a temp dir holds it
-    d="$(mktemp -d)"; git -C "$CWD" show "$p:$1" > "$d/before.$3" 2>/dev/null || true
+    d="$(mktemp -d)"; git -C "$CWD" show "$p:$q" > "$d/before.$3" 2>/dev/null || true
     m="$("$2" "$d/before.$3" "$3" || true)"; rm -rf "$d"
     [ "${m:-0}" -gt "$worst" ] && worst="$m"
   done
