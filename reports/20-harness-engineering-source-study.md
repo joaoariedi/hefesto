@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-12
 ---
 
@@ -171,8 +171,20 @@ Ordered by how directly each one answers a cost measured this week.
 Report 19 and the board items cite `file:line`. Those are inventory claims: true on their date, stale within weeks.
 New reports date them, as this one does, and state the structural claim beside each.
 
-## 6. Decisions needed
+## 6. Decisions taken (owner, 2026-12-12)
 
-1. Which of 3.1–3.9 become board items, and with what priority.
-2. Whether 3.3 (the bypass floor) is treated as a security fix ahead of the queued HEF-69..72.
-3. Whether 3.5 (confirm-only verify) replaces the current rule or is an option per item.
+All nine candidates were accepted.
+
+| Section | Decision | Board item |
+|---|---|---|
+| 3.3 The bypass floor | A security fix, built first after 10.0.2, before HEF-69 | HEF-75 |
+| 3.5 Confirm-only verify | The default after the first full review, except for security work | HEF-76 |
+| 3.6 Precedence in briefs | Accepted | HEF-77 |
+| 3.9 Prose rules as checks | Accepted | HEF-78 |
+| 3.1 Refused calls | Accepted, folded into the existing item | HEF-71 |
+| 3.7 Same-tier reviews | Accepted, folded into the existing item | HEF-70 |
+| 3.2 Conformance probe | Accepted, after the UI's read commands (HEF-73) | HEF-79 |
+| 3.4 Self-testing rules | Accepted, after HEF-79 | HEF-80 |
+| 3.8 Lessons inbox | Accepted, after HEF-80 | HEF-81 |
+
+Section 4's list of what not to take stands.
