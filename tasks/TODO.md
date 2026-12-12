@@ -676,6 +676,16 @@ were removed.
 - each finding has a regression test that fails before the fix, and a mutant that is caught;
 - the board warning is shown for an item whose stripped text differs from its raw text.
 
+**Added 2026-12-12 — two findings left open on HEF-66 by the owner's decision** (`record <id> --repo`, merged past
+its rework cap; both reproduced by the verifier):
+- `refile_merge_actions` (`hooks/ledger-lifecycle.sh`) matches `.entry == $id` as typed. An id given in another
+  letter case skips the entry's merge actions: the re-file exits 0 with the action still approved and its approval
+  not consumed. Match the entry's stored id, or refuse an id that differs from it in case.
+- A `request --merge` made without the entry's lock at the moment of a re-file survives it: the re-file exits 0, the
+  new pending action carries the old repo in its scope, and `approve` accepts it. Take the same lock in `request`,
+  or make `approve` and `take` refuse an action whose scope repo is not the entry's.
+- Each fix needs its test and a mutant that is caught.
+
 ## HEF-65 — auto-merge per repo: a board with a main-only repo can still grant the others
 
 Owner decision 2026-12-09. On an external board with several code repos, `ledger.sh merge-auto preview` refuses the
