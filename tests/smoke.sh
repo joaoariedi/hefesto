@@ -3609,7 +3609,8 @@ stub pip-audit "echo '{\"dependencies\":[]}'; exit 0"; stub govulncheck "printf 
 dp_out="$(cd "$dp_t" && HEFESTO_DEPS_DIR="$DPD" PATH="$dp_bin:$PATH" bash "$HELPER" deps-audit 2>&1)"; dp_rc=$?
 { [ "$dp_rc" -eq 1 ] && grep -qE '^npm-audit exit 1 findings unknown ' <<<"$dp_out" && grep -qE '^osv-scanner exit 128 findings unknown ' <<<"$dp_out"; } \
   || { bad "an ENOLOCK document and an osv-scanner exit 128 must read unknown, never clean (rc=$dp_rc): $(tr '\n' '|' <<<"$dp_out")"; dp_afail=1; }
-rm -f "$dp_bin/osv-scanner"; stub npm "echo '{\"metadata\":{\"vulnerabilities\":{\"total\":0}}}'; exit 0"
+# a clean osv-scanner stub, never a removed one: a real osv-scanner further down the PATH would scan the fixture (#184 suite)
+stub osv-scanner "echo '{\"results\":[]}'; exit 0"; stub npm "echo '{\"metadata\":{\"vulnerabilities\":{\"total\":0}}}'; exit 0"
 dp_out="$(cd "$dp_t" && HEFESTO_DEPS_DIR="$DPD" PATH="$dp_bin:$PATH" bash "$HELPER" deps-audit 2>&1)"; dp_rc=$?
 [ "$dp_rc" -eq 0 ] || { bad "deps-audit with every auditor clean must exit 0 (rc=$dp_rc): $(tr '\n' '|' <<<"$dp_out")"; dp_afail=1; }
 dp_lone="$(mktemp -d)"; ( cd "$dp_lone" && git init -q . && printf 'module y\n' > go.mod )
@@ -3655,7 +3656,7 @@ stub osv-scanner "echo '{\"results\":[]}'; exit 128"
 dpmut 's/if \[\[ " \$valid " == \*" \$rc "\* \]\]; then/if true; then/'
 dp_out="$(cd "$dp_t" && HEFESTO_DEPS_DIR="$DPD" PATH="$dp_bin:$PATH" bash "$dp_mut" deps-audit 2>&1)"; grep -qE '^osv-scanner exit 128 findings unknown' <<<"$dp_out" && { bad "mutation survived: the valid-exit gate removed, osv-scanner 128 still unknown"; dp_mfail=1; }
 # the numbers check: a count field that is not a number is unknown, never a value
-stub npm "echo '{\"metadata\":{\"vulnerabilities\":{\"total\":\"some\"}}}'; exit 0"; rm -f "$dp_bin/osv-scanner"
+stub npm "echo '{\"metadata\":{\"vulnerabilities\":{\"total\":\"some\"}}}'; exit 0"; stub osv-scanner "echo '{\"results\":[]}'; exit 0"
 dp_out="$(cd "$dp_t" && HEFESTO_DEPS_DIR="$DPD" PATH="$dp_bin:$PATH" bash "$HELPER" deps-audit 2>&1)"; grep -qE '^npm-audit exit 0 findings unknown' <<<"$dp_out" || { bad "a non-numeric count must read unknown: $(grep npm-audit <<<"$dp_out")"; dp_mfail=1; }
 dpmut 's/ | numbers | select(. == floor and . >= 0)"/"/g; s/\[\[ "\$n" =~ \^\[0-9\]+\$ \]\] || n=unknown/true/'
 dp_out="$(cd "$dp_t" && HEFESTO_DEPS_DIR="$DPD" PATH="$dp_bin:$PATH" bash "$dp_mut" deps-audit 2>&1)"; grep -qE '^npm-audit exit 0 findings unknown' <<<"$dp_out" && { bad "mutation survived: the numbers check removed, a string count still unknown"; dp_mfail=1; }
@@ -7135,6 +7136,7 @@ grep -qF '/sandbox' "$REPO/docs/install.md" || { bad "install.md no longer tells
 # lanes-parity (9.1): this file is over the 500-line limit, so the new checks live in a sourced part.
 . "$REPO/tests/smoke-lifecycle.sh"
 . "$REPO/tests/smoke-lifecycle-ops.sh"   # part 2: ops, board branch models, docs
+. "$REPO/tests/smoke-repo-refile.sh"     # part 2r: a person re-files an entry under another board repo (HEF-66 ledger-repo-refile)
 . "$REPO/tests/smoke-lane-grants.sh"     # part 3: lane-guard grants for excluded commands (FR-015, NR-002)
 . "$REPO/tests/smoke-changelog-check.sh"  # part 4: CHANGELOG placement and version (FR-025, FR-026, NR-006)
 . "$REPO/tests/smoke-recipes.sh"          # part 5: deploy recipes as one lane action (US7, FR-014, FR-017, FR-018, NR-003)
@@ -7163,12 +7165,13 @@ sm_drv_t0=$SECONDS   # SC-018 (amendment A1): the three driver parts are timed a
 sm_drv_s=$((SECONDS - sm_drv_t0))
 if [ "$sm_drv_s" -le 330 ]; then ok "SC-018: the three driver parts took ${sm_drv_s} s (budget 330 s, amendment A1)"
 else printf '  \033[33mWARN\033[0m SC-018: the three driver parts took %s s, over the 330 s budget (amendment A1: measured, not gating)\n' "$sm_drv_s"; fi
-. "$REPO/tests/smoke-autonomy.sh"            # part 21: who decides — the decider forms, the autonomy grant, the classifier (HEF-61 autonomy-policy)
+. "$REPO/tests/smoke-autonomy.sh"           # part 21: who decides — the decider forms, the autonomy grant, the classifier (HEF-61 autonomy-policy)
 . "$REPO/tests/smoke-autonomy-security.sh"   # part 21s: workers, stage lanes, forged forms, a stale grant (HEF-61 autonomy-policy)
 . "$REPO/tests/smoke-autonomy-security2.sh"  # part 21s2: the review and verify regression rows of the security edges (HEF-61 autonomy-policy)
 . "$REPO/tests/smoke-autonomy-review.sh"     # part 21r: the review's test-integrity rows — flag-first person forms, one target, guarded names, the grant's sha (HEF-61)
 . "$REPO/tests/smoke-autonomy-r3.sh"         # part 21r3: review round 3 under Amendment A2 — push by basename, run-time remap, stall counters, symlinked questions (HEF-61)
-. "$REPO/tests/smoke-merge-gates.sh"         # part 22: the delta gates in a merge commit — the base's own file is not this commit's (HEF-68 merge-commit-delta-gates)
+. "$REPO/tests/smoke-merge-gates.sh"         # part 23: the delta gates in a merge commit — the base's own file is not this commit's (HEF-68 merge-commit-delta-gates)
+. "$REPO/tests/smoke-lane-questions.sh"      # part 22: a lane's blocked human:* finish leaves its question in the ledger (#184)
 cnf_selftest                                   # HEF-60 item 8: the command-not-found scan proven on fixture parts (merge-forward-fixes FR-012)
 
 # 9.3.0: a plugin command resolves only as /hefesto:hef.<name> (code.claude.com/docs/en/plugins/components.md), so a

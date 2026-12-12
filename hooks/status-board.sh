@@ -361,7 +361,7 @@ initiative_epics() { # each file matched by epics.initiatives → one bar (FR-00
       [ -z "$id" ] && continue
       [ "$(sed -E 's/-[0-9]+$//' <<<"$id")" = "$prefix" ] || continue
       total=$((total + 1))
-      if grep -qF -- "~~$id~~" "$TROOT/$f" || grep -wF -- "$id" "$TROOT/$f" | grep -q '✅'; then done_=$((done_ + 1)); fi
+      if grep -qF -- "~~$id~~" "$TROOT/$f" || grep -q '✅' <<<"$(grep -wF -- "$id" "$TROOT/$f")"; then done_=$((done_ + 1)); fi
     done <<<"$ids"
     printf '    %-28.28s %s  %s/%s (%s%%)\n' "$name" "$(bar "$done_" "$total")" "$done_" "$total" "$(( total > 0 ? done_ * 100 / total : 0 ))"
   done
@@ -446,7 +446,7 @@ gh_preflight() {
   [ $authed -eq 0 ] || ! declare -F ghb_scope_check >/dev/null || { ghb_scope_check; ghb_check_config; }
   if [ $authed -eq 1 ]; then
     if err=$("$GH" project view "$PROJECT" --owner "$OWNER" --format json 2>&1 >/dev/null); then ok "Project #$PROJECT readable ($OWNER)"
-    elif printf '%s' "$err" | grep -qi 'read:project\|required scope\|missing.*scope'; then miss "gh token missing the 'read:project' scope" "run: gh auth refresh -s read:project"
+    elif grep -qi 'read:project\|required scope\|missing.*scope' <<<"$err"; then miss "gh token missing the 'read:project' scope" "run: gh auth refresh -s read:project"
     else miss "Project #$PROJECT not accessible to you" "need org membership / project visibility — $(printf '%s' "$err" | tr '\n' ' ' | cut -c1-100)"; fi
     if [ -n "$GREPO" ]; then
       if "$GH" repo view "$GREPO" --json name >/dev/null 2>&1; then ok "repo readable ($GREPO)"; else miss "repo $GREPO not accessible" "request access to the repository"; fi

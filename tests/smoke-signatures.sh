@@ -98,8 +98,8 @@ sg_reduced() { # → empty when $SG_F holds the reduced shape (SC-001), else the
     def ours: test("/hooks/(ledger|pr-watch|session-launch|status-board|speckit-helper|run-follow|hefesto-setup)[.]sh");
     def tail($h): ltrimstr("Bash(" + $h + "/") | rtrimstr(")");
     (.permissions.allow | map(select(ours))) as $al
-    | [ (if (.permissions.ask | sort) == $want then empty else "permissions.ask is not exactly the 22 signature forms × the two live roots + the rules of the person: extra \(.permissions.ask - $want), missing \($want - .permissions.ask)" end),
-        (if ($want | length) == 45 then empty else "the signature set is not 22 forms per root (HEF-30 adds merge-auto grant/revoke, HEF-54 record --reviewed-by-human, merge-forward forward --past-cap, verify-fix-loop rework --past-cap) (\($want | length) rules for two roots + 1)" end),
+    | [ (if (.permissions.ask | sort) == $want then empty else "permissions.ask is not exactly the 23 signature forms × the two live roots + the rules of the person: extra \(.permissions.ask - $want), missing \($want - .permissions.ask)" end),
+        (if ($want | length) == 47 then empty else "the signature set is not 23 forms per root (HEF-30 adds merge-auto grant/revoke, HEF-54 record --reviewed-by-human, merge-forward forward --past-cap, verify-fix-loop rework --past-cap, HEF-66 record --repo) (\($want | length) rules for two roots + 1)" end),
         (if (.permissions.allow | group_by(.) | all(length == 1)) then empty else "a duplicated allow rule" end),
         (if ($al | all(startswith("Bash(" + $c + "/") or startswith("Bash(" + $i + "/"))) then empty
          else "an allow rule in another spelling or version: \($al | map(select((startswith("Bash(" + $c + "/") or startswith("Bash(" + $i + "/")) | not)))" end),
@@ -115,7 +115,7 @@ sg_reduced() { # → empty when $SG_F holds the reduced shape (SC-001), else the
 sg_o="$(sg_su "$sg_p" "$sg_cfg" --lanes 2>&1)"
 sg_r="$(sg_reduced)"
 # SC-001 / FR-004: the 9.3 file → the signature set once per live root, in that root's canonical spelling
-[ -z "$sg_r" ] && ok "SC-001: the 9.3-shape file is reduced to 22 signature asks per live root, one spelling each, the person's rules kept" \
+[ -z "$sg_r" ] && ok "SC-001: the 9.3-shape file is reduced to 23 signature asks per live root, one spelling each, the person's rules kept" \
   || { bad "SC-001 (FR-004): setup --lanes on the 9.3-shape file: $sg_r — setup said: $(tail -3 <<<"$sg_o")"; sg_fail=1; }
 [ "$(jq -c '.permissions.ask | index(["Bash(rm -rf:*)"]) != null' "$SG_F")" = true ] || { bad "SC-001: the person's own ask rule Bash(rm -rf:*) must stay"; sg_fail=1; }
 sg_h="$(cksum < "$SG_F")"; sg_o="$(sg_su "$sg_p" "$sg_cfg" --lanes 2>&1)"
@@ -166,7 +166,8 @@ sg_class_diff() { # $1 a ledger.sh → empty when the lists classify its dispatc
   [ "$s" = "$(sort -u <<<"$c")" ] || echo "unclassified: $(comm -23 <(echo "$s") <(sort -u <<<"$c") | tr '\n' ' ')— classified but not in the dispatch: $(comm -13 <(echo "$s") <(sort -u <<<"$c") | tr '\n' ' ')"
   for c in "${LEDGER_SIGN_FLAG[@]}"; do
     # a base in LEDGER_LAUNCHER: its plain form has no rule at all, its person form asks (rework --past-cap, HEF-57)
-    printf '%s\n' "${LEDGER_ALLOW[@]}" "${LEDGER_LAUNCHER[@]}" | grep -qx -- "${c% *}" || echo "the flagged signature '$c' names no allowed or launcher subcommand"
+    # no pipe: grep -q exits on the match, printf dies of SIGPIPE and pipefail reads a hit as a miss (a flake seen on HEF-66)
+    grep -qx -- "${c% *}" < <(printf '%s\n' "${LEDGER_ALLOW[@]}" "${LEDGER_LAUNCHER[@]}") || echo "the flagged signature '$c' names no allowed or launcher subcommand"
     grep -qF -- "${c##* }" "$1" || echo "the flag of '$c' is not in $1"   # the last word (HEF-61: "op close --reviewed-by-human")
   done
 }
@@ -243,6 +244,8 @@ ask|ledger.sh record HEF-1 --branch b --body-from-board
 allow|ledger.sh record HEF-1 --worktree w --rfc --by orchestrator
 ask|ledger.sh record HEF-1 --rfc --reviewed-by-human --by A
 ask|ledger.sh record HEF-1 --item-kind feature --reviewed-by-human --by A
+ask|ledger.sh record HEF-1 --repo x
+ask|ledger.sh record HEF-1 --repo x --reviewed-by-human --by A
 ask|ledger.sh release HEF-1 --by "A" --reviewed-by-human
 ask|ledger.sh approve A-1 --sha s --to l --title t --reviewed-by-human --by A
 allow|ledger.sh approve A-1 --sha s --to l --title t --by orchestrator
@@ -385,6 +388,24 @@ sg_defect "$SG_F2" "Bash($REPO//hooks/ledger.sh approve:*)" && sg_defect "$SG_F2
 { jq -e --arg h "$REPO//hooks" '(.permissions.ask | index(["Bash(\($h)/ledger.sh op close * --reviewed-by-human*)"])) and (.permissions.ask | index(["Bash(\($h)/ledger.sh autonomy grant:*)"]))' "$SG_F2" >/dev/null 2>&1 \
   && [ "$(sg_chk "$sg_p2" "$sg_cfg2" "$REPO/" | tail -1)" = "setup: ok" ]; } \
   || { bad "autonomy-policy/FR-010: setup must write op close * --reviewed-by-human* and autonomy grant:*, and --check must not call either a defect"; sg_fail=1; }
+# ledger-repo-refile/FR-010 (HEF-66 SC-005): the re-file's flag form asks under a root with the decider gate, never under
+# an older root (no ledger-autonomy.sh: its ledger has no --repo), and --check calls it no defect
+sg_o5="$sg_base/v-old"; sg_root "$sg_o5" >/dev/null; rm -f "$sg_o5/hooks/ledger-autonomy.sh"; printf '#!/bin/bash\n' > "$sg_o5/hooks/ledger.sh"
+sg_cfg5="$sg_base/profile5"; sg_profile "$sg_cfg5" "$sg_o5" "$REPO"; sg_p5="$(sg_project)"
+sg_repo_ask() { # → empty when setup wrote record * --repo* for the new root and nothing with --repo for the old one
+  jq -r --arg n "$REPO//hooks" --arg o "$sg_o5//hooks" '[
+      (if (.permissions.ask | index(["Bash(\($n)/ledger.sh record * --repo*)"])) then empty else "no record * --repo* ask under \($n)" end),
+      (if ([.permissions.ask[] | select(startswith("Bash(\($o)/") and contains("--repo"))] | length) == 0 then empty else "a --repo ask under the older root \($o)" end)
+    ] | join("; ")' "$sg_p5/.claude/settings.local.json" 2>/dev/null || echo "could not read $sg_p5/.claude/settings.local.json"
+}
+sg_su "$sg_p5" "$sg_cfg5" >/dev/null 2>&1
+sg_r="$(sg_repo_ask)"; sg_o="$(sg_chk "$sg_p5" "$sg_cfg5" "$REPO/")"
+{ [ -z "$sg_r" ] && [ "$(tail -1 <<<"$sg_o")" = "setup: ok" ] && ! grep -qF 'outside the signature set' <<<"$sg_o"; } \
+  && ok "SC-005: setup asks for record * --repo* under the new root, not under an older one, and --check reports no ask defect (ledger-repo-refile/FR-010)" \
+  || { bad "SC-005 (ledger-repo-refile/FR-010): ${sg_r:-} — --check said: $(tail -2 <<<"$sg_o")"; sg_fail=1; }
+printf '{}\n' > "$sg_p5/.claude/settings.local.json"; sg_su_mut 's/ "record --repo"//'; sg_su "$sg_p5" "$sg_cfg5" >/dev/null 2>&1
+grep -qF 'no record * --repo* ask' <<<"$(sg_repo_ask)" || { bad "mutation survived (ledger-repo-refile/FR-010): record --repo dropped from LEDGER_SIGN_FLAG, yet record * --repo* still asked"; sg_fail=1; }
+sg_su_restore
 sg_su_mut 's|done < <(ask_defects "\$sf")|done < <(:)|'
 sg_defect "$SG_F2" "Bash($REPO//hooks/ledger.sh claim:*)" && { bad "mutation survived (SC-002): the defect pass removed, yet --check named the mechanics ask"; sg_fail=1; }
 sg_su_restore
@@ -456,6 +477,9 @@ sg_gd_want orchestrator "$LGL record LT-2 \\--body-from-board" deny
 sg_gd_want orchestrator "$LGL forward LT-2 --verdict behind \"--past-cap\" --by Ana" deny
 sg_gd_want orchestrator "$LGL forward LT-2 --verdict behind"$'\t'"--past-cap --by Ana" deny
 sg_gd_want orchestrator "$LGL release LT-2 --reviewed-by-'human' --by Ana" deny
+# ledger-repo-refile/FR-010: the re-file asks even unsigned (`record * --repo*`), so a quoted --repo is denied too
+sg_gd_want orchestrator "$LGL record LT-2 \"--repo\" security" deny
+sg_gd_want orchestrator "$LGL record LT-2 --repo security --reviewed-by-human --by Ana" none
 sg_gd_want orchestrator "$SG_PW \"reply\" 7 --body-file b.md" deny
 sg_gd_want orchestrator "$LGL unblock LT-2 --merge-sha abc123" none
 sg_gd_want orchestrator "$LGL unblock LT-2 --reviewed-by-human --by \"Ana Lima\"" none
