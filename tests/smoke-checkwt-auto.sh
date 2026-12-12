@@ -273,7 +273,8 @@ rm -rf -- "${ckw_at:?}"
 
 # --- merge-check-worktree/FR-012: the CHANGELOG and the upgrade docs say what to do -------------------------------------
 head_ "merge-check-worktree: the [Unreleased] entry and the upgrade paragraph name the re-grant and the idle upgrade (HEF-67 FR-012)"
-x_fail=0; ckw_un="$(sed -n '/^## \[Unreleased\]/,/^## \[[0-9]/p' "$REPO/CHANGELOG.md")"
+# through the release before HEF-67 (10.0.1), never "the next heading": a release cut moves the entry under its own version
+x_fail=0; ckw_un="$(sed -n '/^## \[Unreleased\]/,/^## \[10\.0\.1\]/p' "$REPO/CHANGELOG.md")"
 for ckw_w in 'HEF-67' 'must now name `{repo_path}`' 're-grant once' 'upgrade with no' 'merge or train action taken' '--supersedes <aid>'; do
   grep -qF -- "$ckw_w" <<<"$ckw_un" || { bad "CHANGELOG.md [Unreleased] must say: $ckw_w (merge-check-worktree/FR-012)"; x_fail=1; }
 done

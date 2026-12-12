@@ -37,6 +37,20 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+## [11.0.0] - 2026-12-12
+
+**Merge checks now judge the pull request's own code, auto-merge is granted per repo, and a person can re-file an entry registered under the wrong repo.**
+
+### Upgrading
+
+- **This is a major release:** two things that worked on 10.0.1 need an action after the upgrade (HEF-67).
+  - A lane merge check must name `{repo_path}`. `ledger.sh request --merge` and `--train` refuse a check that does
+    not, so a check such as a bare `make test` has to become one that runs in `{repo_path}`.
+  - `merge_by: auto` behaves as `person` until the person grants once more: `ledger.sh merge-auto preview`, then
+    `merge-auto grant`. The preview now pins that the checks run in a worktree of the PR's head.
+- Upgrade with no merge or train action taken. One taken before the upgrade is stopped at its next `heads`.
+- Run `hefesto-setup.sh` again: it adds the ask rule for `record * --repo*` (HEF-66).
+
 ### Added
 
 - **A person re-files an entry under the right board repo** (HEF-66; `hooks/ledger.sh`, `hooks/ledger-lifecycle.sh`,
@@ -121,6 +135,12 @@ it is what caught the hand-bumped era:
   (`ledger.sh merge-auto preview`, then `merge-auto grant` — the preview now pins `check_tree`); and upgrade with no
   merge or train action taken — one taken before the upgrade is stopped at its next `heads`. A `take` refusal that
   cannot be retried names its way out: `ledger.sh request <id> --merge --supersedes <aid>`.
+
+### Known issues
+
+- **HEF-64:** two findings on `record <id> --repo` (HEF-66) are open. An id typed in another letter case skips the
+  entry's merge actions, and a `request --merge` made at the moment of a re-file survives it with the old repo in
+  its scope.
 
 ## [10.0.1] - 2026-12-09
 
