@@ -61,22 +61,23 @@ it is what caught the hand-bumped era:
   commit" ("0 → 3 functions over the limits", "543 lines of code … it had 457") — seen twice in one day on a lane.
   - The parents are `HEAD` plus every commit in `MERGE_HEAD`, found with `git rev-parse --git-path`, so a linked
     worktree and `git -C` work.
-  - A file whose recorded copy is identical to a `MERGE_HEAD` commit's is skipped by both gates: no error, no
-    advisory. A plain commit records the staged copy; `git commit -a` records every file's working tree and
-    `git commit -i <paths>` the named files', so there a grown working tree is still judged, and a symlink is compared
-    by its target string, not the file it points to. The options are read as the shell splits the command (a quoted
-    `"-a"`, git's abbreviations such as `--inc`, an `-a` after a multi-line or heredoc message); a command the hook
-    cannot read for certain (an unquoted expansion, `$'…'`, `<( )`, `&>`, an open quote) counts as `-a`. A conflicted
-    file never `git add`ed, and a tracked file changed only in the working tree, are measured when `-a` (or `-i`
-    naming it) records them.
-  - Any other file is compared with the worse parent's count; the comparisons themselves are unchanged, and outside a
+  - The hook does not read the `git commit` command to learn which copy it records (`-a`, `-i`, pathspecs): in a
+    merge it judges both. A file is skipped by both gates, with no error and no advisory, only when its staged copy
+    AND its working-tree copy are identical to a `MERGE_HEAD` commit's; a symlink is compared by its target string,
+    never read through. Any other file — including a tracked file changed only in the working tree and a conflicted
+    file never `git add`ed — is measured on the worse of its staged and working-tree copies.
+  - That file is compared with the worse parent's count; the comparisons themselves are unchanged, and outside a
     merge nothing changes.
+  - The cost, accepted: in a merge, a plain commit is blocked when an unstaged edit made a file worse than both
+    parents. The message says the working-tree copy was measured and names the way out (stash or restore the unstaged
+    change, or stage it and fix it).
   - A new test part (`tests/smoke-merge-gates.sh`) builds real conflicted merges, including `git -C`, a linked
-    worktree, an octopus `MERGE_HEAD` and `git commit -a`/`-i`, a base-only symlink and an unmerged file, with fourteen
-    mutants: identity off (with the parents at `HEAD` only), parents at `HEAD` only, parents at `MERGE_HEAD` only,
-    merge detection off, only the first `MERGE_HEAD` line read, identity on the index alone, the working tree compared
-    on a plain commit, a symlink read through, an unreadable command trusted, `-i` recording every file, unmerged
-    files not measured, quotes kept on the words, `--all` not read, and working-tree-only files not measured.
+    worktree, an octopus `MERGE_HEAD`, a grown working tree under a plain commit and `-a`, a base-only symlink, an
+    unmerged file, working-tree-only files and a staged copy missing from the working tree, with fourteen mutants:
+    identity off (with the parents at `HEAD` only), parents at `HEAD` only, parents at `MERGE_HEAD` only, merge
+    detection off, only the first `MERGE_HEAD` line read, identity on the staged copy alone, the working-tree copy not
+    measured, a symlink read through, working-tree changes not listed, each gate reading the staged list only, the
+    staged copy not measured, a file missing from the working tree skipped, and an unmerged file not judged.
 
 ## [10.0.1] - 2026-12-09
 

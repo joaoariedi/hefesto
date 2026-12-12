@@ -177,8 +177,8 @@ fi
 # polyglot and its defaults ARE the framework's limits (-C 10 -L 50). The gate is a DELTA, not an
 # absolute cap: a staged file may not have MORE over-limit functions than its HEAD version, so
 # brownfield debt stays visible without blocking unrelated changes. In a merge commit (HEF-68) the version compared
-# with is the WORSE parent's, and a file identical to its merged-in (MERGE_HEAD) copy is skipped — no error, no
-# advisory: it is the base's debt, not this commit's. Zero-dependency baseline: none
+# with is the WORSE parent's, and a file whose staged and working-tree copies are both identical to its merged-in
+# (MERGE_HEAD) copy is skipped — no error, no advisory: it is the base's debt, not this commit's. Zero-dependency baseline: none
 # exists for this check, so it runs only where lizard is present — and when it is not, says so (#115: a gate
 # that cannot run must not look like a gate that passed).
 # HEF-68: in a merge commit HEAD is the branch, so a file only the base changed was judged against the branch's old
@@ -193,152 +193,17 @@ if [ -n "$dg_mh" ] && [ -f "$dg_mh" ]; then
   DG_MERGE="$(grep -E "$DG_HEX" "$dg_mh" | tr '\n' ' ' || true)"
 fi
 DG_PARENTS="HEAD $DG_MERGE"
-# `commit -a` records every tracked file's working-tree copy, `commit -i <paths>` the named paths', a plain commit the
-# index's (spec D3: the identity rule reads what the merge commit records). The options are read from the command as
-# the shell splits it: the first-line word split above kept a quoted "-a" as no option and never saw an -a after a
-# multi-line message (HEF-68 code review round 2, F1/F2). Quotes are removed at the top level; "…", $( ) and a
-# here-document body stay inside the word they belong to; the scan ends where the command does (; | && || or a
-# newline). Whatever the split cannot read for certain sets DG_LOST and the commit counts as `-a` — the stricter side,
-# which only judges a file (HEF-68 F5): an unquoted $ or {, a backtick, $'…', <( ), a lone & (&>), a here-document
-# delimiter it cannot parse, a quote left open, a pathspec holding an expansion. Round 3 found each of those hiding an
-# -a when the split guessed instead (HEF-68 code review round 3). It runs in a merge only: nothing else reads it.
-DG_HEREDOC_RE="^<<-?[[:space:]]*[\\\\]?['\"]?([A-Za-z0-9_.-]+)['\"]?([[:space:]);|&]|$)"
-DG_LONG_VALUE=' --message --file --author --date --reuse-message --reedit-message --fixup --squash --cleanup --template --trailer --pathspec-from-file'
-dg_flush() { # the word being read is complete: keep it, unless it is a redirection's target
-  if [ -n "$DGH" ]; then
-    if [ -n "$DG_SKIPNEXT" ]; then DG_SKIPNEXT=""; else DG_WORDS+=("$DGW"); fi
-  fi
-  DGW=""; DGH=""
-}
-dg_single() { # at a ' : its content up to the closing ' is literal (kept with its quotes inside "…" or $( ))
-  local rest="${DGS:DGI+1}" body
-  body="${rest%%\'*}"; DGI=$((DGI + ${#body} + 1)); DGH=1
-  [ "$body" != "$rest" ] || DG_LOST=1   # never closed
-  if [ -n "$DG_STACK" ]; then DGW+="'$body'"; else DGW+="$body"; fi
-}
-dg_heredoc_open() { # at "<": a here-document notes its delimiter and moves past it → 1 when it is not "<<"
-  [ "${DGS:DGI:2}" = '<<' ] || return 1
-  [ "${DGS:DGI:3}" != '<<<' ] || return 1
-  if ! [[ "${DGS:DGI}" =~ $DG_HEREDOC_RE ]]; then DG_LOST=1; return 0; fi
-  DG_HD="${BASH_REMATCH[1]}"; DGI=$((DGI + ${#BASH_REMATCH[0]} - ${#BASH_REMATCH[2]} - 1))
-}
-dg_heredoc_skip() { # at the newline after "<<EOF": move to the newline that ends the EOF line — the body is no word
-  local j=$((DGI + 1)) line nl=$'\n' tab=$'\t'
-  while [ "$j" -lt "${#DGS}" ]; do
-    line="${DGS:j}"; line="${line%%"$nl"*}"; j=$((j + ${#line} + 1))
-    [ "${line#"${line%%[!$tab]*}"}" = "$DG_HD" ] && break   # <<- strips leading tabs; << is read the same way
-  done
-  DGI=$((j - 1)); DG_HD=""
-}
-dg_redirect() { # at < or > outside quotes: a here-document notes its delimiter; any other target is not a word
-  if [[ "$DGW" =~ ^[0-9]*$ ]]; then DGW=""; DGH=""; fi   # the descriptor of 2>file
-  dg_flush
-  dg_heredoc_open && return 0
-  case "${DGS:DGI+1:1}" in '(') DG_LOST=1 ;; '&'|'>'|'<'|'|') DGI=$((DGI + 1)) ;; esac   # <( ) or >( ): lost
-  DG_SKIPNEXT=1
-}
-dg_top() { # $1 a character outside any quote → 1 where the command ends
-  case "$1" in
-    ' '|$'\t') dg_flush ;;
-    $'\n'|';'|'|') if [ -n "$DG_HD" ]; then dg_heredoc_skip; fi; return 1 ;;
-    '&') [ "${DGS:DGI+1:1}" = '&' ] || DG_LOST=1; return 1 ;;   # && ends it; a lone & (&>file -a) does not
-    ')'|'`'|'{') DG_LOST=1; return 1 ;;
-    "'") dg_single ;;
-    '"') DG_STACK=d; DGH=1 ;;
-    '\') DGI=$((DGI + 1)); if [ "${DGS:DGI:1}" != $'\n' ]; then DGW+="${DGS:DGI:1}"; DGH=1; fi ;;
-    '<'|'>') dg_redirect ;;
-    '$') DG_LOST=1; return 1 ;;   # an unquoted expansion ($X, ${X:--a}, $(…), $'…') can become any option
-    *) DGW+="$1"; DGH=1 ;;
-  esac
-}
-dg_nested() { # $1 a character inside "…" (d) or $( ) (s): kept in the word; only the outer double quotes go
-  case "${DG_STACK#"${DG_STACK%?}"}$1" in
-    'd"') DG_STACK="${DG_STACK%?}"; if [ -n "$DG_STACK" ]; then DGW+='"'; fi; return ;;
-    'd\'|'s\') DGI=$((DGI + 1)); DGW+="${DGS:DGI:1}"; return ;;
-    ?'$') if [ "${DGS:DGI+1:1}" = '(' ]; then DG_STACK+=s; DGI=$((DGI + 1)); DGW+='$('; return; fi
-          if [ "${DGS:DGI+1:1}" = "'" ] && [ "${DG_STACK%d}" = "$DG_STACK" ]; then DG_LOST=1; fi ;;   # $'…' in $( )
-    ?'`') DG_LOST=1 ;;
-    's(') DG_STACK+=s ;;
-    's)') DG_STACK="${DG_STACK%?}" ;;
-    's"') DG_STACK+=d ;;
-    "s'") dg_single; return ;;
-    's<') dg_heredoc_open && return ;;
-    s$'\n') if [ -n "$DG_HD" ]; then dg_heredoc_skip; return; fi ;;
-  esac
-  DGW+="$1"
-}
-dg_split_command() { # $1 the command → DG_WORDS, the words of its first simple command
-  DGS="$1"; DGI=0; DGW=""; DGH=""; DG_STACK=""; DG_HD=""; DG_SKIPNEXT=""; DG_LOST=""; DG_WORDS=()
-  while [ "$DGI" -lt "${#DGS}" ]; do
-    if [ -n "$DG_STACK" ]; then dg_nested "${DGS:DGI:1}"; elif ! dg_top "${DGS:DGI:1}"; then break; fi
-    DGI=$((DGI + 1))
-  done
-  if [ -n "$DG_STACK" ] || [ -n "$DG_HD" ]; then DG_LOST=1; fi   # a quote, $( or here-document left open
-  dg_flush
-}
-dg_long() { # $1 a long option, abbreviated as git allows → 0 when it takes the next word as its value
-  case "--all" in "$1"*) DG_WT=all ;; esac
-  case "--include" in "$1"*) DG_INC=1 ;; esac
-  case "--pathspec-from-file" in "$1"*) DG_INC_FILE=1 ;; esac
-  case "$DG_LONG_VALUE" in *" $1"*) return 0 ;; esac
-  return 1
-}
-dg_short() { # $1 a short-option cluster without its dash → 0 when its last letter takes the next word as its value
-  local k=0 c
-  while [ "$k" -lt "${#1}" ]; do
-    c="${1:k:1}"; k=$((k + 1))
-    case "$c" in
-      a) DG_WT=all ;;
-      i) DG_INC=1 ;;
-      m|F|C|c|t) [ "$k" -eq "${#1}" ]; return ;;   # the rest of the cluster, or else the next word, is its value
-      S|u) return 1 ;;                              # an optional value, attached only
-    esac
-  done
-  return 1
-}
-dg_commit_options() { # DG_WORDS → DG_WT: all (-a), list (-i: DG_WT_LIST, the named files) or "" (the index)
-  local j=0 w skip="" ddash=""
-  DG_WT=""; DG_INC=""; DG_INC_FILE=""; DG_PATHS=(); DG_WT_LIST=""
-  while [[ "${DG_WORDS[j]:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do j=$((j + 1)); done
-  [ "${DG_WORDS[j]:-}" = git ] && j=$((j + 1))
-  while [ "${DG_WORDS[j]:-}" = -C ] || [ "${DG_WORDS[j]:-}" = -c ]; do j=$((j + 2)); done
-  [ "${DG_WORDS[j]:-}" = commit ] || { DG_WT=all; return 0; }   # not read as the hook read it: the stricter side
-  for w in "${DG_WORDS[@]:j+1}"; do
-    if [ -n "$skip" ]; then skip=""; continue; fi
-    if [ -n "$ddash" ]; then DG_PATHS+=("$w"); continue; fi
-    case "$w" in
-      --) ddash=1 ;;
-      --*=*) dg_long "${w%%=*}" || true ;;
-      --?*) if dg_long "$w"; then skip=1; fi ;;
-      -?*) if dg_short "${w#-}"; then skip=1; fi ;;
-      *) DG_PATHS+=("$w"); case "$w" in *'$'*|*'`'*) DG_LOST=1 ;; esac ;;   # "$(echo x.py)" names no file here
-    esac
-  done
-  [ -z "$DG_LOST" ] || { DG_WT=all; return 0; }
-  [ "$DG_WT" = all ] || [ -z "$DG_INC" ] && return 0
-  [ -z "$DG_INC_FILE" ] || { DG_WT=all; return 0; }
-  # the pathspecs are relative to the folder the commit runs in, $CWD; git's own matching names the files
-  DG_WT_LIST="$(git -C "$CWD" ls-files --full-name -- ${DG_PATHS[@]+"${DG_PATHS[@]}"} 2>/dev/null)" || { DG_WT=all; return 0; }
-  DG_WT=list
-}
-dg_records_wt() { # $1 path → 0 when this commit records the file's working-tree copy
-  case "$DG_WT" in
-    all) return 0 ;;
-    list) grep -qxF -- "$1" <<<"$DG_WT_LIST" ;;
-    *) return 1 ;;
-  esac
-}
-DG_WT=""
-if [ -n "$DG_MERGE" ]; then dg_split_command "$COMMAND"; dg_commit_options; fi
-# STAGED (index against HEAD, ACM) misses two kinds of file `commit -a`, or `-i` naming it, records from the working
-# tree: a conflicted file never `git add`ed (unmerged in the index — HEF-68 code review round 2, F4) and a tracked file
-# changed only in the working tree (index = HEAD — round 3). Neither gate measured them; in a merge they now do.
-# Outside a merge the gates' file list is STAGED, as before.
+# HEF-68 amendment A1 (the owner's decision after review round 3): the hook does NOT read the `git commit` command to
+# learn which copy it records. Four review rounds each found new spellings (an -a hidden in an expansion, a
+# here-document, a quote) that a command parser misread. In a merge both copies are judged instead: the file list adds
+# every file whose working-tree copy differs from its staged one (STAGED misses a tracked file changed only in the
+# working tree, and a conflicted file never `git add`ed — `git diff` lists both); a file is skipped only when BOTH
+# copies are a MERGE_HEAD commit's copy, and any other is measured on the worse of its two copies. The accepted cost: a
+# plain commit is blocked when an unstaged edit made a file worse than both parents, and the message says so.
+# Outside a merge the list is STAGED, as before.
 DG_FILES="$STAGED"
-if [ -n "$DG_MERGE" ] && [ -n "$DG_WT" ]; then
-  while IFS= read -r dg_u; do
-    if [ -n "$dg_u" ] && ! grep -qxF -- "$dg_u" <<<"$STAGED" && dg_records_wt "$dg_u"; then DG_FILES="$DG_FILES"$'\n'"$dg_u"; fi
-  done < <({ git -C "$CWD" diff --name-only 2>/dev/null; git -C "$CWD" ls-files -u --full-name 2>/dev/null | cut -f2; } | sort -u)
+if [ -n "$DG_MERGE" ]; then
+  DG_FILES="$(printf '%s\n' "$STAGED" "$(git -C "$CWD" diff --name-only 2>/dev/null || true)" | grep -v '^$' | sort -u || true)"
 fi
 CX_FILES=$(echo "$DG_FILES" | grep -E '\.(py|js|jsx|ts|tsx|go|rs|java|kt|rb|c|cc|cpp|h|hpp|cs|swift|php|scala|lua)$' || true)
 if [ -n "$CX_FILES" ] && ! command -v lizard &>/dev/null; then
@@ -349,16 +214,29 @@ dg_wt_blob() { # $1 path → the blob git records from the working-tree entry; a
   if [ -L "$CWD/$1" ]; then printf '%s' "$(readlink "$CWD/$1")" | git -C "$CWD" hash-object --stdin
   else git -C "$CWD" hash-object -- "$CWD/$1"; fi
 }
-dg_from_merge() { # $1 path → 0 when the blob this commit records is a MERGE_HEAD commit's copy: the base's file
-  local idx p; [ -n "$DG_MERGE" ] || return 1
-  idx="$(git -C "$CWD" rev-parse -q --verify ":$1" 2>/dev/null)" || return 1
-  # ...and, where `commit -a`/`-i` records this file's working tree, that holds the same blob: a merged-in index copy
-  # with a grown working-tree file must still be judged (HEF-68 code review, F1)
-  ! dg_records_wt "$1" || [ "$(dg_wt_blob "$1" 2>/dev/null || true)" = "$idx" ] || return 1
+dg_from_merge() { # $1 path → 0 when its staged copy AND its working-tree copy are a MERGE_HEAD commit's copy (A1)
+  local idx wt p; [ -n "$DG_MERGE" ] || return 1
+  idx="$(git -C "$CWD" rev-parse -q --verify ":$1" 2>/dev/null)" || return 1   # unmerged, or not in the index: judged
+  wt="$(dg_wt_blob "$1" 2>/dev/null)" || return 1                              # missing from the working tree: judged
+  [ "$wt" = "$idx" ] || return 1   # a merged-in staged copy with a grown working tree is judged (HEF-68 review F1)
   for p in $DG_MERGE; do
     [ "$(git -C "$CWD" rev-parse -q --verify "$p:$1" 2>/dev/null || true)" = "$idx" ] && return 0
   done
   return 1
+}
+DG_WT_NOTE=" — measured on the unstaged working-tree copy: in a merge the hook judges both copies, whatever the commit records; stash or restore the unstaged change, or stage it and fix it"
+dg_now() { # $1 path, $2 measure fn (file, ext → number), $3 ext → DG_NOW; DG_WT_WORSE=1 when the working tree's copy
+  # is the worse one. Outside a merge: the file in the working tree, as before this change. In a merge (A1): the worse
+  # of the staged copy and the working-tree copy; a symlink's working-tree copy is its target text, never read through
+  local s=0 w=0 d; DG_WT_WORSE=""
+  if [ -z "$DG_MERGE" ]; then DG_NOW="$("$2" "$CWD/$1" "$3" || true)"; return 0; fi
+  if [ -f "$CWD/$1" ] && [ ! -L "$CWD/$1" ]; then w="$("$2" "$CWD/$1" "$3" || true)"; fi
+  if git -C "$CWD" cat-file -e ":$1" 2>/dev/null; then
+    d="$(mktemp -d)"; git -C "$CWD" show ":$1" > "$d/staged.$3" 2>/dev/null || true
+    s="$("$2" "$d/staged.$3" "$3" || true)"; rm -rf "$d"
+  fi
+  DG_NOW="${s:-0}"
+  if [ "${w:-0}" -gt "$DG_NOW" ]; then DG_NOW="$w"; DG_WT_WORSE=1; fi
 }
 cx_count() { lizard -w -C 10 -L 50 "$1" 2>/dev/null | grep -c ': warning:' || true; }   # $1 file (, $2 ext unused)
 dg_before() { # $1 path, $2 measure fn (file, ext → number), $3 ext → the worst parent's number; 0 when no parent has it
@@ -375,12 +253,12 @@ dg_before() { # $1 path, $2 measure fn (file, ext → number), $3 ext → the wo
 if command -v lizard &>/dev/null; then
   if [ -n "$CX_FILES" ]; then
     while IFS= read -r f; do
-      [ -f "$CWD/$f" ] || continue
+      [ -f "$CWD/$f" ] || [ -n "$DG_MERGE" ] || continue   # in a merge a staged copy is judged without a working tree
       case "$f" in workflows/workflow.js) continue ;; esac   # the one documented exemption
       dg_from_merge "$f" && continue   # HEF-68: the base's own copy, merged in — not this commit's to judge
-      now=$(cx_count "$CWD/$f"); before=$(dg_before "$f" cx_count "${f##*.}")
+      dg_now "$f" cx_count "${f##*.}"; now="$DG_NOW"; before=$(dg_before "$f" cx_count "${f##*.}")
       if [ "${now:-0}" -gt "${before:-0}" ]; then
-        ERRORS="${ERRORS}Complexity/length got worse in $f (${before} → ${now} functions over the limits in rules/code-quality.md). "
+        ERRORS="${ERRORS}Complexity/length got worse in $f (${before} → ${now} functions over the limits in rules/code-quality.md)${DG_WT_WORSE:+$DG_WT_NOTE}. "
       fi
     done <<< "$CX_FILES"
   fi
@@ -392,7 +270,8 @@ fi
 # one already over (brownfield debt) that grows gets an advisory. Comments are recognised by their leading
 # token (# for shell/Python/Ruby, // /* * for the C family, -- for Lua) — a docstring counts as code. The two
 # documented exemptions (rules/code-quality.md) are skipped. In a merge commit the same parent rule as above (HEF-68):
-# "before" is the worse parent's count, and a file identical to its merged-in copy is skipped.
+# "before" is the worse parent's count, "now" the worse of the staged and the working-tree copy, and a file whose two
+# copies are both identical to its merged-in copy is skipped.
 code_lines() { # $1 file, $2 extension
   case "$2" in
     sh|bash|py|rb) grep -cvE '^[[:space:]]*($|#)' "$1" ;;
@@ -404,12 +283,12 @@ code_lines() { # $1 file, $2 extension
 LEN_FILES=$(echo "$DG_FILES" | grep -E '\.(sh|bash|py|js|jsx|ts|tsx|go|rs|java|kt|rb|c|cc|cpp|h|hpp|cs|swift|php|scala|lua)$' || true)
 if [ -n "$LEN_FILES" ]; then
   while IFS= read -r f; do
-    [ -f "$CWD/$f" ] || continue
+    [ -f "$CWD/$f" ] || [ -n "$DG_MERGE" ] || continue
     case "$f" in workflows/workflow.js|install.sh) continue ;; esac
     dg_from_merge "$f" && continue   # HEF-68: the base's own copy, merged in — not this commit's to judge
-    ext="${f##*.}"; now=$(code_lines "$CWD/$f" "$ext" || true); before=$(dg_before "$f" code_lines "$ext")
+    ext="${f##*.}"; dg_now "$f" code_lines "$ext"; now="$DG_NOW"; before=$(dg_before "$f" code_lines "$ext")
     if [ "${now:-0}" -gt 500 ] && [ "${before:-0}" -le 500 ]; then
-      ERRORS="${ERRORS}$f now has ${now} lines of code (limit 500, rules/code-quality.md; it had ${before}) — split it. "
+      ERRORS="${ERRORS}$f now has ${now} lines of code (limit 500, rules/code-quality.md; it had ${before}) — split it${DG_WT_WORSE:+$DG_WT_NOTE}. "
     elif [ "${now:-0}" -gt 500 ] && [ "${now:-0}" -gt "${before:-0}" ]; then
       ADVISORY="${ADVISORY:+$ADVISORY; }$f is over the 500-line code limit and grew (${before} → ${now}) — split it when you can"
     fi
