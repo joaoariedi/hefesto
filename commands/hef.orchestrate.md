@@ -230,6 +230,10 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
    question holding a single PR has that PR and **Later** (two options — a one-option question is rejected). Never one
    form per PR. Each selected PR → under `merge_by: person`, **I merged it** for it (a deploy pass records it); under
    `merge_by: lane`, the **Merge** of its drafted action (below). Approve only the PRs the person selected.
+   On an external board, when `unblock --merge-sha` is refused "not in this clone" because the entry is filed under the
+   wrong repo, the person's option is a form (kind 1, never `--by orchestrator`): **Re-file under <name>** →
+   `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh record <id> --repo <name> --reviewed-by-human --by "<name>" --decision-kind 1` (HEF-66; it clears the
+   verified head and withdraws the entry's open merge actions), then the merge is recorded again.
 
    **The lane merge** (`merge_by: lane`). Before the form, draft the action, so the head the person sees is the head
    that is pinned. First `ledger.sh actions --status pending`: a pending merge draft for this entry

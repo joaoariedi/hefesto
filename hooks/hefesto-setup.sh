@@ -156,8 +156,9 @@ prefixes=("$CLONE"); for c in ${cfgs[@]+"${cfgs[@]}"}; do prefixes+=("$c/plugins
 LEDGER_SIGN_WHOLE=(drop fold supersede reopen "merge-auto grant" "merge-auto revoke" "autonomy grant" "autonomy revoke")
 LEDGER_DELEGABLE=(approve answer revise "op close" "op drop")
 LEDGER_SIGN_FLAG=("unblock --reviewed-by-human" "record --body-file" "record --body-from-board"
-  "release --reviewed-by-human" "record --reviewed-by-human" "forward --past-cap" "rework --past-cap")   # it records a person's name → a signature (spec Clarifications
-# 2026-11-09); record --item-kind … --reviewed-by-human: a person's kind change away from incident/vulnerability (HEF-54);
+  "release --reviewed-by-human" "record --reviewed-by-human" "record --repo" "forward --past-cap" "rework --past-cap")   # it records a person's name → a signature (spec Clarifications
+# 2026-11-09); record --repo (HEF-66): re-filing moves where the merge evidence is checked — a person's decision, so even
+# the unsigned spelling asks (not in LEDGER_OLD_FLAG: an older root's ledger has no --repo); record --item-kind … --reviewed-by-human: a person's kind change away from incident/vulnerability (HEF-54);
 # rework --past-cap: another verify-fix round past orchestrate.verify_rounds, a person's (HEF-57 FR-007) — its base is
 # in LEDGER_LAUNCHER, not LEDGER_ALLOW: the plain form has no rule at all (the verify launcher's own move)
 # no rule at all: ledger.sh refuses claim and run unless session-launch.sh calls (FR-010); automerge is the deploy

@@ -676,6 +676,16 @@ were removed.
 - each finding has a regression test that fails before the fix, and a mutant that is caught;
 - the board warning is shown for an item whose stripped text differs from its raw text.
 
+**Added 2026-12-12 — two findings left open on HEF-66 by the owner's decision** (`record <id> --repo`, merged past
+its rework cap; both reproduced by the verifier):
+- `refile_merge_actions` (`hooks/ledger-lifecycle.sh`) matches `.entry == $id` as typed. An id given in another
+  letter case skips the entry's merge actions: the re-file exits 0 with the action still approved and its approval
+  not consumed. Match the entry's stored id, or refuse an id that differs from it in case.
+- A `request --merge` made without the entry's lock at the moment of a re-file survives it: the re-file exits 0, the
+  new pending action carries the old repo in its scope, and `approve` accepts it. Take the same lock in `request`,
+  or make `approve` and `take` refuse an action whose scope repo is not the entry's.
+- Each fix needs its test and a mutant that is caught.
+
 ## HEF-65 — auto-merge per repo: a board with a main-only repo can still grant the others
 
 Owner decision 2026-12-09. On an external board with several code repos, `ledger.sh merge-auto preview` refuses the
@@ -774,3 +784,208 @@ compared with the branch's old copy:
 - On that branch, a commit that grows the file is still blocked.
 - A merge commit whose conflict resolution grows a file beyond both parents is blocked.
 - Each rule has a mutant that is caught.
+
+## HEF-69 — a worker gets only the environment it needs: the launcher builds the child environment from an allowlist
+
+Owner decision 2026-12-11 (kind: security hardening; first of four fixes queued after 10.0.2). `hooks/session-launch.sh`
+starts every worker with the launcher's whole environment. Whatever the orchestrator's shell holds — cloud
+credentials, tokens for other tools, another profile's settings — is readable by a headless worker and by anything it
+runs. An external harness reviewed on 2026-12-08 builds its child environment from an allowlist; hefesto does not.
+
+**Change:**
+- The launcher starts the worker (and the test suite it runs for verify) with an environment built from an allowlist:
+  what the CLI needs to authenticate and run (`HOME`, `PATH`, locale, `TMPDIR`, the CLI's own configuration
+  variables), the `HEFESTO_*` variables the launcher sets on purpose, and the names in a new
+  `orchestrate.worker_env` list of the board config.
+- A name in `orchestrate.worker_env` that looks like a secret holder is accepted, and the launch log says it was passed.
+- The config key lives in the lane-writable config, so adding a name to it is a person's decision: the launcher reads
+  the list only from the trusted top's config, as it does for the other launch settings.
+- `docs/install.md` lists the default allowlist and how to add a name.
+
+**Done when:**
+- A variable set in the launcher's environment and not allowlisted is absent in the worker and in the suite it runs.
+- A name added to `orchestrate.worker_env` is present.
+- The CLI still authenticates under every supported login (stored login, API key variable, the Bedrock variables).
+- Each rule has a mutant that is caught, and the checks live in a `*security*` test part.
+
+## HEF-70 — a usage limit is a named stall with its reset time, never "no structured_output"
+
+Owner decision 2026-12-11 (kind: bug; second of four). On 2026-12-09 the account hit a model tier's usage limit. Every
+launch on that tier ended in about 2 seconds with no tokens spent, and the launcher reported
+`no structured_output in the result (exit 1)` (`hooks/session-launch.sh:764`) with a truncated JSON dump. The result
+event already carries `api_error_status: 429`, `api_error: usage_limit_reached` and a message naming the reset time.
+Finding the cause took a hand-run probe; each retry counted as a failed attempt.
+
+**Change:**
+- When the result event reports a usage or rate limit, the launcher records a `stall` block with a cause
+  `usage-limit`, the tier that was asked for, and the reset time when the message carries one. The reason goes
+  through the plugin's fix table, like the other stall causes.
+- Such a run does not count toward `attempts` or `role_attempts`, and records no spend.
+- The stall's reason names the two ways out: wait for the reset, or set `orchestrate.tiers.<role>` to another tier.
+- A worker whose pinned inner agent (the code reviewer) fell back to another tier because of the limit says so in its
+  structured outcome, in a field the ledger records.
+
+**Done when:**
+- A fake CLI that answers with the limit error produces a `stall` block naming the tier and the reset time, with
+  `attempts` unchanged.
+- Any other result with no structured outcome still fails as today.
+- Each rule has a mutant that is caught.
+
+## HEF-71 — a run records the checks it could not run, as data the merge moment shows
+
+Owner decision 2026-12-11 (kind: improvement, honest gates; third of four). Headless builders are regularly refused
+test runs, shellcheck, lizard, gitleaks and the mutant pass. They say so only in the prose summary ("Not run (blocked
+in this session): …"), which is not stored on the entry. On HEF-67 the build shipped with the suite never run; the
+suite, run later by hand, found a fixture defect and three lint findings. Nothing on the entry said the checks were
+missing.
+
+**Change:**
+- The implement and verify outcome schemas gain `not_run`: a list of `{check, reason}` from a fixed set of check
+  names (tests, lint, complexity, secrets, mutants, coverage, graph).
+- The launcher stores the list on the run's row in the ledger.
+- A build whose `not_run` holds `tests` does not skip verify's own tier-1 run, and the verify brief names what the
+  builder could not run.
+- The merge form, `ledger.sh show` and the status brief list what no run of the current head ever executed.
+
+**Done when:**
+- A fake worker reporting `not_run: [tests]` leaves that on the run's row, and the merge moment lists it.
+- A later run of the same head that did run the check clears it from the merge moment.
+- An unknown check name is refused with the allowed set.
+- Each rule has a mutant that is caught.
+
+## HEF-72 — a pause switch: hold new launches board-wide while running work finishes
+
+Owner decision 2026-12-11 (kind: feature; fourth of four). A hold — for a weekly usage limit, a release cut, an
+upgrade — is done by hand today: the orchestrator stops launching and remembers why. Nothing stops a lane or the
+single-lane driver from claiming the next item.
+
+**Change:**
+- `ledger.sh pause --reason-file <f> <decider>` records a board-wide pause with its reason, who set it and when;
+  `ledger.sh resume <decider>` clears it. Both are the orchestrator's, under the person's standing autonomy grant.
+- While a pause is set, `claim` refuses a new stage run with exit 75 ("paused: <reason>"), as the run cap does. Runs
+  already claimed keep going and record their result.
+- `next`, `list` and the status brief say the board is paused and why. The lane driver waits and does not report a
+  failure.
+- An optional `--until <UTC time>` lifts the pause by itself.
+
+**Done when:**
+- Under a pause a launch exits 75 with the entry byte-identical, and a running worker finishes and is recorded.
+- `resume` lets the next pass launch; `--until` in the past behaves as no pause.
+- A worker or a stage lane cannot set or clear a pause.
+- Each rule has a mutant that is caught.
+
+## HEF-73 — JSON read commands for a UI: the board with category and priority, pending decisions, the run stream
+
+Owner decision 2026-12-11 (kind: feature; the framework side of the pipeline UI, HEF-74). A UI must read the pipeline
+through commands, never by parsing ledger files or column files. Most of it exists (`ledger.sh list`, `show`,
+`metrics --json`, `actions`, `questions`, the per-run event file). Three things are missing:
+- `status-board.sh` prints text only. The category glyph and the `P<n>` level in an item's heading are not parsed
+  into data anywhere.
+- A run's summary is not stored: it exists only in the run's result file, which is pruned after five runs.
+- Pending decisions are spread over `blocked_on`, the action files and `questions`.
+
+**Depends on:** HEF-40 (`register` reads the priority and `next` honours it). Build HEF-40 first, or fold its
+`register` part in here; the category and priority a UI shows must be the ones `next` uses.
+
+**Change:**
+- `status-board.sh --json`: every item of every column as `{id, title, column, position, category, priority, kind,
+  repo, app, rfc}`. The category comes from the board's own glyph map (the config's `kinds`, extended to carry a
+  label per glyph); the priority from the heading or a `priority:` line.
+- `ledger.sh decisions --json`: one row per pending person decision — the entry, the blocked kind or the pending
+  action, the decision kind (1–4), since when, the question text's path, and the exact command the person types to
+  answer. It never contains a signature form an agent could run.
+- The launcher stores each run's summary (bounded) on the run's row.
+- `ledger.sh runs <id> --json` lists an entry's kept runs with the event file's path; `run-follow.sh --json` emits the
+  narrated events as JSON lines.
+- `docs/hooks.md` documents these as the stable read contract, with a version field in each output.
+
+**Added by the owner's decisions of 2026-12-11 (HEF-74's category guide and "always current"):**
+- `status-board.sh --json` also carries each item's `subject` (and sub-subject), `size`, and the person it waits on.
+  The subjects, their order of dispatch and the rule that places an item come from a new `subjects` block of the
+  board config; an item no rule places is reported as unplaced, never guessed.
+- `ledger.sh lanes --json` reports, per lane and for the orchestrator: name, role, whether its session is running,
+  the entry and stage it holds, since when, and whether the claim is stale or its lease dead.
+- `ledger.sh branches --json` gains, per repository, the version and head of each environment branch and the commits
+  it is ahead of the final one.
+- `ledger.sh watch --json` prints one line per change (an entry, an action, a run's start or end, a lane's state, a
+  board file) and keeps running, so a UI follows the pipeline without polling every file. Every read output carries
+  the time of its data.
+
+**Done when:**
+- A board with glyph categories and P-levels round-trips through `--json` with every item's category and priority.
+- `decisions --json` lists a plan approval, a merge and a pending action, each with its kind and its command.
+- No read command writes to the ledger (a byte-identical check on the ledger folder).
+- Each rule has a mutant that is caught.
+
+## HEF-74 — the pipeline UI: a read-only browser view of the board, the runs and the pending decisions
+
+Owner decisions 2026-12-11, after a review of an MIT-licensed agent-orchestration app's UI:
+1. **Own UI, lifted parts.** Not a fork of that app as a second orchestrator, and not a stand-in for its backend.
+   Its engine owns the lifecycle, has no priority field, and cannot carry a person's signed decision back.
+2. **Read-only first.** Version 1 shows; it does not sign. Signing from the browser is a later item with its own
+   security design.
+3. **A separate repository.** The framework stays free of a JavaScript toolchain and gains only HEF-73's read
+   commands.
+
+This item tracks the work on the framework's board; the code lives in the UI's own repository.
+
+**Version 1 shows:**
+- **The board,** grouped by category and ordered by priority, per column. Category and priority are mandatory on
+  every card; an item without them is shown as "not triaged". Filters by category, priority, repo and blocked kind.
+- **Pending decisions,** as cards from `ledger.sh decisions --json`: the kind (1–4), the evidence, the options, and
+  the command to copy. No button runs a person-only command.
+- **The office:** each stage a desk with its worker, a person's gate as an arch, the item moving from the board to
+  the base branch. Live from the run stream, with replay of a finished run.
+- **A live run:** the narrated event stream, cost, what the run could not check (HEF-71), the verdicts.
+- **Spend and flow:** from `ledger.sh metrics --json`.
+- **Voice input** for free-text answers, transcribed locally.
+
+**Later, each its own item:** signing from the browser; spoken status and a sound on a pending decision; a city view
+of the repository and its documents.
+
+**Category guide (owner decision 2026-12-11):** the structure of a production board's published status page is the
+reference for how the UI groups and orders work. The UI reproduces it from live data, so that page no longer has to
+be built by hand.
+- **Subjects.** Every item belongs to one subject, and a subject may have sub-subjects. The reference set is:
+  Features (the product owner's requests), Security (access and hardening; backup and recovery; data integrity),
+  Maintainability, Performance, Observability, Infrastructure, Bugs, Docs and process, Product and UX polish. The set
+  and the rule that places an item in a subject come from the board's config, never from the UI's code.
+- **Dispatch order.** The board states the order subjects are worked in (the reference: Features, then Bugs and Data
+  integrity together, then Maintainability, then the rest as equals). The UI shows that order, and inside a subject
+  orders by priority. It is the same order `ledger next` uses (HEF-40).
+- **Subjects at a glance:** one row per subject with its status pill, a status mix bar, and counts for Total, Opened
+  (queued or planning), Blocked (waits for a person), Building (implement, verify or PR), Releasing (merged, not yet
+  in the final environment) and Done, plus the work left as hours and sessions from each item's size (S, M, L, XL;
+  an unsized item is counted as M and flagged).
+- **Releases now:** per repository, the version on each environment branch, how many commits it is ahead of the
+  final one, and how many items sit there.
+- **Waiting for an answer:** grouped by who must answer, each row with its kind (question, decision, merge, answer)
+  and its age, oldest first.
+- **Each subject's section:** one line per item (id, title, status, version, request, approval, priority and size)
+  that unfolds to the item's text, PRs and board position; then a folded backlog and a folded history.
+
+**Always current (owner decision 2026-12-11):** the UI shows the running pipeline as it is now, never a snapshot.
+- **The orchestrator and every lane** are always on screen: the lane's name and role, idle or working, the item and
+  stage it holds, since when, and a mark when a claim is older than the board's stale threshold or its lease is dead.
+- A change in the ledger, an action, a run's stream or the board's files reaches the open page within a few seconds,
+  with no reload. The page states the time of its data, and says so plainly when it has lost its source.
+- A lane or orchestrator session that is not running is shown as not running, not as idle.
+
+**Screens (owner decision 2026-12-11):** the UI is used on desktop, tablet and phone, so responsiveness is planned
+from the first version, not added later. The repository is `hefesto-ui`.
+- Every view works at phone, tablet and desktop widths, with touch as a first-class input (no action that needs
+  hover or a right click).
+- On a phone the pending decisions and the board come first; the board is one column at a time, still grouped by
+  category and ordered by priority.
+- The office and any other 3D view degrade on a small or weak device: a 2D or list form of the same information,
+  never a blank panel.
+- Each view's test runs at the three widths.
+
+**Constraints:**
+- The UI's server binds loopback only, reads through HEF-73's commands only, and never holds a way to run a
+  person-only command.
+- Components taken from the reviewed app keep their licence notices.
+- Nothing in the framework names the reviewed app or any adopting project.
+
+**Done when:** version 1 runs against a live board and against a fixture ledger, and each view above is covered by a
+test that reads the fixture.

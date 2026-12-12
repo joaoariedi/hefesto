@@ -352,7 +352,7 @@ case "$ROLE" in
       pr)      implement_pr_consume || exit 1   # merge-forward FR-010, HEF-57 FR-010: on pr only (session-launch-forward.sh)
                "$LEDGER" advance "$ID" verify >/dev/null || exit 1 ;;
       blocked) K="$(jq -r '.blocked_on // empty' <<<"$SO")"; [ -n "$K" ] || K="human:intake"   # merge-forward FR-012
-               implement_block_question "$K" ;;   # the question file on a forward/rework clarify; a rework dispute recorded (HEF-57 FR-010)
+               implement_block_question "$K" ;;   # the question file on any human:* block (#184); a rework dispute recorded (HEF-57 FR-010)
       *)       "$LEDGER" show "$ID"; die "session-launch implement $ID: the worker reported outcome 'failed' (exit $RC) — phase stays implement, re-dispatchable until stall" ;;
     esac ;;
   plan)
