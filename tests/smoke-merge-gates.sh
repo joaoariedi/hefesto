@@ -311,7 +311,8 @@ mg_run "$mg_r1"
 
 # merge-commit-delta-gates/FR-009 — the rule file's delta-gate paragraph, the hook's two gate comments and CHANGELOG
 # [Unreleased] state the merge rule (worse parent; a file identical to its merged-in copy is skipped)
-mg_doc="$(sed -n '/^## \[Unreleased\]/,/^## \[[0-9]/p' "$REPO/CHANGELOG.md")"
+# through the release before HEF-68 (10.0.1), never "the next heading": a release cut moves the entry under its own version
+mg_doc="$(sed -n '/^## \[Unreleased\]/,/^## \[10\.0\.1\]/p' "$REPO/CHANGELOG.md")"
 [ "$(grep -c 'In a merge commit' "$QBC")" -ge 2 ] && grep -q 'HEF-68' <<<"$mg_doc" && grep -q 'MERGE_HEAD' <<<"$mg_doc" \
   || { bad "FR-009: both gate comments in the hook ('In a merge commit') and CHANGELOG [Unreleased] (HEF-68, MERGE_HEAD) must state the merge rule"; mg_fail=1; }
 { grep -qiF 'merge commit' "$REPO/.claude/rules/code-quality.md" && grep -qF 'worse' "$REPO/.claude/rules/code-quality.md" \
