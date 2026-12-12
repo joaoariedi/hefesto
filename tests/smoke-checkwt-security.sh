@@ -177,10 +177,11 @@ ckw_bcfg; ckw_ta="$(ckw_sha api adds)"; ckw_tu="$(ckw_sha ui adds)"; ckw_pr 31 a
 [ "$(ckw_lg board op new --title "promote app to stg" 2>&1)" = OP-1 ] || { bad "op new must create OP-1 on the SC-018 board"; x_fail=1; }
 ckw_tn=0
 ckw_tdraft() { # ckw_tdraft [--scope-file <f>] → OP-1-A<n> drafted (superseding the previous) and approved
-  local sup=(); [ "$ckw_tn" = 0 ] || sup=(--supersedes "OP-1-A$ckw_tn")
-  if [ $# -gt 0 ]; then ckw_lg board request OP-1 --to repo-deployer "$@" ${sup[@]+"${sup[@]}"}
-  else ckw_lg board request OP-1 --to repo-deployer --train app --env stg --pr api=31 --pr ui=32 ${sup[@]+"${sup[@]}"}; fi >/dev/null 2>&1 \
-    || { bad "the OP-1 draft must pass ($*)"; x_fail=1; }
+  local sup=() o; [ "$ckw_tn" = 0 ] || sup=(--supersedes "OP-1-A$ckw_tn")
+  # the refusal's own text goes into the failure: on macOS CI (#248) every draft failed and the message said nothing
+  if [ $# -gt 0 ]; then o="$(ckw_lg board request OP-1 --to repo-deployer "$@" ${sup[@]+"${sup[@]}"} 2>&1)"
+  else o="$(ckw_lg board request OP-1 --to repo-deployer --train app --env stg --pr api=31 --pr ui=32 ${sup[@]+"${sup[@]}"} 2>&1)"; fi \
+    || { bad "the OP-1 draft must pass ($*) — got: $(head -c 400 <<<"$o")"; x_fail=1; }
   ckw_tn=$((ckw_tn + 1)); ckw_approve board "OP-1-A$ckw_tn" >/dev/null 2>&1 || { bad "approve OP-1-A$ckw_tn must pass"; x_fail=1; }
 }
 ckw_hand() { # ckw_hand <steps JSON> <commands JSON> <heads JSON> → a hand-written kind train scope file
