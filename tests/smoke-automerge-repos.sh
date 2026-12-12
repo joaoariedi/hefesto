@@ -338,9 +338,9 @@ amx_mut ledger-automerge.sh 's/^  e=\$(entry "\$1") || exit 1; nm=\$(am_entry_re
 amx_cfg "$AMX_OP" person
 amx_kill "FR-005 (D4b): validation behind the merge_by short-circuit — evil passes under person" eval 'amxm merge-by --entry XB-5 >/dev/null 2>&1'
 amx_cfg "$AMX_OP"
-amx_mut ledger-automerge.sh '/then MB_EFF=auto/s/{repos, checks, lane_modes}/./2'
+amx_mut ledger-automerge.sh '/then MB_EFF=auto/s/{repos, checks, lane_modes, check_tree}/./2'
 amx_kill "FR-007: the fresh preview compared whole — person right after the grant" eval '[ "$(amxm merge-by 2>/dev/null)" = person ]'
-amx_mut ledger-automerge.sh '/then MB_EFF=auto/s/{repos, checks, lane_modes}/{checks, lane_modes}/g'
+amx_mut ledger-automerge.sh '/then MB_EFF=auto/s/{repos, checks, lane_modes, check_tree}/{checks, lane_modes, check_tree}/g'
 amx_br ps '{"integration": "dev", "environments": ["dev", "stg", "main"]}'
 amx_kill "FR-007: repos dropped from the compare — still auto after ps turned eligible" eval '[ "$(amxm merge-by 2>/dev/null)" = auto ]'
 amx_br ps

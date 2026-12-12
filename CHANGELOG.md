@@ -77,6 +77,21 @@ it is what caught the hand-bumped era:
   `ledger.sh questions <id>` exited 1, and the orchestrator had to read the builder session's scratchpad.
   `ledger.sh questions <id>` (`hooks/ledger-lanes.sh`) now serves any `human:*` block but `human:merge`, so a
   `human:intake` question prints too.
+- **Merge checks read the pull request, not the shared clone** (HEF-67; `hooks/ledger-recipes.sh`,
+  `hooks/ledger-actions.sh`, `hooks/ledger-automerge.sh`). `{repo_path}` in `orchestrate.merge.checks` was the shared
+  clone's top level, so a check judged whatever the clone had checked out: a clone 255 commits behind failed a correct
+  PR, and after a fast-forward a check compared the base with itself. Every merge check — lane merge, train and
+  auto-merge — now runs in a detached worktree at the PR's pinned head under `<git-common-dir>/hefesto-checks/`,
+  created at `action take` (auto-merge: before its checks, after a bounded `origin` fetch), re-verified at `heads`, and
+  removed on every end (done, stop, a moved head, a stopped state step, a failed or timed-out check, an exit). A head on
+  no branch is fetched by `refs/pull/<n>/head`; a failure to make the tree is a refusal naming git's last line, never
+  a fallback to the clone; the clone's own hooks never run on that checkout, a `filter.*.smudge|process` in its
+  local or worktree config refuses it, and a symlink in the PR is written as a plain file, so it cannot point the
+  check back at the clone. **Action needed:** a lane merge check must now name `{repo_path}` (`request --merge` /
+  `--train` refuse one that does not); `merge_by: auto` behaves as `person` until you re-grant once
+  (`ledger.sh merge-auto preview`, then `merge-auto grant` — the preview now pins `check_tree`); and upgrade with no
+  merge or train action taken — one taken before the upgrade is stopped at its next `heads`. A `take` refusal that
+  cannot be retried names its way out: `ledger.sh request <id> --merge --supersedes <aid>`.
 
 ## [10.0.1] - 2026-12-09
 

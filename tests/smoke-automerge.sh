@@ -136,7 +136,7 @@ jq 'del(.orchestrate.merge_by)' "$am_w/.claude/project-status.json" > "$am_t/c.j
 # FR-002: the preview pins the repo's path, origin and integration branch and the checks, with its sha256
 am_cfg auto; am_o="$(am merge-auto preview 2>/dev/null)"   # stdout: the JSON and its sha256 (the note is on stderr)
 am merge-auto preview 2>&1 >/dev/null | grep -qF "outside the sandbox" || { bad "merge-auto preview must say the checks run outside the sandbox (NR-005)"; x_fail=1; }
-{ jq -e --arg p "$am_w" --arg c "$AM_CHECK" '.repos["."] == {path: $p, origin: "acme/app", integration: "dev"} and .checks == [$c] and .lane_modes == {plan: "worker", build: "worker", deploy: "worker"}' <<<"$(sed '/^sha256: /d' <<<"$am_o")" >/dev/null 2>&1 \
+{ jq -e --arg p "$am_w" --arg c "$AM_CHECK" '.repos["."] == {path: $p, origin: "acme/app", integration: "dev"} and .checks == [$c] and .lane_modes == {plan: "worker", build: "worker", deploy: "worker"} and .check_tree == "worktree at the PR'"'"'s pinned head"' <<<"$(sed '/^sha256: /d' <<<"$am_o")" >/dev/null 2>&1 \
   && grep -qE '^sha256: [0-9a-f]{64}$' <<<"$am_o"; } || { bad "merge-auto preview must pin {path, origin, integration} per repo plus the checks, and print its sha256 (FR-002) — got: $(head -c 400 <<<"$am_o")"; x_fail=1; }
 # D2: an integration branch that is main, the final environment, or a declared protected glob is never eligible
 am_cfg auto '{"integration": "main"}'; am_no "preview with no environments (integration main)" "not eligible" merge-auto preview
@@ -239,10 +239,14 @@ o="$(cd "$am_w" && HEFESTO_WORKER=1 HEFESTO_GH_BIN="$am_t/bin/gh" bash "$REPO/ho
 # --- FR-008, FR-009: remote state and the pinned checks --------------------------------------------------------------
 head_ "merge-auto: automerge blocks conflict on BEHIND/DIRTY, ci on red checks or a failing merge check, waits on pending (HEF-30 FR-008 FR-009 SC-003)"
 x_fail=0; am_cfg auto; am_grant >/dev/null
-am_entry HEF-11 17 feat11; am_pr 17 feat11 "$(am_sha feat11)"
-touch "$am_w/.claude/FAILCHECK"
-am_case "a failing merge check (SC-003)" HEF-11 3 ci "merge check failed — test ! -e $am_w/.claude/FAILCHECK"
-rm -f "$am_w/.claude/FAILCHECK"
+# HEF-67: the check reads the PR's tree (a worktree at the verified head), so FAILCHECK is committed on the PR branch —
+# a file left in the shared clone is never seen
+git -C "$am_up" fetch -q origin && git -C "$am_up" checkout -q -B feat11f origin/feat11 && mkdir -p "$am_up/.claude" && touch "$am_up/.claude/FAILCHECK" \
+  && am_g "$am_up" add -f .claude/FAILCHECK && am_g "$am_up" commit -q -m failcheck && git -C "$am_up" push -q origin feat11f 2>/dev/null \
+  && git -C "$am_w" fetch -q origin feat11f:feat11f || { bad "the FAILCHECK PR branch"; x_fail=1; }
+am_entry HEF-11 17 feat11f; am_pr 17 feat11f "$(am_sha feat11f)"
+am_case "a failing merge check (SC-003)" HEF-11 3 ci "merge check failed — test ! -e $am_w/.git/hefesto-checks/auto-$(am_sha feat11f)-"
+[ ! -e "$am_w/.claude/FAILCHECK" ] || { bad "the shared clone must hold no FAILCHECK: the check reads the PR's tree (HEF-67)"; x_fail=1; }
 jq -e 'any(.events[]; .kind == "auto-merge-skipped" and (.note | contains("merge check failed")))' "$am_ld/HEF-11.json" >/dev/null 2>&1 || { bad "a failing check must be recorded with the command (FR-008)"; x_fail=1; }
 am_entry HEF-11 17 feat11; am_pr 17 feat11 "$(am_sha feat11)" dev BEHIND
 am_case "a PR behind its base (FR-009)" HEF-11 3 conflict "behind its base"

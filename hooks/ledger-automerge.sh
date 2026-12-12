@@ -192,8 +192,10 @@ automerge_preview() { # → {repos: {<name>: {path, origin, integration}}, perso
   # (session-launch.sh --prepare/--finish) records the verified head, and orchestrate.lane_mode sits in the
   # lane-writable config — a flip from worker after the grant must re-ask the person, never merge unseen
   lm=$(lane_modes) || exit 1
+  # HEF-67 FR-010: the checks' tree is pinned, so a grant given when they read the shared clone no longer matches
   printf '%s' "$pins" | jq -sc --argjson ch "$ch" --argjson lm "$lm" '{repos: (map(select(.person | not) | {(.name): {path, origin, integration}}) | add // {}),
-    person: (map(select(.person) | {(.name): {integration, reason}}) | add // {}), checks: $ch, lane_modes: $lm}'
+    person: (map(select(.person) | {(.name): {integration, reason}}) | add // {}), checks: $ch, lane_modes: $lm,
+    check_tree: "worktree at the PR'"'"'s pinned head"}'
 }
 # a jq program that drops the verified head from the current PR (through .prs[-1], as verified_head_set writes it)
 # shellcheck disable=SC2016  # a jq program
@@ -210,9 +212,10 @@ merge_by_resolve() { # sets MB_CONF, MB_EFF, MB_WHY; dies on a value that is not
   [ -n "$g" ] || { MB_WHY="no grant — a person turns it on: ledger.sh merge-auto preview, then merge-auto grant"; return 0; }
   p=$(automerge_preview 2>/dev/null) || { MB_WHY="ledger.sh merge-auto preview refuses now (run it to see why)"; return 0; }
   # both sides projected (HEF-65 D3, FR-007): the eligible set and its pins are what the grant pins; `person` is
-  # informational, so a grant given before HEF-65 (no person key) stays valid
-  if [ "$(jq -cS '{repos, checks, lane_modes}' <<<"$g" 2>/dev/null)" = "$(jq -cS '{repos, checks, lane_modes}' <<<"$p")" ]; then MB_EFF=auto
-  else MB_WHY="the grant no longer matches: a repo path, origin, integration branch, merge check or lane mode changed since it was given"; fi
+  # informational, so a change confined to it does not ask again. check_tree is pinned (HEF-67 FR-010): a grant given
+  # before HEF-67 has none, so it no longer matches and the person re-grants once
+  if [ "$(jq -cS '{repos, checks, lane_modes, check_tree}' <<<"$g" 2>/dev/null)" = "$(jq -cS '{repos, checks, lane_modes, check_tree}' <<<"$p")" ]; then MB_EFF=auto
+  else MB_WHY="the grant no longer matches: a repo path, origin, integration branch, merge check, lane mode or the checks' tree changed since it was given"; fi
 }
 am_entry_repo() { # $1 entry, $2 the validated id argument → its repo name, only when the board feeds it; else die (D4b)
   # a ledger field is sandbox-writable: an EXACT membership test (no pipe, so a multi-line .repo never matches one of
@@ -260,7 +263,7 @@ merge_auto_cmd() {
   while [ $# -gt 0 ]; do case "$1" in --sha) sha="${2:-}"; shift ;; --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; *) usage ;; esac; shift; done
   case "$verb" in
     preview) p=$(automerge_preview) || exit 1; jq . <<<"$p"; echo "sha256: $(am_sha "$p")"
-             echo "note: these checks run outside the sandbox, in each repo's path; a bare program (npm, make) reads that repo's own files" >&2 ;;
+             echo "note: these checks run outside the sandbox, in a worktree of the PR's pinned head; a bare program (npm, make) reads the PR's own files" >&2 ;;
     show) g=$(store_get merge-auto); [ -n "$g" ] || die "ledger merge-auto show: no grant — merge_by auto behaves as person"; jq . <<<"$g" ;;
     grant)
       am_person_only grant
@@ -412,10 +415,25 @@ am_live_ok() { # $1 entry — reads the PR's live state; returns when origin, ba
   why=$(automerge_skip_reason "$1" "$st" "$AM_PIN" "$AM_R"); [ -z "$why" ] || am_skip "$why"
   am_state_step "$st"
 }
+# HEF-67: the checks run in a worktree at the verified head, never in the shared clone (whose checkout is not the PR).
+# Every git call is bounded and its failure goes through the one sanitiser; any failure blocks ci (exit 3), never a
+# fallback to the clone. The tree lives in globals with a chained EXIT trap, so every am_block exit removes it.
+automerge_check_tree() { # $1 pinned repo path, $2 verified head → sets AM_WT, the folder the checks run in
+  AM_WT="$1"; [ "$(jq '.checks | length' <<<"$AM_GRANT")" -gt 0 ] || return 0   # FR-009: no checks, no tree
+  local out
+  out=$(checkwt_bounded "$1" fetch --upload-pack=git-upload-pack --prune origin) || am_block ci "merge check worktree: $(checkwt_reason_text "$out")" 3
+  out=$( (checkwt_path "$1" "$2" auto) 2>&1 ) || am_block ci "merge check worktree: $(checkwt_reason_text "$out")" 3
+  # shellcheck disable=SC2034  # read by checkwt_am_cleanup (ledger-recipes.sh), the EXIT trap's cleanup
+  CHECKWT_AM_REPO="$1"; CHECKWT_AM_PATH="$out"; checkwt_trap_chain
+  out=$( (checkwt_make "$1" "$2" "$AM_N" "$CHECKWT_AM_PATH") 2>&1 ) || am_block ci "merge check worktree: $(checkwt_reason_text "$out")" 3
+  AM_WT="$CHECKWT_AM_PATH"
+}
 automerge_merge() { # $1 entry, after automerge_gate — the pinned checks, the one merge command, the evidence; exits 0 or 3
   local out vh fact mst oid int
   int=$(jq -r .integration <<<"$AM_PIN")
-  out=$(automerge_run_checks "$(jq -r .path <<<"$AM_PIN")" "$int" "$AM_GRANT") || am_block ci "merge check failed — $out" 3
+  automerge_check_tree "$(jq -r .path <<<"$AM_PIN")" "$(jq -r .pr.verified_head <<<"$1")"
+  out=$(automerge_run_checks "$AM_WT" "$int" "$AM_GRANT") || am_block ci "merge check failed — $out" 3
+  checkwt_am_cleanup   # the merge needs no tree: dropped now, so no later trap can lose it
   # the checks take minutes: the PR's base, which --match-head-commit cannot pin, may be retargeted meanwhile and gh
   # would merge into it (verify gate 2026-11-09, NR-001) — so the live state is read again, the last thing before it
   am_live_ok "$1"

@@ -173,7 +173,8 @@ session runs in its entry's repo.
 `orchestrate.merge_by: "lane"` the deployer lane merges an action the person approved with **Merge** in the
 orchestrator's form; with `"auto"` the deploy launcher runs `ledger.sh automerge` (a helper, never a model) into the
 integration branch only, under the person's standing grant in the approvals store (`ledger-automerge.sh`: the repo
-paths, origins, integration branches and merge checks pinned at grant, compared at every run), at the head the
+paths, origins, integration branches, merge checks, lane modes and `check_tree` — the checks run in a worktree of the
+PR's pinned head — pinned at grant, compared at every run), at the head the
 verify launcher recorded. See README §5,
 [install §7, Pane layouts](install.md#pane-layouts) and `reports/17`.
 

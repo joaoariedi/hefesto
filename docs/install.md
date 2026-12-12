@@ -276,6 +276,11 @@ diff ~/.claude-framework/.claude/CLAUDE.md ~/.claude/CLAUDE.md        # merge by
 # Restart Claude Code, then /hefesto:hef.doctor must report RUNNING_MATCHES_CLONE at X.Y.Z.
 ```
 
+Upgrade with no merge or train action taken (the orchestrator's `ledger.sh actions --status taken` is empty). Since
+merge checks run in a worktree of the PR's pinned head, an action taken before the upgrade names the shared clone in
+its checks, and its next `ledger.sh action heads` stops it — the lane must pass `heads` within the 1800 s window
+before any granted command runs, so it never reaches the checks; the person then approves a fresh draft.
+
 ### 6️⃣ The two things the plugin cannot ship
 
 `plugin.json` ships **skills, commands, agents, hooks, workflows, and the MCP server**. There is no plugin component for **`rules/`** or **`CLAUDE.md`** — so installing the plugin does *not* give you the framework's global rules (code quality, git workflow, the Iron Laws, security, context management). If you want those to apply everywhere, copy them into `~/.claude/` yourself:
@@ -400,7 +405,9 @@ For the short path — install, one lane or four, a new or a running project —
    budget per PR; `merge_by` — `person` (the default: you merge on GitHub), `lane` (the orchestrator drafts a
    merge action for the deploy lane, approved by you as a form) or `auto` (the deploy stage merges a green PR into
    the integration branch itself, through `ledger.sh automerge`, once you granted it: `ledger.sh merge-auto preview`
-   shows what a grant pins — per eligible repo its path, `origin` and integration branch, and the merge checks — and
+   shows what a grant pins — per eligible repo its path, `origin` and integration branch, the merge checks, and
+   `check_tree` (the checks run in a worktree of the PR's pinned head; a grant from before that no longer matches —
+   re-grant once) — and
    `ledger.sh merge-auto grant --sha <12> --reviewed-by-human --by <name>` records it outside every sandbox; any
    pinned value that changes makes `ledger.sh merge-by` resolve `person` again until you re-grant, and
    `ledger.sh merge-auto revoke --reviewed-by-human --by <name>` turns it off; `main`/`master`,
@@ -408,11 +415,13 @@ For the short path — install, one lane or four, a new or a running project —
    repo is listed under `person` with its reason and its PRs stay yours to merge (`ledger.sh merge-by --entry <id>`
    says which way an entry goes), and the preview refuses only when no repo is eligible; any other value is
    refused, and stops the launch); every PR waiting on you is asked in one merge form per pass; `merge.checks`, the commands a lane merge
-   or an auto-merge runs first (`{repo_path}` and `{base}` placeholders; split on whitespace and run without a
-   shell — under `auto` outside the sandbox, in the repo's path, so a check's program must be a bare name on PATH or
+   or an auto-merge runs first (`{repo_path}` and `{base}` placeholders; `{repo_path}` is a temporary worktree of the
+   PR at its pinned head, never the shared clone, so a lane merge check must name it — a request with one that does
+   not is refused; split on whitespace and run without a
+   shell — under `auto` outside the sandbox, in that worktree, so a check's program must be a bare name on PATH or
    an absolute path, as written, in hefesto's hooks folder or a system bin folder; a shell or interpreter (`sh`,
    `env`, `python` …) is refused by name wherever it lives, as are tabs and a leading blank; a bare `npm`/`make`
-   reads that repo's own files); `decider`, the name your decisions are recorded with (setup writes it from `git config user.name` when
+   reads the PR's own files, as does a lane check whose program was added with `--unsandboxed-command`); `decider`, the name your decisions are recorded with (setup writes it from `git config user.name` when
    absent, never over yours; the orchestrator then never asks your name); `deploy.recipes.<env>` and `deploy.trains.<name>`, the
    deploy and release-train scopes a request is built from (8c); `plan_review_rounds` (default 5, an integer
    from 1 to 20) the plan-review rounds the planner works through on its own before it asks you — a product or

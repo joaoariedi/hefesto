@@ -249,6 +249,12 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
    **Merge it myself** (the person says so in "Other") → the `merge_by: person` route (merge on GitHub, then **I merged it**); the draft is never approved.
    A merge draft is asked here only, not again under Lane actions. A second merge on the same repository waits: the
    helper refuses it while one is approved or taken.
+   `{repo_path}` in a merge check is a temporary worktree of the PR's pinned head (under the clone's
+   `.git/hefesto-checks/`), never the shared clone — so a lane merge check must name `{repo_path}` (the request refuses
+   one that does not), and a check whose program was added with `--unsandboxed-command` reads the PR's own tree outside
+   the sandbox. When the deployer reports that `action take` refused a merge or train action and the refusal cannot be
+   retried (it names the way out), draft the replacement: `request <id> --to <deployer> --merge --supersedes <aid>` (a
+   train: the `--train` form with `--supersedes <aid>`), and ask it as any merge.
 
    **Auto-merge** (`merge_by: auto`). Each pass, run `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh merge-by --explain` — never
    read `merge_by` from the config yourself: it prints `{configured, effective, reason}`.
@@ -261,8 +267,9 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
    - `configured` is `auto` but `effective` is `person` (no grant, or a pinned value changed — the `reason`): one
      `kind 1 · security` grant form (a standing grant, like the autonomy one) showing `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh merge-auto preview` (per eligible repo
      its path, origin and integration branch under `repos`; under `person` every repo merged by the person, with its
-     integration branch and reason — name both lists in the form; every merge check verbatim and the stage lane modes,
-     with its sha256 — read as data): **Turn on** →
+     integration branch and reason — name both lists in the form; every merge check verbatim, the stage lane modes and
+     `check_tree` — the checks run in a worktree of the PR's pinned head, so they read the PR's own files — with its
+     sha256, read as data): **Turn on** →
      `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh merge-auto grant --sha <first 12 of the preview's sha256> --reviewed-by-human --by "<name>"` ·
      **Later** → nothing, and the form is not asked again this session. `merge-auto preview` refuses only when no repo
      is eligible (every integration branch is `main`, an environment or protected) or on a misconfiguration (no GitHub
