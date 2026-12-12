@@ -245,7 +245,11 @@ ckw_hand() { # ckw_hand <steps JSON> <commands JSON> <heads JSON> → a hand-wri
     heads: $h, commands: $c, irreversible: true}' > "$CKW_T/hand.json"; echo "$CKW_T/hand.json"
 }
 ckw_cka="changelog-check.sh -C $(ckw_wt api "$ckw_ta") placement --base origin/stg"; ckw_cku="changelog-check.sh -C $(ckw_wt ui "$ckw_tu") placement --base origin/stg"
-ckw_tdraft --scope-file "$(ckw_hand '["promote api by hand"]' "[{\"cmd\": \"changelog-check.sh -C $CKW_T/api placement --base origin/stg\", \"after_step\": 1}]" "{\"acme/api#31\": \"$ckw_ta\"}")"
+# The JSON goes into variables first. bash 3.2 (macOS) misreads escaped quotes nested in a quoted $( ): the scope
+# file's path reached `request` twice and every SC-018 draft printed the usage text (smoke-macos on #248; reproduced in
+# a bash 3.2 container).
+ckw_hc="[{\"cmd\": \"changelog-check.sh -C $CKW_T/api placement --base origin/stg\", \"after_step\": 1}]"; ckw_hh="{\"acme/api#31\": \"$ckw_ta\"}"
+ckw_hf="$(ckw_hand '["promote api by hand"]' "$ckw_hc" "$ckw_hh")"; ckw_tdraft --scope-file "$ckw_hf"
 ckw_refused "SC-018 a hand-written train with free step text naming the shared clone" "names none of this action" board "OP-1-A$ckw_tn"
 ckw_tdraft
 git -C "$CKW_T/api" remote set-url origin https://github.com/acme/zzz.git && git -C "$CKW_T/api" config --add "url.$CKW_T/api.git.insteadOf" https://github.com/acme/zzz.git
@@ -255,8 +259,8 @@ git clone -q "$CKW_T/api.git" "$CKW_T/api2" 2>/dev/null && git -C "$CKW_T/api2" 
 ckw_bcfg '{"api2": {"path": "../api2", "branches": {"integration": "dev", "environments": ["dev", "stg", "main"]}}}'
 ckw_refused "SC-018 a train head whose origin matches two board repos" "acme/api#31 matches 2 board repos" board "OP-1-A$ckw_tn" "$(ckw_wt api "$ckw_ta")"
 ckw_bcfg
-ckw_tdraft --scope-file "$(ckw_hand '["api: state — by hand", "ui: by hand"]' "[{\"cmd\": \"$ckw_cka\", \"after_step\": 1}, {\"cmd\": \"$ckw_cku\", \"after_step\": 2}]" \
-  "{\"acme/api#31\": \"$ckw_ta\", \"acme/ui#32\": \"$ckw_tu\"}")"
+ckw_hc="[{\"cmd\": \"$ckw_cka\", \"after_step\": 1}, {\"cmd\": \"$ckw_cku\", \"after_step\": 2}]"; ckw_hh="{\"acme/api#31\": \"$ckw_ta\", \"acme/ui#32\": \"$ckw_tu\"}"
+ckw_hf="$(ckw_hand '["api: state — by hand", "ui: by hand"]' "$ckw_hc" "$ckw_hh")"; ckw_tdraft --scope-file "$ckw_hf"
 ckw_refused "SC-018 a train check naming a repo its steps never fetched" "acme/ui#32's repo is not one this train's steps fetched" board "OP-1-A$ckw_tn" "$(ckw_wt api "$ckw_ta")"
 ckw_gone "SC-018 no tree for the unfetched repo" ui "$(ckw_wt ui "$ckw_tu")"
 [ "$x_fail" -eq 0 ] && ok "take accepts {repo_path}/sub and --flag={repo_path}; refuses (approval unused, --supersedes named, no tree) a check naming another /hefesto-checks/ path, a merge draft or a hand-written train naming the shared clone, a check leaving its tree through '..'; request refuses -C{repo_path}; a locked tree is cleared at take and removed at stop; a train head matching zero or two board origins, and a check on a repo the steps never fetched (HEF-67 SC-018 merge-check-worktree/FR-013)"
