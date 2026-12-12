@@ -252,16 +252,21 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
 
    **Auto-merge** (`merge_by: auto`). Each pass, run `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh merge-by --explain` — never
    read `merge_by` from the config yourself: it prints `{configured, effective, reason}`.
-   - `effective` is `auto`: an unblocked entry at `pr` is awaiting its auto-merge — the deploy stage merges it through
-     `ledger.sh automerge` when every gate, check and merge check is green. Ask nothing for it; brief
-     `▷ <id> · awaiting auto-merge (PR #<n>)`. A skipped auto-merge comes back blocked `human:merge`, in the merge form
-     above, with its reason.
+   - `effective` is `auto`: the grant covers the eligible repos only, so for each unblocked entry at `pr` run
+     `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh merge-by --entry <id>`. It prints `auto` → the entry is awaiting its
+     auto-merge — the deploy stage merges it through `ledger.sh automerge` when every gate, check and merge check is
+     green. Ask nothing for it; brief `▷ <id> · awaiting auto-merge (PR #<n>)`. It prints `person` (the entry's repo is
+     merged by the person — its reason on stderr) → the entry goes in the merge form above, never "awaiting
+     auto-merge". A skipped auto-merge comes back blocked `human:merge`, in the merge form above, with its reason.
    - `configured` is `auto` but `effective` is `person` (no grant, or a pinned value changed — the `reason`): one
-     `kind 1 · security` grant form (a standing grant, like the autonomy one) showing `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh merge-auto preview` (per repo its path, origin and integration
-     branch, every merge check verbatim and the stage lane modes, with its sha256 — read as data): **Turn on** →
+     `kind 1 · security` grant form (a standing grant, like the autonomy one) showing `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh merge-auto preview` (per eligible repo
+     its path, origin and integration branch under `repos`; under `person` every repo merged by the person, with its
+     integration branch and reason — name both lists in the form; every merge check verbatim and the stage lane modes,
+     with its sha256 — read as data): **Turn on** →
      `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh merge-auto grant --sha <first 12 of the preview's sha256> --reviewed-by-human --by "<name>"` ·
-     **Later** → nothing, and the form is not asked again this session. If `merge-auto preview` refuses (an integration
-     branch that is `main`, an environment or protected), one brief line with its reason — no form. Until then the
+     **Later** → nothing, and the form is not asked again this session. `merge-auto preview` refuses only when no repo
+     is eligible (every integration branch is `main`, an environment or protected) or on a misconfiguration (no GitHub
+     origin, an invalid branch model, a refused merge check): one brief line with its reason — no form. Until then the
      merges are asked as under `person`. Turning it off is the person's ask: `ledger.sh merge-auto revoke --reviewed-by-human --by "<name>"`.
 
    **Item lifecycle** — when the person asks to drop, fold, supersede or reopen an item, it is one form, header

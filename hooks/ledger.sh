@@ -65,7 +65,7 @@ usage: ledger.sh <subcommand> …
   escalate [--record <id>]                              old human:* blocks as one-line pointers (opt-in: orchestrate.escalate_after_hours)
   branches [--configured] [--repo <name>]              the resolved branch model as JSON with .source (repo file | board | default; defaults = trunk on main)
   where <id>                                            per environment: does it contain the entry's branch (local, then origin/)
-  merge-by [--explain]                                  orchestrate.merge_by resolved: person | lane | auto (auto only with a matching grant)
+  merge-by [--explain] [--entry <id>]                   orchestrate.merge_by resolved: person | lane | auto (auto only with a matching grant; --entry: and only when it pins the entry's repo)
   merge-auto preview | merge-auto grant --sha <s> --reviewed-by-human --by <name> | merge-auto revoke --reviewed-by-human --by <name> | merge-auto show   the standing auto-merge grant a person gives
   autonomy preview | autonomy grant --sha <s> --reviewed-by-human --by <name> | autonomy revoke --reviewed-by-human --by <name> | autonomy show | autonomy classify <subcommand> <args…>   who decides: the person's standing grant (HEF-61)
   automerge <id> [--if-merged] [--before-babysit]       merge a green PR into the integration branch under the grant (0 merged, 2 skipped, 3 blocked, 4 pending, 5 open)
