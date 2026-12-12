@@ -181,7 +181,8 @@ fi
 # --past-cap (merge-forward FR-018): the forward past the cap is a signature, while plain forward is an allow rule
 # HEF-61: --merge-sha and --rfc are no signatures by themselves any more — each takes a decider form, and the person's
 # form of both is --reviewed-by-human, still listed here, so its quoted spelling is still denied
-SIGN_FLAGS=(--reviewed-by-human --body-file --body-from-board --past-cap)
+# HEF-66: record --repo (the re-file) asks even unsigned (`record * --repo*`), so its quoted spelling is denied too
+SIGN_FLAGS=(--reviewed-by-human --body-file --body-from-board --past-cap --repo)
 shell_read() { # $1 text → its words roughly as the shell reads them: continuations joined, quotes and escapes gone, one space between
   local s="${1//$'\\\n'/}"
   s="${s//\$\'/\'}"; s="${s//\$\"/\"}"
