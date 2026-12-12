@@ -119,3 +119,28 @@ worse of its parents' copies, and nothing changes outside a merge.
 
 ## Clarifications
 _None — the decisions above settle every open point from the code and the item._
+
+### Amendment A1 — owner decision 2026-12-12: no command parsing; judge both copies
+
+After verify round 2 (12 reproduced blockers, all in the hook's reading of the `git commit` command text), the owner
+decided:
+
+- **Remove every bit of command-text parsing added for `-a`, `--include`/`-i`, `--only`, pathspecs, heredocs, `$( )`
+  and quoting** (`dg_commit_options` and what it feeds). The hook does not try to learn which copy `git commit` will
+  record.
+- **FR-002 is replaced.** In a merge, a file is skipped by both gates only when its staged (index) copy AND its
+  working-tree copy are both identical to its copy in a `MERGE_HEAD` commit. A file missing from the working tree
+  counts as not identical. A symlink is compared as a link (its target text), never read through.
+- **Any other file is judged against the worse parent**, measuring the worse of its staged copy and its working-tree
+  copy. So a grown working tree is caught whatever flags the commit uses.
+- **The accepted cost:** a plain commit is blocked when an unstaged edit made a file worse than both parents. The
+  message says so and names the way out (stash or restore the unstaged change, or stage it and fix it).
+- **An unmerged path** (index stages 1–3) is judged by its working-tree copy against the worse parent.
+- Outside a merge nothing changes: the gates read the staged copy against `HEAD`, as on `main`.
+- The tests drop every case that exists only for flag parsing, keep T1–T13's behaviours restated under this rule,
+  and add: both-copies-identical is skipped; staged identical but working tree grown is blocked with the message; a
+  base-only symlink is skipped; an unmerged path grown past both parents is blocked. Each rule has a mutant.
+- `.claude/rules/code-quality.md`'s paragraph already matches this rule; leave it.
+- Fix the shellcheck findings the last round reported (SC2194, SC2333); with the parsing gone most disappear.
+
+This amendment overrides plan.md and tasks.md wherever they describe reading the commit's options.
