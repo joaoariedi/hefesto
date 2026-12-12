@@ -32,7 +32,7 @@
 #   M20 checkwt_bounded: "$AM_TIMEOUT" 300 removed (git called unbounded)                       → SC-020
 #   M21 checkwt_trap_chain: `trap checkwt_am_cleanup EXIT` (replaces instead of chaining)       → SC-021
 #   M22 checkwt_reason_text: returns its input unchanged                                        → SC-022
-#   M23 ledger.sh: hef_git_neutral not called (hooks run at `worktree add`)                     → SC-023
+#   M23 ledger.sh: hef_git_neutral not called (hooks run at take's checkout)                    → SC-023
 #   M24 checkwt_make: checkwt_filters_refuse not called                                         → SC-023
 #   M25 checkwt_sweep: a failed checkwt_open_heads read as "no owners"                          → SC-015
 #   M26 checkwt_filters_refuse: --includes dropped                                              → SC-023
@@ -42,6 +42,10 @@
 #   M30 checkwt_drop_action / checkwt_make: a gone folder skipped (`[ ! -e "$p" ] ||`)            → SC-018
 #   M31 checkwt_head_at: `git -C <path> rev-parse HEAD` alone (a plain folder accepted)          → SC-019
 #   M32 automerge_run_checks: the `cd "$1"` into the tree dropped                                → SC-010
+#   M33 checkwt_filters_found: `--local` instead of every repository scope (worktree config missed) → SC-023
+#   M34 checkwt_add_verify: `-c core.symlinks=false` dropped (a PR's link reads the clone)       → SC-023
+#   M35 checkwt_drop: `git worktree prune` instead of checkwt_forget                            → SC-018
+#   M36 checkwt_drop_action: the no-checks guard dropped                                        → SC-014
 
 if [ -z "${REPO:-}" ] || [ -z "${SMOKE_HOME:-}" ] || [ "$HOME" != "$SMOKE_HOME" ] || ! declare -F ok bad head_ sld >/dev/null; then
   if declare -F bad >/dev/null; then bad "tests/smoke-checkwt-auto.sh: source it from tests/smoke.sh (needs REPO, SMOKE_HOME as HOME, ok, bad, head_, sld)"

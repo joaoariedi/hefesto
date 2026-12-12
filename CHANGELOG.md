@@ -47,8 +47,9 @@ it is what caught the hand-bumped era:
   created at `action take` (auto-merge: before its checks, after a bounded `origin` fetch), re-verified at `heads`, and
   removed on every end (done, stop, a moved head, a stopped state step, a failed or timed-out check, an exit). A head on
   no branch is fetched by `refs/pull/<n>/head`; a failure to make the tree is a refusal naming git's last line, never
-  a fallback to the clone; the clone's own hooks never run on that checkout, and a `filter.*.smudge|process` in its
-  local config refuses it. **Action needed:** a lane merge check must now name `{repo_path}` (`request --merge` /
+  a fallback to the clone; the clone's own hooks never run on that checkout, a `filter.*.smudge|process` in its
+  local or worktree config refuses it, and a symlink in the PR is written as a plain file, so it cannot point the
+  check back at the clone. **Action needed:** a lane merge check must now name `{repo_path}` (`request --merge` /
   `--train` refuse one that does not); `merge_by: auto` behaves as `person` until you re-grant once
   (`ledger.sh merge-auto preview`, then `merge-auto grant` — the preview now pins `check_tree`); and upgrade with no
   merge or train action taken — one taken before the upgrade is stopped at its next `heads`. A `take` refusal that

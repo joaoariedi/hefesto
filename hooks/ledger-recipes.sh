@@ -412,19 +412,22 @@ checkwt_re() { sed 's/[.+]/\\&/g' <<<"$1"; }   # a check_path_plain path, escape
 # control characters, at most 300 characters (FR-005, SC-022).
 checkwt_reason_text() { local l; l=$(sed '/^[[:space:]]*$/d' <<<"$1" | tail -n 1 | tr -d '[:cntrl:]'); printf '%s\n' "${l:0:300}"; }
 checkwt_bounded() { # $1 repo dir, $2 git subcommand, args… → one git call under the 300 s bound; prints the reason on failure
-  local d="$1" out rc; shift; out=$("$AM_TIMEOUT" 300 git -C "$d" "$@" 2>&1 >/dev/null); rc=$?
+  local d="$1" out rc s; shift; s="$1"; [ "$s" != -c ] || s="$3"   # s: the subcommand, past one leading -c key=value
+  out=$("$AM_TIMEOUT" 300 git -C "$d" "$@" 2>&1 >/dev/null); rc=$?
   [ "$rc" = 0 ] && return 0
-  [ "$rc" = 124 ] && { echo "git $1 timed out after 300 s"; return 1; }   # $1 is the subcommand now, never -C
-  echo "${out:-git $1 failed (exit $rc)}"; return 1                       # callers pass it through checkwt_reason_text
+  [ "$rc" = 124 ] && { echo "git $s timed out after 300 s"; return 1; }
+  echo "${out:-git $s failed (exit $rc)}"; return 1                       # callers pass it through checkwt_reason_text
 }
 # FR-016: the checkout writes PR content outside the sandbox. Hooks are neutralised process-wide (ledger.sh runs
 # hef_git_neutral); a filter driver cannot be pinned by key (its name is free), so one in the clone's LOCAL config,
 # includes followed, refuses — the PR's .gitattributes could select it. The person's global config is left alone.
+# The repository's WORKTREE scope counts as local: with extensions.worktreeConfig, `worktree add` copies the clone's
+# config.worktree into the new tree, and `config --local` never reads it (HEF-67 review round 3: such a smudge ran).
 checkwt_filters_found() { # $1 dir (the clone, or a check tree) → 0 when none; else prints the key (or the read error), rc 1
-  local out rc; out=$(git -C "$1" config --local --includes --get-regexp '^filter\..*\.(smudge|process)$' 2>&1); rc=$?
-  [ "$rc" = 1 ] && return 0
-  [ "$rc" = 0 ] && { echo "the clone's local config defines $(head -n 1 <<<"$out" | cut -d' ' -f1) — a PR's .gitattributes could run it outside the sandbox; move it to your global config or remove it"; return 1; }
-  echo "cannot read the clone's config in $1: $(checkwt_reason_text "$out")"; return 1
+  local out rc k; out=$(git -C "$1" config --show-scope --includes --get-regexp '^filter\..*\.(smudge|process)$' 2>&1); rc=$?
+  [ "$rc" -le 1 ] || { echo "cannot read the clone's config in $1: $(checkwt_reason_text "$out")"; return 1; }
+  k=$(grep -E '^(local|worktree)[[:space:]]' <<<"$out" | head -n 1 | cut -f2 | cut -d' ' -f1); [ -z "$k" ] && return 0
+  echo "the clone's local config defines $k — a PR's .gitattributes could run it outside the sandbox; move it to your global config or remove it"; return 1
 }
 checkwt_filters_refuse() { local w; w=$(checkwt_filters_found "$1") || die "$w"; }   # $1 repo dir → returns, or dies naming the key
 checkwt_commit_ensure() { # $1 repo dir, $2 sha40, $3 PR n → 0 when the commit is local (fetching refs/pull/<n>/head if not)
@@ -440,7 +443,9 @@ checkwt_add_verify() { # $1 repo dir, $2 sha40, $3 path → 0 when the worktree 
   checkwt_bounded "$1" worktree add --no-checkout --detach "$3" "$2" || return 1
   [ "$(git -C "$3" rev-parse HEAD 2>/dev/null)" = "$2" ] || { echo "the worktree's HEAD is not the pinned head $2"; return 1; }
   checkwt_filters_found "$3" || return 1
-  checkwt_bounded "$3" reset -q --hard "$2"
+  # a PR's symlink is written as a plain file holding its target: a CHANGELOG.md -> ../../../CHANGELOG.md would
+  # otherwise read the shared clone's file, which sits three levels up from the tree (HEF-67 review round 3)
+  checkwt_bounded "$3" -c core.symlinks=false reset -q --hard "$2"
 }
 checkwt_make() { # $1 repo dir, $2 sha40, $3 PR n, $4 path → 0, or dies with the reason and nothing left behind (FR-005)
   local why r; r=$(checkwt_root "$1") || die "$(checkwt_reason_text "$r")"
@@ -454,10 +459,16 @@ checkwt_make() { # $1 repo dir, $2 sha40, $3 PR n, $4 path → 0, or dies with t
 checkwt_drop() { # $1 repo dir, $2 path — cleanup: never fails the caller, never acts outside the root
   local r; r=$(checkwt_root "$1") || { echo "merge check worktree: refusing to remove $2: $r" >&2; return 0; }
   [ "${2%/*}" = "$r" ] && checkwt_name_ok "${2##*/}" && [ ! -L "$2" ] || { echo "merge check worktree: refusing to remove $2" >&2; return 0; }
-  # a locked tree survives `remove --force` and `prune`, and its stale entry refuses every later `worktree add` of the
+  # a locked tree survives `remove --force`, and its stale entry refuses every later `worktree add` of the
   # same head — so it is unlocked first (HEF-67 review: two retries both died on a locked check tree)
   git -C "$1" worktree unlock "$2" >/dev/null 2>&1
-  git -C "$1" worktree remove --force "$2" >/dev/null 2>&1; rm -rf -- "$2"; git -C "$1" worktree prune >/dev/null 2>&1; return 0
+  git -C "$1" worktree remove --force "$2" >/dev/null 2>&1; rm -rf -- "$2"; checkwt_forget "${r%/*}" "$2"; return 0
+}
+# `git worktree prune` is never run: it would also drop the entry of a person's worktree whose folder is on an
+# unmounted disk (HEF-67 review round 3, FR-007) — only the entry whose gitdir points into this tree goes
+checkwt_forget() { # $1 common dir, $2 check tree path
+  local a; for a in "$1"/worktrees/*/gitdir; do [ -f "$a" ] && [ "$(cat "$a")" = "$2/.git" ] || continue
+    a="${a%/gitdir}"; [ -L "$a" ] || rm -rf -- "$a"; done
 }
 checkwt_open_heads() { # → the pinned shas of approved and taken actions, one per line; non-zero when any action file is unreadable
   set -- "$DIR"/actions/*.json; [ -f "$1" ] || return 0
@@ -556,8 +567,9 @@ checkwt_verify_action() { # $1 action — heads: the command rule again, then ea
 }
 checkwt_drop_action() { # $1 action — done, stop, merge_stop: every derived worktree is removed; cleanup, never fails
   checkwt_kind_ok "$1" || return 0
-  local hp k sha dir p; CHECKWT_ACTION="$1"; hp=$( (checkwt_heads_paths "$1") 2>/dev/null ) || return 0
-  # a gone folder is dropped too: only checkwt_drop's prune clears its `git worktree list` entry (review F6)
+  local hp k sha dir p; CHECKWT_ACTION="$1"; [ -n "$(checkwt_action_cmds "$1")" ] || return 0   # FR-009: no checks, no tree
+  hp=$( (checkwt_heads_paths "$1") 2>/dev/null ) || return 0
+  # a gone folder is dropped too: only checkwt_drop's checkwt_forget clears its `git worktree list` entry (review F6)
   while IFS=$'\t' read -r k sha dir p; do [ -z "$p" ] || checkwt_drop "$dir" "$p"; done <<<"$hp"
 }
 # auto-merge (FR-004): the tree's repo and path are GLOBALS (as RECIPE_TMP is), so the EXIT trap — chained before any

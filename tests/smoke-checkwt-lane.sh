@@ -164,7 +164,12 @@ ckw_auto "SC-010 an auto-merge check without {repo_path}" svc HEF-4 0 none "merg
 # merge-check-worktree/FR-009 — no checks: no hefesto-checks directory and no new git worktree, lane or auto
 ckw_repo plain || { bad "the plain fixture repo"; x_fail=1; }
 ckw_cfg plain lane '[]'; ckw_merge_ready plain HEF-1 71 adds "$(ckw_sha plain adds)"
+# FR-009 on the ends too: with no checks, stop touches no worktree — a tree at the path a check would use survives it
+# (HEF-67 review round 3, mutant M36)
+ckw_pl="$(ckw_wt plain "$(ckw_sha plain adds)")"; git -C "$CKW_T/plain" worktree add -q --detach "$ckw_pl" adds 2>/dev/null || { bad "SC-014: the no-checks stop fixture"; x_fail=1; }
 ckw_ok "action stop (plain)" plain action stop HEF-1-A1 --step 0 --reason-file "$ckw_rf"
+ckw_listed plain "$ckw_pl" || { bad "SC-014: with no merge checks, action stop must remove no worktree (FR-009, mutant M36)"; x_fail=1; }
+git -C "$CKW_T/plain" worktree remove -f "$ckw_pl" 2>/dev/null; rm -rf -- "${CKW_T:?}/plain/.git/hefesto-checks"
 ckw_cfg plain auto '[]'; ckw_grant plain; ckw_entry plain HEF-2 72 nochg "$(ckw_sha plain nochg)" auto; ckw_pr 72 plain nochg "$(ckw_sha plain nochg)"
 ckw_auto "SC-014 auto-merge with no checks" plain HEF-2 0 none "merged HEF-2"
 { [ ! -e "$CKW_T/plain/.git/hefesto-checks" ] && [ "$(git -C "$CKW_T/plain" worktree list --porcelain | grep -c '^worktree ')" = 1 ]; } \

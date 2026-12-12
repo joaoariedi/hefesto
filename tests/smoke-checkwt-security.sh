@@ -83,15 +83,20 @@ unset CKW_GIT_HANG CKW_LG
 # --- SC-023: the checkout of PR content runs no repository program ---------------------------------------------------------
 head_ "merge-check-worktree: no post-checkout hook runs; a filter driver in the clone's local config refuses (HEF-67 SC-023)"
 x_fail=0; ckw_mk="$CKW_T/hook.mark"
-for ckw_r in app aut; do printf '#!/bin/sh\ntouch %s\n' "$ckw_mk" > "$CKW_T/$ckw_r/.git/hooks/post-checkout"; chmod +x "$CKW_T/$ckw_r/.git/hooks/post-checkout"; done
-git -C "$CKW_T/app" worktree add -q --detach "$CKW_T/live" "$ckw_sa" 2>/dev/null; git -C "$CKW_T/app" worktree remove -f "$CKW_T/live" 2>/dev/null
-[ -f "$ckw_mk" ] || { bad "SC-023: the planted post-checkout did not fire on a plain worktree add — the fixture is dead"; x_fail=1; }; rm -f "$ckw_mk"
+# take checks out with `worktree add --no-checkout` then `reset --hard`, which runs no post-checkout: a
+# reference-transaction hook (it fires on both HEAD writes) is planted beside it, and the canary runs take's own
+# sequence un-neutralised (HEF-67 review round 3: with post-checkout alone, mutant M23 survived)
+for ckw_r in app aut; do for ckw_h in post-checkout reference-transaction; do
+  printf '#!/bin/sh\ncat >/dev/null\ntouch %s\n' "$ckw_mk" > "$CKW_T/$ckw_r/.git/hooks/$ckw_h"; chmod +x "$CKW_T/$ckw_r/.git/hooks/$ckw_h"; done; done
+git -C "$CKW_T/app" worktree add -q --no-checkout --detach "$CKW_T/live" "$ckw_sa" 2>/dev/null && git -C "$CKW_T/live" reset -q --hard "$ckw_sa" 2>/dev/null
+git -C "$CKW_T/app" worktree remove -f "$CKW_T/live" 2>/dev/null
+[ -f "$ckw_mk" ] || { bad "SC-023: the planted hooks did not fire on take's own checkout (add --no-checkout, reset --hard) un-neutralised — the fixture is dead"; x_fail=1; }; rm -f "$ckw_mk"
 ckw_sdraft "$ckw_sa"; ckw_ok "take with a planted post-checkout" app action take "$CKW_AID"
 [ ! -f "$ckw_mk" ] || { bad "SC-023: take's worktree add ran the clone's post-checkout hook (mutant M23)"; x_fail=1; }; ckw_sstop
 ckw_entry aut HEF-4 84 nochg "$(ckw_sha aut nochg)" auto; ckw_pr 84 aut nochg "$(ckw_sha aut nochg)"
 ckw_auto "SC-023 auto-merge with a planted post-checkout" aut HEF-4 0 none "merged HEF-4"
 [ ! -f "$ckw_mk" ] || { bad "SC-023: auto-merge's worktree add ran the clone's post-checkout hook (mutant M23)"; x_fail=1; }
-rm -f "$CKW_T/app/.git/hooks/post-checkout" "$CKW_T/aut/.git/hooks/post-checkout"
+rm -f "$CKW_T"/{app,aut}/.git/hooks/{post-checkout,reference-transaction}
 # merge-check-worktree/FR-016 — a smudge filter in the local config, a process filter pulled in by [include], an unreadable config
 git -C "$CKW_T/app" config filter.x.smudge cat; ckw_sdraft "$ckw_sa"
 ckw_refused "SC-023 a local filter.x.smudge" "filter.x.smudge" app "$CKW_AID" "$(ckw_wt app "$ckw_sa")"; git -C "$CKW_T/app" config --unset filter.x.smudge
@@ -106,9 +111,24 @@ git -C "$CKW_T/app" worktree add -q --detach "$CKW_T/live" "$ckw_sa" 2>/dev/null
 ckw_sdraft "$ckw_sa"; ckw_refused "SC-023 a filter.z.smudge through [includeIf gitdir:**/worktrees/**]" "filter.z.smudge" app "$CKW_AID" "$(ckw_wt app "$ckw_sa")"
 [ ! -f "$ckw_sm" ] || { bad "SC-023: take ran the includeIf smudge filter on PR content (review F1)"; x_fail=1; }
 git -C "$CKW_T/app" config --unset 'includeIf.gitdir:**/worktrees/**.path'; rm -f "$CKW_T/app/.git/info/attributes" "$ckw_sm"
+# a smudge in the clone's config.worktree (extensions.worktreeConfig): `worktree add` copies that file into the new
+# tree, and `config --local` reads neither copy (HEF-67 review round 3, mutant M33)
+git -C "$CKW_T/app" config extensions.worktreeConfig true && git -C "$CKW_T/app" config --worktree filter.w.smudge "touch $ckw_sm; cat" \
+  && printf '* filter=w\n' > "$CKW_T/app/.git/info/attributes" || { bad "SC-023: the worktree-config filter fixture"; x_fail=1; }
+ckw_sdraft "$ckw_sa"; ckw_refused "SC-023 a filter.w.smudge in the worktree config" "filter.w.smudge" app "$CKW_AID" "$(ckw_wt app "$ckw_sa")"
+[ ! -f "$ckw_sm" ] || { bad "SC-023: take ran a worktree-config smudge filter on PR content (mutant M33)"; x_fail=1; }
+git -C "$CKW_T/app" config --worktree --unset filter.w.smudge; git -C "$CKW_T/app" config --unset extensions.worktreeConfig; rm -f "$CKW_T/app/.git/info/attributes" "$ckw_sm"
 export CKW_GIT_CONFIG_RC=3; ckw_sdraft "$ckw_sa"
 ckw_refused "SC-023 a config that cannot be read" "cannot read the clone's config" app "$CKW_AID" "$(ckw_wt app "$ckw_sa")"; unset CKW_GIT_CONFIG_RC
-[ "$x_fail" -eq 0 ] && ok "take and auto-merge check out PR content with the clone's hooks neutralised (a planted post-checkout never runs); a local filter.*.smudge, a filter.*.process reached through [include], or a config that cannot be read refuses creation (HEF-67 SC-023 merge-check-worktree/FR-016)"
+# a PR whose CHANGELOG.md is a link to ../../../CHANGELOG.md: from <clone>/.git/hefesto-checks/<tree> that is the shared
+# clone's own file, which passes the check; written as a plain file, the check fails (HEF-67 review round 3, mutant M34)
+ckw_l="$CKW_T/aut"; git -C "$ckw_l" checkout -q -b lnk dev && rm -f "$ckw_l/CHANGELOG.md" && ln -s ../../../CHANGELOG.md "$ckw_l/CHANGELOG.md" \
+  && ckw_g "$ckw_l" add CHANGELOG.md && ckw_g "$ckw_l" commit -q -m lnk && git -C "$ckw_l" push -q origin lnk 2>/dev/null && git -C "$ckw_l" checkout -q dev \
+  && [ "$(git -C "$ckw_l" ls-tree lnk CHANGELOG.md | cut -c1-6)" = 120000 ] || { bad "SC-023: the symlink PR fixture"; x_fail=1; }
+ckw_cfg aut auto "[\"$REPO/hooks/changelog-check.sh -C {repo_path} placement --base origin/{base}\"]"; ckw_grant aut
+ckw_entry aut HEF-5 85 lnk "$(ckw_sha aut lnk)" auto; ckw_pr 85 aut lnk "$(ckw_sha aut lnk)"
+ckw_auto "SC-023 a PR whose CHANGELOG.md links to the shared clone's" aut HEF-5 3 ci "merge check failed"
+[ "$x_fail" -eq 0 ] && ok "take and auto-merge check out PR content with the clone's hooks neutralised (a planted post-checkout or reference-transaction hook never runs); a local or worktree-config filter.*.smudge, a filter.*.process reached through [include], or a config that cannot be read refuses creation; a PR's symlink is checked out as a plain file, never read through to the shared clone (HEF-67 SC-023 merge-check-worktree/FR-016)"
 
 # --- SC-016: the root and its entries are hefesto's own ---------------------------------------------------------------------
 head_ "merge-check-worktree: a linked or non-directory root refuses; the sweep follows no link and removes no foreign name (HEF-67 SC-016)"
@@ -166,6 +186,12 @@ ckw_sstop; ckw_gone "SC-018 a tree whose folder was gone at stop" app "$ckw_lk"
 git -C "$CKW_T/app" worktree add -q --detach "$ckw_lk" "$ckw_sa" 2>/dev/null && rm -rf -- "${ckw_lk:?}" || { bad "SC-018: the stale-entry fixture"; x_fail=1; }
 ckw_sdraft "$ckw_sa"; ckw_ok "take over a stale entry of the same head (folder gone)" app action take "$CKW_AID"
 ckw_at_head "$ckw_lk" "$ckw_sa" || { bad "SC-018: take must clear a stale entry and make the tree at the pinned head"; x_fail=1; }; ckw_sstop
+# a person's worktree whose folder is gone (an unmounted disk) keeps its entry through a take and a stop: only the check
+# tree's own entry is removed, never by an unscoped `git worktree prune` (HEF-67 review round 3, FR-007, mutant M35)
+git -C "$CKW_T/app" worktree add -q --detach "$CKW_T/person" "$ckw_sa" 2>/dev/null && rm -rf -- "${CKW_T:?}/person" || { bad "SC-018: the missing-folder fixture"; x_fail=1; }
+ckw_sdraft "$ckw_sa"; ckw_ok "take (a person's worktree folder is missing)" app action take "$CKW_AID"; ckw_sstop
+ckw_listed app "$CKW_T/person" || { bad "SC-018: take and stop must keep a person's worktree entry whose folder is missing (FR-007, mutant M35)"; x_fail=1; }
+git -C "$CKW_T/app" worktree prune
 # trains: a hand-written scope with free step text, an origin that matches no board repo or two, a repo the steps never fetched
 ckw_repo api && ckw_repo ui || { bad "the SC-018 train repos"; x_fail=1; }
 ckw_b="$CKW_T/board"; git init -q -b main "$ckw_b" && ckw_g "$ckw_b" commit -q --allow-empty -m init; mkdir -p "$ckw_b/.claude"
