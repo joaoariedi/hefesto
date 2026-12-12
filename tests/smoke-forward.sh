@@ -522,7 +522,7 @@ fw_qok HEF-48 TAIL-OF-FAILURE && [ "$(wc -c < "$(jq -r .blocked_on.question_path
 fw_ready HEF-49 feat49; fw_impl blocked null '"human:clarify"' "$fw_q"
 fw_mut_sl session-launch-forward.sh 's#sed .s/<!--/<!-.*/g.#cat#' && { fw_sl implement HEF-49 >/dev/null 2>&1; fw_qok HEF-49 BASE-HUNK && fw_survived "the <!-- rewrite dropped, yet the base hunk survived"; }; fw_unmut
 fw_ready HEF-50 feat50; fw_impl blocked null '"human:clarify"' "$fw_q"
-fw_mut_sl session-launch-forward.sh 's/ \${qf:+--question "\$qf"} >\/dev\/null || exit 1   # forward and plain/ >\/dev\/null || exit 1   # forward and plain/' \
+fw_mut_sl session-launch-forward.sh 's/ \${qf:+--question "\$qf"} >\/dev\/null || exit 1$/ >\/dev\/null || exit 1/' \
   && { fw_sl implement HEF-50 >/dev/null 2>&1; fw_qok HEF-50 PR-HUNK && fw_survived "--question dropped from the implement block, yet the question was served"; }; fw_unmut
 fw_ready HEF-51 feat51; fw_impl blocked null '"human:clarify"' "$(printf 'x%.0s' $(seq 1 9000))TAIL-OF-FAILURE"
 fw_mut_sl session-launch-forward.sh 's/-gt 8000 \]; then/-gt 99999999 ]; then/' && { fw_sl implement HEF-51 >/dev/null 2>&1; fw_qok HEF-51 TAIL-OF-FAILURE && fw_survived "the 8000-byte cap dropped, yet the tail survived"; }; fw_unmut

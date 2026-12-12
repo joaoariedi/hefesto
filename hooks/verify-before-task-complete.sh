@@ -89,7 +89,7 @@ TREE=$(git -C "$CWD" status --porcelain=v1 2>/dev/null)
 [ -z "$TREE" ] && exit 0
 
 # Only source changes warrant a gate. Docs and config cannot break a test suite.
-if ! echo "$TREE" | grep -qE '\.(ts|tsx|js|jsx|py|rs|go|rb|java|c|h|cpp)$'; then
+if ! grep -qE '\.(ts|tsx|js|jsx|py|rs|go|rb|java|c|h|cpp)$' <<<"$TREE"; then
   exit 0
 fi
 
