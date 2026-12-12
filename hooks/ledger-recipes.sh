@@ -398,8 +398,11 @@ train_done() { # $1 action JSON — returns when every head is merged into its P
 checkwt_root() { # $1 repo dir → <common>/hefesto-checks (may not exist yet); rc 1 with the reason on stdout
   local c r; c=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && c=$(cd "$c" && pwd -P) \
     || { echo "$1 is not a git repository"; return 1; }
+  # a dangling link is not "absent": `[ -L ]` sends it to the refusal (mutant M13)
   r="$c/hefesto-checks"; [ -e "$r" ] || [ -L "$r" ] || { echo "$r"; return 0; }
-  [ -d "$r" ] && [ ! -L "$r" ] && [ "$(cd "$r" && pwd -P)" = "$r" ] || { echo "$r is not hefesto's own directory (a link, or not a directory)"; return 1; }
+  # $c is physical, so the physical-path comparison is the link refusal for a link to a folder (mutant M14); a
+  # separate `[ ! -L ]` here could never be the guard that decides, so it is not kept (HEF-67 review round 4)
+  [ -d "$r" ] && [ "$(cd "$r" && pwd -P)" = "$r" ] || { echo "$r is not hefesto's own directory (a link, or not a directory)"; return 1; }
   echo "$r"
 }
 checkwt_path() { # $1 repo dir, $2 sha40, [$3 auto] → the worktree path; dies naming the repo and why (never an empty path)
@@ -445,7 +448,15 @@ checkwt_add_verify() { # $1 repo dir, $2 sha40, $3 path → 0 when the worktree 
   checkwt_filters_found "$3" || return 1
   # a PR's symlink is written as a plain file holding its target: a CHANGELOG.md -> ../../../CHANGELOG.md would
   # otherwise read the shared clone's file, which sits three levels up from the tree (HEF-67 review round 3)
-  checkwt_bounded "$3" -c core.symlinks=false reset -q --hard "$2"
+  checkwt_bounded "$3" -c core.symlinks=false reset -q --hard "$2" || return 1
+  # …and marked skip-worktree in the tree's own index, so a check's `git diff HEAD` or `git status` (which runs without
+  # that -c) still sees the pinned head, not a typechange (HEF-67 review round 4: diff HEAD exited 1)
+  checkwt_links_unchanged "$3"
+}
+checkwt_links_unchanged() { # $1 tree → every symlink entry of its index marked skip-worktree; prints the reason on failure
+  local e l=(); while IFS= read -r -d '' e; do [ "${e%% *}" != 120000 ] || l+=("${e#*$'\t'}"); done < <(git -C "$1" ls-files -s -z)
+  [ "${#l[@]}" -gt 0 ] || return 0
+  printf '%s\0' "${l[@]}" | git -C "$1" update-index -z --skip-worktree --stdin >/dev/null 2>&1 || { echo "cannot mark the PR's symlinks in $1"; return 1; }
 }
 checkwt_make() { # $1 repo dir, $2 sha40, $3 PR n, $4 path → 0, or dies with the reason and nothing left behind (FR-005)
   local why r; r=$(checkwt_root "$1") || die "$(checkwt_reason_text "$r")"
@@ -471,7 +482,10 @@ checkwt_forget() { # $1 common dir, $2 check tree path
     a="${a%/gitdir}"; [ -L "$a" ] || rm -rf -- "$a"; done
 }
 checkwt_open_heads() { # → the pinned shas of approved and taken actions, one per line; non-zero when any action file is unreadable
-  set -- "$DIR"/actions/*.json; [ -f "$1" ] || return 0
+  # EVERY board's ledger, not this one's: a clone in two boards' repos shares one hefesto-checks, and the other
+  # board's taken tree is no orphan (HEF-67 review round 4)
+  local a f=(); set -- "$(ledger_home)"/*/actions/*.json "$DIR"/actions/*.json
+  for a in "$@"; do [ -f "$a" ] && f+=("$a"); done; [ "${#f[@]}" -gt 0 ] || return 0; set -- "${f[@]}"
   jq -rs '.[] | select(.status == "approved" or .status == "taken") | (.scope.heads // {})[]' "$@" 2>/dev/null
 }
 checkwt_sweep() { # $1 repo dir — FR-007: drops every check worktree no open action and no live auto-merge owns
@@ -509,6 +523,8 @@ checkwt_way_out() { # $1 action → the replacement-draft sentence of a take ref
 }
 checkwt_action_cmds() { jq -r '.scope.commands[]? | if type == "object" then .cmd else . end | strings | select(startswith("gh pr merge ") | not)' <<<"$1"; }
 checkwt_word_ours() { # $1 a word naming /hefesto-checks/, $2 the derived paths → true when it is one of them (or under one)
+  # one tree per word: `<own>/a:<other tree>` starts with an own path yet names another (HEF-67 review round 4, FR-013)
+  [ "$(grep -o '/hefesto-checks/' <<<"$1" | grep -c .)" = 1 ] || return 1
   local p; while IFS= read -r p; do [ -n "$p" ] && grep -qE "(^|=)$(checkwt_re "$p")(/|$)" <<<"$1" && return 0; done <<<"$2"; return 1
 }
 checkwt_cmds_ok() { # $1 derived paths, $2 commands → 0, or prints why (FR-013: action-wide, no command attributed to a repo)

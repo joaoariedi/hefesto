@@ -65,6 +65,13 @@ ckw_entry aut HEF-1 81 pr "$ckw_bogus" auto; ckw_pr 81 aut pr "$ckw_bogus"
 ckw_auto "SC-006 an unfetchable head (auto)" aut HEF-1 3 ci "merge check worktree:"
 ckw_entry aut HEF-2 82 adds "$(ckw_sha aut adds)" auto; ckw_pr 82 aut adds "$(ckw_sha aut adds)"
 CKW_GIT_MISHEAD="$(ckw_sha aut nochg)"; export CKW_GIT_MISHEAD; ckw_auto "SC-013 a worktree at another commit (auto)" aut HEF-2 3 ci "is not the pinned head"; unset CKW_GIT_MISHEAD
+# merge-check-worktree/FR-002 — auto-merge fetches refs/pull/<n>/head for a head origin's branches lack: a fork head
+# (refs/pull/41/head only) reaches its check, which fails in that tree, instead of a "merge check worktree:" refusal
+# (HEF-67 review round 4: no auto case needed the PR-ref fetch, so a mutant there survived)
+ckw_cfg aut auto '["test ! -f {repo_path}/CHANGELOG.md"]'; ckw_grant aut
+ckw_entry aut HEF-9 41 fork "$(ckw_sha aut fork41)" auto; ckw_pr 41 aut fork "$(ckw_sha aut fork41)"
+ckw_auto "FR-002 a fork head only on refs/pull/41/head (auto)" aut HEF-9 3 ci "merge check failed"
+ckw_cfg aut auto '["test -d {repo_path}"]'; ckw_grant aut
 [ "$x_fail" -eq 0 ] && ok "lane take dies (approval unused, way out named, no tree) and auto-merge blocks ci 'merge check worktree:' (no merge, no tree) when the head cannot be fetched, git worktree add fails, or the tree is not at the pinned head; git's error is relayed as one clean line ≤ 300 chars (HEF-67 SC-006 SC-013 SC-022 merge-check-worktree/FR-003 FR-005)"
 
 # --- SC-020: every git call this change adds is bounded at 300 s ----------------------------------------------------------
@@ -102,6 +109,11 @@ git -C "$CKW_T/app" config filter.x.smudge cat; ckw_sdraft "$ckw_sa"
 ckw_refused "SC-023 a local filter.x.smudge" "filter.x.smudge" app "$CKW_AID" "$(ckw_wt app "$ckw_sa")"; git -C "$CKW_T/app" config --unset filter.x.smudge
 printf '[filter "y"]\n\tprocess = cat\n' > "$CKW_T/inc.cfg"; git -C "$CKW_T/app" config include.path "$CKW_T/inc.cfg"; ckw_sdraft "$ckw_sa"
 ckw_refused "SC-023 a filter.y.process through [include]" "filter.y.process" app "$CKW_AID" "$(ckw_wt app "$ckw_sa")"; git -C "$CKW_T/app" config --unset include.path
+# the person's GLOBAL config is left alone: a filter there does not refuse (HEF-67 review round 4: a mutant that
+# refused every scope survived)
+git config --global filter.g.smudge cat && ckw_sdraft "$ckw_sa" && ckw_ok "take with a filter.g.smudge in the global config" app action take "$CKW_AID"
+ckw_at_head "$(ckw_wt app "$ckw_sa")" "$ckw_sa" || { bad "SC-023: a global filter must not refuse the tree (merge-check-worktree/FR-016)"; x_fail=1; }
+ckw_sstop; git config --global --unset filter.g.smudge
 # a smudge reached only from a worktree's gitdir ([includeIf "gitdir:**/worktrees/**"]): the clone-side read misses it,
 # so the tree's own read must refuse it before any file is written (HEF-67 review F1)
 ckw_sm="$CKW_T/smudge.mark"; printf '[filter "z"]\n\tsmudge = touch %s; cat\n' "$ckw_sm" > "$CKW_T/incwt.cfg"
@@ -128,6 +140,11 @@ ckw_l="$CKW_T/aut"; git -C "$ckw_l" checkout -q -b lnk dev && rm -f "$ckw_l/CHAN
 ckw_cfg aut auto "[\"$REPO/hooks/changelog-check.sh -C {repo_path} placement --base origin/{base}\"]"; ckw_grant aut
 ckw_entry aut HEF-5 85 lnk "$(ckw_sha aut lnk)" auto; ckw_pr 85 aut lnk "$(ckw_sha aut lnk)"
 ckw_auto "SC-023 a PR whose CHANGELOG.md links to the shared clone's" aut HEF-5 3 ci "merge check failed"
+# …and the tree still reads as the pinned head to git: a check's `git diff HEAD` sees no typechange (HEF-67 review
+# round 4: with the link written as a plain file and nothing else, diff HEAD exited 1)
+ckw_cfg aut auto '["git -C {repo_path} diff --quiet HEAD", "test ! -L {repo_path}/CHANGELOG.md"]'; ckw_grant aut
+ckw_entry aut HEF-6 86 lnk "$(ckw_sha aut lnk)" auto; ckw_pr 86 aut lnk "$(ckw_sha aut lnk)"
+ckw_auto "SC-023 the symlink PR's tree is clean against its HEAD" aut HEF-6 0 none "merged HEF-6"
 [ "$x_fail" -eq 0 ] && ok "take and auto-merge check out PR content with the clone's hooks neutralised (a planted post-checkout or reference-transaction hook never runs); a local or worktree-config filter.*.smudge, a filter.*.process reached through [include], or a config that cannot be read refuses creation; a PR's symlink is checked out as a plain file, never read through to the shared clone (HEF-67 SC-023 merge-check-worktree/FR-016)"
 
 # --- SC-016: the root and its entries are hefesto's own ---------------------------------------------------------------------
@@ -136,12 +153,22 @@ x_fail=0; ckw_root="$CKW_T/app/.git/hefesto-checks"; rm -rf "$ckw_root"; git -C 
 mkdir -p "$CKW_T/elsewhere" && touch "$CKW_T/elsewhere/keep" && ln -s "$CKW_T/elsewhere" "$ckw_root"
 ckw_pr 21 app pr "$ckw_sa"; ckw_no "request --merge with hefesto-checks a link" "not hefesto's own directory" app request HEF-1 --to repo-deployer --merge --supersedes "HEF-1-A$ckw_sn"
 [ -f "$CKW_T/elsewhere/keep" ] || { bad "SC-016: the link's target must survive (mutant M13)"; x_fail=1; }; rm -f "$ckw_root"
+ln -s "$CKW_T/nowhere" "$ckw_root"; ckw_no "request --merge with hefesto-checks a dangling link" "not hefesto's own directory" app request HEF-1 --to repo-deployer --merge --supersedes "HEF-1-A$ckw_sn"
+[ ! -e "$CKW_T/nowhere" ] || { bad "SC-016: a dangling link's target must not be created (mutant M13)"; x_fail=1; }; rm -f "$ckw_root"
 : > "$ckw_root"; ckw_no "request --merge with hefesto-checks a file" "not hefesto's own directory" app request HEF-1 --to repo-deployer --merge --supersedes "HEF-1-A$ckw_sn"
 rm -f "$ckw_root"; mkdir -p "$ckw_root/keepme" "$CKW_T/victim"; touch "$ckw_root/keepme/f" "$CKW_T/victim/f"; ln -s "$CKW_T/victim" "$ckw_root/$ckw_sn0"
 ckw_sdraft "$ckw_sa"; ckw_ok "take (the sweep meets a foreign name and a link)" app action take "$CKW_AID"
 { [ -f "$ckw_root/keepme/f" ] && [ -L "$ckw_root/$ckw_sn0" ] && [ -f "$CKW_T/victim/f" ]; } \
   || { bad "SC-016: the sweep must leave a name that is not <sha40>/auto-<sha40>-<pid> and never follow a linked entry (mutants M15, M16)"; x_fail=1; }
 ckw_sstop; rm -rf "${ckw_root:?}/keepme" "${ckw_root:?}/$ckw_sn0"
+# merge-check-worktree/FR-007: the owners are every board's open actions — a clone in two boards' repos shares one
+# hefesto-checks, and another board's taken tree survives this board's sweep (HEF-67 review round 4, mutant M10)
+ckw_ob="$HOME/.cache/hefesto/ledger/0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"; ckw_ot="$(ckw_wt app "$ckw_sn0")"; mkdir -p "$ckw_ob/actions"
+jq -n --arg s "$ckw_sn0" '{aid: "OP-9-A1", entry: "OP-9", to: "repo-deployer", status: "taken", scope: {kind: "train", heads: {"acme/app#9": $s}}}' > "$ckw_ob/actions/OP-9-A1.json"
+git -C "$CKW_T/app" worktree add -q --detach "$ckw_ot" "$ckw_sn0" 2>/dev/null || { bad "SC-016: the other board's tree fixture"; x_fail=1; }
+ckw_sdraft "$ckw_sa"; ckw_ok "take (another board's taken tree in the same clone)" app action take "$CKW_AID"
+ckw_at_head "$ckw_ot" "$ckw_sn0" || { bad "SC-016: this board's sweep must keep a tree another board's taken action owns (merge-check-worktree/FR-007)"; x_fail=1; }
+ckw_sstop; git -C "$CKW_T/app" worktree remove --force "$ckw_ot" 2>/dev/null; rm -rf -- "${ckw_ob:?}"
 # mutant M5: a hand-written taken action whose head climbs out of the root ("../<sha40>") — its stop removes nothing
 # outside hefesto-checks, though the folder's name has the <sha40> shape
 ckw_esc="$CKW_T/app/.git/$ckw_bogus"; ckw_hf="$(sld "$CKW_T/app")/actions/HEF-1-A99.json"; mkdir -p "$ckw_root" "$ckw_esc" && touch "$ckw_esc/keep"
@@ -161,6 +188,9 @@ ckw_at_head "$(ckw_wt app "$ckw_sa")" "$ckw_sa" || { bad "SC-018: {repo_path}/su
 ckw_cfg app lane '["changelog-check.sh -C {repo_path} placement --base origin/{base}"]'
 ckw_sdraft "$ckw_sa" ".scope.commands[0].cmd += \" $CKW_T/app/.git/hefesto-checks/$ckw_sn0\""
 ckw_refused "SC-018 a check naming another /hefesto-checks/ path" "does not own" app "$CKW_AID" "$(ckw_wt app "$ckw_sa")"
+# one word that starts with an own tree but carries another after it (HEF-67 review round 4)
+ckw_sdraft "$ckw_sa" ".scope.commands[0].cmd += \" $(ckw_wt app "$ckw_sa")/a:$CKW_T/app/.git/hefesto-checks/$ckw_sn0\""
+ckw_refused "SC-018 one word naming an own tree and another" "does not own" app "$CKW_AID" "$(ckw_wt app "$ckw_sa")"
 ckw_sdraft "$ckw_sa" ".scope.commands[0].cmd = \"changelog-check.sh -C $CKW_T/app placement --base origin/dev\""
 ckw_refused "SC-018 a merge draft whose check names the shared clone" "names none of this action" app "$CKW_AID" "$(ckw_wt app "$ckw_sa")"
 # <tree>/../../.. resolves to the shared clone: a word under a check tree never climbs out of it through '..'

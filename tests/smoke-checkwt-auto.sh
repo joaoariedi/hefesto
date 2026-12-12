@@ -22,7 +22,7 @@
 #   M10 checkwt_sweep: owners ignored (open actions, live pids)                                 → SC-015
 #   M11 merge_scope/train_scope: merge_checks_name_repo_path not called                         → SC-010
 #   M12 merge_by_resolve: check_tree left out of the compared keys                              → SC-011
-#   M13 checkwt_root: the symlink refusal dropped                                               → SC-016
+#   M13 checkwt_root: the symlink refusal (`|| [ -L "$r" ]`) dropped (a dangling link accepted)  → SC-016
 #   M14 checkwt_root: the directory/physical-path comparison dropped (a file at the root accepted) → SC-016
 #   M15 checkwt_drop/checkwt_sweep: checkwt_name_ok not applied                                 → SC-016
 #   M16 checkwt_sweep/checkwt_drop: a symlinked entry followed                                  → SC-016
@@ -46,6 +46,11 @@
 #   M34 checkwt_add_verify: `-c core.symlinks=false` dropped (a PR's link reads the clone)       → SC-023
 #   M35 checkwt_drop: `git worktree prune` instead of checkwt_forget                            → SC-018
 #   M36 checkwt_drop_action: the no-checks guard dropped                                        → SC-014
+#   M37 checkwt_open_heads: this board's "$DIR" only (another board's taken tree swept)          → SC-016
+#   M38 checkwt_word_ours: the one-tree-per-word count dropped (`<own>/a:<other>` accepted)      → SC-018
+#   M39 checkwt_add_verify: checkwt_links_unchanged not called (diff HEAD sees a typechange)    → SC-023
+#   M40 checkwt_filters_found: every scope refused (`^[a-z]+[[:space:]]`, the global one too)   → SC-023
+#   M41 automerge_check_tree: the PR number not passed to checkwt_make (no refs/pull fetch)     → SC-006
 
 if [ -z "${REPO:-}" ] || [ -z "${SMOKE_HOME:-}" ] || [ "$HOME" != "$SMOKE_HOME" ] || ! declare -F ok bad head_ sld >/dev/null; then
   if declare -F bad >/dev/null; then bad "tests/smoke-checkwt-auto.sh: source it from tests/smoke.sh (needs REPO, SMOKE_HOME as HOME, ok, bad, head_, sld)"
