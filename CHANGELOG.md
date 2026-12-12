@@ -68,6 +68,16 @@ it is what caught the hand-bumped era:
 - The grant stays valid while the eligible repos and their pins, the checks and the lane modes are unchanged. A
   change confined to the person list does not ask again. A grant given before this change stays valid.
 
+### Fixed
+
+- **A builder's question to the person now lands in the ledger** (#184; `hooks/session-launch-forward.sh`). An
+  implement run or lane that ends `blocked` on a person (`human:clarify`, or no kind, which is `human:intake`) writes
+  its question (or summary) to `<ledger>/<id>.question-<n>.md` and sets `blocked_on.question_path`, as the planner
+  already did. Only merge-forward and rework runs did it: a plain run recorded `question_path: null`,
+  `ledger.sh questions <id>` exited 1, and the orchestrator had to read the builder session's scratchpad.
+  `ledger.sh questions <id>` (`hooks/ledger-lanes.sh`) now serves any `human:*` block but `human:merge`, so a
+  `human:intake` question prints too.
+
 ## [10.0.1] - 2026-12-09
 
 **A hotfix: lane merges stopped because the GitHub CLI 2.106 began printing a hint on stderr that `pr-watch.sh` read as part of its JSON.**

@@ -40,7 +40,7 @@ usage: ledger.sh <subcommand> …
   record <id> [--worktree w] [--branch b] [--route r] [--pr url] [--spec-dir d] [--body-file f] [--item-kind k [--reviewed-by-human --by <name>]] [--rfc <decider>] [--body-from-board] [--spec-root <app|.>]   (--spec-root: the owning app, or . for the top, until spec_dir is recorded; --body-file / --body-from-board re-hash the item, person-only; --rfc pins its RFC; one person form signs --rfc --item-kind)
   record <id> --repo <name> --reviewed-by-human --by <name> [--decision-kind k]   external board: re-file the entry under another board repo, alone and person-only; clears its verified head and withdraws its open merge actions
   register <id> --ref <column>#<id>                     route, detect the kind and init in one call; an existing entry is left untouched
-  questions <id>                                        the planner's open questions (human:clarify, human:plan-review), delimited as data
+  questions <id>                                        the planner's or builder's open questions (a human:* block but human:merge), delimited as data
   answer <id> <decider> [--file f]                       the answers (stdin or --file) → copied, hashed; clears clarify / plan-review
   revise <id> <decider> [--notes-file f]                 a plan waiting on approval goes back to the planner with the notes
   request <id> --to <lane> (--scope-file f [--supersedes <aid>] | --recipe <env> --version v [--sha s] | --merge | --train <name> --env <env> --pr <repo>=<n> …)   the orchestrator's proposed action, pending the person

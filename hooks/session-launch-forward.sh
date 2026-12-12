@@ -95,8 +95,10 @@ forward_transcribe_guard() { # rewrites SO before the implement transcription; s
 # FR-012 / FR-013 / FR-013a: a merge-forward question reaches the person through `ledger.sh questions`, which strips
 # comments (an unclosed <!-- would drop the base side of an HTML/Markdown hunk) and keeps the first 8000 bytes.
 # verify-fix-loop (HEF-57 FR-010): a rework run's dispute is written the same way (RWR, session-launch-rework.sh).
-implement_question_file() { # $1 the blocked kind → a question file path on a merge-forward or rework run's human:clarify, else nothing
-  [ -n "${FWR:-}${RWR:-}" ] && [ "$1" = human:clarify ] || return 0
+# #184: so is every implement run's block on a person (a plain run too, as the plan finish does) — the question lives in
+# the ledger, never only in the lane's scratchpad, so `ledger.sh questions` prints it.
+implement_question_file() { # $1 the blocked kind → a question file path on any human:* block, else nothing
+  case "$1" in human:*) ;; *) return 0 ;; esac
   local f t
   f="$("$LEDGER" dir)/$ID.question-$(date +%s).md" || return 0; t="$f.tmp"; rm -f -- "$f" "$t"
   jq -r 'if (.question // "") != "" then .question else (.summary // "") end' <<<"$SO" | sed 's/<!--/<!-\\-/g' > "$t" || { rm -f "$t"; return 0; }
@@ -116,13 +118,13 @@ implement_pr_consume() { # the `pr)` consume before advance verify — FWR: the 
 }
 
 implement_block_question() { # $1 the blocked kind — the implement `blocked)` tail for every implement run (plan Sketch 5a)
-  local qf; qf="$(implement_question_file "$1")"   # fires on FWR or RWR with human:clarify
+  local qf; qf="$(implement_question_file "$1")"   # fires on any human:* block (#184)
   # HEF-57 FR-010: a rework dispute is blocked only with its question — or not at all: an answer to a block with no
   # question could never be paired with the dispute, and the person would rule on nothing they can read
   if [ -n "${RWR:-}" ] && [ "$1" = human:clarify ] && [ -z "$qf" ]; then
     die "session-launch implement $ID: cannot write the dispute question under $("$LEDGER" dir) — nothing blocked; the run is re-dispatchable (stall cap)"
   fi
-  "$LEDGER" block "$ID" --kind "$1" ${qf:+--question "$qf"} >/dev/null || exit 1   # forward and plain runs: the line as it was
+  "$LEDGER" block "$ID" --kind "$1" ${qf:+--question "$qf"} >/dev/null || exit 1
   [ -n "${RWR:-}" ] && [ "$1" = human:clarify ] || return 0   # only a rework run's dispute is recorded as one (P13)
   HEFESTO_LAUNCHER=1 "$LEDGER" record "$ID" --rework-asked dispute >/dev/null \
     || die "session-launch implement $ID: blocked on human:clarify, but the dispute was not recorded on the rework row — its answer will not be read as a ruling; a person reads ledger.sh show $ID"
