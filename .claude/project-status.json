@@ -13,7 +13,7 @@
     "specs": false
   },
   "orchestrate": {
-    "plan_review": "human",
+    "plan_review": "agent",
     "plan_first": true,
     "tiers": {
       "implement": "opus",
@@ -54,6 +54,14 @@
       "api.github.com"
     ],
     "decider": "ariedi",
-    "plan_review_rounds": 3
+    "plan_review_rounds": 3,
+    "merge_by": "auto"
+  },
+  "branches": {
+    "integration": "dev",
+    "environments": [
+      "dev",
+      "main"
+    ]
   }
 }
