@@ -29,7 +29,7 @@ usage() {
 usage: ledger.sh <subcommand> …
   dir                                                   print the ledger directory
   board                                                 the resolved board as JSON: mode (in-repo|external), board_top, config, ledger_dir, repos, repo
-  init <id> --kind <tasks-repo|github-project> --ref <ref> [--url <u>] [--body-file <f>] [--item-kind feature|incident|vulnerability] [--repo <name>] [--intake-file <f>]   (--repo: required on an external board; --intake-file: born blocked human:intake)
+  init <id> --kind <tasks-repo|github-project> --ref <ref> [--url <u>] [--body-file <f>] [--item-kind feature|incident|vulnerability] [--repo <name>] [--intake-file <f>] [--steer-file <f>]   (--repo: required on an external board; --intake-file: born blocked human:intake; --steer-file: born with its priority, board_pos, lane_affinity)
   claim <id> --session <name> --role <role> [--pid <launcher pid>]   exclusive; implement attempts > 2, plan or verify attempts > 3 → stall (a person's clear starts the count again); releases claims whose lease (<id>.lease, renewed by the launcher) is over 5 min old
   advance <id> <phase>                                  forward-only along the phase enum
   verdict <id> --gate <g> --verdict <PASS|FAIL|SKIPPED> --by <session> [--evidence <text>]
@@ -39,7 +39,8 @@ usage: ledger.sh <subcommand> …
   run <id> --role <role> --exit <n> --usd <x> [--session-id <s>]   records the run, releases owner
   record <id> [--worktree w] [--branch b] [--route r] [--pr url] [--spec-dir d] [--body-file f] [--item-kind k [--reviewed-by-human --by <name>]] [--rfc <decider>] [--body-from-board] [--spec-root <app|.>]   (--spec-root: the owning app, or . for the top, until spec_dir is recorded; --body-file / --body-from-board re-hash the item, person-only; --rfc pins its RFC; one person form signs --rfc --item-kind)
   record <id> --repo <name> --reviewed-by-human --by <name> [--decision-kind k]   external board: re-file the entry under another board repo, alone and person-only; clears its verified head and withdraws its open merge actions
-  register <id> --ref <column>#<id>                     route, detect the kind and init in one call; an existing entry is left untouched
+  register <id> --ref <column>#<id> | register --board   route, detect the kind and init in one call; an existing entry's steering (priority, position, owner lane) follows the board, nothing else; --board: the todo/doing/backlog columns in one call (exit 4 = one or more refused)
+  prioritize <id> [--first] --reviewed-by-human --by <name> [--decision-kind 2]   the person pins the id into the next-up list (end, or front with --first)
   questions <id>                                        the planner's or builder's open questions (a human:* block but human:merge), delimited as data
   answer <id> <decider> [--file f]                       the answers (stdin or --file) → copied, hashed; clears clarify / plan-review
   revise <id> <decider> [--notes-file f]                 a plan waiting on approval goes back to the planner with the notes
@@ -51,7 +52,7 @@ usage: ledger.sh <subcommand> …
   direct <id> --to <lane> [--file f] | directives [--to <lane>] [--open] | directive <id> <n> (--done | --refused-file f)   the orchestrator's directive to a lane (stdin or --file)
   note <id> [--file f]                                  the claiming lane's progress note (stdin or --file), read back at its next start
   park --all | release <id> --reviewed-by-human --by <name> | lanes [--modes]   before an upgrade, the claims that need a fresh note; a person frees an interactive claim; the lane map
-  show <id> | list [--phase p] [--blocked] [--active] [--today] | list --undecided-app | next [--stage plan|build|deploy] [--skip <id>[,<id>…]]   (next: exit 3 = nothing to dispatch, 1 = an error)
+  show <id> | list [--phase p] [--blocked] [--active] [--today] | list --undecided-app | next [--stage plan|build|deploy] [--skip <id>[,<id>…]] [--lane <name>] [--all]   (next: exit 3 = nothing to dispatch, 1 = an error; --lane: a build lane's own items; --all: the whole order)
   reap                                                  release every launched claim whose lease ran out: reaped <id> per release; exit 1 when a release write failed
   spec-roots <id>                                       the apps declared by the entry repository, and its spec_root (the app form)
   metrics [--since YYYY-MM-DD] [--json]                 delivery numbers from the entries (report 17 §7)
@@ -138,6 +139,10 @@ else die "ledger: EVAL_GH_BIN=$EVAL_GH_BIN is set but $HERE/lane-lib.sh is missi
 [ -f "$HERE/ledger-rework.sh" ] || die "ledger: $HERE/ledger-rework.sh not found — the plugin install is incomplete (reinstall it)"
 # shellcheck source=hooks/ledger-rework.sh
 . "$HERE/ledger-rework.sh"
+# the hand-out order, the lane filter, the steering refresh and prioritize (next-priority, HEF-40)
+[ -f "$HERE/ledger-priority.sh" ] || die "ledger: $HERE/ledger-priority.sh not found — the plugin install is incomplete (reinstall it)"
+# shellcheck source=hooks/ledger-priority.sh
+. "$HERE/ledger-priority.sh"
 cfgp() { # jq over the project config; empty output when there is no config (callers decide what absent means)
   local c; c=$(project_config) || return 0
   jq -r "$@" "$c" 2>/dev/null
@@ -414,16 +419,18 @@ claim_lock() { # [<label>] one claim at a time per ledger: check-then-write must
 
 next_external() {
   local bad n busy
-  bad=$(jq -rs "map(select($SEL) | select((.repo // \"\") == \"\") | .id) | join(\", \")" "${FILES[@]}") \
+  bad=$(next_jq "map(select($SEL) | select((.repo // \"\") == \"\") | .id) | join(\", \")" "${FILES[@]}") \
     || die "ledger next: an entry in $DIR is not valid JSON — repair or remove it"
   [ -z "$bad" ] || die "ledger next: the board is external and these entries record no repo: $bad — re-register each with ledger.sh init <id> … --repo <name> (the board feeds: $(repo_names))"
-  n=$(jq -rs "$JQ_LIVE_OWNER [.[] | select(live_owner) | (.repo // \"\")] as \$busy | map(select($SEL) | select((.repo // \"\") as \$r | \$busy | any(. == \$r) | not)) | $ORDER | .[0].id // empty" "${FILES[@]}") \
+  n=$(next_jq "$JQ_LIVE_OWNER [.[] | select(live_owner) | (.repo // \"\")] as \$busy | map(select($SEL) | select((.repo // \"\") as \$r | \$busy | any(. == \$r) | not)) | $ORDER | ${PICK:-.[0].id // empty}" "${FILES[@]}") \
     || die "ledger next: an entry in $DIR is not valid JSON — repair or remove it"
-  if [ -z "$n" ] && [ -n "$(jq -rs "map(select($SEL)) | .[0].id // empty" "${FILES[@]}")" ]; then
+  if [ -z "$n" ] && [ -n "$(next_jq "map(select($SEL)) | .[0].id // empty" "${FILES[@]}")" ]; then
     busy=$(jq -rs "$JQ_LIVE_OWNER"'[.[] | select(live_owner) | "\(.repo // "<none>") (owned by \(.owner.session_name) on \(.id))"] | join(", ")' "${FILES[@]}")
+    [ -z "${LANE:-}" ] || lane_why >&2   # next-priority FR-012: the lane and its repos, in both exit-3 branches
     echo "ledger next: no dispatchable entry for stage $STAGE — every candidate's repo is busy (one worker per repository): $busy" >&2; exit 3
   fi
-  [ -n "$n" ] || { echo "ledger next: no dispatchable entry for stage $STAGE in $DIR (plan: queued|intake; build: queued|tasks|implement, unowned, unblocked; deploy: pr with a PR)" >&2; exit 3; }
+  if [ -z "$n" ]; then [ -z "${LANE:-}" ] || lane_why >&2
+    echo "ledger next: no dispatchable entry for stage $STAGE in $DIR (plan: queued|intake; build: queued|tasks|implement, unowned, unblocked; deploy: pr with a PR)" >&2; exit 3; fi
   echo "$n"
 }
 next_skip_json() { # $1 "<id>[,<id>…]" → a JSON array of the ids (empty items ignored: "" skips nothing); 1 on a bad id
@@ -460,10 +467,11 @@ case "$SUB" in
 
   init)
     ID="${1:-}"; [ -n "$ID" ] || usage; shift
-    KIND=""; REF=""; URL=""; BODY=""; IKIND="feature"; RNAME=""; HAVE_REPO=0; INTAKE=""
+    KIND=""; REF=""; URL=""; BODY=""; IKIND="feature"; RNAME=""; HAVE_REPO=0; INTAKE=""; STEER=""
     while [ $# -gt 0 ]; do case "$1" in
       --kind) KIND="${2:-}"; shift ;; --ref) REF="${2:-}"; shift ;; --url) URL="${2:-}"; shift ;; --body-file) BODY="${2:-}"; shift ;;
       --item-kind) IKIND="${2:-}"; shift ;; --repo) RNAME="${2:-}"; HAVE_REPO=1; shift ;; --intake-file) INTAKE="${2:-}"; shift ;;
+      --steer-file) STEER="${2:-}"; shift ;;
       *) usage ;; esac; shift; done
     valid_id "$ID" || exit 1
     # external-board FR-003: the entry's repo, checked against the board's repos map. An EMPTY --repo is the
@@ -482,15 +490,16 @@ case "$SUB" in
     [ -n "$REF" ] || die "ledger init $ID: --ref is required (e.g. tasks/TODO.md#$ID)"
     SHA=null
     if [ -n "$BODY" ]; then [ -f "$BODY" ] || die "ledger init $ID: body file not found: $BODY"; SHA="\"$({ sha256sum 2>/dev/null || shasum -a 256; } < "$BODY" | cut -c1-64)\""; fi
+    SJ='{}'; [ -z "$STEER" ] || SJ=$(steer_file_check "$STEER") || exit 1   # next-priority FR-004: born with its steering
     # github-project-board FR-007: an untrusted author's entry is BORN blocked human:intake, in this one write — never
     # created and then blocked, which a failure in between would leave unblocked. A failed copy refuses first.
     QP=""; if [ -n "$INTAKE" ]; then QP="$DIR/$ID.intake.md"; cp "$INTAKE" "$QP" 2>/dev/null || die "ledger init $ID: cannot write the intake reason to $QP"; fi
-    jq -n --arg id "$ID" --arg kind "$KIND" --arg ref "$REF" --arg url "$URL" --argjson sha "$SHA" --arg ik "$IKIND" --arg repo "$RNAME" --arg qp "$QP" '{
+    jq -n --arg id "$ID" --arg kind "$KIND" --arg ref "$REF" --arg url "$URL" --argjson sha "$SHA" --arg ik "$IKIND" --arg repo "$RNAME" --arg qp "$QP" --argjson sj "$SJ" '{
       id: $id, source: {kind: $kind, ref: $ref, url: (if $url == "" then null else $url end), body_sha256: $sha},
       item_kind: $ik, intake_kind: $ik, route: null, phase: "queued", owner: null, worktree: null, branch: null, spec_dir: null, pr: null,
       verdicts: [], blocked_on: (if $qp == "" then null else {kind: "human:intake", since: (now | todate), question_path: $qp} end),
       budget: {usd_cap: null, usd_spent: 0}, runs: [], attempts: 0,
-      created: (now | todate), updated: (now | todate) } + (if $repo == "" then {} else {repo: $repo} end)' | write_entry "$ID" || exit 1
+      created: (now | todate), updated: (now | todate) } + (if $repo == "" then {} else {repo: $repo} end) + $sj' | write_entry "$ID" || exit 1
     echo "$DIR/$ID.json" ;;
 
   claim)
@@ -855,7 +864,9 @@ case "$SUB" in
     while [ $# -gt 0 ]; do case "$1" in --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; *) usage ;; esac; shift; done
     E=$(entry "$ID") || exit 1; release_item ;;
   lanes) lanes_print "$@" ;;
+  prioritize) prioritize_cmd "$@" ;;   # next-priority FR-008/FR-009 — person-only; ledger-priority.sh
   register)
+    if [ "${1:-}" = --board ]; then [ $# -eq 1 ] || usage; register_board; exit $?; fi   # FR-016; ledger-priority.sh
     ID="${1:-}"; [ -n "$ID" ] || usage; shift; REF=""
     while [ $# -gt 0 ]; do case "$1" in --ref) REF="${2:-}"; shift ;; *) usage ;; esac; shift; done
     valid_id "$ID" || exit 1
@@ -1026,11 +1037,15 @@ case "$SUB" in
     # babysitter babysits — unblocked first, then the one babysat least recently, so a PR parked at the
     # gate never monopolises the stage.
     # single-lane-driver FR-004a: --skip ids are never returned (read-only); "nothing" exits 3, so 1 stays an error
-    STAGE=build; SKIPJ='[]'; while [ $# -gt 0 ]; do case "$1" in --stage) STAGE="${2:-}"; shift ;; --skip) SKIPJ=$(next_skip_json "${2-}") || exit 2; shift ;; *) usage ;; esac; shift; done
+    # next-priority: --lane <name> (a build lane's own items, FR-012..014), --all (the whole order, FR-015)
+    STAGE=build; SKIPJ='[]'; LANE=""; NALL=0
+    while [ $# -gt 0 ]; do case "$1" in --stage) STAGE="${2:-}"; shift ;; --skip) SKIPJ=$(next_skip_json "${2-}") || exit 2; shift ;;
+      --lane) LANE="${2:-}"; [[ "$LANE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { echo "ledger next: --lane takes a session name ([A-Za-z0-9._-], ≤ 64; got '$(steer_safe "$LANE")')" >&2; exit 2; }; shift ;;
+      --all) NALL=1 ;; *) usage ;; esac; shift; done
     case "$STAGE" in
       # lanes-v3 FR-017: a queued 🐞 fix is the build stage's, never planned — with plan_first or without
-      plan)   SEL='.owner == null and .blocked_on == null and (.phase == "queued" or .phase == "intake") and (.phase != "queued" or .item_kind != "incident")'; ORDER="$ID_SORT" ;;
-      build)  SEL='.owner == null and .blocked_on == null and (.phase == "queued" or .phase == "tasks" or .phase == "implement")'; ORDER="$ID_SORT"
+      plan)   SEL='.owner == null and .blocked_on == null and (.phase == "queued" or .phase == "intake") and (.phase != "queued" or .item_kind != "incident")'; ORDER="$NEXT_ORDER" ;;
+      build)  SEL='.owner == null and .blocked_on == null and (.phase == "queued" or .phase == "tasks" or .phase == "implement")'; ORDER="$NEXT_ORDER"
               # orchestrate.plan_first: a plan lane runs too, so build never takes an unplanned (queued) item from it —
               # except a 🐞 incident, which is a fix and is not planned (lanes-v3 FR-017)
               [ "$(cfgp '.orchestrate.plan_first // false')" = true ] && SEL="${SEL/.phase == \"queued\" or /(.phase == \"queued\" and .item_kind == \"incident\") or }" ;;
@@ -1040,12 +1055,17 @@ case "$SUB" in
     esac
     SEL="($SEL) and (.item_kind != \"op\")"   # lanes-interactive FR-004: an op entry holds actions; no stage takes it
     SEL="$SEL and (.id as \$i | $SKIPJ | any(. == \$i) | not)"   # SKIPJ: ids checked against valid_id's shape
+    lane_filter_setup || exit 1; [ "$STAGE" != build ] || SEL="$SEL and $LANE_SEL"   # FR-012: build only
+    # FR-007: deploy never reads the next-up list, so an invalid list file cannot change or stop the deploy hand-out
+    PINJ='[]'; [ "$STAGE" = deploy ] || PINJ=$(nextup_read) || exit 1
+    PICK='.[0].id // empty'; [ "$NALL" = 0 ] || PICK='.[].id'
     shopt -s nullglob; FILES=("$DIR"/*.json); shopt -u nullglob
     [ "${#FILES[@]}" -gt 0 ] || { echo "ledger next: no entries in $DIR (run: ledger.sh init <id> …)" >&2; exit 3; }
     if is_external; then next_external; exit $?; fi
-    N=$(jq -rs "map(select($SEL)) | $ORDER | .[0].id // empty" "${FILES[@]}") \
+    N=$(next_jq "map(select($SEL)) | $ORDER | $PICK" "${FILES[@]}") \
       || die "ledger next: an entry in $DIR is not valid JSON — repair or remove it"
-    [ -n "$N" ] || { echo "ledger next: no dispatchable entry for stage $STAGE in $DIR (plan: queued|intake; build: queued|tasks|implement, unowned, unblocked; deploy: pr with a PR)" >&2; exit 3; }
+    if [ -z "$N" ]; then [ -z "$LANE" ] || lane_why >&2
+      echo "ledger next: no dispatchable entry for stage $STAGE in $DIR (plan: queued|intake; build: queued|tasks|implement, unowned, unblocked; deploy: pr with a PR)" >&2; exit 3; fi
     echo "$N" ;;
 
   metrics)
