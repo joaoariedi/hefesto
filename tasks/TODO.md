@@ -951,6 +951,11 @@ This item tracks the work on the framework's board; the code lives in the UI's o
 - **Spend and flow:** from `ledger.sh metrics --json`.
 - **Voice input** for free-text answers, transcribed locally.
 
+**Order (owner decision 2026-12-14, report 21):** built in parallel with the queue, not after it. Work starts against
+a fixture ledger and the read commands that exist today (`ledger.sh list`, `show`, `metrics --json`, `actions`,
+`lanes`, the run's event file); HEF-73's new commands are adopted as they land. This replaces the sequence agreed on
+2026-12-12.
+
 **Later, each its own item:** signing from the browser; spoken status and a sound on a pending decision; a city view
 of the repository and its documents.
 
