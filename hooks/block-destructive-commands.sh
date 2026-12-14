@@ -22,9 +22,10 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LL_OK=""
-if [ -f "$HERE/lane-lib.sh" ]; then
-  # shellcheck source=hooks/lane-lib.sh
-  . "$HERE/lane-lib.sh"; hef_git_neutral; LL_OK=1   # git here ignores core.fsmonitor/hooksPath (lane-lib.sh)
+# An unreadable or broken library must not abort the hook (exit 1 = allow): it makes the kind `unknown` (FR-011).
+# shellcheck source=hooks/lane-lib.sh
+if [ -r "$HERE/lane-lib.sh" ] && . "$HERE/lane-lib.sh" 2>/dev/null && declare -F hef_git_neutral session_file valid_sid >/dev/null; then
+  hef_git_neutral; LL_OK=1   # git here ignores core.fsmonitor/hooksPath (lane-lib.sh)
 fi
 
 INPUT=$(cat)
@@ -39,7 +40,7 @@ RAW="$CMD"
 KIND=""
 set_kind() { # sets KIND once: interactive | worker | stage-lane | unknown (main shell — never in $( ), the cache would be lost)
   [ -n "$KIND" ] && return 0
-  if [ -n "${HEFESTO_WORKER:-}" ] && [ "$HEFESTO_WORKER" != 0 ]; then KIND=worker
+  if [ -n "${HEFESTO_WORKER+set}" ] && [ "$HEFESTO_WORKER" != 0 ]; then KIND=worker   # set and not 0 (spec), empty too
   elif [ -z "$LL_OK" ]; then KIND=unknown
   else
     local sid f; sid="$(jq -r '.session_id // empty' <<<"$INPUT" 2>/dev/null || true)"; f="$(session_file "$sid")"
@@ -55,9 +56,13 @@ worker_text() { # $1 nonfloor | floor — never names the prefix, never offers a
   echo "This command is the person's to run, not this session's (block-destructive-commands.sh). Do not retry it in another spelling: stop and report the exact command in your result." >&2
 }
 
-deny() {
-  echo "Blocked: $1" >&2
+deny_line() { # $1 label, $2 reason → the first stderr line; a worker's never carries the prefix's name, even quoted
   set_kind
+  if [ "$KIND" = interactive ]; then echo "$1: $2" >&2; else echo "$1: ${2//CLAUDE_ALLOW_DESTRUCTIVE/<the prefix>}" >&2; fi
+}
+
+deny() {
+  deny_line Blocked "$1"
   if [ "$KIND" = interactive ]; then
     echo "This is a hard denial (block-destructive-commands.sh). If the user explicitly asked for this exact command, re-run it prefixed with CLAUDE_ALLOW_DESTRUCTIVE=1 — the bypass stays visible in the transcript. Otherwise ask the user first." >&2
   else worker_text nonfloor; fi
@@ -65,8 +70,7 @@ deny() {
 }
 
 deny_floor() {
-  echo "Blocked (floor): $1" >&2
-  set_kind
+  deny_line "Blocked (floor)" "$1"
   if [ "$KIND" = interactive ]; then
     echo "This command is on the floor (block-destructive-commands.sh): refused in every session, with no bypass. If the person wants it, they run it in a terminal outside Claude Code." >&2
   else worker_text floor; fi
@@ -77,25 +81,34 @@ deny_floor() {
 # quote span that crosses lines — so a commit-message heredoc mentioning "git reset --hard"
 # was denied (measured, not imagined: this repo's own commit style is `-m "$(cat <<'EOF'`).
 # Drop everything between a `<<WORD` opener and the WORD terminator line before analysing.
+# HEF-75 review: a here-string `<<<word` is not an opener (it swallowed every later line), and a `<<-` body's
+# terminator may be indented with tabs.
 CMD=$(printf '%s\n' "$CMD" | awk '
-  h { if ($0 == term) h = 0; next }
-  match($0, /<<-?[[:space:]]*["'\'']?[A-Za-z_][A-Za-z0-9_]*/) {
+  h { line = $0; if (dash) sub(/^\t+/, "", line); if (line == term) h = 0; next }
+  match($0, /(^|[^<])<<-?[[:space:]]*["'\'']?[A-Za-z_][A-Za-z0-9_]*/) {
     term = substr($0, RSTART, RLENGTH)
-    sub(/<<-?[[:space:]]*["'\'']?/, "", term)
+    sub(/^[^<]?<</, "", term); dash = (substr(term, 1, 1) == "-")
+    sub(/^-?[[:space:]]*["'\'']?/, "", term)
     h = 1; print; next
   }
   { print }')
+# A backslash-newline continues the line: `rm -rf \⏎/` is one command, judged as one (HEF-75 review).
+CMD="${CMD//$'\\\n'/ }"
 
-# Two-step normalisation, order load-bearing:
-#   1. UNQUOTE whitespace-free quoted tokens — "$HOME" must stay matchable as a target.
-#   2. DELETE remaining quoted spans — they contain whitespace, i.e. prose. Without this,
-#      `git commit -m "docs: never git reset --hard"` is denied: data read as command.
-#      (Committing THIS feature would trip its own hook — that false positive is real.)
-NORM=$(printf '%s' "$CMD" | sed -E \
-  -e 's/"([^"[:space:]]*)"/\1/g' \
-  -e "s/'([^'[:space:]]*)'/\1/g" \
-  -e 's/"[^"]*"//g' \
-  -e "s/'[^']*'//g")
+# Quoted spans, one pass left to right (HEF-75 review: two sed passes let the apostrophe of an unquoted "don't" pair
+# with the next one and delete the live command between them). Escaped quotes go first.
+#   1. A whitespace-free span is UNQUOTED — "$HOME" must stay matchable as a target.
+#   2. A span with whitespace becomes ONE opaque word: its blanks turn into \001 and ; & | into \002, so it is never
+#      a command word or a separator. Without this, `git commit -m "docs: never git reset --hard"` is denied: data
+#      read as command. (Committing THIS feature would trip its own hook — that false positive is real.) It stays a
+#      word, so `rm -rf "/Users/x/My Projects/repo"` still names its target (resolve_target turns \001 back).
+NORM=$(printf '%s' "$CMD" | awk '{
+  gsub(/\\["'\'']/, ""); gsub(/\\ /, "\001"); out = ""; s = $0
+  while (match(s, /"[^"]*"|'\''[^'\'']*'\''/)) {
+    q = substr(s, RSTART + 1, RLENGTH - 2); gsub(/[[:space:]]/, "\001", q); gsub(/[;&|]/, "\002", q)
+    out = out substr(s, 1, RSTART - 1) q; s = substr(s, RSTART + RLENGTH)
+  }
+  print out s }')
 
 has_word() { [[ "$1" =~ (^|[[:space:]])$2([[:space:]]|$) ]]; }
 
@@ -147,7 +160,7 @@ check_rm_segment() {
 # prefix words are skipped; sudo/env/xargs options too, and sudo -u/-g, xargs -n/-I/-P take their argument with them.
 # A leading ( { $( or backtick glued to a word is stripped, so `(rm -rf /)` and `$(rm -rf /)` start with rm.
 seg_words() {
-  local ws=() w i=0 n opt=""
+  local ws=() w i=0 n opt="" dur=""
   SW=(); read -r -a ws <<<"$1" || true
   n=${#ws[@]}; [ "$n" -gt 0 ] || return 0
   # A closing ) or backtick glued to a word is dropped too: `(git push -f origin main)` pushes main, not "main)"
@@ -162,12 +175,15 @@ seg_words() {
     ws[$i]="$w"
     case "$w" in
       '') ;;
-      sudo|env|xargs) opt="$w" ;;
-      then|do|else|'!'|time|exec|nohup|command) opt="" ;;
+      sudo|env|xargs|time|nice) opt="$w" ;;
+      timeout) opt="$w"; dur=1 ;;   # its first plain word is the duration (HEF-75 review)
+      then|do|else|'!'|exec|nohup|command|if|elif|while|until) opt="" ;;
       -*) [ -n "$opt" ] || break
-          case "$opt $w" in 'sudo -u'|'sudo -g'|'xargs -n'|'xargs -I'|'xargs -P') i=$((i + 1)) ;; esac ;;
-      *=*) [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || break ;;
-      *) break ;;
+          case "$opt $w" in 'sudo -u'|'sudo -g'|'xargs -n'|'xargs -I'|'xargs -P'|'env -u'|'nice -n'|'timeout -s'|'timeout -k') i=$((i + 1)) ;; esac ;;
+      *=*) # NAME=value is skipped; NAME=$(cmd …) runs cmd (`out=$(git push -f origin main)`, HEF-75 review)
+          if [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*=\$\((.*)$ ]]; then ws[$i]="${BASH_REMATCH[1]}"; [ -z "${ws[$i]}" ] || break
+          elif ! [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then break; fi ;;
+      *) [ -n "$dur" ] || break; dur="" ;;
     esac
     i=$((i + 1))
   done
@@ -178,7 +194,7 @@ seg_words() {
 # resolve_target <raw> <base> → RT: absolute, lexically normalised ("/" when empty). ~, $HOME, ${HOME} → home;
 # $PWD, ${PWD} → the working folder; $CLAUDE_PROJECT_DIR → the project folder; a trailing /* or / dropped.
 resolve_target() {
-  local t="$1" out="" part parts=()
+  local t="${1//$'\001'/ }" out="" part parts=()   # a quoted span's blanks come back (see NORM)
   # shellcheck disable=SC2088  # the literal ~ the command text holds is matched here, then expanded by hand
   case "$t" in
     '~'|'~/'*) t="$HOME${t#\~}" ;;
@@ -190,7 +206,9 @@ resolve_target() {
     '${CLAUDE_PROJECT_DIR}'*) t="$PROJ${t#\$\{CLAUDE_PROJECT_DIR\}}" ;;
   esac
   case "$t" in /*) ;; *) t="$2/$t" ;; esac
-  t="${t%/\*}"                                     # after the absolute decision: "/*" → "" → "/" below
+  # After the absolute decision: "/*" → "" → "/" below. Every trailing /, /* and /** goes, so /*/ and ~/*/ are
+  # judged as / and ~ (HEF-75 review).
+  while :; do case "$t" in */) t="${t%/}" ;; */\*) t="${t%/\*}" ;; */\*\*) t="${t%/\*\*}" ;; *) break ;; esac; done
   IFS=/ read -r -a parts <<<"$t" || true
   for part in ${parts[@]+"${parts[@]}"}; do
     case "$part" in ''|.) ;; ..) out="${out%/*}" ;; *) out="$out/$part" ;; esac
@@ -229,16 +247,17 @@ load_roots() {
   return 0
 }
 
-rm_target_floor() { # $1 raw target → 0 when it names /, home, a repository root, or an ancestor of one
-  local forms="" f r cwdp
+rm_target_floor() { # $1 raw target[, $2 home] → 0 when it names /, home, a repository root, or an ancestor of one
+  local forms="" f r cwdp roots
   resolve_target "$1" "$CWD"; forms="$RT"
   cwdp="$(phys_dir "$CWD")"
   [ -n "$cwdp" ] && { resolve_target "$1" "$cwdp"; forms="$forms"$'\n'"$RT"; }
   resolve_target "$1" "$CWD"; phys_path "$RT"; forms="$forms"$'\n'"$PP"
-  load_roots
+  load_roots; roots="$ROOTS"
+  [ "${2:-}" = home ] && roots="$HOME"$'\n'"$(phys_dir "$HOME")"   # FR-004 only: / and home (and their ancestors)
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    while IFS= read -r r; do [ -n "$r" ] && covers "$f" "$r" && return 0; done <<<"$ROOTS"
+    while IFS= read -r r; do [ -n "$r" ] && covers "$f" "$r" && return 0; done <<<"$roots"
   done <<<"$forms"
   return 1
 }
@@ -248,7 +267,7 @@ floor_rm_segment() {
   local w rec="" tg=()
   for w in "${SW[@]:1}"; do
     case "$w" in
-      --recursive) rec=1 ;;
+      --r|--re|--rec|--recu|--recur|--recurs|--recursi|--recursiv|--recursive) rec=1 ;;   # GNU takes any prefix
       -*) [[ "$w" =~ ^-[a-zA-Z]*[rR] ]] && rec=1 ;;
       '<'*|'>'*|[0-9]'>'*) ;;
       *) [ -n "$w" ] && tg+=("$w") ;;
@@ -256,7 +275,8 @@ floor_rm_segment() {
   done
   [ -n "$rec" ] || return 0
   for w in ${tg[@]+"${tg[@]}"}; do
-    case "$w" in .|./|'*'|'./*') continue ;; esac   # D3: the folder one stands in — the existing prefixable rule
+    # D3: the folder one stands in stays with the existing prefixable rule — unless it is / or home (FR-004)
+    case "$w" in .|./|'*'|'./*') rm_target_floor "$w" home && deny_floor "a recursive rm of '$w' standing in / or the home folder."; continue ;; esac
     rm_target_floor "$w" && deny_floor "a recursive rm of '$w' — /, the home folder, a repository root, or an ancestor of one."
   done
   return 0
@@ -297,7 +317,7 @@ push_args() {
     case "${SW[$i]}" in -C) dir="${SW[$((i + 1))]:-}"; i=$((i + 2)) ;; -c) i=$((i + 2)) ;; -*) i=$((i + 1)) ;; *) break ;; esac
   done
   [ "${SW[$i]:-}" = push ] || return 1
-  case "$dir" in '') PDIR="$CWD" ;; /*) PDIR="$dir" ;; *) PDIR="$CWD/$dir" ;; esac
+  PDIR="$CWD"; [ -z "$dir" ] || { resolve_target "$dir" "$CWD"; PDIR="$RT"; }   # ~, $PWD, relative (HEF-75 review)
   PA=(); [ $((i + 1)) -lt "$n" ] && PA=("${SW[@]:$((i + 1))}")
   return 0
 }
@@ -310,28 +330,46 @@ push_forcing() { # over PA → 0 when the push forces
   return 1
 }
 
-push_destinations() { # over PA, in PDIR → the destination branches, one per line (none for a detached HEAD)
-  local w remote="" d n=0
+# push_destinations: over PA, in PDIR → the destination branches, one per line (none for a detached HEAD). A redirect
+# is not a refspec and a # ends the words; HEAD, @ and a refspec the hook cannot read ($(…), a variable) stand for the
+# current branch — the usual meaning of `git push -f origin $(git branch --show-current)` (HEF-75 review).
+push_destinations() {
+  local w remote="" d n=0 skip=""
   for w in ${PA[@]+"${PA[@]}"}; do
-    case "$w" in -*) continue ;; esac
+    [ -z "$skip" ] || { skip=""; continue; }
+    case "$w" in
+      '#'*) break ;;
+      '>'|'>>'|'<'|[0-9]'>'|[0-9]'>>'|'&>') skip=1; continue ;;
+      -*|'<'*|'>'*|[0-9]'>'*|[0-9]'<'*|'&>'*) continue ;;
+    esac
     if [ -z "$remote" ]; then remote="$w"; continue; fi
-    n=$((n + 1)); d="${w#+}"; d="${d##*:}"; d="${d#refs/heads/}"
-    if [ -z "$d" ] || [ "$d" = HEAD ]; then current_branch "$PDIR"; else printf '%s\n' "$d"; fi
+    n=$((n + 1)); d="${w#+}"; d="${d##*:}"; d="${d#refs/}"; d="${d#heads/}"
+    case "$d" in ''|HEAD|@|*'$'*|*'`'*) current_branch "$PDIR" ;; *) printf '%s\n' "$d" ;; esac
   done
   [ "$n" -gt 0 ] || current_branch "$PDIR"
 }
 
+PL_DIR=""; PL=""
 floor_push_segment() {
   push_args "$1" || return 0
-  push_forcing || return 0
   local w d p dests pl
+  # --mirror force-updates every remote ref with or without -f (HEF-75 review)
+  for w in ${PA[@]+"${PA[@]}"}; do case "$w" in --mirror) deny_floor "a mirror push overwrites every branch." ;; esac; done
+  push_forcing || return 0
   for w in ${PA[@]+"${PA[@]}"}; do
-    case "$w" in --all|--mirror) deny_floor "a forced push of every branch ($w)." ;; esac
+    case "$w" in --all|--branches) deny_floor "a forced push of every branch ($w)." ;; esac
   done
   dests="$(push_destinations)"
   [ -n "$dests" ] || return 0
-  while IFS= read -r d; do case "$d" in main|master) deny_floor "a forced push to the protected branch $d." ;; esac; done <<<"$dests"
-  pl="$(protected_list "$PDIR")" || deny_floor "the branch model cannot be read (ledger.sh branches in $PDIR: its .claude/project-status.json branches) — a forced push is refused until it can."
+  while IFS= read -r d; do
+    case "$d" in main|master) deny_floor "a forced push to the protected branch $d." ;; *'*'*) deny_floor "a forced push to the branches $d." ;; esac
+  done <<<"$dests"
+  # Read once per folder: a command of many forced pushes must not spend 3 s per segment (spec D8, HEF-75 review)
+  if [ "$PL_DIR" != "$PDIR" ]; then
+    PL="$(protected_list "$PDIR")" || deny_floor "the branch model cannot be read (ledger.sh branches in $PDIR: its .claude/project-status.json branches) — a forced push is refused until it can."
+    PL_DIR="$PDIR"
+  fi
+  pl="$PL"
   while IFS= read -r d; do
     [ -n "$d" ] || continue
     while IFS= read -r p; do
@@ -345,7 +383,8 @@ floor_push_segment() {
 
 # --- The disk floor (FR-007): mkfs, and dd onto a device ----------------------------------------------------------
 dd_dev_ok() { # $1 the part after /dev/ → 0 for the character devices dd may write (D6: an allow-list fails closed)
-  case "$1" in null|zero|full|stdout|stderr|tty|shm/*) return 0 ;; fd/*) [[ "${1#fd/}" =~ ^[0-9]+$ ]] ;; *) return 1 ;; esac
+  # *..* first: shm/../sda is sda (HEF-75 review)
+  case "$1" in *..*) return 1 ;; null|zero|full|stdout|stderr|tty|shm/*) return 0 ;; fd/*) [[ "${1#fd/}" =~ ^[0-9]+$ ]] ;; *) return 1 ;; esac
 }
 
 floor_disk_segment() {

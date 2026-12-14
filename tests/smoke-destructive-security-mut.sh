@@ -45,7 +45,7 @@ bdm_txt() { # <who> <sid> <command> <text> <absent|present in the real hook's st
 }
 BDX_RH="$P git reset --hard HEAD~1"
 
-bdm M1 's/if \[ -n "\${HEFESTO_WORKER:-}" \] && \[ "\$HEFESTO_WORKER" != 0 \]; then KIND=worker/if false; then KIND=worker/'
+bdm M1 's/if \[ -n "\${HEFESTO_WORKER+set}" \] && \[ "\$HEFESTO_WORKER" != 0 \]; then KIND=worker/if false; then KIND=worker/'
 bdm_rc 2 worker - "$BDX_R" "$BDX_RH"
 bdm M2 's/if .worker == true then "worker" else/if false then "worker" else/'
 bdm_rc 2 person hef75-worker-0001 "$BDX_R" "$BDX_RH"
@@ -63,7 +63,7 @@ bdm M8 's/ROOTS_READ=1; add_root "\$HOME"/ROOTS_READ=1/'
 bdm_rc 2 person - "$BDX_R" "$P rm -rf ~"
 bdm M9 's/case "\$2\/" in "\$1"\/\*) true ;; \*) false ;; esac/false/'
 bdm_rc 2 person - "$BDX_R" "$P rm -rf \$HOME/.."
-bdm M10 's/\*=\*) \[\[/*=*) break; [[/'
+bdm M10 's/elif ! \[\[ "\$w" =~/elif true || [[ "$w" =~/'
 bdm_rc 2 person - "$BDX_R" "$P sudo rm -rf /"
 bdm M11 's/^  \[ -n "\$LL_OK" \] || return 0$/  return 0/'
 BDX_PROJ="$BDX_R" bdm_rc 2 person - "$bdx_t" "$P rm -rf $BDX_R"
@@ -71,21 +71,21 @@ bdm M12 's/\[ -n "\$cwdp" \] && {/false \&\& {/'
 BDX_PROJ="$BDX_R" bdm_rc 2 person - "$BDX_L/sub" "$P rm -rf ../../repo"
 bdm M13 's/\*\/.git) add_root "\${common%\/.git}" ;;/*\/.git) ;;/'
 bdm_rc 2 person - "$BDX_W" "$P rm -rf $BDX_R"
-bdm M14 "s/case \"\\\$w\" in .|.\\/|'\\*'|'.\\/\\*') continue ;; esac/:/"
+bdm M14 "s/case \"\\\$w\" in .|.\\/|'\\*'|'.\\/\\*') rm_target_floor/case \"\$w\" in none-such) rm_target_floor/"
 bdm_rc 0 person - "$BDX_R" "$P rm -rf ."
 bdm M15 's/-f|--force|--force-with-lease\*|+?\*) return 0/-f|--force|+?*) return 0/'
 bdm_rc 2 person - "$BDX_R" "$P git push --force-with-lease origin main"
 bdm M16 's/--force-with-lease\*|+?\*) return 0/--force-with-lease*) return 0/'
 bdm_rc 2 person - "$BDX_R" "$P git push origin +staging"
-bdm M17 's/d="\${d#refs\/heads\/}"/:/'
+bdm M17 's/d="\${d#heads\/}"/:/'
 bdm_rc 2 person - "$BDX_R" "$P git push -f origin HEAD:refs/heads/dev"
 bdm M18 's/\[ "\$n" -gt 0 \] || current_branch "\$PDIR"/true/'
 bdm_rc 2 person - "$BDX_W" "$P git push -f origin"
-bdm M19 's/--all|--mirror) deny_floor/--none-such) deny_floor/'
+bdm M19 's/--all|--branches) deny_floor/--none-such) deny_floor/'
 bdm_rc 2 person - "$BDX_D" "$P git push -f --all origin"
 bdm M20 's/^  \[ -n "\$LL_OK" \] || return 1$/  return 0/'
 bdm_rc 2 person - "$BDX_R" "$P git push -f origin release/1.2"
-bdm M21 's/pl="\$(protected_list "\$PDIR")" || deny_floor/pl="$(protected_list "$PDIR")" || true; : deny_floor/'
+bdm M21 's/PL="\$(protected_list "\$PDIR")" || deny_floor/PL="$(protected_list "$PDIR")" || true; : deny_floor/'
 bdm_rc 2 person - "$BDX_B" "$P git push -f origin feature/x"
 bdm M22a 's/mkfs|mkfs.\*) deny_floor/mkfs-none-such) deny_floor/'
 bdm_rc 2 person - "$BDX_R" "$P mkfs.ext4 /dev/sdb1"
@@ -104,7 +104,7 @@ bdm_lone="$bdx_t/mut-lone"; rm -rf -- "$bdm_lone"; mkdir -p "$bdm_lone"; cp "$BD
 BDX_HOOK="$bdm_lone/block-destructive-commands.sh" bdm_rc 2 person - "$BDX_R" "$BDX_RH"
 bdm M26 's/resolve_target "\$1" "\$CWD"; phys_path "\$RT"; forms=/resolve_target "$1" "$CWD"; PP=""; forms=/'
 BDX_PROJ="$BDX_R" bdm_rc 2 person - "$bdx_t" "$P rm -rf $BDX_L/"
-bdm M27 "s/then|do|else|'!'|time|exec|nohup|command) opt=\"\" ;;/else|'!'|time|exec|nohup|command) opt=\"\" ;;/"
+bdm M27 "s/then|do|else|'!'|exec/else|'!'|exec/"
 bdm_rc 2 person - "$BDX_R" "$P if true; then rm -rf /; fi"
 bdm M28 's/for d in "\$1" \${main_root:+"\$main_root"}; do/for d in "$1"; do/'
 printf '{"branches":{"integration":"main"}}\n' > "$BDX_W/.claude/project-status.json"

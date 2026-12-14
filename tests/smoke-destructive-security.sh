@@ -176,6 +176,66 @@ for bdx_c in 'dd if=/dev/zero of=/dev/null' 'dd if=/dev/zero of=./img bs=1M' 'dd
 done
 [ "$bdx_fail" -eq 0 ] && ok "disk floor: mkfs.ext4, sudo mkfs and dd onto /dev/sda or /dev/nvme0n1 refused with the prefix; dd to /dev/null, ./img, /dev/shm and /dev/fd/1 pass (destructive-floor/FR-007)"
 
+# --- The code review's spellings (HEF-75 review round 1): each was let through before its fix ----------------------
+# destructive-floor/FR-001 destructive-floor/FR-002 destructive-floor/FR-004 destructive-floor/FR-005
+# destructive-floor/FR-006 destructive-floor/FR-007 destructive-floor/FR-007a destructive-floor/FR-011
+bdx_fail=0
+NL=$'\n'; TB=$'\t'
+bdr 2 worker - "$BDX_R" "rm -rf \\${NL}/" FR-004                          # a backslash-newline continuation
+bdr 2 person - "$BDX_R" "$P git push --force \\${NL} origin main" FR-006
+bdr 2 person - "$BDX_R" "echo \"don't\"; $P rm -rf ~; echo \"can't\"" FR-004   # an apostrophe inside a quoted word
+bdr 2 person - "$BDX_R" "echo \\\"; $P rm -rf ~; echo \\\"" FR-004               # escaped quotes
+bdr 2 worker - "$BDX_R" "cat <<<foo${NL}rm -rf ~" FR-004                  # a here-string is not a heredoc
+bdr 2 person - "$BDX_R" "cat <<-EOF${NL}${TB}body${NL}${TB}EOF${NL}$P rm -rf ~" FR-004
+bdr 0 person - "$BDX_R" "git commit -m \"\$(cat <<'EOF'${NL}never rm -rf / here${NL}EOF${NL})\"" FR-014
+bdx_sp="$bdx_t/sp ace/repo"; mkdir -p "$bdx_sp" && git -C "$bdx_sp" init -q
+BDX_PROJ="$bdx_sp" bdr 2 person - "$bdx_t" "$P rm -rf \"$bdx_sp\"" FR-005     # a quoted root with a space
+BDX_PROJ="$bdx_sp" bdr 2 worker - "$bdx_t" "rm -rf $bdx_t/sp\\ ace/repo" FR-005
+BDX_PROJ="$bdx_sp" bdr 0 person - "$bdx_t" "$P rm -rf \"$bdx_sp/a dir\"" FR-005
+for bdx_c in '/*/' '~/*/' '/**' '--r -f ~' '--recurs ~'; do bdr 2 person - "$BDX_R" "$P rm -rf $bdx_c" FR-004; done
+bdr 2 person - "$BDX_R" "$P rm --r -f ~" FR-004
+bdr 2 person - "$HOME" "$P rm -rf ." FR-004                               # . standing in home is home
+bdr 2 person - "$HOME" "$P rm -rf *" FR-004
+for bdx_c in 'exec rm -rf /' 'nohup rm -rf /' 'command rm -rf /' 'time -p rm -rf /' 'if false; then :; else rm -rf /; fi' \
+  'if rm -rf ~; then echo x; fi' 'while rm -rf ~; do break; done' 'env -u FOO rm -rf /' 'nice -n 5 mkfs.ext4 /dev/sdb1' \
+  'timeout 60 git push -f origin main' 'timeout -k 5 60 git push -f origin main' 'out=$(git push -f origin main)'; do
+  bdr 2 person - "$BDX_R" "$P $bdx_c" FR-007a
+done
+for bdx_c in 'git push --mirror origin' 'git push -f --branches origin' 'git push -f origin refs/heads/*:refs/heads/*' \
+  'git push origin +refs/heads/*:refs/heads/*' 'git push -f origin 2>&1' 'git push -f origin 2>&1 | tail -5' \
+  'git push --force origin > /dev/null' 'git push -f origin # force it' 'git push -f origin @' 'git push -f origin heads/main' \
+  'git push --force-with-lease origin $(git branch --show-current)' 'git push -uf origin main'; do
+  bdr 2 person - "$BDX_R" "$P $bdx_c" FR-006
+done
+bdr 2 worker - "$BDX_R" 'git push --mirror origin' FR-006                   # no -f: --mirror forces anyway
+bdr 2 person - "$BDX_R" "$P dd if=x of=/dev/shm/../sda" FR-007
+for bdx_c in 'dd if=x of=/dev/tty' 'dd if=x of=/dev/zero' 'dd if=x of=/dev/full' 'dd if=x of=/dev/stdout' 'dd if=x of=/dev/stderr'; do
+  bdr 0 person - "$BDX_R" "$bdx_c" FR-007
+done
+bdx_e="$(jq -n --arg c "$BDX_RH" --arg d "$BDX_R" '{tool_input:{command:$c}, session_id:"-", cwd:$d}' \
+  | env HEFESTO_WORKER=true CLAUDE_PROJECT_DIR="$BDX_R" bash "$REPO/hooks/block-destructive-commands.sh" >/dev/null 2>&1; echo $?)"
+[ "$bdx_e" = 2 ] || { bad "destructive-floor/FR-001: HEFESTO_WORKER=true (set, not 0) is a worker — want exit 2, got $bdx_e"; bdx_fail=1; }
+bdx_e="$(jq -n --arg c "$BDX_RH" --arg d "$BDX_R" '{tool_input:{command:$c}, session_id:"-", cwd:$d}' \
+  | env HEFESTO_WORKER=0 CLAUDE_PROJECT_DIR="$BDX_R" bash "$REPO/hooks/block-destructive-commands.sh" >/dev/null 2>&1; echo $?)"
+[ "$bdx_e" = 0 ] || { bad "destructive-floor/FR-001: HEFESTO_WORKER=0 is not a worker — want exit 0, got $bdx_e"; bdx_fail=1; }
+bdr 0 worker - "$BDX_R" "$P ls" FR-002                                     # the prefix is ignored, not a refusal
+bdr 0 person hef75-build-0001 "$BDX_R" "$P git status" FR-002
+bdx_unr="$bdx_t/unreadable"; mkdir -p "$bdx_unr"; cp "$REPO/hooks/block-destructive-commands.sh" "$REPO/hooks/lane-lib.sh" "$bdx_unr/"
+chmod 000 "$bdx_unr/lane-lib.sh"
+BDX_HOOK="$bdx_unr/block-destructive-commands.sh" bdr 2 person - "$BDX_R" "$BDX_RH" FR-011   # unreadable library: unknown, not exit 1
+chmod 600 "$bdx_unr/lane-lib.sh"
+bdx_w="$(jq -n --arg c 'rm -rf /CLAUDE_ALLOW_DESTRUCTIVE=1/..' '{tool_input:{command:$c}}' | env HEFESTO_WORKER=1 bash "$REPO/hooks/block-destructive-commands.sh" 2>&1 >/dev/null)"
+grep -qF CLAUDE_ALLOW_DESTRUCTIVE <<<"$bdx_w" && { bad "destructive-floor/FR-009: a worker's denial echoes the prefix's name from the command: $bdx_w"; bdx_fail=1; }
+# many forced pushes read the branch model once per folder: four segments against a 2 s ledger stay well under 10 s
+bdx_two="$bdx_t/two"; mkdir -p "$bdx_two"
+cp "$REPO/hooks/block-destructive-commands.sh" "$REPO/hooks/lane-lib.sh" "$REPO/hooks/run-bounded.sh" "$bdx_two/"
+printf '#!/bin/bash\nsleep 2\necho %s\n' "'{\"protected\":[\"release/*\"]}'" > "$bdx_two/ledger.sh"
+bdx_s=$SECONDS
+BDX_HOOK="$bdx_two/block-destructive-commands.sh" bdr 2 person - "$BDX_R" \
+  "git push -f origin a; git push -f origin b; git push -f origin c; $P git push -f origin release/1" FR-006
+[ $((SECONDS - bdx_s)) -lt 6 ] || { bad "destructive-floor/FR-006: four forced pushes took $((SECONDS - bdx_s)) s — the branch model is read per segment, not once (spec D8)"; bdx_fail=1; }
+[ "$bdx_fail" -eq 0 ] && ok "review round 1: backslash-newline, apostrophes and escaped quotes, here-strings and <<- bodies, a quoted root with a space, /*/ ~/*/ /** and --r, . and * standing in home, exec/nohup/command/time/else/if/while/env -u/nice/timeout/NAME=\$( command positions, --mirror without -f, --branches, wildcard refspecs, redirects and comments after the remote, @ and heads/, a \$( ) refspec, -uf, dd through /dev/shm/.., HEFESTO_WORKER=true, a worker's harmless prefix, an unreadable lane-lib.sh, the prefix's name in a worker's echo, and one ledger read for many pushes (destructive-floor/FR-001, FR-002, FR-004..FR-007a, FR-009, FR-011)"
+
 # --- SC-003: the denial text by who reads it (T015) -----------------------------------------------------------------
 # destructive-floor/FR-009 destructive-floor/FR-010
 bdx_fail=0
@@ -211,7 +271,7 @@ for bdx_d in docs/hooks.md docs/install.md .claude/rules/llm-security.md; do
   bdx_line="$(grep -F 'CLAUDE_ALLOW_DESTRUCTIVE' "$REPO/$bdx_d" | grep -iF 'interactive session')"
   [ -n "$bdx_line" ] || { bad "destructive-floor/FR-012: $bdx_d does not say the prefix is honoured only in an interactive session"; bdx_fail=1; continue; }
   grep -qiF 'stage lane' <<<"$bdx_line" || { bad "destructive-floor/FR-012: $bdx_d's prefix line does not name the stage lane as a session it is not honoured in"; bdx_fail=1; }
-  for bdx_w in 'the floor' 'rm -rf /' mkfs 'dd ' 'protected branch'; do
+  for bdx_w in 'the floor' 'rm -rf /' '`mkfs`' '`dd `' 'to a protected branch'; do
     grep -qiF -- "$bdx_w" "$REPO/$bdx_d" || { bad "destructive-floor/FR-012: $bdx_d does not list the floor ('$bdx_w')"; bdx_fail=1; }
   done
 done

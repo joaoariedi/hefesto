@@ -330,6 +330,7 @@ bdc_case 0 'rm -rf node_modules'                 "allows rm -rf of a named subdi
 # positive was hit while building the hook — committing the hook tripped the hook.
 bdc_hd="$(printf 'git commit -m "$(cat <<%s\nfeat: deny git reset --hard\nEOF\n)"' "'EOF'")"
 bdc_case 0 "$bdc_hd" "allows a heredoc commit message mentioning a denied command"
+rm -rf -- "${bdc_repo:?}"
 
 # The hook must also be REGISTERED on the Bash matcher — an unregistered hook exists,
 # is executable, passes every case above, and never fires. That is this suite's founding

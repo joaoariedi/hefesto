@@ -54,6 +54,10 @@ it is what caught the hand-bumped era:
   - `mkfs`, and `dd` onto a device under `/dev/`.
 - **Behaviour change:** a `--force-with-lease` push to a protected branch is no longer allowed from a session
   (spec D4). A lease to an unprotected branch still passes.
+- The hook's reading of a command no longer loses live text: a backslash-newline continues the line, a here-string
+  (`<<<`) is not a heredoc, a `<<-` terminator may be tab-indented, and quoted spans are read in one pass, so the
+  apostrophe of a quoted `"don't"` no longer hides the commands after it. A quoted path with a space stays one word.
+- **Behaviour change:** `git push --mirror` is refused with or without `-f` (it overwrites every remote branch).
 - **Behaviour change:** `rm -rf ./*` is now denied like `rm -rf .`, `./` and `*` (with the prefix, a person's
   interactive session may still run it); it was not caught before.
 
