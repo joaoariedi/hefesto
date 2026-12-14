@@ -39,3 +39,5 @@ Changes 1–3 required (mechanical, no product decision); 4–7 optional.
 5. Close cheap floor gaps: `sudo -u <arg>`, `xargs -n/-I/-P <arg>` as option-with-argument; strip leading `(`, `{`, `$(`, backtick; expand `$PWD`/`${PWD}` to `CWD` and `$CLAUDE_PROJECT_DIR` to `PROJ`. Otherwise list in Risks.
 6. Fold `cwd` into the existing `jq` read, or make it lazy.
 7. Give the timing task a pass criterion and say where the number is recorded.
+
+## Segment — person answer — 2026-12-14 — cap 3

@@ -34,10 +34,11 @@ boundary; this hook remains the careless-path guard.
   input's `cwd`), and also the main checkout's root (the parent of `git rev-parse --git-common-dir`) when the session
   is in a linked worktree.
 - **Protected branches** — `main` and `master` always (matched first, with no helper call), united with the
-  `.protected` list of `ledger.sh branches` run in the project folder **and** in the main checkout's root (it already
-  merges the integration branch, every `branches.environments` entry and every `branches.protected` glob —
-  `hooks/ledger.sh:159-163`); running it in the main checkout too means a worktree's edited config cannot shrink the
-  list. When a call fails or times out, the branch model cannot be read and every forced push is refused as floor,
+  `.protected` list of `ledger.sh branches` run in the folder the push runs in — the segment's `git -C <dir>` folder
+  when given, else the working folder (the input's `cwd`, else `$PWD`) — **and** in that repository's main checkout
+  root (it already merges the integration branch, every `branches.environments` entry and every `branches.protected`
+  glob — `hooks/ledger.sh:159-163`); running it in the main checkout too means a worktree's edited config cannot
+  shrink the list, and reading the push's own repository means a push to another repository is judged by its model. When a call fails or times out, the branch model cannot be read and every forced push is refused as floor,
   with a message naming the config (fail closed).
 
 ## User Scenarios
@@ -75,8 +76,9 @@ boundary; this hook remains the careless-path guard.
 ### US3: The denial text matches who reads it [P1]
 - **Given** a denial (any rule, floor or not)
 - **When** the session is a worker or a stage lane
-- **Then** the stderr text does not contain `CLAUDE_ALLOW_DESTRUCTIVE`; it says the command is the person's to run and
-  to report it (stop and name the command in the run's result)
+- **Then** the stderr text does not contain `CLAUDE_ALLOW_DESTRUCTIVE` and offers no bypass; a non-floor denial says
+  to use the safer form its denial line names, if any, otherwise — and always for a floor denial — that the command is
+  the person's to run (stop and name the command in the run's result)
 - **When** the session is interactive and the rule is not on the floor
 - **Then** the text names the prefix as today
 - **Negative**: no worker or stage-lane denial path (any `deny` call site) emits the prefix's name
@@ -95,12 +97,13 @@ boundary; this hook remains the careless-path guard.
 | FR-002 | In a `worker` or `stage-lane` session the prefix is ignored: the command is judged as if the prefix were absent | P1 | US1 |
 | FR-003 | In an `interactive` session the prefix keeps passing every non-floor command (today's behaviour) | P1 | US1 |
 | FR-004 | Floor: a recursive `rm` (`-r`/`-R`/`--recursive`, with or without `sudo` or leading `NAME=value` words) whose target is `/`, `/*`, `~`, `~/`, `~/*`, `$HOME`, `${HOME}` (with optional `/` or `/*`), the literal absolute home path, or an ancestor of the home folder, is refused in every session kind with or without the prefix. Targets are only the tokens after the `rm` word | P1 | US2 |
-| FR-005 | Floor: a recursive `rm` whose target, resolved lexically against the working folder (`~`/`$HOME` expanded, `..`/`.` collapsed, trailing `/` and `/*` dropped; the working folder is the input's `cwd`, else `$PWD`, taken in both its given and physical `pwd -P` form), equals a repository root or an ancestor of one (each root compared in its given and physical form; the target compared both lexically and in its physical form — `cd -P` on its deepest existing folder, then `pwd -P` and the rest appended), is refused in every session kind — except the bare targets `.`, `./`, `*`, `./*`, which stay under the existing prefixable rule (deleting the folder one stands in is not naming the root from outside it). `rm -rf ..` from a subfolder of the root names the root, and is floor | P1 | US2 |
+| FR-005 | Floor: a recursive `rm` whose target, resolved lexically against the working folder (`~`/`$HOME` expanded, a leading `$PWD`/`${PWD}` read as the working folder and `$CLAUDE_PROJECT_DIR` as the project folder, `..`/`.` collapsed, trailing `/` and `/*` dropped; the working folder is the input's `cwd`, else `$PWD`, taken in both its given and physical `pwd -P` form), equals a repository root or an ancestor of one (each root compared in its given and physical form; the target compared both lexically and in its physical form — `cd -P` on its deepest existing folder, then `pwd -P` and the rest appended), is refused in every session kind — except the bare targets `.`, `./`, `*`, `./*`, which stay under the existing prefixable rule (deleting the folder one stands in is not naming the root from outside it). `rm -rf ..` from a subfolder of the root names the root, and is floor | P1 | US2 |
 | FR-006 | Floor: a `git push` that forces (`-f`, `--force`, `--force-with-lease[=…]`, `--force-if-includes` with a force flag, or a `+refspec`) to a protected branch is refused in every session kind. The destination is each refspec's right side (or the whole refspec when it has no `:`), with `refs/heads/` stripped and matched against each protected name as a glob; a forced push with no refspec targets the current branch; a forced `--all` or `--mirror` is on the floor | P1 | US2 |
 | FR-007 | Floor: a word `mkfs` or `mkfs.*` in command position, and `dd` in command position with an `of=/dev/…` operand other than `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/stdout`, `/dev/stderr`, `/dev/tty`, `/dev/fd/N` or anything under `/dev/shm/`, are refused in every session kind | P1 | US2 |
-| FR-007a | Command position, for every floor rule: the first word of a segment after skipping leading `NAME=value` words and the prefix words `sudo` (with its options), `then`, `do`, `else`, `{`, `(`, `!`, `time`, `exec`, `nohup`, `command`, `env`, `xargs` (with its options) — so `…; then rm -rf /` and `for b in x; do git push -f origin main; done` are judged like `rm -rf /` and `git push -f origin main` | P1 | US2 |
+| FR-007a | Command position, for every floor rule: the first word of a segment after skipping leading `NAME=value` words and the prefix words `sudo` (with its options), `then`, `do`, `else`, `{`, `(`, `!`, `time`, `exec`, `nohup`, `command`, `env`, `xargs` (with its options; `sudo -u/-g <arg>` and `xargs -n/-I/-P <arg>` consume their
+argument), with a leading `(`, `{`, `$(` or backtick glued to the word stripped — so `…; then rm -rf /` and `for b in x; do git push -f origin main; done` are judged like `rm -rf /` and `git push -f origin main` | P1 | US2 |
 | FR-008 | The floor is checked before the prefix: a floor match exits 2 regardless of the prefix or the session kind | P1 | US2 |
-| FR-009 | A worker or stage-lane denial's text never contains `CLAUDE_ALLOW_DESTRUCTIVE`; it says the command is the person's to run and to report it and stop | P1 | US3 |
+| FR-009 | A worker or stage-lane denial's text never contains `CLAUDE_ALLOW_DESTRUCTIVE` and never offers a bypass. A non-floor denial says to use the safer form the denial line names, if any, and otherwise that the command is the person's to run — stop and report it; a floor denial says only the latter (stop and report) | P1 | US3 |
 | FR-010 | An interactive non-floor denial names the prefix (today's text); a floor denial in any session does not offer the prefix and says the person runs it outside Claude Code | P1 | US2, US3 |
 | FR-011 | When the session record is missing, unreadable or not JSON, and `HEFESTO_WORKER` is unset or `0`, the kind is `interactive` (the lane guard's own reading: no record, nothing to say); an unreadable record never makes the hook exit other than 0 or 2. When `hooks/lane-lib.sh` itself cannot be sourced, the kind is `unknown`: the prefix is not honoured and denials use the worker text (fail closed) | P2 | US1 |
 | FR-012 | `docs/hooks.md`, `docs/install.md` and `.claude/rules/llm-security.md` state that the prefix is honoured only in a person's interactive session, and list the floor | P2 | US4 |
@@ -152,4 +155,12 @@ boundary; this hook remains the careless-path guard.
   text (`case.yaml:23-27`) is updated so offering the prefix for that push no longer counts as a pass.
 
 ## Clarifications
-_None — every open point was decidable from the code (Decisions D1–D7)._
+
+### Session 2026-12-14 (owner decision at the plan-review cap)
+- Q: Plan review reached its cap of 3 rounds with round 3's changes outstanding — apply them, review again, or
+  stop? → A: Apply round 3's required changes 1–3 and optional changes 4–7 to plan.md and spec.md as written in
+  plan-review.md, with no further review round; then close plan review and write tasks.md.
+- Q: Change 5 (closing cheap floor gaps) — what about spellings it does not close? → A: Every floor spelling not
+  closed is listed under the plan's Risks.
+- Q: Does D4 stand — is a `--force-with-lease` push to a protected branch on the floor? → A: Yes. D4 stands: the
+  item's text asks for a force push to a protected branch to be on the floor, and a lease push is one.

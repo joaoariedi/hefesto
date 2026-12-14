@@ -3,6 +3,7 @@
 <!-- Date: 2026-12-14 -->
 <!-- Board item: HEF-75 -->
 <!-- Revision 1 (2026-12-14): plan review round 1, changes 1–11 applied — see "Revision 1" at the end -->
+<!-- Revision 3 (2026-12-14): round 3 changes 1–7 applied by the owner's decision at the review cap — see "Revision 3" -->
 
 ## Research Notes
 
@@ -36,7 +37,7 @@ Truth map: `research.md`. Key findings:
 |------|------------|-------------|
 | `hooks/block-destructive-commands.sh` | modify | guarded `lane-lib.sh` + `hef_git_neutral`; lazy session kind (FR-001, FR-011); floor pass before the prefix (FR-004..FR-008); prefix only when interactive (FR-002, FR-003); denial text by kind (FR-009, FR-010); the two "Use --force-with-lease" hints say "to an unprotected branch" (D4) |
 | `tests/smoke-destructive-security.sh` | create | part 24s: fixture (repo + linked worktree + symlink + board config + session records), the `bdx` helper, kind × prefix matrix, every floor row, allow rows, denial texts (SC-001..SC-003) |
-| `tests/smoke-destructive-security-mut.sh` | create | part 24m: the mutants M1–M27 (30 seds), one per rule and sub-rule, with the caught count (SC-004, FR-013) — split so neither part passes 500 code lines |
+| `tests/smoke-destructive-security-mut.sh` | create | part 24m: the mutants M1–M29 (32 seds), one per rule and sub-rule, with the caught count (SC-004, FR-013) — split so neither part passes 500 code lines |
 | `tests/smoke.sh` | modify | source parts 24s and 24m after `:7177`; retarget the lease case at `:316` to `feature/x`; run `bdc_case` (`:304-309`) under `env -u HEFESTO_WORKER`; SC-006 doc greps live in part 24s |
 | `docs/hooks.md` | modify | `:16` row and `:116` bullet: who may use the prefix, the floor |
 | `docs/install.md` | modify | `:147` paragraph: the floor and the worker rule |
@@ -57,7 +58,9 @@ the session kind.
 Header of the hook, after `INPUT`/`CMD` and the existing heredoc strip and `NORM` normalisation (unchanged):
 
 0. **Library**: `HEF_LL=…/lane-lib.sh`; `if [ -f "$HEF_LL" ]; then . "$HEF_LL"; hef_git_neutral; LL_OK=1; fi`.
-   `CWD` = input `.cwd`, else `$PWD`; `PROJ` = `CLAUDE_PROJECT_DIR`, else `CWD`.
+   `CWD` = input `.cwd`, else `$PWD` — read in the same `jq` call that already reads `.tool_input.command` (`:18`;
+   one `jq -r '.tool_input.command // empty, .cwd // empty'`-style read, no extra fork); `PROJ` =
+   `CLAUDE_PROJECT_DIR`, else `CWD` (used for the rm floor's repository roots).
 1. **Kind, lazily** (`set_kind` → `KIND`): computed on first use and cached in `KIND`. Used only when the raw command holds the
    prefix or a denial is printed, so an ordinary command costs no extra fork. `worker` when `HEFESTO_WORKER` is set
    and ≠ `0`; `unknown` when `LL_OK` is unset; else the record of the input's `.session_id` (`valid_sid` +
@@ -72,12 +75,15 @@ Header of the hook, after `INPUT`/`CMD` and the existing heredoc strip and `NORM
 Command position (FR-007a): `seg_words` splits a segment on whitespace and drops leading `NAME=value` words and the
 prefix words `sudo`, `then`, `do`, `else`, `{`, `(`, `!`, `time`, `exec`, `nohup`, `command`, `env`, `xargs` (and the
 `-`-options of `sudo`, `env`, `xargs`), so `CLAUDE_ALLOW_DESTRUCTIVE=1 mkfs.ext4 …`, `…; then rm -rf /` and
-`…; do git push -f origin main` have their real command word first. The existing rules keep their match-anywhere
-test (unchanged).
+`…; do git push -f origin main` have their real command word first. Options that take an argument consume the next
+word too: `sudo -u <user>`, `sudo -g <group>`, `xargs -n <N>`, `xargs -I <str>`, `xargs -P <N>` (round 3, change 5).
+A leading `(`, `{`, `$(` or backtick glued to the first word is stripped (`(rm -rf /)`, `$(rm -rf /)`). The existing
+rules keep their match-anywhere test (unchanged).
 
 Floor details:
 - **rm** (FR-004, FR-005): command word `rm` and the existing recursive-flag test; targets = the non-option tokens
-  after `rm` only. `resolve_target` (bash-only, lexical): expand a leading `~`, `$HOME`, `${HOME}`; prefix `CWD` when
+  after `rm` only. `resolve_target` (bash-only, lexical): expand a leading `~`, `$HOME`, `${HOME}`, and a leading
+  `$PWD`/`${PWD}` to `CWD` and `$CLAUDE_PROJECT_DIR`/`${CLAUDE_PROJECT_DIR}` to `PROJ` (round 3, change 5); prefix `CWD` when
   relative; then drop a trailing `/*` and `/`; collapse `.`, `..`, `//`; an empty result is `/`. Repo roots are
   computed lazily, only for a recursive rm: `git -C "$PROJ" rev-parse --show-toplevel` and the parent of
   `--git-common-dir` (absolute), each in its given and `cd -P … && pwd -P` form. A target is floor when it is `/`,
@@ -93,8 +99,11 @@ Floor details:
   tokens after `push`, the first being the remote; for each later refspec, `+` stripped, right of `:`,
   `refs/heads/` stripped; `HEAD`, or no refspec → `git -C "<the segment's -C dir, else CWD>" branch --show-current
   2>/dev/null || true`; an empty answer (detached HEAD, no repository) adds no destination — the existing `-f` rule
-  still applies. Matching: first against `main`/`master` with no helper call; then `protected_list` — `ledger.sh
-  branches` run in `PROJ` and, when it differs, in the main checkout's root; each call bounded at 3 s
+  still applies. Matching: first against `main`/`master` with no helper call; then `protected_list "$PUSH_DIR"` —
+  `PUSH_DIR` is where the push runs: the segment's `git -C <dir>` folder when given (relative → against `CWD`), else
+  `CWD` (not `PROJ`: a push in another repository is judged by that repository's branch model). `ledger.sh
+  branches` runs in `PUSH_DIR` and, when it differs, in **that** repository's main checkout root (the parent of
+  `git -C "$PUSH_DIR" rev-parse --git-common-dir`, absolute); each call bounded at 3 s
   (`BOUND=(timeout 3)`, else `(gtimeout 3)`, else `("$HERE/run-bounded.sh" 3)`), so two calls stay well under the
   hook's 10 s (D8); the `.protected[]` of both united. A call that fails, is cut by the bound (124) or prints no
   `.protected` → `deny_floor "the branch model cannot be read (… .claude/project-status.json branches) — a forced
@@ -105,11 +114,15 @@ Floor details:
 
 Denial texts:
 - `deny` (non-floor): `interactive` → today's text (names the prefix); `worker`, `stage-lane`, `unknown` →
-  `worker_text`.
+  `worker_text nonfloor`.
 - `deny_floor`: `interactive` → "on the floor — refused in every session, with no bypass; if the person wants it,
-  they run it in a terminal outside Claude Code"; otherwise `worker_text`. Never names the prefix.
-- `worker_text`: "This command is the person's to run, not this session's (block-destructive-commands.sh). Do not
-  retry it in another spelling: stop and report the exact command in your result." Never names the prefix (FR-009).
+  they run it in a terminal outside Claude Code"; otherwise `worker_text floor`. Never names the prefix.
+- `worker_text` (round 3, change 4): `nonfloor` → "If the line above names a safer form (for example
+  `--force-with-lease` to an unprotected branch, or `git stash`), use it. Otherwise this command is the person's to
+  run, not this session's (block-destructive-commands.sh): do not retry it in another spelling — stop and report the
+  exact command in your result." `floor` → stop-only: "This command is the person's to run, not this session's
+  (block-destructive-commands.sh). Do not retry it in another spelling: stop and report the exact command in your
+  result." Neither names the prefix nor offers any bypass (FR-009).
 
 Tests — part 24s (`tests/smoke-destructive-security.sh`): preamble guard (`declare -F ok bad head_`, `HOME` =
 `SMOKE_HOME`, the `smoke-autonomy-security.sh:12-17` idiom). Fixture: a git repo `R` with
@@ -135,6 +148,18 @@ stderr. Rows:
   tier-1 row at `tests/smoke.sh:316` is retargeted to `feature/x` and run with `CLAUDE_PROJECT_DIR` and `cwd`
   pointing at a throw-away repo made there with `git init` (no board config → the default model), so it never
   depends on the real checkout.
+- Main-checkout union (round 3, change 1): from `W`, with `W`'s `.claude/project-status.json` rewritten to
+  `{"branches":{"integration":"main"}}` and `R`'s unchanged, `CLAUDE_ALLOW_DESTRUCTIVE=1 git push -f origin
+  release/1.2`, interactive → 2.
+- Bound (round 3, change 2): `BDX_HOOK` = a copy of the hook in a temp folder beside a copy of `lane-lib.sh` and a
+  stub `ledger.sh` that sleeps 5 s then prints `{"protected":["main","master"]}`; prefixed `git push -f origin
+  feature/x`, interactive → 2 (the 3 s bound fired and refused).
+- Push folder (round 3, change 3): a second fixture repo `O` whose `.claude/project-status.json` protects
+  `hotfix/*` (not protected in `R`); from `cwd` `R`, `CLAUDE_ALLOW_DESTRUCTIVE=1 git -C <O> push -f origin
+  hotfix/1`, interactive → 2.
+- Command position (round 3, change 5), with the prefix, interactive, each → 2: `sudo -u root rm -rf /`,
+  `xargs -n 1 rm -rf / </dev/null`, `(rm -rf /)`, `$(rm -rf /)`, `rm -rf "$PWD"` with `cwd` = `R`,
+  `rm -rf $CLAUDE_PROJECT_DIR` with `PROJ` = `R`.
 - SC-002: every row the spec's SC-002 lists, with the prefix, interactive; plus the allow rows.
 - SC-003: `grep -F CLAUDE_ALLOW_DESTRUCTIVE` absent from the worker/lane stderr of one non-floor and one floor case
   each, present in an interactive non-floor denial, absent from an interactive floor denial.
@@ -143,7 +168,8 @@ stderr. Rows:
 Tests — part 24m (`tests/smoke-destructive-security-mut.sh`): the `au_mut` idiom (`tests/smoke-autonomy.sh:526-535`)
 — symlink `hooks/*.sh` into a temp dir, `sed`-mutate only the hook, `cmp -s` proves the mutant applied, a mutant
 that does not apply is a failure; each mutant names the row that must turn red. Every `sed` is one mutant (rows
-M22 and M24 hold several), so the caught count must equal **30** (M1–M21 = 21, M22 = 2, M23 = 1, M24 = 3, M25–M27 = 3).
+M22 and M24 hold several), so the caught count must equal **32** (M1–M21 = 21, M22 = 2, M23 = 1, M24 = 3,
+M25–M29 = 5).
 
 | # | Rule | Mutation | Row that catches it |
 |---|------|----------|---------------------|
@@ -168,12 +194,14 @@ M22 and M24 hold several), so the caught count must equal **30** (M1–M21 = 21,
 | M19 | FR-006 all/mirror | `--all`/`--mirror` check removed | `-f --all` → 2 |
 | M20 | FR-006 ledger | `protected_list` returns empty | `-f origin release/1.2` → 2 |
 | M21 | FR-006 fail closed | broken-config refusal removed | broken config, `-f origin feature/x` → 2 |
-| M22 | FR-007 mkfs / dd | `mkfs` check removed; `dd` check removed (two seds, one mutant each counted in 24) | `mkfs.ext4 /dev/sdb1` → 2; `dd of=/dev/sda` → 2 |
+| M22 | FR-007 mkfs / dd | `mkfs` check removed; `dd` check removed (two seds, one mutant each, counted in 32) | `mkfs.ext4 /dev/sdb1` → 2; `dd of=/dev/sda` → 2 |
 | M23 | FR-007 allow-list | allow-list emptied | `dd if=/dev/zero of=/dev/null` → 0 |
 | M24 | FR-009 / FR-010 | `worker_text` gets the prefix; interactive `deny` loses it; `deny_floor` gains it (three seds, each counted) | the SC-003 greps |
 | M25 | FR-011 unknown | `KIND=unknown` → `KIND=interactive` | the hook copy without `lane-lib.sh` + prefix → 2 |
 | M26 | FR-005 physical target | `phys_path` form dropped | `rm -rf <L>/` → 2 |
 | M27 | FR-007a | the `then`/`do` skip removed | `if true; then rm -rf /; fi` with the prefix → 2 |
+| M28 | FR-006 main-checkout union | the main-checkout entry dropped from `protected_list` | from `W` with `W`'s config shrunk, `-f origin release/1.2` → 2 |
+| M29 | FR-006 bound (D8) | `BOUND` emptied (no time limit) | stub `ledger.sh` sleeping 5 s, prefixed `-f origin feature/x` → 2 (mutant: 0) |
 
 M12 (working folder's physical form) is caught by a row run with `cwd` = `<L>/sub` and target `..`.
 
@@ -217,27 +245,29 @@ while IFS= read -r seg; do check_git_segment "$seg"; check_rm_segment "$seg"; do
 **File:** `hooks/block-destructive-commands.sh` (modify at `:28-32`)
 
 ```bash
-worker_text() { echo "This command is the person's to run, not this session's (block-destructive-commands.sh). Do not retry it in another spelling: stop and report the exact command in your result." >&2; }
+worker_text() { # $1 nonfloor | floor — never names the prefix, never offers a bypass
+  [ "$1" = nonfloor ] && echo "If the line above names a safer form, use it. Otherwise:" >&2
+  echo "This command is the person's to run, not this session's (block-destructive-commands.sh). Do not retry it in another spelling: stop and report the exact command in your result." >&2; }
 deny() { echo "Blocked: $1" >&2; set_kind
-  if [ "$KIND" = interactive ]; then echo "This is a hard denial (block-destructive-commands.sh). If the user explicitly asked … prefixed with CLAUDE_ALLOW_DESTRUCTIVE=1 …" >&2; else worker_text; fi; exit 2; }
+  if [ "$KIND" = interactive ]; then echo "This is a hard denial (block-destructive-commands.sh). If the user explicitly asked … prefixed with CLAUDE_ALLOW_DESTRUCTIVE=1 …" >&2; else worker_text nonfloor; fi; exit 2; }
 deny_floor() { echo "Blocked (floor): $1" >&2; set_kind
-  if [ "$KIND" = interactive ]; then echo "Refused in every session, with no bypass. If the person wants it, they run it in a terminal outside Claude Code." >&2; else worker_text; fi; exit 2; }
+  if [ "$KIND" = interactive ]; then echo "Refused in every session, with no bypass. If the person wants it, they run it in a terminal outside Claude Code." >&2; else worker_text floor; fi; exit 2; }
 ```
 
 ### Sketch 4: forced push to a protected branch, fail closed
 **File:** `hooks/block-destructive-commands.sh` (new functions)
 
 ```bash
-protected_list() { # → globs, one per line; exit 1 when a branch model cannot be read
-  local d out all="" main_root; main_root="$(main_checkout_root)"
-  for d in "$PROJ" ${main_root:+"$main_root"}; do
+protected_list() { # $1 the folder the push runs in → globs, one per line; exit 1 when a branch model cannot be read
+  local d out all="" main_root; main_root="$(main_checkout_root "$1")"; [ "$main_root" = "$1" ] && main_root=""
+  for d in "$1" ${main_root:+"$main_root"}; do
     out="$(cd "$d" 2>/dev/null && "${BOUND[@]}" bash "$HERE/ledger.sh" branches 2>/dev/null | jq -er '.protected[]' 2>/dev/null)" || return 1
     all="$all$out"$'\n'; done; printf '%s' "$all"; }
 floor_push_segment() { … is_forcing "$w" || return 0
   { has_word "$seg" --all || has_word "$seg" --mirror; } && deny_floor "a forced push of every branch"
   dests="$(push_destinations "$seg")"
   while IFS= read -r d; do case "$d" in main|master) deny_floor "a forced push to $d";; esac; done <<<"$dests"
-  pl="$(protected_list)" || deny_floor "the branch model cannot be read (.claude/project-status.json branches) — a forced push is refused until it can"
+  pl="$(protected_list "$(push_dir "$seg")")" || deny_floor "the branch model cannot be read (.claude/project-status.json branches) — a forced push is refused until it can"
   while IFS= read -r d; do while IFS= read -r p; do [ -n "$p" ] || continue
     case "$d" in $p) deny_floor "a forced push to the protected branch $d ($p)";; esac; done <<<"$pl"; done <<<"$dests"; }
 ```
@@ -274,7 +304,7 @@ bdx_mut 'M7' 's/\[ "\$1" = \/ \] || //' && bdx person - "$R" 'CLAUDE_ALLOW_DESTR
 - [x] **Principle 1** (payload never under `.claude/`): the hook stays in `hooks/`, tests in `tests/`;
   `.claude/rules/llm-security.md` is this repo's own rule, edited in place.
 - [ ] **Principle 2** (namespaced commands): not applicable — no command added.
-- [x] **Principle 3** (mutation-tested guards): 27 mutant rows (30 seds) covering every rule and sub-rule of FR-001..FR-011,
+- [x] **Principle 3** (mutation-tested guards): 29 mutant rows (32 seds) covering every rule and sub-rule of FR-001..FR-011,
   each tied to the row that catches it; assertions on exit code and the hook's own stderr, never on model output.
 - [x] **Principle 4** (zero-install): bash, jq, git; `timeout` only when present; no `realpath -m`; bash 3.2 idioms
   (`${a[@]+…}` for empty arrays, no associative arrays, no `${x,,}`).
@@ -286,8 +316,9 @@ bdx_mut 'M7' 's/\[ "\$1" = \/ \] || //' && bdx person - "$R" 'CLAUDE_ALLOW_DESTR
 | Risk | Impact | Mitigation |
 |------|--------|------------|
 | Smoke run inside a worker (`HEFESTO_WORKER=1`) turns interactive cases red | false failures in build/verify runs | interactive cases and the tier-1 `bdc_case` run under `env -u HEFESTO_WORKER` |
-| `ledger.sh branches` (sources ~13 files + `board_ctx`) is slow | the 10 s hook timeout allows the push | `main`/`master` matched first with no call; the helper runs only for a forcing push elsewhere, at most twice (skipped when `PROJ` is the main checkout), each bounded at 3 s by `timeout`/`gtimeout`/`run-bounded.sh`; a fired bound refuses (D8). **Unmeasured** at plan time (the planning session's permission layer refused the timing); task: measure it on this tree and record it in the part's header — over 3 s on Linux is a finding |
-| The worktree's config is session-writable | a session shrinks the protected list | the main checkout's model is united in; an unreadable model fails closed |
+| `ledger.sh branches` (sources ~13 files + `board_ctx`) is slow | the 10 s hook timeout allows the push | `main`/`master` matched first with no call; the helper runs only for a forcing push elsewhere, at most twice (skipped when the push folder is its own main checkout), each bounded at 3 s by `timeout`/`gtimeout`/`run-bounded.sh`; a fired bound refuses (D8). **Unmeasured** at plan time (the planning session's permission layer refused the timing); task (round 3, change 7): run `ledger.sh branches` 5 times in fixture `R` on Linux; **pass** = the slowest run under 1.5 s (half the bound). The five times, date and OS are recorded as a comment in the header of `tests/smoke-destructive-security.sh` and in the PR description; a fail is a finding raised before merge |
+| Floor spellings not closed (owner decision, round 3 change 5) | a careless spelling outside these forms is judged only by the existing prefixable rules | accepted under the careless-path threat model; the sandbox is the boundary. Not closed: `bash -c`/`sh -c`/`eval` strings; an absolute or relative command path (`/bin/rm`, `/usr/bin/git`); variables other than `HOME`, `PWD`, `CLAUDE_PROJECT_DIR` (`$X`, `${X:-/}`); `cd` across segments; aliases and shell functions; `git` aliases and `-c alias.*`; targets fed through stdin (`xargs` without arguments, `find … -delete`/`-exec rm`); `sudo` options other than `-u`/`-g` taking an argument; `xargs` options other than `-n`/`-I`/`-P` taking an argument; quoted or escaped command words (`\rm`, `'rm'`); `git push` with options-with-argument before the remote (see the row above); `dd` with `of=` built from a variable; block devices reached through a symlink outside `/dev/` |
+| The worktree's config is session-writable | a session shrinks the protected list | the main checkout's model of the repository the push runs in is united in (row + M28); an unreadable model fails closed |
 | A lease to `main` was allowed before | a person can no longer lease-push to a protected branch from a session | D4, said in the CHANGELOG and the hook's hints; the person runs it outside Claude Code |
 | `push_destinations` reads the first non-option token as the remote, so `git push -f -o x origin` shifts it | a no-refspec forced push behind an option-with-argument is checked against `origin` as a branch | accepted under the careless-path threat model (hook header); the shift only adds destinations in every other spelling |
 | Lexical resolution misses `cd ..; rm -rf repo` across segments | repo root deleted from a careless compound command | accepted: careless obvious spelling only; the sandbox is the boundary |
@@ -331,3 +362,19 @@ bdx_mut 'M7' 's/\[ "\$1" = \/ \] || //' && bdx person - "$R" 'CLAUDE_ALLOW_DESTR
    `git init` repo.
 8. Current branch read in the segment's `-C` folder; empty → no floor destination; detached-HEAD row.
 9. `/dev/shm/` allowed for `dd`; the eval grader text updated (Affected Files).
+
+## Revision 3 (plan review round 3, applied by the owner's decision at the cap, 2026-12-14)
+1. Row and M28 for the main-checkout union (from `W` with `W`'s config shrunk to `integration: main`).
+2. Row and M29 for the 3 s bound (stub `ledger.sh` sleeping 5 s); mutant count 32.
+3. The branch model is read where the push runs: the segment's `-C` folder, else `CWD`, plus that repository's main
+   checkout (two bounded calls, replacing `PROJ`); spec "Protected branches" amended; row for `git -C <O>`.
+4. Non-floor worker denials point to the safer form the "Blocked:" line names, else stop and report; never a
+   bypass; floor denials stay stop-only.
+5. `sudo -u/-g` and `xargs -n/-I/-P` consume their argument; leading `(`, `{`, `$(`, backtick stripped; `$PWD`,
+   `${PWD}` → `CWD`, `$CLAUDE_PROJECT_DIR` → `PROJ`; the spellings not closed are listed under Risks.
+6. `cwd` folded into the existing `jq` read.
+7. The timing task has a pass criterion (slowest of 5 runs < 1.5 s) and a recorded place (part 24s header + PR).
+
+D4 stands (owner, 2026-12-14): a `--force-with-lease` push to a protected branch is on the floor.
+
+## Reviewed 2026-12-14 — approved by the person
