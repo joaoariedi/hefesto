@@ -1057,7 +1057,8 @@ case "$SUB" in
     SEL="$SEL and (.id as \$i | $SKIPJ | any(. == \$i) | not)"   # SKIPJ: ids checked against valid_id's shape
     lane_filter_setup || exit 1; [ "$STAGE" != build ] || SEL="$SEL and $LANE_SEL"   # FR-012: build only
     # FR-007: deploy never reads the next-up list, so an invalid list file cannot change or stop the deploy hand-out
-    PINJ='[]'; [ "$STAGE" = deploy ] || PINJ=$(nextup_read) || exit 1
+    # shellcheck disable=SC2034  # PINJ is read by ledger-priority.sh's hand-out (next_pick)
+    { PINJ='[]'; [ "$STAGE" = deploy ] || PINJ=$(nextup_read) || exit 1; }
     PICK='.[0].id // empty'; [ "$NALL" = 0 ] || PICK='.[].id'
     shopt -s nullglob; FILES=("$DIR"/*.json); shopt -u nullglob
     [ "${#FILES[@]}" -gt 0 ] || { echo "ledger next: no entries in $DIR (run: ledger.sh init <id> …)" >&2; exit 3; }
