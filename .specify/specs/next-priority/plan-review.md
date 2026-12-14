@@ -47,3 +47,13 @@ decision: no
 4. Add `docs/install.md` (the `orchestrate.lanes` map form) and `docs/hooks.md` (register's refresh wording) to Affected Files.
 5. Align FR-013 and US3 with Sketch 4: pinning applies to a lanes session that has a lane role. Add the role-less case to the SC-009 row.
 6. Correct the per-pass budget sentence for new github items (the existing register reads plus one) and the `column_items` line reference.
+
+## Round 3 — 2026-12-14 — REVISE_PLAN
+decision: no
+1. Keep the steering refresh out of the daily cap. Have the refresh write preserve `.updated` (a write path that does not stamp it, or a separate `.steer_at`), and amend FR-005's parenthetical and SC-006 to match. Add a test: an entry with `usd_spent > 0` and `.updated` yesterday, refreshed today, is absent from `list --today`; mutation: stamp `.updated` in the refresh. Drop the CHANGELOG sentence about `list --today`.
+2. Make `register_board` cover backlog entries. On a tasks board (and a github board whose `columns.backlog` is mapped), list `backlog` too, for refresh and the orphan scan only, never creating an entry. An orphan is then an entry whose id none of the listed columns holds; reword the line to "no longer on the board". Add a fixture: an entry registered with `--ref backlog#<id>` is refreshed and not reported orphaned.
+3. Set `PINJ='[]'` for `--stage deploy` without reading the list file. Test: an invalid `next-up/list.json` leaves `next --stage deploy` returning the same id.
+4. Sketch 6: name the offending key in the error (FR-011) and require each repo name to match the `nm` shape. Add test cases for more than 8 keys and a non-session-name key in the object form.
+5. Add the `priority:` upgrade note to the CHANGELOG entry and the quickstart: a `priority:` body line that is not `P0`–`P9` now refuses registration of that item until edited.
+6. Extend the "no temp file, no `.claim.lock` left" assertion to the refresh path and to `register --board` after a refusal.
+7. In Implementation step 3, state the github list cost as two full Project scans per pass, or read both columns from one scan.
