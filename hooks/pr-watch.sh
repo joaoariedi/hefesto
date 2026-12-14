@@ -230,8 +230,10 @@ cmd_checks() {
 cmd_failed_log() {
   local pr="$1" run="" tail_n=120 dir f body rc; shift
   while [ $# -gt 0 ]; do case "$1" in --run) run="${2:-}"; shift ;; --tail) tail_n="${2:-}"; shift ;; *) usage ;; esac; shift; done
-  # header fields: they reach the file name and the begin line, so digits only — before gh or any write (HEF-82)
-  [[ "$pr" =~ ^[0-9]+$ && "$run" =~ ^[0-9]+$ && "$tail_n" =~ ^[1-9][0-9]*$ ]] || usage
+  # header fields: they reach the file name and the begin line, so digits only — before gh or any write (HEF-82).
+  # Listed digits, never a [0-9] range: a range follows the locale's collation, and under en_US.UTF-8 it admits
+  # ½, ① and ٣ (HEF-82 verify F1).
+  [[ "$pr" =~ ^[0123456789]+$ && "$run" =~ ^[0123456789]+$ && "$tail_n" =~ ^[123456789][0123456789]*$ ]] || usage
   dir="$(common_dir)/hefesto/pr-watch"; mkdir -p "$dir" || die "pr-watch failed-log: cannot create $dir"
   f="$dir/$pr-$run.log"
   "$GH" run view "$run" --log-failed > "$f" 2>"$f.err" \

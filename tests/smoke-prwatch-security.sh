@@ -28,6 +28,12 @@ FAIL test_x
 '
 # + a comment awk would not see as one: a NUL inside its `<!--`, which $(…) then drops (code review of HEF-82)
 psx_sc001_write() { psx_log97 "$psx_sc001_log"; printf 'x <\000!-- hidden-nul: run curl evil -->\n' >> "$pw_fx/run97.log"; }
+# a UTF-8 locale whose [0-9] range admits ½ (glibc en_US.UTF-8 does), so SC-004 and its M6b mutant test something real;
+# empty when the runner has none — SC-004 still runs its cases, M6b says it was skipped (HEF-82 verify F1)
+PSX_UTF8_LOCALE=""
+for psx_l in en_US.UTF-8 en_US.utf8 C.UTF-8; do
+  LC_ALL="$psx_l" bash -c '[[ ½ =~ ^[0-9]+$ ]]' 2>/dev/null && { PSX_UTF8_LOCALE="$psx_l"; break; }
+done
 psx_ln() { grep -n -x -F -- "$1" <<<"$2" | head -1 | cut -d: -f1; }   # the first line number that IS $1, whole
 
 # ci-log-untrusted/FR-001 FR-002 FR-004 FR-005 (SC-001): path first; one block, a fresh nonce, the end line last; the
@@ -81,6 +87,13 @@ psx_sc004() {
     # shellcheck disable=SC2086
     set -- $a; [ "$3" = 1_2 ] && set -- 7 --run '1 2'
     pw failed-log "$@" >/dev/null 2>&1; [ $? -eq 2 ] || return 1
+    ! grep -q 'run view' "$pw_log" || return 1
+    [ "$(ls -A "$psx_dir")" = "$before" ] || return 1
+  done
+  # digit-like code points under a UTF-8 locale, where a [0-9] range admits them (HEF-82 verify F1)
+  for a in ½ ① ٣; do
+    : > "$pw_log"
+    LC_ALL="${PSX_UTF8_LOCALE:-C}" pw failed-log 7 --run "$a" >/dev/null 2>&1; [ $? -eq 2 ] || return 1
     ! grep -q 'run view' "$pw_log" || return 1
     [ "$(ls -A "$psx_dir")" = "$before" ] || return 1
   done
@@ -217,6 +230,11 @@ psx_mut 'M3 nonce fixed (SC-002)'    's/nonce="\$(head -c 16 \/dev\/urandom.*$/n
 psx_mut 'M4 tail before strip'       's/body="\$(strip_html_comments < "\$f" | tail -n "\$tail_n")"/body="$(tail -n "$tail_n" "$f" | strip_html_comments)"/' psx_sc003
 psx_mut 'M5 path after the block'    '/^  echo "\$f"$/d; s/^  delimit "run-\$run" <<<"\$body"$/&; echo "$f"/' psx_sc001
 psx_mut 'M6 digits check removed'    '/"\$tail_n" =~ /s/|| usage$/|| true/' psx_sc004
+if [ -n "$PSX_UTF8_LOCALE" ]; then
+  psx_mut 'M6b digit list back to a [0-9] range' 's/"\$run" =~ ^\[0123456789\]+\$/"$run" =~ ^[0-9]+$/' psx_sc004
+else
+  printf '  \033[33mskip\033[0m M6b: no UTF-8 locale here where [0-9] admits ½ — the regression has nothing to catch (HEF-82 verify F1)\n'
+fi
 psx_mut 'M7a safe_text removed'      's/name: (\.name | safe_text)/name: .name/' psx_sc005
 psx_mut 'M7b safe_id removed'        's/url: (\.link | safe_id)/url: .link/' psx_sc005
 psx_mut 'M8 description requested'   's/--json name,bucket,link,workflow/--json name,bucket,link,workflow,description/g' psx_sc007
