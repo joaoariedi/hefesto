@@ -142,3 +142,7 @@ opens it (FR-010).
 _None._ Decisions taken from the code: the raw log stays on disk and a worker never opens it (FR-005, FR-010);
 strip the whole log then cut (FR-003); one streaming stripper shared by comments and logs (FR-003, linear); digits-only
 `<pr>`/`--run`, positive `--tail` (FR-006, GitHub's own id shape); the CI one-line charset follows `safe` (FR-007/008).
+
+### Session 2026-12-14 (owner, at the plan-review cap)
+- Q: Plan review reached its cap (3 rounds) with revision 4 not re-reviewed — approve it, or review again?
+  → A: Plan revision 4 is approved as it stands, with no further review round. Close plan review and write tasks.md.

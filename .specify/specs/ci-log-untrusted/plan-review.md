@@ -25,3 +25,5 @@ decision: no
 2. (minor) Test gaps: a 20-digit `--run` acceptance in SC-004; a null-name fixture in SC-005 (`failed[0].name == ""`, exit 0); SC-007 compares every `pr checks 7 --json` call-log line in a run that takes the fallback.
 3. (minor) SC-001 matches the imitation line and one visible line as whole lines, pinning line structure.
 4. (minor) Risks rows: a legitimate lone `<!--` in a log makes the check doubtful; a link with a query string is mangled in `url`. Fix "ten automatic mutants" to the real count.
+
+## Segment — person answer — 2026-12-14 — cap 3

@@ -210,3 +210,5 @@ command, a file, a setting, a secret, CI configuration or a tool is doubtful and
 2. `cmd_failed_log` per Sketch 3; update the shape assertion at `:3066-3069`.
 3. Fake-gh cases (`run view 97`/`96`, checks `HOSTILE`); write `tests/smoke-prwatch-security.sh`; source it after `:3252`.
 4. `checks_state`/`checks_json` per Sketch 4; prose: babysit.md, hooks.md, contract, CHANGELOG.
+
+## Reviewed 2026-12-14 — approved by the person
