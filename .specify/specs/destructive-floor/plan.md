@@ -5,6 +5,9 @@
 <!-- Revision 1 (2026-12-14): plan review round 1, changes 1–11 applied — see "Revision 1" at the end -->
 <!-- Revision 3 (2026-12-14): round 3 changes 1–7 applied by the owner's decision at the review cap — see "Revision 3" -->
 
+> **Read first: spec.md, "Amendment A1 — owner decision 2026-12-14"** (fail closed on text the hook cannot read
+> reliably; no regression against dev). It overrides this plan wherever the plan extends the parser.
+
 ## Research Notes
 
 Truth map: `research.md`. Key findings:

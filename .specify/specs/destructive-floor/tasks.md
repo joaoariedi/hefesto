@@ -44,3 +44,10 @@ Interactive cases run the hook under `env -u HEFESTO_WORKER` (the suite itself m
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
+
+## Rework (owner amendment A1, 2026-12-14)
+
+- [ ] T030 [FR-002] Amendment A1: detect hard text and floor-shaped commands; deny their combination in a worker or stage lane, refuse it as a floor command interactively `hooks/block-destructive-commands.sh`
+- [ ] T031 [FR-002] Amendment A1: every variable read is defaulted (HOME unset included); any internal failure after the input is read exits 2 naming the hook `hooks/block-destructive-commands.sh`
+- [ ] T032 [FR-002] Amendment A1: a regression part runs one corpus through dev's hook and the branch's and fails when the branch allows what dev denies `tests/smoke-destructive-security.sh`
+- [ ] T033 [FR-002] Amendment A1: the 12 reproduced bypasses from verify round 1 as test rows, each denied, each with a mutant `tests/smoke-destructive-security.sh`

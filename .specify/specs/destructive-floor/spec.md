@@ -164,3 +164,31 @@ argument), with a leading `(`, `{`, `$(` or backtick glued to the word stripped 
   closed is listed under the plan's Risks.
 - Q: Does D4 stand — is a `--force-with-lease` push to a protected branch on the floor? → A: Yes. D4 stands: the
   item's text asks for a force push to a protected branch to be on the floor, and a lease push is one.
+
+### Amendment A1 — owner decision 2026-12-14: fail closed on text the hook cannot read reliably
+
+After verify round 1 (12 reproduced blockers, all in the hook's hand reading of shell text: heredocs, quotes that span
+lines, backslash-escaped quotes, backslash-newline; and two regressions against `dev`: a worker's command after a
+two-line quoted string was allowed without the prefix, and an unset `HOME` crashed the hook into an allow), the owner
+decided:
+
+- **Stop extending the parser to cover these forms.** The hook does not try to read heredocs, quotes that span lines,
+  backslash-escaped quotes or backslash-newline continuations correctly.
+- **Detect them instead, and fail closed.** A command is *hard text* when it contains any of: a heredoc (`<<`), a
+  quote that does not close on the line it opens, a backslash-newline, a backslash-escaped quote inside quotes, a
+  `$(`, a backtick, or `eval`, `sh -c`, `bash -c`. A command is *floor-shaped* when it mentions, anywhere in its text,
+  `rm` with a recursive flag, `mkfs`, `dd`, or `git push` with any force or mirror option.
+  - In a headless worker or a stage lane, a command that is both hard text and floor-shaped is denied, with or without
+    the prefix.
+  - In the person's interactive session, such a command is refused as a floor command (run it outside Claude Code).
+  - A command that is not floor-shaped is handled exactly as on `dev` today, whatever its quoting.
+- **Every internal error denies.** The hook runs with every variable it reads defaulted (`HOME` unset included); any
+  failure after the input is read exits 2 with a denial that names the hook, never 0 or 1.
+- **No regression against `dev`.** Every command `dev`'s hook denies, the branch denies. Add a regression part that runs
+  the same corpus through `dev`'s hook and the branch's and fails if the branch allows anything `dev` denied.
+- The 12 reproduced bypasses become test rows: each must now be denied, by the parser or by the fail-closed rule.
+- The accepted cost: some unusual but legitimate commands that mention a floor command inside hard text are refused.
+  The person runs them outside Claude Code.
+- Keep the prefix rule, the session-kind reading, the protected-branch lookup and the denial texts as built.
+
+This amendment overrides plan.md and tasks.md wherever they extend the parser for these forms.
