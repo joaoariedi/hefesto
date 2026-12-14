@@ -34,7 +34,7 @@ Interactive cases run the hook under `env -u HEFESTO_WORKER` (the suite itself m
 ### P2 — Should Have
 - [x] T019 [P] [US4] [FR-012] `:16` row and `:116` bullet: the prefix is honoured only in a person's interactive session (never a worker or stage lane); list the floor `docs/hooks.md` owns: docs/hooks.md
 - [x] T020 [P] [US4] [FR-012] `:147` paragraph: the floor and the worker rule `docs/install.md` owns: docs/install.md
-- [ ] T021 (BLOCKED in the build session: its permission layer refuses an edit of `.claude/rules/llm-security.md` as a sensitive file — the person applies it; SC-006's row stays red until then) [P] [US4] [FR-012] `:34`: the prefix is a person's, interactive only; the floor `.claude/rules/llm-security.md` owns: .claude/rules/llm-security.md
+- [x] T021 [P] [US4] [FR-012] `:34`: the prefix is a person's, interactive only; the floor `.claude/rules/llm-security.md` owns: .claude/rules/llm-security.md
 - [x] T022 [US4] [FR-012] SC-006 doc greps: each of the three docs names "interactive" with the prefix and lists the floor `tests/smoke-destructive-security.sh`
 
 ## Phase 4: Polish
