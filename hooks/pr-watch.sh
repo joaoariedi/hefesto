@@ -119,15 +119,23 @@ need() {
 # `<!--` nor `-->` contains a newline, and the joined form only ever removed a newline that lay inside a comment —
 # so the newline between two lines is printed only when the first ended outside a comment. No trailing newline.
 # Exit 3 when the input ends inside an unclosed `<!--` (text dropped, never leaked): failed-log turns that into a note.
+# Within a line it is linear too (code review of HEF-82): the line is split ONCE at every `<!--` and each piece is
+# printed as it is decided, never re-copying the rest of the line per comment — the first streaming form did, and one
+# line of 30 000 `<!---->` took 3.8 s. A `<!--` met while inside is comment text, except where its tail forms the
+# `-->` the joined scan found there: its `--` + `>` (a piece starting with `>`), or its last `-` + `->`. NUL bytes go first: awk stops a string at
+# one (`<\0!--` is not a comment to it) while $(…) drops it afterwards and rebuilt the `<!--` (code review of HEF-82).
 strip_html_comments() { # body on stdin → stdout; exit 3 when it ended inside an unclosed <!--
-  awk 'BEGIN { inside = 0; sep = "" }
-    { line = $0; out = ""
-      while (1) {
-        if (!inside) { if ((i = index(line, "<!--")) == 0) { out = out line; break }
-                       out = out substr(line, 1, i - 1); line = substr(line, i + 4); inside = 1 }
-        else         { if ((j = index(line, "-->")) == 0) break
-                       line = substr(line, j + 3); inside = 0 } }
-      printf "%s%s", sep, out; sep = (inside ? "" : "\n") }
+  tr -d '\000' | awk 'BEGIN { inside = 0; sep = "" }
+    { printf "%s", sep; n = split($0, p, "<!--")
+      for (k = 1; k <= n; k++) {
+        seg = p[k]
+        if (k > 1 && !inside) inside = 1
+        else if (k > 1 && substr(seg, 1, 1) == ">") { inside = 0; seg = substr(seg, 2) }
+        else if (k > 1 && substr(seg, 1, 2) == "->") { inside = 0; seg = substr(seg, 3) }
+        if (inside) { if ((j = index(seg, "-->")) == 0) continue
+                      seg = substr(seg, j + 3); inside = 0 }
+        printf "%s", seg }
+      sep = (inside ? "" : "\n") }   # a newline inside a comment is part of it
     END { exit (inside ? 3 : 0) }'
 }
 delimit() { # $1 label; already-stripped text on stdin → one per-call nonce block
