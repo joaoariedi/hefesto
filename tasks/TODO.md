@@ -1120,6 +1120,12 @@ Owner decision 2026-12-12 (kind: improvement; after HEF-79). From report 20, sec
 - A rule whose example fails is reported with the example, and setup refuses to finish.
 - The suite's existing cases for these rules read the same table.
 
+**Added 2026-12-14:** the doctor and setup also detect permission rules written by an older version. One repository
+kept rules from two major versions back, pointing at plugin paths that no longer ran, so no signature command matched
+an ask rule and no dialog appeared; the person had to type each signature. The rules carry the version that wrote
+them; `/hefesto:hef.doctor` and the session-start hook say when it differs from the installed one and name the fix
+(re-run setup). Done when: rules stamped with an older version are reported with that message; a mutant for it.
+
 **Done when:**
 - Breaking one rule's pattern makes its own example fail at setup.
 - A person-only signature form is among the must-ask examples for every lane.
@@ -1195,3 +1201,28 @@ the foreign pass may run unattended under the autonomy grant; and which lens goe
 - With the provider failing, the review completes and records that the foreign pass did not run.
 - The payload sent holds nothing outside the diff and the requirement table.
 - Each rule has a mutant that is caught, with the egress checks in a `*security*` test part.
+
+## HEF-84 — at the plan-review cap, a decision with nothing but mechanical changes open is the orchestrator's
+
+Owner decision 2026-12-14 (kind: improvement, autonomy). Plan review reached its round cap on nearly every recent
+item. Each time the last round's open changes were mechanical (a missing test row, a mutant, a wording fix), the
+answer was "apply the fixes, then approve", and it still went to the person: the autonomy classifier treats the cap's
+block as the person's call whatever is open ("the plan-review gate's block (its round cap) is the person's call").
+
+**Change:**
+- The plan-review round helper records, per round, whether the reviewer asked for a decision (`decision: yes|no`,
+  already written to `plan-review.md`) and which changes are required and which optional.
+- At the cap, when the last round's `decision` is `no` and the question carries no clarification marker and no
+  security or architecture tag, the classifier admits `answer <id> --by orchestrator` with exactly one of two fixed
+  answers: apply the last round's changes and approve, or approve the revision as it stands when the changes are
+  already applied. Any other text, or a `decision: yes` round, stays the person's.
+- The delegated answer is recorded with the round it relied on, and the merge moment shows that the plan was approved
+  at the cap by the orchestrator.
+- `docs/` says what stays the person's: any plan whose last round asked for a decision, and every plan of a
+  `vulnerability` or `incident` item.
+
+**Done when:**
+- A capped plan whose last round has `decision: no` is cleared by the orchestrator's fixed answer under the grant.
+- The same with `decision: yes`, with a clarification marker, or on a `vulnerability` item is refused and asked.
+- A free-text delegated answer is refused.
+- Each rule has a mutant that is caught, in a `*security*` test part.
