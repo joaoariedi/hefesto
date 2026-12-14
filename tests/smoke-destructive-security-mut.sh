@@ -89,7 +89,7 @@ bdm M21 's/PL="\$(protected_list "\$PDIR")" || deny_floor/PL="$(protected_list "
 bdm_rc 2 person - "$BDX_B" "$P git push -f origin feature/x"
 bdm M22a 's/mkfs|mkfs.\*) deny_floor/mkfs-none-such) deny_floor/'
 bdm_rc 2 person - "$BDX_R" "$P mkfs.ext4 /dev/sdb1"
-bdm M22b 's/dd_dev_ok "\${w#of=\/dev\/}" || deny_floor/true || deny_floor/'
+bdm M22b 's/dd_dev_ok "\${p#\/dev\/}" || deny_floor/true || deny_floor/'
 bdm_rc 2 person - "$BDX_R" "$P dd if=x of=/dev/sda"
 bdm M23 's/null|zero|full|stdout|stderr|tty|shm\/\*) return 0 ;;/none-such) return 0 ;;/'
 bdm_rc 0 person - "$BDX_R" 'dd if=/dev/zero of=/dev/null'
@@ -110,15 +110,54 @@ bdm M28 's/for d in "\$1" \${main_root:+"\$main_root"}; do/for d in "$1"; do/'
 printf '{"branches":{"integration":"main"}}\n' > "$BDX_W/.claude/project-status.json"
 bdm_rc 2 person - "$BDX_W" "$P git push -f origin release/1.2"
 git -C "$BDX_W" checkout -q -- .claude/project-status.json
-bdm M29 's/^BOUND_S=3 /BOUND_S=9 /'
+# the bound itself removed (BOUND_S=9 would now trip the time-limit rule of amendment A1 instead)
+bdm M29 's/"\${BOUND\[@\]}" bash "\$HERE\/ledger.sh"/bash "$HERE\/ledger.sh"/'
 bdm_slow="$bdx_t/mut-slow"; rm -rf -- "$bdm_slow"; mkdir -p "$bdm_slow"
 cp "$BDX_HOOK" "$REPO/hooks/lane-lib.sh" "$REPO/hooks/run-bounded.sh" "$bdx_slow/ledger.sh" "$bdm_slow/"
 BDX_HOOK="$bdm_slow/block-destructive-commands.sh" bdm_rc 2 person - "$BDX_R" "$P git push -f origin feature/x"
 unset BDX_HOOK
 
-[ "$bdm_n" -eq 32 ] && [ "$bdm_c" -eq 32 ] && [ "$bdm_fail" -eq 0 ] \
-  && ok "SC-004: 32 of 32 mutants caught — worker env/record, stage lane, the prefix's kind guard and the prefix itself, floor before prefix, /, home, ancestors, command-position words, repository roots (physical cwd, main checkout, physical target), the . exception, lease/+refspec/refs/heads/no refspec/--all/the ledger/fail closed/main-checkout union/the 3 s bound, mkfs, dd and its allow-list, the three denial texts, the unknown kind (destructive-floor/FR-013)" \
-  || bad "SC-004: $bdm_c of $bdm_n mutants caught, want 32 of 32 (destructive-floor/FR-013)"
+# Amendment A1 (T033): verify round 1's bypasses — each rule mutated lets its row through again.
+bdm A1a "s/\\*'<<'\\*|//"                                   # a heredoc is hard text
+bdm_rc 2 person - "$BDX_R" "$BDX_A1_HEREDOC"
+bdm A1b "s/\\*'<<'\\*|//"
+bdm_rc 2 person - "$BDX_R" "$BDX_A1_DELIM"
+bdm A1c 's/^DEV_SEGMENTS=\$(.*$/DEV_SEGMENTS=""/'           # dev's reading of the command
+bdm_rc 2 worker - "$BDX_R" "$BDX_A1_TWOLINE"
+bdm A1d "s/|\\*\"\\\\\\\\'\"\\*)/)/"                         # an escaped quote is hard text
+bdm_rc 2 person - "$BDX_R" "$BDX_A1_ESCQ"
+bdm A1e 's/|| w="\${w%%\[<>\]\*}"/|| true/'                  # a glued redirect is cut from the word
+bdm_rc 2 person - "$BDX_R" "$BDX_A1_REDIR"
+bdm A1f "s/\\*'\\\$('\\*|//"                                 # \$( is hard text
+bdm_rc 2 person - "$BDX_R" "$BDX_A1_SUBST"
+bdm A1g 's/^      --git-dir) gd=/      --git-dir-none) gd=/'
+bdm_rc 2 person - "$BDX_R" "$BDX_A1_GITDIR"
+bdm A1h 's/resolve_target "\${w#of=}" "\$CWD"; phys_path "\$RT"/RT="${w#of=}"; PP="$RT"/'
+bdm_rc 2 person - "$BDX_R" "$BDX_A1_DD"
+bdm A1i 's/if \[ -n "\$h" \]; then t=.*; else t=\/; fi/:/'
+bdm_rc 2 person - "$BDX_R" "$BDX_A1_TUSER"
+bdm A1j 's/w="\${ws\[\$i\]\/\/\\\\\/}"/w="${ws[$i]}"/'
+bdm_rc 2 person - "$BDX_R" "$BDX_A1_BSL"
+bdm A1k 's/case "\$1" in \*\[\*?\[\]\*) ;; \*) return 1 ;; esac/return 1/'
+bdm_rc 2 person - "$BDX_R" "$BDX_A1_GLOB"
+bdm A1l 's/^if \[ -z "\${HOME:-}" \]; then HOME=~;.*$/:/'   # HOME defaulted
+BDX_NOHOME=1 bdm_rc 0 person - "$BDX_R" "$P rm -rf sub"
+bdm A1m 's/if (q != "") open = 1/open = 0/'                  # a quote left open at the line's end
+bdm_rc 2 person - "$BDX_R" "$BDX_A1_QUOTE"
+bdm A1n 's/(ba|z|da|k)?sh/(ba|z|da|k)?shnone/'             # sh -c is hard text
+bdm_rc 2 person - "$BDX_R" "$BDX_A1_SHC"
+bdm A1o 's/\[ \$((SECONDS + 2 \* BOUND_S)) -le 9 \]/true/'  # the time limit
+bdm_three="$bdx_t/mut-three"; rm -rf -- "$bdm_three"; mkdir -p "$bdm_three"
+cp "$BDX_HOOK" "$REPO/hooks/lane-lib.sh" "$REPO/hooks/run-bounded.sh" "$bdx_three/ledger.sh" "$bdm_three/"
+BDX_HOOK="$bdm_three/block-destructive-commands.sh" bdm_rc 2 person - "$BDX_R" "$BDX_A1_THREE"
+bdm A1p 's/^trap hook_failed EXIT$/:/'                       # every internal failure denies
+bdm_e="$(printf 'not json\n' | env -u HEFESTO_WORKER bash "$BDX_HOOK" 2>/dev/null)"; bdm_e=$?
+if [ "$bdm_e" != 2 ]; then bdm_kill caught; else bdm_kill alive "unreadable input still exits 2"; fi
+unset BDX_HOOK
+
+[ "$bdm_n" -eq 48 ] && [ "$bdm_c" -eq 48 ] && [ "$bdm_fail" -eq 0 ] \
+  && ok "SC-004: 48 of 48 mutants caught — worker env/record, stage lane, the prefix's kind guard and the prefix itself, floor before prefix, /, home, ancestors, command-position words, repository roots (physical cwd, main checkout, physical target), the . exception, lease/+refspec/refs/heads/no refspec/--all/the ledger/fail closed/main-checkout union/the 3 s bound, mkfs, dd and its allow-list, the three denial texts, the unknown kind; amendment A1: heredoc (×2), dev's reading, escaped quote, glued redirect, \$( ), --git-dir, dd normalised, ~user, backslash, glob, HOME default, open quote, sh -c, the time limit, the exit trap (destructive-floor/FR-013)" \
+  || bad "SC-004: $bdm_c of $bdm_n mutants caught, want 48 of 48 (destructive-floor/FR-013)"
 
 # The fixture of part 24s, and its session records, go.
 git -C "$BDX_R" worktree remove --force "$BDX_W" 2>/dev/null; git -C "$BDX_R" worktree remove --force "$BDX_D" 2>/dev/null

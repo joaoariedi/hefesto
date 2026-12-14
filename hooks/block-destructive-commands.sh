@@ -20,6 +20,18 @@ set -euo pipefail
 # (recursive rm of /, home or a repository root; a forced push to a protected branch; mkfs; dd onto a device) is
 # refused in every session, prefix or not: the person runs those outside Claude Code.
 
+# Amendment A1 (HEF-75 verify round 1): every internal failure denies. Under set -u an unset HOME exited 1, and any
+# exit but 2 lets the command run — so every exit but 0 (allow) and 2 (deny) becomes a denial that names this hook.
+hook_failed() {
+  local s=$?
+  case "$s" in 0|2) return 0 ;; esac
+  echo "Blocked: block-destructive-commands.sh failed internally (exit $s), so the command is refused rather than let through. Report the exact command and this failure." >&2
+  exit 2
+}
+trap hook_failed EXIT
+# An unset HOME: the account's own home (tilde expansion reads the password database), else / — never a crash.
+if [ -z "${HOME:-}" ]; then HOME=~; case "$HOME" in /*) ;; *) HOME=/ ;; esac; fi
+
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LL_OK=""
 # An unreadable or broken library must not abort the hook (exit 1 = allow): it makes the kind `unknown` (FR-011).
@@ -76,6 +88,44 @@ deny_floor() {
   else worker_text floor; fi
   exit 2
 }
+
+# --- Amendment A1 (owner decision 2026-12-14): fail closed on text the hook cannot read reliably ------------------
+# Verify round 1 reproduced 12 bypasses, every one in the hand reading of shell text below (heredocs, quotes over
+# several lines, escaped quotes, backslash-newline, $( )). The parser is not extended to read them: a command that is
+# both HARD TEXT and FLOOR-SHAPED is refused as a floor command, in every session, prefix or not. The accepted cost:
+# a legitimate command mentioning a floor command inside hard text (a heredoc commit message naming `rm -rf /`) is
+# refused too, and the person runs it outside Claude Code.
+
+floor_shaped() { # RAW mentions, anywhere: rm with a recursive flag, mkfs, dd, or git push with a force/mirror option
+  # Quotes and backslashes are dropped first: "r"m, r\m and "-rf" are rm -rf to the shell.
+  local s="${RAW//[\"\'\\]/}" b='(^|[^A-Za-z0-9_.-])' e='([^A-Za-z0-9_.-]|$)' f='[[:space:]]'
+  [[ "$s" =~ ${b}rm${f}(.*${f})?-(-r[a-z]*|[a-zA-Z]*[rR][a-zA-Z]*) ]] && return 0
+  [[ "$s" =~ ${b}mkfs ]] && return 0
+  [[ "$s" =~ ${b}dd${e} ]] && return 0
+  [[ "$s" =~ ${b}git${e} ]] && [[ "$s" =~ ${b}push${e} ]] || return 1
+  [[ "$s" =~ ${f}(--force|--mirror|-[a-zA-Z]*f|[+][^[:space:]]) ]]
+}
+
+hard_text() { # RAW holds a heredoc, $( ), a backtick, a backslash-newline, an escaped quote, eval, sh -c, or a quote
+  # that does not close on the line it opens
+  case "$RAW" in *'<<'*|*'$('*|*'`'*|*$'\\\n'*|*'\"'*|*"\\'"*) return 0 ;; esac
+  [[ "$RAW" =~ (^|[^A-Za-z0-9_])eval([^A-Za-z0-9_]|$) ]] && return 0
+  [[ "$RAW" =~ (^|[^A-Za-z0-9_-])(ba|z|da|k)?sh[[:space:]]+-[a-zA-Z]*c ]] && return 0
+  printf '%s\n' "$RAW" | awk '{
+    q = ""; n = length($0)
+    for (i = 1; i <= n; i++) {
+      c = substr($0, i, 1)
+      if (q == "") { if (c == "\\") i++; else if (c == "\"" || c == "'\''") q = c }
+      else if (c == q) q = ""
+      else if (q == "\"" && c == "\\") i++
+    }
+    if (q != "") open = 1
+  } END { exit !open }'
+}
+
+if floor_shaped && hard_text; then
+  deny_floor "the command mentions a floor command (a recursive rm, mkfs, dd, or a forced or mirror git push) inside text the hook cannot read reliably (a heredoc, a quote over several lines, a backslash-newline, an escaped quote, \$( ), a backtick, eval, or sh -c)."
+fi
 
 # Heredoc bodies are data, but sed's quote-stripping below is line-based and cannot see a
 # quote span that crosses lines — so a commit-message heredoc mentioning "git reset --hard"
@@ -165,8 +215,11 @@ seg_words() {
   n=${#ws[@]}; [ "$n" -gt 0 ] || return 0
   # A closing ) or backtick glued to a word is dropped too: `(git push -f origin main)` pushes main, not "main)"
   # (verify review of HEF-75).
+  # Verify round 1: an unquoted backslash only escapes (\rm is rm, \/ is /), and a redirect glued to a word is not part
+  # of it (`git push -f origin main>/dev/null` pushes main); a word that IS a redirect (>f, 2>&1) is kept whole.
   for ((i = 0; i < n; i++)); do
-    w="${ws[$i]}"; while :; do case "$w" in *')'|*'`') w="${w%?}" ;; *) break ;; esac; done; ws[$i]="$w"
+    w="${ws[$i]//\\/}"; [[ "$w" =~ ^[0-9]*[\<\>] ]] || w="${w%%[<>]*}"
+    while :; do case "$w" in *')'|*'`') w="${w%?}" ;; *) break ;; esac; done; ws[$i]="$w"
   done
   i=0
   while [ "$i" -lt "$n" ]; do
@@ -193,11 +246,22 @@ seg_words() {
 
 # resolve_target <raw> <base> → RT: absolute, lexically normalised ("/" when empty). ~, $HOME, ${HOME} → home;
 # $PWD, ${PWD} → the working folder; $CLAUDE_PROJECT_DIR → the project folder; a trailing /* or / dropped.
+user_home() { # $1 a user name → that account's home folder, or nothing when it cannot be read
+  [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] || return 0
+  if [ "$1" = "$(id -un 2>/dev/null || true)" ]; then printf '%s\n' "$HOME"; return 0; fi
+  if command -v getent >/dev/null 2>&1; then getent passwd "$1" 2>/dev/null | cut -d: -f6 || true
+  elif command -v dscl >/dev/null 2>&1; then dscl . -read "/Users/$1" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p' || true; fi
+}
+
 resolve_target() {
-  local t="${1//$'\001'/ }" out="" part parts=()   # a quoted span's blanks come back (see NORM)
+  local t="${1//$'\001'/ }" out="" part parts=() u h   # a quoted span's blanks come back (see NORM)
   # shellcheck disable=SC2088  # the literal ~ the command text holds is matched here, then expanded by hand
   case "$t" in
     '~'|'~/'*) t="$HOME${t#\~}" ;;
+    '~+'|'~+/'*) t="$CWD${t#\~+}" ;;
+    '~'*) # ~user (verify round 1): that account's home; one the hook cannot read is taken as / — fail closed
+      u="${t#\~}"; u="${u%%/*}"; h="$(user_home "$u")"
+      if [ -n "$h" ]; then t="$h${t#\~"$u"}"; else t=/; fi ;;
     '$HOME'*) t="$HOME${t#\$HOME}" ;;
     '${HOME}'*) t="$HOME${t#\$\{HOME\}}" ;;
     '$PWD'*) t="$CWD${t#\$PWD}" ;;
@@ -205,6 +269,9 @@ resolve_target() {
     '$CLAUDE_PROJECT_DIR'*) t="$PROJ${t#\$CLAUDE_PROJECT_DIR}" ;;
     '${CLAUDE_PROJECT_DIR}'*) t="$PROJ${t#\$\{CLAUDE_PROJECT_DIR\}}" ;;
   esac
+  # A brace list is a glob for this reading (verify round 1: /{home,x} names /home): covers() matches globs. ?* and
+  # not *: a trailing /* is dropped below, and ./{dist,build} must not become the folder itself.
+  while [[ "$t" =~ ^(.*)\{([^{}]*)\}(.*)$ ]]; do t="${BASH_REMATCH[1]}?*${BASH_REMATCH[3]}"; done
   case "$t" in /*) ;; *) t="$2/$t" ;; esac
   # After the absolute decision: "/*" → "" → "/" below. Every trailing /, /* and /** goes, so /*/ and ~/*/ are
   # judged as / and ~ (HEF-75 review).
@@ -216,7 +283,21 @@ resolve_target() {
   RT="${out:-/}"
 }
 
-covers() { [ "$1" = / ] || [ "$1" = "$2" ] || case "$2/" in "$1"/*) true ;; *) false ;; esac; }  # $1 target, $2 protected path
+# glob_covers <target with * ? [> <protected path> → 0 when the glob matches that path or one of its ancestors
+# (verify round 1: /hom?/x and /h* named home). Not a glob → 1, and covers() reads it literally.
+glob_covers() {
+  case "$1" in *[*?[]*) ;; *) return 1 ;; esac
+  local a="$2"
+  while [ -n "$a" ]; do
+    # shellcheck disable=SC2053  # $1 is a glob on purpose
+    [[ "$a" == $1 ]] && return 0
+    [ "$a" = / ] && return 1
+    a="${a%/*}"; [ -n "$a" ] || a=/
+  done
+  return 1
+}
+
+covers() { [ "$1" = / ] || [ "$1" = "$2" ] || glob_covers "$1" "$2" || case "$2/" in "$1"/*) true ;; *) false ;; esac; }  # $1 target, $2 protected path
 
 phys_dir() { (cd -P "$1" 2>/dev/null && pwd -P) || true; }
 
@@ -312,12 +393,25 @@ current_branch() { [ -n "$LL_OK" ] || return 0; git -C "$1" branch --show-curren
 # push_args <segment> → PDIR (where the push runs) and PA (the words after `push`); exit 1 when it is not a git push
 push_args() {
   seg_words "$1"; [ "${SW[0]:-}" = git ] || return 1
-  local i=1 n=${#SW[@]} dir=""
+  local i=1 n=${#SW[@]} dir="" gd="" wt=""
+  # --git-dir/--work-tree name the repository too, and take a separate argument like -C (verify round 1: the argument
+  # was read as the subcommand, so `git --git-dir x push -f …` was no push at all)
   while [ "$i" -lt "$n" ]; do
-    case "${SW[$i]}" in -C) dir="${SW[$((i + 1))]:-}"; i=$((i + 2)) ;; -c) i=$((i + 2)) ;; -*) i=$((i + 1)) ;; *) break ;; esac
+    case "${SW[$i]}" in
+      -C) dir="${SW[$((i + 1))]:-}"; i=$((i + 2)) ;;
+      --git-dir) gd="${SW[$((i + 1))]:-}"; i=$((i + 2)) ;;
+      --work-tree) wt="${SW[$((i + 1))]:-}"; i=$((i + 2)) ;;
+      --git-dir=*) gd="${SW[$i]#*=}"; i=$((i + 1)) ;;
+      --work-tree=*) wt="${SW[$i]#*=}"; i=$((i + 1)) ;;
+      -c|--namespace|--config-env) i=$((i + 2)) ;;
+      -*) i=$((i + 1)) ;;
+      *) break ;;
+    esac
   done
   [ "${SW[$i]:-}" = push ] || return 1
   PDIR="$CWD"; [ -z "$dir" ] || { resolve_target "$dir" "$CWD"; PDIR="$RT"; }   # ~, $PWD, relative (HEF-75 review)
+  if [ -n "$wt" ]; then resolve_target "$wt" "$PDIR"; PDIR="$RT"
+  elif [ -n "$gd" ]; then resolve_target "$gd" "$PDIR"; PDIR="${RT%/.git}"; PDIR="${PDIR:-/}"; fi
   PA=(); [ $((i + 1)) -lt "$n" ] && PA=("${SW[@]:$((i + 1))}")
   return 0
 }
@@ -366,6 +460,10 @@ floor_push_segment() {
   done <<<"$dests"
   # Read once per folder: a command of many forced pushes must not spend 3 s per segment (spec D8, HEF-75 review)
   if [ "$PL_DIR" != "$PDIR" ]; then
+    # Verify round 1: two folders at 2 × 3 s each went past the hook's own 10 s limit — Claude Code's timeout, not a
+    # denial. A read that could end after 9 s is not started: refused, as a model that cannot be read is.
+    [ $((SECONDS + 2 * BOUND_S)) -le 9 ] \
+      || deny_floor "the branch model of $PDIR cannot be read within the hook's time limit — a forced push is refused until it can (one repository per command)."
     PL="$(protected_list "$PDIR")" || deny_floor "the branch model cannot be read (ledger.sh branches in $PDIR: its .claude/project-status.json branches) — a forced push is refused until it can."
     PL_DIR="$PDIR"
   fi
@@ -389,10 +487,15 @@ dd_dev_ok() { # $1 the part after /dev/ → 0 for the character devices dd may w
 
 floor_disk_segment() {
   seg_words "$1"
-  local c="${SW[0]:-}" w
+  local c="${SW[0]:-}" w p
   case "$c" in mkfs|mkfs.*) deny_floor "$c formats a device." ;; dd) ;; *) return 0 ;; esac
+  # of= is normalised first (verify round 1: of=//dev/sda and of=/./dev/sda were not /dev/), then its physical form
   for w in "${SW[@]:1}"; do
-    case "$w" in of=/dev/*) dd_dev_ok "${w#of=/dev/}" || deny_floor "dd onto the device ${w#of=}." ;; esac
+    case "$w" in of=*) ;; *) continue ;; esac
+    resolve_target "${w#of=}" "$CWD"; phys_path "$RT"
+    for p in "$RT" "$PP"; do
+      case "$p" in /dev/*) dd_dev_ok "${p#/dev/}" || deny_floor "dd onto the device ${w#of=}." ;; esac
+    done
   done
   return 0
 }
@@ -417,9 +520,27 @@ if [[ "$RAW" == *"CLAUDE_ALLOW_DESTRUCTIVE=1"* ]]; then
   if [ "$KIND" = interactive ]; then exit 0; fi
 fi
 
+# Amendment A1, no regression against dev: the checks also read the command exactly as dev's hook did (its heredoc
+# strip and its two sed passes, ab454b9), so whatever dev's hook denied this one denies. Verify round 1 measured the
+# gap: a worker's `git reset --hard` after a two-line quoted string was refused on dev and let through here.
+DEV_CMD=$(printf '%s\n' "$RAW" | awk '
+  h { if ($0 == term) h = 0; next }
+  match($0, /<<-?[[:space:]]*["'\'']?[A-Za-z_][A-Za-z0-9_]*/) {
+    term = substr($0, RSTART, RLENGTH)
+    sub(/<<-?[[:space:]]*["'\'']?/, "", term)
+    h = 1; print; next
+  }
+  { print }')
+DEV_NORM=$(printf '%s' "$DEV_CMD" | sed -E \
+  -e 's/"([^"[:space:]]*)"/\1/g' \
+  -e "s/'([^'[:space:]]*)'/\1/g" \
+  -e 's/"[^"]*"//g' \
+  -e "s/'[^']*'//g")
+DEV_SEGMENTS=$(printf '%s\n' "$DEV_NORM" | awk '{gsub(/[;&|]+/, "\n")} 1')
+
 while IFS= read -r seg; do
   check_git_segment "$seg"
   check_rm_segment "$seg"
-done <<<"$SEGMENTS"
+done <<<"$SEGMENTS"$'\n'"$DEV_SEGMENTS"
 
 exit 0

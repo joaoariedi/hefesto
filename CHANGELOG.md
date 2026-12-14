@@ -57,6 +57,12 @@ it is what caught the hand-bumped era:
 - The hook's reading of a command no longer loses live text: a backslash-newline continues the line, a here-string
   (`<<<`) is not a heredoc, a `<<-` terminator may be tab-indented, and quoted spans are read in one pass, so the
   apostrophe of a quoted `"don't"` no longer hides the commands after it. A quoted path with a space stays one word.
+- **Behaviour change: text the hook cannot read reliably fails closed (HEF-75 amendment A1).** A command that
+  mentions a floor command (a recursive `rm`, `mkfs`, `dd`, or a forced or mirror `git push`) inside a heredoc, a
+  quote over several lines, a backslash-newline, an escaped quote, `$( )`, a backtick, `eval` or `sh -c` is refused as
+  a floor command in every session. This includes a heredoc commit message that names such a command: commit it with
+  `git commit -F <file>`, or run it outside Claude Code. Every command the previous hook refused is still refused, and
+  an internal failure (an unset `HOME`, unreadable input) now refuses instead of letting the command through.
 - **Behaviour change:** `git push --mirror` is refused with or without `-f` (it overwrites every remote branch).
 - **Behaviour change:** `rm -rf ./*` is now denied like `rm -rf .`, `./` and `*` (with the prefix, a person's
   interactive session may still run it); it was not caught before.

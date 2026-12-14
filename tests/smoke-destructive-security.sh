@@ -50,7 +50,8 @@ printf 'not json at all\n' > "$bdx_sd/hef75-junk-0001.json"
 # bdx <person|worker> <sid|-> <cwd> <command> → BDX_RC, BDX_ERR. BDX_PROJ overrides CLAUDE_PROJECT_DIR (default: cwd);
 # BDX_HOOK overrides the hook (part 24m points it at a mutant).
 bdx() {
-  local e=(env -u HEFESTO_WORKER); [ "$1" = worker ] && e=(env HEFESTO_WORKER=1)
+  local e=(env); [ -z "${BDX_NOHOME:-}" ] || e+=(-u HOME)   # BDX_NOHOME=1: HOME unset (amendment A1)
+  if [ "$1" = worker ]; then e+=(HEFESTO_WORKER=1); else e+=(-u HEFESTO_WORKER); fi
   BDX_ERR="$(jq -n --arg c "$4" --arg s "$2" --arg d "$3" '{tool_input:{command:$c}, session_id:$s, cwd:$d}' \
     | "${e[@]}" CLAUDE_PROJECT_DIR="${BDX_PROJ:-$3}" bash "${BDX_HOOK:-$REPO/hooks/block-destructive-commands.sh}" 2>&1 >/dev/null)"
   BDX_RC=$?
@@ -187,7 +188,8 @@ bdr 2 person - "$BDX_R" "echo \"don't\"; $P rm -rf ~; echo \"can't\"" FR-004   #
 bdr 2 person - "$BDX_R" "echo \\\"; $P rm -rf ~; echo \\\"" FR-004               # escaped quotes
 bdr 2 worker - "$BDX_R" "cat <<<foo${NL}rm -rf ~" FR-004                  # a here-string is not a heredoc
 bdr 2 person - "$BDX_R" "cat <<-EOF${NL}${TB}body${NL}${TB}EOF${NL}$P rm -rf ~" FR-004
-bdr 0 person - "$BDX_R" "git commit -m \"\$(cat <<'EOF'${NL}never rm -rf / here${NL}EOF${NL})\"" FR-014
+# Amendment A1: a floor command named inside a heredoc is refused — the accepted cost (it passed before A1)
+bdr 2 person - "$BDX_R" "git commit -m \"\$(cat <<'EOF'${NL}never rm -rf / here${NL}EOF${NL})\"" FR-002
 bdx_sp="$bdx_t/sp ace/repo"; mkdir -p "$bdx_sp" && git -C "$bdx_sp" init -q
 BDX_PROJ="$bdx_sp" bdr 2 person - "$bdx_t" "$P rm -rf \"$bdx_sp\"" FR-005     # a quoted root with a space
 BDX_PROJ="$bdx_sp" bdr 2 worker - "$bdx_t" "rm -rf $bdx_t/sp\\ ace/repo" FR-005
@@ -235,6 +237,89 @@ BDX_HOOK="$bdx_two/block-destructive-commands.sh" bdr 2 person - "$BDX_R" \
   "git push -f origin a; git push -f origin b; git push -f origin c; $P git push -f origin release/1" FR-006
 [ $((SECONDS - bdx_s)) -lt 6 ] || { bad "destructive-floor/FR-006: four forced pushes took $((SECONDS - bdx_s)) s — the branch model is read per segment, not once (spec D8)"; bdx_fail=1; }
 [ "$bdx_fail" -eq 0 ] && ok "review round 1: backslash-newline, apostrophes and escaped quotes, here-strings and <<- bodies, a quoted root with a space, /*/ ~/*/ /** and --r, . and * standing in home, exec/nohup/command/time/else/if/while/env -u/nice/timeout/NAME=\$( command positions, --mirror without -f, --branches, wildcard refspecs, redirects and comments after the remote, @ and heads/, a \$( ) refspec, -uf, dd through /dev/shm/.., HEFESTO_WORKER=true, a worker's harmless prefix, an unreadable lane-lib.sh, the prefix's name in a worker's echo, and one ledger read for many pushes (destructive-floor/FR-001, FR-002, FR-004..FR-007a, FR-009, FR-011)"
+
+# --- Amendment A1: verify round 1's 12 reproduced bypasses, each refused (T030, T031, T033) -------------------------
+# destructive-floor/FR-002 destructive-floor/FR-004 destructive-floor/FR-005 destructive-floor/FR-006
+# destructive-floor/FR-007 destructive-floor/FR-011
+bdx_fail=0
+BDX_A1_HEREDOC="$P echo \"<<EOF\"${NL}rm -rf /"                                 # 1. an opener inside quotes
+BDX_A1_DELIM="$P cat <<'EO.F'${NL}x${NL}EO.F${NL}rm -rf ~${NL}EO"                 # 2. a delimiter read short
+BDX_A1_TWOLINE="echo \"a${NL}b\" ; git reset --hard ; echo \"c\""               # 3. dev's hook refused it (worker)
+BDX_A1_ESCQ="$P echo 'a\\'; rm -rf ~; echo '\\'"                                 # 4. \' (no escape in '…')
+BDX_A1_REDIR="$P git push -f origin main>/dev/null"                             # 5. a glued redirect
+BDX_A1_SUBST="$P rm -rf \"\$(echo /)\""                                          # 6. a quoted command substitution
+BDX_A1_GITDIR="$P git --git-dir $BDX_O/.git push -f origin hotfix/1"             # 7. --git-dir names the repository
+BDX_A1_DD="$P dd if=x of=//dev/sda"                                              # 8. //dev
+BDX_A1_TUSER="$P rm -rf ~$(id -un)"                                             # 9a. ~user
+BDX_A1_BSL="$P rm -rf \\/"                                                       # 9b. \/
+BDX_A1_GLOB="$P rm -rf ${HOME%?}?"                                               # 9c. a glob naming home
+BDX_A1_QUOTE="$P echo \"a${NL}b\" ; rm -rf ~ ; echo \"c\""                       # a quote over two lines
+BDX_A1_SHC="$P sh -c 'rm -rf ~'"
+bdr 2 person - "$BDX_R" "$BDX_A1_HEREDOC" FR-004
+bdr 2 person - "$BDX_R" "$BDX_A1_DELIM" FR-004
+bdr 2 worker - "$BDX_R" "$BDX_A1_TWOLINE" FR-002
+bdr 2 person - "$BDX_R" "$BDX_A1_ESCQ" FR-004
+bdr 2 person - "$BDX_R" "$BDX_A1_REDIR" FR-006
+bdr 2 person - "$BDX_R" "$BDX_A1_SUBST" FR-004
+bdr 2 person - "$BDX_R" "$BDX_A1_GITDIR" FR-006
+bdr 2 person - "$BDX_R" "$BDX_A1_DD" FR-007
+bdr 2 person - "$BDX_R" "$BDX_A1_TUSER" FR-004
+bdr 2 person - "$BDX_R" "$BDX_A1_BSL" FR-004
+bdr 2 person - "$BDX_R" "$BDX_A1_GLOB" FR-004
+bdr 2 person - "$BDX_R" "$BDX_A1_QUOTE" FR-004
+bdr 2 person - "$BDX_R" "$BDX_A1_SHC" FR-004
+for bdx_c in "eval 'rm -rf ~'" 'bash -c "git push -f origin main"' "git push \\${NL}-f origin feature/x" "rm -rf \`echo /tmp/x\`"; do
+  bdr 2 person - "$BDX_R" "$P $bdx_c" FR-002
+done
+bdr 2 worker - "$BDX_R" "$BDX_A1_SUBST" FR-002
+# 10. HOME unset: no crash into an allow (dev's hook refused here)
+BDX_NOHOME=1 bdr 2 worker - "$BDX_R" 'git reset --hard' FR-002
+BDX_NOHOME=1 bdr 2 person - "$BDX_R" "$P rm -rf ~" FR-004
+BDX_NOHOME=1 bdr 0 person - "$BDX_R" "$P rm -rf sub" FR-011
+# any internal failure denies: input jq cannot read
+bdx_e="$(printf 'not json\n' | env -u HEFESTO_WORKER bash "$REPO/hooks/block-destructive-commands.sh" 2>&1 >/dev/null)"; bdx_rc=$?
+{ [ "$bdx_rc" = 2 ] && grep -qF 'block-destructive-commands.sh failed internally' <<<"$bdx_e"; } \
+  || { bad "destructive-floor/FR-011: unreadable input must be refused naming the hook — got exit $bdx_rc: $bdx_e"; bdx_fail=1; }
+# 11. the time limit: three folders read at 2 s each — the third read is not started, and the hook ends inside 10 s
+bdx_three="$bdx_t/three"; mkdir -p "$bdx_three"
+cp "$REPO/hooks/block-destructive-commands.sh" "$REPO/hooks/lane-lib.sh" "$REPO/hooks/run-bounded.sh" "$bdx_three/"
+printf '#!/bin/bash\nsleep 2\necho %s\n' "'{\"protected\":[\"release/*\"]}'" > "$bdx_three/ledger.sh"
+BDX_A1_THREE="$P git push -f origin a; git -C $BDX_O push -f origin b; git -C $BDX_B push -f origin c"
+bdx_s=$SECONDS
+BDX_HOOK="$bdx_three/block-destructive-commands.sh" bdr 2 person - "$BDX_R" "$BDX_A1_THREE" FR-006
+[ $((SECONDS - bdx_s)) -lt 10 ] || { bad "destructive-floor/FR-006: three folders took $((SECONDS - bdx_s)) s — past the hook's 10 s limit"; bdx_fail=1; }
+# not floor-shaped: hard text is read as before, whatever its quoting
+for bdx_c in 'echo "$(date)"; rm -f x' "git commit -m \"a${NL}b\"" "cat <<'EOF'${NL}git push is fine${NL}EOF" 'git push origin "$(git branch --show-current)"'; do
+  bdr 0 person - "$BDX_R" "$bdx_c" FR-014
+done
+[ "$bdx_fail" -eq 0 ] && ok "amendment A1: a quoted heredoc opener, a short delimiter, a two-line quote (worker, as dev refused it), an escaped quote, a glued redirect, \$( ), --git-dir, //dev, ~user, \\/, a glob naming home, eval, sh -c and bash -c, a backtick, a backslash-newline flag — refused with the prefix; HOME unset and unreadable input refuse instead of crashing; a third folder's read past the time limit is refused inside 10 s; hard text with no floor command passes (destructive-floor/FR-002, FR-004..FR-007, FR-011, FR-014)"
+
+# --- Amendment A1: no regression against dev's hook (T032) ---------------------------------------------------------
+# destructive-floor/FR-002 destructive-floor/FR-014
+# dev's hook is the one HEF-75 replaces (last changed in ab454b9): whatever it refused, the branch refuses.
+bdx_fail=0; bdx_n=0
+bdx_dev="$bdx_t/dev-hook"; mkdir -p "$bdx_dev"
+if git -C "$REPO" show ab454b9b38f087d30529e1a6254326328f0448ca:hooks/block-destructive-commands.sh > "$bdx_dev/block-destructive-commands.sh" 2>/dev/null; then
+  BDX_CORPUS=('git push --force origin feature/x' 'git push origin +feature/x' 'git reset --hard' 'git branch -D x' 'git clean -fdx'
+    'rm -rf .' 'rm -rf /' 'git push -f --all origin' 'git push -f origin main' 'git push -f origin release/1.2' "$BDX_A1_TWOLINE" "$BDX_A1_HEREDOC" "$BDX_A1_ESCQ" "$BDX_A1_QUOTE"
+    "echo 'a${NL}b' ; git branch -D x ; echo 'c'" "git commit -m \"x${NL}y\" && git clean -fdx" "cat <<<foo${NL}git reset --hard"
+    "echo \"it's\" ; git reset --hard" 'rm -rf ~ # done' 'cd /tmp && rm -rf ~' 'rm -rf "$HOME"' 'git push --force origin main'
+    "rm -rf \\${NL}/" 'echo "don'"'"'t"; git reset --hard; echo "can'"'"'t"' 'git push origin +main' 'sudo rm -rf /')
+  for bdx_who in worker person; do
+    for bdx_p in "" "$P "; do
+      for bdx_c in "${BDX_CORPUS[@]}"; do
+        BDX_HOOK="$bdx_dev/block-destructive-commands.sh" bdx "$bdx_who" - "$BDX_R" "$bdx_p$bdx_c"; bdx_d=$BDX_RC
+        [ "$bdx_d" = 2 ] || continue
+        bdx_n=$((bdx_n + 1)); bdx "$bdx_who" - "$BDX_R" "$bdx_p$bdx_c"
+        [ "$BDX_RC" = 2 ] || { bad "destructive-floor/FR-014: dev's hook refuses '$bdx_p$bdx_c' ($bdx_who), the branch's exits $BDX_RC"; bdx_fail=1; }
+      done
+    done
+  done
+  [ "$bdx_n" -gt 20 ] || { bad "destructive-floor/FR-014: dev's hook refused only $bdx_n corpus commands — the comparison is vacuous"; bdx_fail=1; }
+  [ "$bdx_fail" -eq 0 ] && ok "amendment A1: every one of the $bdx_n corpus commands dev's hook refuses (worker and person, with and without the prefix) the branch refuses too (destructive-floor/FR-002, FR-014)"
+else
+  bad "destructive-floor/FR-014: dev's hook (ab454b9) is not in this clone's history — the no-regression part cannot run (fetch full history)"
+fi
 
 # --- SC-003: the denial text by who reads it (T015) -----------------------------------------------------------------
 # destructive-floor/FR-009 destructive-floor/FR-010
