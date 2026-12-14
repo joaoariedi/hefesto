@@ -35,8 +35,10 @@ Run `bash tests/smoke.sh` after each phase; the existing threads strip cases (`t
 - [x] T016 [P] [US4] [FR-012] `[Unreleased]` → Security: HEF-82 `CHANGELOG.md` owns: CHANGELOG.md
 
 ## Phase 4: Polish
-- [~] T017 [US5] [FR-011] SC-012: full `bash tests/smoke.sh` green on Linux; check the new part and changed code for bash 3.2 / BSD-only constructs (no `${x,,}`, no `declare -A`, no GNU-only flags); confirm every mutant M1..M11 (M7a/b, M10a/b, M12 if added) is reported caught `tests/smoke-prwatch-security.sh`
-- [ ] T018 [US5] Run `graphify update .` if `graphify-out/graph.json` exists; `/hefesto:hef.verify` maps FR-001..FR-013 to tests citing `ci-log-untrusted/FR-NNN` `tests/smoke-prwatch-security.sh`
+- [x] T017 [US5] [FR-011] SC-012: full `bash tests/smoke.sh` green on Linux; check the new part and changed code for bash 3.2 / BSD-only constructs (no `${x,,}`, no `declare -A`, no GNU-only flags); confirm every mutant M1..M11 (M7a/b, M10a/b, M12 if added) is reported caught `tests/smoke-prwatch-security.sh`
+- [~] T018 [US5] Run `graphify update .` if `graphify-out/graph.json` exists; `/hefesto:hef.verify` maps FR-001..FR-013 to tests citing `ci-log-untrusted/FR-NNN` `tests/smoke-prwatch-security.sh`
+  <!-- verify done: req-coverage 13/13 COVERED; `graphify update .` refused by the headless run's permission layer — run it by hand -->
+  <!-- M13 added in code review (NUL bytes kept); M12 caught on gawk -->
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
