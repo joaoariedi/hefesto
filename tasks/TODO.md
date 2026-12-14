@@ -951,6 +951,11 @@ This item tracks the work on the framework's board; the code lives in the UI's o
 - **Spend and flow:** from `ledger.sh metrics --json`.
 - **Voice input** for free-text answers, transcribed locally.
 
+**Order (owner decision 2026-12-14, report 21):** built in parallel with the queue, not after it. Work starts against
+a fixture ledger and the read commands that exist today (`ledger.sh list`, `show`, `metrics --json`, `actions`,
+`lanes`, the run's event file); HEF-73's new commands are adopted as they land. This replaces the sequence agreed on
+2026-12-12.
+
 **Later, each its own item:** signing from the browser; spoken status and a sound on a pending decision; a city view
 of the repository and its documents.
 
@@ -1120,6 +1125,12 @@ Owner decision 2026-12-12 (kind: improvement; after HEF-79). From report 20, sec
 - A rule whose example fails is reported with the example, and setup refuses to finish.
 - The suite's existing cases for these rules read the same table.
 
+**Added 2026-12-14:** the doctor and setup also detect permission rules written by an older version. One repository
+kept rules from two major versions back, pointing at plugin paths that no longer ran, so no signature command matched
+an ask rule and no dialog appeared; the person had to type each signature. The rules carry the version that wrote
+them; `/hefesto:hef.doctor` and the session-start hook say when it differs from the installed one and name the fix
+(re-run setup). Done when: rules stamped with an older version are reported with that message; a mutant for it.
+
 **Done when:**
 - Breaking one rule's pattern makes its own example fail at setup.
 - A person-only signature form is among the must-ask examples for every lane.
@@ -1142,3 +1153,81 @@ Owner decision 2026-12-12 (kind: feature; after HEF-80). From report 20, section
 - A rejected proposal is not offered again.
 - The pass has no write access outside the inbox.
 - Each rule has a mutant that is caught.
+
+## HEF-82 — a CI log is untrusted data by mechanism: the failed-log output is delimited like a review comment
+
+Owner decision 2026-12-12 (kind: security; built right after HEF-75). `hooks/pr-watch.sh` strips HTML comments from
+review and issue comments and wraps each in per-call nonce delimiters before a model reads it. `failed-log` does
+neither: it prints the tail of `gh run view --log-failed` raw. Only the prose of `commands/hef.babysit.md` says a CI
+log is data. A pull request from a fork, a test name or a dependency's output can put any text into a log, and the
+babysitter reads that text to write a fix.
+
+**Change:**
+- `pr-watch.sh failed-log` passes its tail through the same path as a comment body: HTML comments stripped, the
+  text wrapped in the per-call nonce delimiters with a label naming the run, and the header fields outside the
+  delimiters limited to the safe charset.
+- The log file's path is still printed first, outside the delimiters.
+- Any other place a worker is handed CI output (the checks fallback, a status context's description) goes through the
+  same path.
+- `commands/hef.babysit.md` says the delimiters are there and keeps its rule for what is doubtful inside them.
+
+**Done when:**
+- A fake CI log holding an HTML comment and a line that imitates the closing delimiter comes out with the comment
+  gone and inside one delimited block whose nonce the log's text could not have known.
+- The path line stays outside the block.
+- Each rule has a mutant that is caught, in a `*security*` test part.
+
+## HEF-83 — a reviewer from another vendor: one of the code review's finders may run on a declared foreign provider
+
+Owner decision 2026-12-12 (kind: feature; after HEF-76). The code review's finders and its verifier run on one
+vendor, on a tier that differs from the builder's. When a limit forces verify onto the builder's tier, the review is
+not independent (HEF-70 flags it). Planning already accepts foreign readers through `--via`, for providers the person
+declared under `providers` in the board config.
+
+**Change:**
+- `/hefesto:hef.review` in code mode and the verify stage accept `--via <provider>`, and a board may set
+  `orchestrate.review_via`. One finder lens then runs on that provider; the others and the verifier stay as they are.
+- A foreign finder's findings are data. They enter the same list the verifier works through, and a blocker counts
+  only when the verifier reproduces it, as for every finder.
+- Egress is the person's decision and is bounded: the provider receives the diff and the spec's requirement table,
+  never the repository, the ledger, the environment or a credential. It runs where planning's `--via` runs (never
+  inside a launched worker or a sandboxed shell), so on a board whose verify is a headless worker the foreign pass is
+  a separate step the orchestrator runs before the verdict.
+- With no provider declared, or the provider absent or failing, the review runs as today and says the foreign pass
+  did not run. It is never a reason for a FAIL.
+- Each verdict records which vendor and tier produced each finder's findings.
+
+**For the plan to bring to the owner (architecture and security choices):** what exactly leaves the machine; whether
+the foreign pass may run unattended under the autonomy grant; and which lens goes to the foreign provider.
+
+**Done when:**
+- With a fake provider declared, one lens's findings come from it and a reproduced one blocks; an unreproduced one
+  does not.
+- With the provider failing, the review completes and records that the foreign pass did not run.
+- The payload sent holds nothing outside the diff and the requirement table.
+- Each rule has a mutant that is caught, with the egress checks in a `*security*` test part.
+
+## HEF-84 — at the plan-review cap, a decision with nothing but mechanical changes open is the orchestrator's
+
+Owner decision 2026-12-14 (kind: improvement, autonomy). Plan review reached its round cap on nearly every recent
+item. Each time the last round's open changes were mechanical (a missing test row, a mutant, a wording fix), the
+answer was "apply the fixes, then approve", and it still went to the person: the autonomy classifier treats the cap's
+block as the person's call whatever is open ("the plan-review gate's block (its round cap) is the person's call").
+
+**Change:**
+- The plan-review round helper records, per round, whether the reviewer asked for a decision (`decision: yes|no`,
+  already written to `plan-review.md`) and which changes are required and which optional.
+- At the cap, when the last round's `decision` is `no` and the question carries no clarification marker and no
+  security or architecture tag, the classifier admits `answer <id> --by orchestrator` with exactly one of two fixed
+  answers: apply the last round's changes and approve, or approve the revision as it stands when the changes are
+  already applied. Any other text, or a `decision: yes` round, stays the person's.
+- The delegated answer is recorded with the round it relied on, and the merge moment shows that the plan was approved
+  at the cap by the orchestrator.
+- `docs/` says what stays the person's: any plan whose last round asked for a decision, and every plan of a
+  `vulnerability` or `incident` item.
+
+**Done when:**
+- A capped plan whose last round has `decision: no` is cleared by the orchestrator's fixed answer under the grant.
+- The same with `decision: yes`, with a clarification marker, or on a `vulnerability` item is refused and asked.
+- A free-text delegated answer is refused.
+- Each rule has a mutant that is caught, in a `*security*` test part.
