@@ -301,9 +301,13 @@ head_ "Destructive-command hook"
 # positive on commit messages or --force-with-lease gets the hook disabled, which is
 # worse than never shipping it).
 BDC="$REPO/hooks/block-destructive-commands.sh"
+# A throw-away repository with no board config (the default branch model), so the lease rows never depend on the real
+# checkout; the hook runs as in a person's session (env -u HEFESTO_WORKER: the suite may run inside a worker) — HEF-75.
+bdc_repo="$(cd "$(mktemp -d)" && pwd -P)"; git -C "$bdc_repo" init -q
 bdc_case() { # expected-exit command description
   local exp="$1" cmd="$2" desc="$3" rc=0
-  jq -n --arg c "$cmd" '{tool_input:{command:$c}}' | bash "$BDC" >/dev/null 2>&1 || rc=$?
+  jq -n --arg c "$cmd" --arg d "$bdc_repo" '{tool_input:{command:$c}, cwd:$d}' \
+    | env -u HEFESTO_WORKER CLAUDE_PROJECT_DIR="$bdc_repo" bash "$BDC" >/dev/null 2>&1 || rc=$?
   if [ "$rc" = "$exp" ]; then ok "$desc"
   else bad "$desc (want exit $exp, got $rc)"; fi
 }
@@ -313,7 +317,9 @@ bdc_case 2 'git branch -D feature/x'             "denies git branch -D"
 bdc_case 2 'git clean -fdx'                      "denies git clean -f"
 bdc_case 2 'rm -rf /'                            "denies rm -rf /"
 bdc_case 2 'cd /tmp && rm -rf ~'                 "denies rm -rf ~ behind a compound command"
-bdc_case 0 'git push --force-with-lease origin main' "allows --force-with-lease (the safe variant is not its own prefix's victim)"
+bdc_case 0 'git push --force-with-lease origin feature/x' "allows --force-with-lease to an unprotected branch (the safe variant is not its own prefix's victim)"
+# destructive-floor/FR-006 destructive-floor/FR-014: a lease to a protected branch is on the floor (spec D4, HEF-75)
+bdc_case 2 'git push --force-with-lease origin main' "denies --force-with-lease to main (a protected branch is on the floor)"
 # The denied token must sit MID-message: at message end the closing quote itself breaks
 # the word boundary, and the case passes even with quote-stripping deleted — a guard that
 # survived its own mutation test, which is exactly what this suite exists to prevent.
@@ -7175,6 +7181,8 @@ else printf '  \033[33mWARN\033[0m SC-018: the three driver parts took %s s, ove
 . "$REPO/tests/smoke-autonomy-r3.sh"         # part 21r3: review round 3 under Amendment A2 — push by basename, run-time remap, stall counters, symlinked questions (HEF-61)
 . "$REPO/tests/smoke-merge-gates.sh"         # part 23: the delta gates in a merge commit — the base's own file is not this commit's (HEF-68 merge-commit-delta-gates)
 . "$REPO/tests/smoke-lane-questions.sh"      # part 22: a lane's blocked human:* finish leaves its question in the ledger (#184)
+. "$REPO/tests/smoke-destructive-security.sh"      # part 24s: the destructive prefix is a person's, the floor is nobody's (HEF-75 destructive-floor)
+. "$REPO/tests/smoke-destructive-security-mut.sh"  # part 24m: the floor's mutants, then part 24s's fixture removed (HEF-75 destructive-floor)
 cnf_selftest                                   # HEF-60 item 8: the command-not-found scan proven on fixture parts (merge-forward-fixes FR-012)
 
 # 9.3.0: a plugin command resolves only as /hefesto:hef.<name> (code.claude.com/docs/en/plugins/components.md), so a

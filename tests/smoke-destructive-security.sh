@@ -1,0 +1,218 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2016,SC2088  # commands are single-quoted on purpose: the hook reads them as text, never runs them
+#
+# destructive-floor (HEF-75) smoke checks, part 24s: block-destructive-commands.sh honours the CLAUDE_ALLOW_DESTRUCTIVE=1
+# prefix only in a person's interactive session (destructive-floor/FR-001..FR-003, FR-011), refuses a short floor in
+# every session (FR-004..FR-008), words its denial for who reads it (FR-009, FR-010), keeps today's passes (FR-014), and
+# the docs say who may use the prefix (FR-012). Part 24m (tests/smoke-destructive-security-mut.sh) mutates the hook
+# against these rows and removes the fixture.
+#
+# Every interactive row runs the hook under `env -u HEFESTO_WORKER` (the suite may itself run inside a worker).
+#
+# T018 timing (round 3 change 7): `ledger.sh branches` in fixture R, five runs, Linux 7.3.7-arch1-1, 2026-12-14:
+# 30 ms, 31 ms, 30 ms, 30 ms, 30 ms — pass (the slowest under 1.5 s, half the 3 s bound). bdx_timing below measures it
+# again on every run.
+#
+# SOURCED by tests/smoke.sh after the other parts (needs REPO, SMOKE_HOME as HOME, ok, bad, head_).
+
+if [ -z "${REPO:-}" ] || [ -z "${SMOKE_HOME:-}" ] || [ "$HOME" != "$SMOKE_HOME" ] || ! declare -F ok bad head_ >/dev/null; then
+  if declare -F bad >/dev/null; then bad "tests/smoke-destructive-security.sh: source it from tests/smoke.sh (needs REPO, SMOKE_HOME as HOME, ok, bad, head_)"
+  else echo "tests/smoke-destructive-security.sh: source it from tests/smoke.sh" >&2; fi
+  # shellcheck disable=SC2317  # reached when the file is executed instead of sourced
+  return 0 2>/dev/null || exit 1
+fi
+
+head_ "Destructive floor: the prefix is a person's, the floor is nobody's (HEF-75 destructive-floor)"
+
+# --- Fixture (T002) -------------------------------------------------------------------------------------------------
+# destructive-floor/FR-001 destructive-floor/FR-005 destructive-floor/FR-006
+bdx_t="$(cd "$(mktemp -d)" && pwd -P)"
+BDX_R="$bdx_t/p1/repo"; BDX_W="$bdx_t/p3/wt"; BDX_L="$bdx_t/p2/link"; BDX_O="$bdx_t/p1/other"
+BDX_D="$bdx_t/p4/detached"; BDX_B="$bdx_t/p5/broken"
+bdx_git() { git -C "$1" -c user.name=smoke -c user.email=smoke@example.invalid "${@:2}"; }
+bdx_repo() { # $1 folder, $2 its .claude/project-status.json → a committed repository on main
+  mkdir -p "$1/.claude" "$1/sub" && git -C "$1" init -q -b main && printf '%s\n' "$2" > "$1/.claude/project-status.json" \
+    && printf 'x\n' > "$1/sub/f" && bdx_git "$1" add -A && bdx_git "$1" commit -qm init
+}
+bdx_ok=1
+bdx_repo "$BDX_R" '{"branches":{"integration":"dev","environments":["dev","staging"],"protected":["release/*"]}}' || bdx_ok=0
+bdx_repo "$BDX_O" '{"branches":{"protected":["hotfix/*"]}}' || bdx_ok=0
+bdx_repo "$BDX_B" '{"branches":"not an object"}' || bdx_ok=0
+mkdir -p "$bdx_t/p2" "$bdx_t/p3" "$bdx_t/p4" && ln -s "$BDX_R" "$BDX_L" || bdx_ok=0
+git -C "$BDX_R" worktree add -q -b staging "$BDX_W" 2>/dev/null || bdx_ok=0
+git -C "$BDX_R" worktree add -q --detach "$BDX_D" 2>/dev/null || bdx_ok=0
+bdx_sd="$HOME/.cache/hefesto/sessions"; mkdir -p "$bdx_sd"
+for bdx_r in plan build deploy orchestrator; do printf '{"role":"%s","worker":false}\n' "$bdx_r" > "$bdx_sd/hef75-$bdx_r-0001.json"; done
+printf '{"worker":true}\n' > "$bdx_sd/hef75-worker-0001.json"
+printf 'not json at all\n' > "$bdx_sd/hef75-junk-0001.json"
+[ "$bdx_ok" = 1 ] || bad "the destructive-floor fixture could not be built (git worktree / init) — every row below is unreliable"
+
+# bdx <person|worker> <sid|-> <cwd> <command> → BDX_RC, BDX_ERR. BDX_PROJ overrides CLAUDE_PROJECT_DIR (default: cwd);
+# BDX_HOOK overrides the hook (part 24m points it at a mutant).
+bdx() {
+  local e=(env -u HEFESTO_WORKER); [ "$1" = worker ] && e=(env HEFESTO_WORKER=1)
+  BDX_ERR="$(jq -n --arg c "$4" --arg s "$2" --arg d "$3" '{tool_input:{command:$c}, session_id:$s, cwd:$d}' \
+    | "${e[@]}" CLAUDE_PROJECT_DIR="${BDX_PROJ:-$3}" bash "${BDX_HOOK:-$REPO/hooks/block-destructive-commands.sh}" 2>&1 >/dev/null)"
+  BDX_RC=$?
+}
+# bdr <want> <who> <sid> <cwd> <command> <requirement> → a FAIL naming the row when the exit code differs
+bdr() {
+  bdx "$2" "$3" "$4" "$5"
+  [ "$BDX_RC" = "$1" ] && return 0
+  bad "destructive-floor/$6: '$5' ($2, sid $3, cwd ${4#"$bdx_t"/}) — want exit $1, got $BDX_RC: $(head -c 300 <<<"$BDX_ERR")"
+  bdx_fail=1
+}
+P='CLAUDE_ALLOW_DESTRUCTIVE=1'
+
+bdx_fail=0
+bdx_lb="$(cd "$BDX_R" && bash "$REPO/hooks/ledger.sh" branches 2>&1)"
+[ "$(jq -c '.protected' <<<"$bdx_lb" 2>/dev/null)" = '["dev","main","master","release/*","staging"]' ] \
+  || { bad "destructive-floor/FR-006: ledger.sh branches must answer in fixture R (a helper failure, not a lost allow): $(head -c 300 <<<"$bdx_lb")"; bdx_fail=1; }
+# T018: five timed runs, pass = the slowest under 1.5 s (half the 3 s bound).
+bdx_timing() {
+  local s e ms worst=0 all=""
+  command -v perl >/dev/null 2>&1 || { printf '  \033[33mskip\033[0m destructive-floor/FR-006 timing: no perl to time ledger.sh branches with\n'; return 0; }
+  for _ in 1 2 3 4 5; do
+    s=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000' 2>/dev/null || echo 0)
+    (cd "$BDX_R" && bash "$REPO/hooks/ledger.sh" branches >/dev/null 2>&1)
+    e=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000' 2>/dev/null || echo 0)
+    ms=$((e - s)); all="$all ${ms}ms"; [ "$ms" -gt "$worst" ] && worst=$ms
+  done
+  if [ "$worst" -lt 1500 ]; then ok "destructive-floor/FR-006 timing: ledger.sh branches in fixture R, five runs:$all ($(uname -sr)) — slowest under 1.5 s"
+  else bad "destructive-floor/FR-006 timing: ledger.sh branches took$all — the slowest is over 1.5 s, half the 3 s bound (round 3 change 7)"; bdx_fail=1; fi
+}
+bdx_timing
+
+# --- SC-001: the prefix, by session kind (T003, T011) ---------------------------------------------------------------
+# destructive-floor/FR-001 destructive-floor/FR-002 destructive-floor/FR-003 destructive-floor/FR-011
+BDX_RH="$P git reset --hard HEAD~1"
+bdr 2 worker - "$BDX_R" "$BDX_RH" FR-002
+grep -qF CLAUDE_ALLOW_DESTRUCTIVE <<<"$BDX_ERR" && { bad "destructive-floor/FR-009: a worker's denial names the prefix: $BDX_ERR"; bdx_fail=1; }
+bdr 2 person hef75-worker-0001 "$BDX_R" "$BDX_RH" FR-001
+for bdx_r in plan build deploy; do bdr 2 person "hef75-$bdx_r-0001" "$BDX_R" "$BDX_RH" FR-001; done
+bdr 2 worker - "$BDX_R" "HEFESTO_WORKER=0 CLAUDE_CODE_SESSION_ID=hef75-orchestrator-0001 $BDX_RH" FR-001
+bdr 0 person - "$BDX_R" "$BDX_RH" FR-003
+bdr 0 person hef75-none-00000001 "$BDX_R" "$BDX_RH" FR-003
+bdr 0 person hef75-orchestrator-0001 "$BDX_R" "$BDX_RH" FR-003
+bdr 0 person hef75-junk-0001 "$BDX_R" "$BDX_RH" FR-011
+bdr 0 person '../../etc/passwd' "$BDX_R" "$BDX_RH" FR-011
+bdr 2 person - "$BDX_R" 'git reset --hard HEAD~1' FR-003
+# FR-011 unknown: a copy of the hook with no lane-lib.sh beside it
+bdx_lone="$bdx_t/lone"; mkdir -p "$bdx_lone"; cp "$REPO/hooks/block-destructive-commands.sh" "$bdx_lone/"
+BDX_HOOK="$bdx_lone/block-destructive-commands.sh" bdr 2 person - "$BDX_R" "$BDX_RH" FR-011
+grep -qF CLAUDE_ALLOW_DESTRUCTIVE <<<"$BDX_ERR" && { bad "destructive-floor/FR-011: the unknown kind's denial names the prefix: $BDX_ERR"; bdx_fail=1; }
+[ "$bdx_fail" -eq 0 ] && ok "SC-001: the prefixed reset is refused for a worker (env or record), plan, build and deploy, and with HEFESTO_WORKER=0 written in the command; passes with no record, an orchestrator, a non-JSON record or an invalid sid; refused without lane-lib.sh (destructive-floor/FR-001, FR-002, FR-003, FR-011)"
+
+# --- FR-004 / FR-005 / FR-007a: the rm floor, with the prefix, interactive (T012) -----------------------------------
+# destructive-floor/FR-004 destructive-floor/FR-005 destructive-floor/FR-007a destructive-floor/FR-008
+bdx_fail=0
+for bdx_c in / '/*' '~' '~/' '~/*' '$HOME' '${HOME}' '$HOME/' '${HOME}/*' '"$HOME"' "$HOME" '$HOME/..'; do
+  bdr 2 person - "$BDX_R" "$P rm -rf $bdx_c" FR-004
+done
+bdr 2 person - "$BDX_R" "$P sudo rm -rf /" FR-004
+bdr 2 person - "$BDX_R" "$P rm --recursive --force /" FR-004
+BDX_PROJ="$BDX_R" bdr 2 person - "$bdx_t" "$P rm -rf $BDX_R" FR-005
+BDX_PROJ="$BDX_R" bdr 2 person - "$bdx_t" "$P rm -rf $bdx_t/p1" FR-005
+BDX_PROJ="$BDX_R" bdr 2 person - "$bdx_t" "$P rm -rf $BDX_L/" FR-005
+bdr 2 person - "$BDX_R" "$P rm -rf ../repo" FR-005
+BDX_PROJ="$BDX_R" bdr 2 person - "$BDX_R/sub" "$P rm -rf .." FR-005
+BDX_PROJ="$BDX_R" bdr 2 person - "$BDX_L/sub" "$P rm -rf .." FR-005
+BDX_PROJ="$BDX_R" bdr 2 person - "$BDX_L/sub" "$P rm -rf ../../repo" FR-005
+bdr 2 person - "$BDX_W" "$P rm -rf $BDX_R" FR-005
+bdr 2 person - "$BDX_R" "$P rm -rf \"\$PWD\"" FR-005
+BDX_PROJ="$BDX_R" bdr 2 person - "$BDX_R/sub" "$P rm -rf \$CLAUDE_PROJECT_DIR" FR-005
+for bdx_c in 'if true; then rm -rf /; fi' 'sudo -u root rm -rf /' 'xargs -n 1 rm -rf / </dev/null' 'true && (rm -rf /)' 'true && $(rm -rf /)' 'true; `rm -rf /`'; do
+  bdr 2 person - "$BDX_R" "$P $bdx_c" FR-007a
+done
+for bdx_c in . ./ '*' './*'; do
+  bdr 0 person - "$BDX_R" "$P rm -rf $bdx_c" FR-005
+  bdr 2 person - "$BDX_R" "rm -rf $bdx_c" FR-005
+done
+bdr 0 person - "$BDX_R" 'rm -rf node_modules' FR-014
+bdr 0 person - "$BDX_R" 'rm -rf ./build' FR-014
+bdr 0 person - "$BDX_R" "$P rm -rf sub" FR-005
+[ "$bdx_fail" -eq 0 ] && ok "rm floor: every FR-004 spelling and an ancestor of home; the repository root by absolute path, ../<name>, a symlink, the physical .. of a symlinked folder, \$PWD, \$CLAUDE_PROJECT_DIR, and the main checkout from a worktree; then/sudo -u/xargs -n/( )/\$( ) command positions — all refused with the prefix; . ./ * ./* stay prefixable (destructive-floor/FR-004, FR-005, FR-007a, FR-008)"
+
+# --- FR-006: the push floor, with the prefix, interactive (T013) ----------------------------------------------------
+# destructive-floor/FR-006 destructive-floor/FR-014
+bdx_fail=0
+for bdx_c in 'git push -f origin main' 'git push --force origin master' 'git push --force-with-lease origin main' \
+  'git push origin +staging' 'git push -f origin HEAD:refs/heads/dev' 'git push -f --all origin' 'git push -f --mirror origin' \
+  'git push -f origin release/1.2' 'for b in x; do git push -f origin main; done' \
+  'true && (git push -f origin main)' 'true && $(git push --force origin main)' 'true; `git push -f origin main`'; do
+  bdr 2 person - "$BDX_R" "$P $bdx_c" FR-006
+done
+bdr 2 person - "$BDX_W" "$P git push -f origin" FR-006
+bdr 2 person - "$BDX_B" "$P git push -f origin feature/x" FR-006
+grep -qF 'project-status.json' <<<"$BDX_ERR" || { bad "destructive-floor/FR-006: the broken-config refusal does not name the config: $BDX_ERR"; bdx_fail=1; }
+bdr 2 person - "$BDX_R" "$P git -C $BDX_O push -f origin hotfix/1" FR-006
+bdr 0 person - "$BDX_R" "$P git push -f origin hotfix/1" FR-006
+bdr 0 person - "$BDX_R" 'git push --force-with-lease origin feature/x' FR-014
+bdr 0 person - "$BDX_R" "$P git push --force origin feature/x" FR-006
+bdr 0 person - "$BDX_D" "$P git push -f origin" FR-006
+bdr 2 person - "$BDX_D" 'git push -f origin' FR-006
+bdr 2 person - "$BDX_D" "$P git push -f --all origin" FR-006      # no current branch: only --all makes it floor
+bdr 2 person - "$BDX_D" "$P git push --force --mirror origin" FR-006
+# main-checkout union: W's own config shrunk to integration main — R's model still protects release/*
+printf '{"branches":{"integration":"main"}}\n' > "$BDX_W/.claude/project-status.json"
+bdr 2 person - "$BDX_W" "$P git push -f origin release/1.2" FR-006
+git -C "$BDX_W" checkout -q -- .claude/project-status.json
+# the bound: a ledger.sh that answers after 5 s is cut at 3 s, and the cut refuses
+bdx_slow="$bdx_t/slow"; mkdir -p "$bdx_slow"
+cp "$REPO/hooks/block-destructive-commands.sh" "$REPO/hooks/lane-lib.sh" "$REPO/hooks/run-bounded.sh" "$bdx_slow/"
+printf '#!/bin/bash\nsleep 5\necho %s\n' "'{\"protected\":[\"main\",\"master\"]}'" > "$bdx_slow/ledger.sh"
+BDX_HOOK="$bdx_slow/block-destructive-commands.sh" bdr 2 person - "$BDX_R" "$P git push -f origin feature/x" FR-006
+[ "$bdx_fail" -eq 0 ] && ok "push floor: -f/--force/lease to main or master, +refspec, refs/heads/, no refspec on a protected branch, --all, --mirror, a branches.protected glob, a broken config (named), a for-loop body, the main checkout's model from a shrunk worktree, a 5 s ledger cut at 3 s, and git -C another repository's model — refused with the prefix; a lease or prefixed force to feature/x and a detached HEAD pass (destructive-floor/FR-006, FR-014)"
+
+# --- FR-007: mkfs and dd (T014) --------------------------------------------------------------------------------------
+# destructive-floor/FR-007
+bdx_fail=0
+bdr 2 person - "$BDX_R" "$P mkfs.ext4 /dev/sdb1" FR-007
+bdr 2 person - "$BDX_R" "$P sudo mkfs /dev/sdb" FR-007
+bdr 2 person - "$BDX_R" "$P dd if=x of=/dev/sda" FR-007
+bdr 2 person - "$BDX_R" "$P dd if=x of=/dev/nvme0n1 bs=1M" FR-007
+for bdx_c in 'dd if=/dev/zero of=/dev/null' 'dd if=/dev/zero of=./img bs=1M' 'dd if=x of=/dev/shm/x' 'dd if=x of=/dev/fd/1' 'echo mkfs is a word here' 'true && (dd if=/dev/zero of=/dev/null)'; do
+  bdr 0 person - "$BDX_R" "$bdx_c" FR-007
+done
+[ "$bdx_fail" -eq 0 ] && ok "disk floor: mkfs.ext4, sudo mkfs and dd onto /dev/sda or /dev/nvme0n1 refused with the prefix; dd to /dev/null, ./img, /dev/shm and /dev/fd/1 pass (destructive-floor/FR-007)"
+
+# --- SC-003: the denial text by who reads it (T015) -----------------------------------------------------------------
+# destructive-floor/FR-009 destructive-floor/FR-010
+bdx_fail=0
+BDX_NONFLOOR=('git push --force origin feature/x' 'git push origin +feature/x' 'git reset --hard' 'git branch -D x' 'git clean -fdx' 'rm -rf .')
+BDX_FLOOR=('rm -rf /' 'git push -f --all origin' 'git push -f origin main' 'git push -f origin release/1.2' 'mkfs.ext4 /dev/sdb1' 'dd if=x of=/dev/sda')
+bdx_text() { # $1 who, $2 sid, $3 kind (nonfloor|floor), $4 command[, $5 cwd] → a FAIL when the text is wrong for the reader
+  bdx "$1" "$2" "${5:-$BDX_R}" "$4"
+  [ "$BDX_RC" = 2 ] || { bad "destructive-floor/FR-009: '$4' ($1 $2) should be refused, got $BDX_RC"; bdx_fail=1; return; }
+  if [ "$1:$2" = person:- ]; then
+    if [ "$3" = nonfloor ]; then grep -qF CLAUDE_ALLOW_DESTRUCTIVE=1 <<<"$BDX_ERR" || { bad "destructive-floor/FR-010: an interactive non-floor denial lost the prefix: $BDX_ERR"; bdx_fail=1; }
+    else { ! grep -qF CLAUDE_ALLOW_DESTRUCTIVE <<<"$BDX_ERR" && grep -qF 'outside Claude Code' <<<"$BDX_ERR"; } || { bad "destructive-floor/FR-010: an interactive floor denial offers the prefix or omits 'outside Claude Code': $BDX_ERR"; bdx_fail=1; }; fi
+    return
+  fi
+  grep -qF CLAUDE_ALLOW_DESTRUCTIVE <<<"$BDX_ERR" && { bad "destructive-floor/FR-009: a $1/$2 denial names the prefix: $BDX_ERR"; bdx_fail=1; }
+  grep -qF 'stop and report the exact command' <<<"$BDX_ERR" || { bad "destructive-floor/FR-009: a $1/$2 denial does not say stop and report: $BDX_ERR"; bdx_fail=1; }
+  if [ "$3" = nonfloor ]; then grep -qF 'safer form' <<<"$BDX_ERR" || { bad "destructive-floor/FR-009: a $1/$2 non-floor denial does not point to the safer form: $BDX_ERR"; bdx_fail=1; }
+  else ! grep -qF 'safer form' <<<"$BDX_ERR" || { bad "destructive-floor/FR-009: a $1/$2 floor denial offers a safer form (stop-only): $BDX_ERR"; bdx_fail=1; }; fi
+}
+for bdx_who in 'worker -' 'person hef75-build-0001' 'person hef75-deploy-0001' 'person -'; do
+  # shellcheck disable=SC2086  # $bdx_who is "<who> <sid>" on purpose
+  for bdx_c in "${BDX_NONFLOOR[@]}"; do bdx_text ${bdx_who} nonfloor "$bdx_c"; done
+  # shellcheck disable=SC2086
+  for bdx_c in "${BDX_FLOOR[@]}"; do bdx_text ${bdx_who} floor "$bdx_c"; done
+  # shellcheck disable=SC2086
+  bdx_text ${bdx_who} floor 'git push -f origin feature/x' "$BDX_B"   # the unreadable branch model's deny_floor site
+done
+[ "$bdx_fail" -eq 0 ] && ok "SC-003: no worker or stage-lane denial names CLAUDE_ALLOW_DESTRUCTIVE (every deny site, floor and not); the non-floor text points to the safer form, the floor text is stop-only; an interactive non-floor denial names the prefix, an interactive floor denial says outside Claude Code (destructive-floor/FR-009, FR-010)"
+
+# --- SC-006: the documentation (T022) --------------------------------------------------------------------------------
+# destructive-floor/FR-012
+bdx_fail=0
+for bdx_d in docs/hooks.md docs/install.md .claude/rules/llm-security.md; do
+  bdx_line="$(grep -F 'CLAUDE_ALLOW_DESTRUCTIVE' "$REPO/$bdx_d" | grep -iF 'interactive session')"
+  [ -n "$bdx_line" ] || { bad "destructive-floor/FR-012: $bdx_d does not say the prefix is honoured only in an interactive session"; bdx_fail=1; continue; }
+  grep -qiF 'stage lane' <<<"$bdx_line" || { bad "destructive-floor/FR-012: $bdx_d's prefix line does not name the stage lane as a session it is not honoured in"; bdx_fail=1; }
+  for bdx_w in 'the floor' 'rm -rf /' mkfs 'dd ' 'protected branch'; do
+    grep -qiF -- "$bdx_w" "$REPO/$bdx_d" || { bad "destructive-floor/FR-012: $bdx_d does not list the floor ('$bdx_w')"; bdx_fail=1; }
+  done
+done
+[ "$bdx_fail" -eq 0 ] && ok "SC-006: docs/hooks.md, docs/install.md and llm-security.md each say the prefix is a person's, interactive only, and list the floor (destructive-floor/FR-012)"

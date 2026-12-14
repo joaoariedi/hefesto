@@ -37,6 +37,26 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+### Security
+
+- **The `CLAUDE_ALLOW_DESTRUCTIVE=1` prefix is honoured only in a person's interactive session (HEF-75).**
+  `block-destructive-commands.sh` reads the session kind from its own environment (`HEFESTO_WORKER`) and hefesto's
+  session record, never from the command text. In a headless worker or a stage lane (`plan`, `build`, `deploy`),
+  which could type the prefix from injected text, the prefix is ignored, and the denial no longer names it: it
+  points to the safer form, or says to stop and report the command.
+- **A floor no session lifts (HEF-75).** These commands are refused in every session, with or without the prefix.
+  The person runs them in a terminal outside Claude Code:
+  - a recursive `rm` of `/`, the home folder, a repository root (the main checkout too, from a worktree), or an
+    ancestor of one;
+  - a forced push (`-f`, `--force`, `--force-with-lease`, `+refspec`, `--all`, `--mirror`) to a protected branch:
+    `main`, `master`, and what `ledger.sh branches` protects, in the pushed repository and its main checkout. A
+    branch model that cannot be read refuses every forced push;
+  - `mkfs`, and `dd` onto a device under `/dev/`.
+- **Behaviour change:** a `--force-with-lease` push to a protected branch is no longer allowed from a session
+  (spec D4). A lease to an unprotected branch still passes.
+- **Behaviour change:** `rm -rf ./*` is now denied like `rm -rf .`, `./` and `*` (with the prefix, a person's
+  interactive session may still run it); it was not caught before.
+
 ## [11.0.0] - 2026-12-12
 
 **Merge checks now judge the pull request's own code, auto-merge is granted per repo, and a person can re-file an entry registered under the wrong repo.**

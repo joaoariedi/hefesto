@@ -144,6 +144,12 @@ for the OS sandbox below, the boundary the hooks cannot be.
 
 #### Turn on the sandbox
 
+`block-destructive-commands.sh` has a bypass, the `CLAUDE_ALLOW_DESTRUCTIVE=1` prefix, honoured only in a person's interactive session, never a headless worker or a stage lane.
+A worker could type it from injected text, so there the prefix is ignored, and the denial does not mention it.
+The floor is refused in every session, with or without the prefix: `rm -rf /`, the home folder, a
+repository root or an ancestor of one; a forced push (lease included) to a protected branch; `mkfs`; and `dd `
+onto a device. The person runs those in a terminal outside Claude Code.
+
 The hooks are string matchers. `block-destructive-commands.sh` denies `git push --force` in every
 spelling it can see — but Claude Code's own documentation says a Bash deny rule *"isn't a security
 boundary"*: `sh -c "git push --force"` and `/usr/bin/git reset --hard` compose around any pattern.

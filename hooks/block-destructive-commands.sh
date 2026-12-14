@@ -13,21 +13,63 @@ set -euo pipefail
 # obvious form. It is not a sandbox — a determined adversary can compose around a string
 # match (bash -c, variables). That evasion is visible in the transcript, which is the
 # same auditability bet CLAUDE_SKIP_VERIFY_GATE makes.
+#
+# HEF-75 (destructive-floor): the CLAUDE_ALLOW_DESTRUCTIVE=1 prefix is a PERSON's bypass, honoured only in an
+# interactive session — a headless worker or a stage lane that read injected text could type it itself. The session
+# kind comes from the hook's own environment and hefesto's session record, never from the command. A short floor
+# (recursive rm of /, home or a repository root; a forced push to a protected branch; mkfs; dd onto a device) is
+# refused in every session, prefix or not: the person runs those outside Claude Code.
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LL_OK=""
+if [ -f "$HERE/lane-lib.sh" ]; then
+  # shellcheck source=hooks/lane-lib.sh
+  . "$HERE/lane-lib.sh"; hef_git_neutral; LL_OK=1   # git here ignores core.fsmonitor/hooksPath (lane-lib.sh)
+fi
 
 INPUT=$(cat)
-CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
+# One jq read: the working folder on the first line (newlines dropped), then ":" and the command — the ":" keeps an
+# empty command from being read as the folder once $( ) has dropped the trailing newline.
+READ=$(echo "$INPUT" | jq -r '(.cwd // "" | gsub("\n"; "")) + "\n:" + (.tool_input.command // "")')
+CWD="${READ%%$'\n'*}"; CMD="${READ#*$'\n'}"; CMD="${CMD#:}"
 [ -z "$CMD" ] && exit 0
+CWD="${CWD:-$PWD}"; PROJ="${CLAUDE_PROJECT_DIR:-$CWD}"
+RAW="$CMD"
 
-# Visible, auditable bypass for when the USER explicitly requested the command — the
-# "explicit user request" clause of llm-security.md, made mechanical. The prefix lives in
-# the command string, so using it is always on the record. Mirrors CLAUDE_SKIP_VERIFY_GATE.
-if [[ "$CMD" == *"CLAUDE_ALLOW_DESTRUCTIVE=1"* ]]; then
-  exit 0
-fi
+KIND=""
+set_kind() { # sets KIND once: interactive | worker | stage-lane | unknown (main shell — never in $( ), the cache would be lost)
+  [ -n "$KIND" ] && return 0
+  if [ -n "${HEFESTO_WORKER:-}" ] && [ "$HEFESTO_WORKER" != 0 ]; then KIND=worker
+  elif [ -z "$LL_OK" ]; then KIND=unknown
+  else
+    local sid f; sid="$(jq -r '.session_id // empty' <<<"$INPUT" 2>/dev/null || true)"; f="$(session_file "$sid")"
+    if valid_sid "$sid" && [ -f "$f" ]; then
+      case "$(jq -r 'if .worker == true then "worker" else (.role // "") end' "$f" 2>/dev/null || true)" in
+        worker) KIND=worker ;; plan|build|deploy) KIND=stage-lane ;; *) KIND=interactive ;; esac
+    else KIND=interactive; fi
+  fi
+}
+
+worker_text() { # $1 nonfloor | floor — never names the prefix, never offers a bypass (FR-009)
+  [ "$1" = nonfloor ] && echo "If the line above names a safer form (for example --force-with-lease to an unprotected branch, or git stash), use it. Otherwise:" >&2
+  echo "This command is the person's to run, not this session's (block-destructive-commands.sh). Do not retry it in another spelling: stop and report the exact command in your result." >&2
+}
 
 deny() {
   echo "Blocked: $1" >&2
-  echo "This is a hard denial (block-destructive-commands.sh). If the user explicitly asked for this exact command, re-run it prefixed with CLAUDE_ALLOW_DESTRUCTIVE=1 — the bypass stays visible in the transcript. Otherwise ask the user first." >&2
+  set_kind
+  if [ "$KIND" = interactive ]; then
+    echo "This is a hard denial (block-destructive-commands.sh). If the user explicitly asked for this exact command, re-run it prefixed with CLAUDE_ALLOW_DESTRUCTIVE=1 — the bypass stays visible in the transcript. Otherwise ask the user first." >&2
+  else worker_text nonfloor; fi
+  exit 2
+}
+
+deny_floor() {
+  echo "Blocked (floor): $1" >&2
+  set_kind
+  if [ "$KIND" = interactive ]; then
+    echo "This command is on the floor (block-destructive-commands.sh): refused in every session, with no bypass. If the person wants it, they run it in a terminal outside Claude Code." >&2
+  else worker_text floor; fi
   exit 2
 }
 
@@ -65,10 +107,10 @@ check_git_segment() {
     # the safe form is denied by its own prefix. `+refspec` is force-push in disguise.
     local no_lease="${seg//--force-with-lease/}"
     if has_word "$no_lease" "-f" || has_word "$no_lease" "--force"; then
-      deny "'git push --force' rewrites remote history. Use --force-with-lease, or get explicit user approval."
+      deny "'git push --force' rewrites remote history. Use --force-with-lease to an unprotected branch, or get explicit user approval."
     fi
     if [[ "$seg" =~ (^|[[:space:]])\+[^[:space:]]+ ]]; then
-      deny "'git push' with a +refspec is a force push. Use --force-with-lease, or get explicit user approval."
+      deny "'git push' with a +refspec is a force push. Use --force-with-lease to an unprotected branch, or get explicit user approval."
     fi
   fi
   if has_word "$seg" "reset" && has_word "$seg" "--hard"; then
@@ -93,15 +135,249 @@ check_rm_segment() {
     # Catastrophic targets only: root, home, cwd/parent wholesale, glob-all, repo history.
     # A bare "$VAR" target was considered and rejected: empty expansion makes rm a no-op
     # ("" is an error, not /) — the noise would outweigh the protection.
-    if [[ "$seg" =~ (^|[[:space:]])(/|/\*|~|~/|~/\*|\$HOME(/\*?)?|\$\{HOME\}(/\*?)?|\.|\.\.|\./|\.\./|\.git/?|\*)([[:space:]]|$) ]]; then
-      deny "recursive rm of a catastrophic target (/, ~, ., .., *, or .git). Name the specific subdirectory instead."
+    if [[ "$seg" =~ (^|[[:space:]])(/|/\*|~|~/|~/\*|\$HOME(/\*?)?|\$\{HOME\}(/\*?)?|\.|\.\.|\./|\./\*|\.\./|\.git/?|\*)([[:space:]]|$) ]]; then   # ./* joined . ./ * here when the floor took the root by name (HEF-75 D3)
+      deny "recursive rm of a catastrophic target (/, ~, ., .., *, ./*, or .git). Name the specific subdirectory instead."
     fi
   fi
+}
+
+# --- The floor (HEF-75): refused in every session kind, with or without the prefix -------------------------------
+
+# Command position (FR-007a): SW = the segment's words from its command word on. Leading NAME=value words and the
+# prefix words are skipped; sudo/env/xargs options too, and sudo -u/-g, xargs -n/-I/-P take their argument with them.
+# A leading ( { $( or backtick glued to a word is stripped, so `(rm -rf /)` and `$(rm -rf /)` start with rm.
+seg_words() {
+  local ws=() w i=0 n opt=""
+  SW=(); read -r -a ws <<<"$1" || true
+  n=${#ws[@]}; [ "$n" -gt 0 ] || return 0
+  # A closing ) or backtick glued to a word is dropped too: `(git push -f origin main)` pushes main, not "main)"
+  # (verify review of HEF-75).
+  for ((i = 0; i < n; i++)); do
+    w="${ws[$i]}"; while :; do case "$w" in *')'|*'`') w="${w%?}" ;; *) break ;; esac; done; ws[$i]="$w"
+  done
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    w="${ws[$i]}"
+    while :; do case "$w" in '$('*) w="${w#??}" ;; '('*|'{'*|'`'*) w="${w#?}" ;; *) break ;; esac; done
+    ws[$i]="$w"
+    case "$w" in
+      '') ;;
+      sudo|env|xargs) opt="$w" ;;
+      then|do|else|'!'|time|exec|nohup|command) opt="" ;;
+      -*) [ -n "$opt" ] || break
+          case "$opt $w" in 'sudo -u'|'sudo -g'|'xargs -n'|'xargs -I'|'xargs -P') i=$((i + 1)) ;; esac ;;
+      *=*) [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || break ;;
+      *) break ;;
+    esac
+    i=$((i + 1))
+  done
+  [ "$i" -lt "$n" ] && SW=("${ws[@]:$i}")
+  return 0
+}
+
+# resolve_target <raw> <base> → RT: absolute, lexically normalised ("/" when empty). ~, $HOME, ${HOME} → home;
+# $PWD, ${PWD} → the working folder; $CLAUDE_PROJECT_DIR → the project folder; a trailing /* or / dropped.
+resolve_target() {
+  local t="$1" out="" part parts=()
+  # shellcheck disable=SC2088  # the literal ~ the command text holds is matched here, then expanded by hand
+  case "$t" in
+    '~'|'~/'*) t="$HOME${t#\~}" ;;
+    '$HOME'*) t="$HOME${t#\$HOME}" ;;
+    '${HOME}'*) t="$HOME${t#\$\{HOME\}}" ;;
+    '$PWD'*) t="$CWD${t#\$PWD}" ;;
+    '${PWD}'*) t="$CWD${t#\$\{PWD\}}" ;;
+    '$CLAUDE_PROJECT_DIR'*) t="$PROJ${t#\$CLAUDE_PROJECT_DIR}" ;;
+    '${CLAUDE_PROJECT_DIR}'*) t="$PROJ${t#\$\{CLAUDE_PROJECT_DIR\}}" ;;
+  esac
+  case "$t" in /*) ;; *) t="$2/$t" ;; esac
+  t="${t%/\*}"                                     # after the absolute decision: "/*" → "" → "/" below
+  IFS=/ read -r -a parts <<<"$t" || true
+  for part in ${parts[@]+"${parts[@]}"}; do
+    case "$part" in ''|.) ;; ..) out="${out%/*}" ;; *) out="$out/$part" ;; esac
+  done
+  RT="${out:-/}"
+}
+
+covers() { [ "$1" = / ] || [ "$1" = "$2" ] || case "$2/" in "$1"/*) true ;; *) false ;; esac; }  # $1 target, $2 protected path
+
+phys_dir() { (cd -P "$1" 2>/dev/null && pwd -P) || true; }
+
+# phys_path <absolute path> → PP: the physical form — the deepest existing folder followed through its symlinks
+# (cd -P), the rest appended. Bash only: no realpath -m on macOS.
+phys_path() {
+  local p="$1" rest="" d
+  while [ -n "$p" ] && [ ! -d "$p" ]; do rest="/${p##*/}$rest"; p="${p%/*}"; done
+  d="$(phys_dir "${p:-/}")"; [ -n "$d" ] || d="${p:-/}"
+  [ "$d" = / ] && d=""
+  PP="$d$rest"; [ -n "$PP" ] || PP=/
+}
+
+# The protected paths of the rm floor, read once and only for a recursive rm: home and the repository roots (the
+# worktree's top and the main checkout), each in its given and physical form. No git without the library.
+ROOTS=""; ROOTS_READ=""
+add_root() { [ -n "$1" ] || return 0; ROOTS="$ROOTS$1"$'\n'; ROOTS="$ROOTS$(phys_dir "$1")"$'\n'; }
+load_roots() {
+  [ -n "$ROOTS_READ" ] && return 0
+  ROOTS_READ=1; add_root "$HOME"
+  [ -n "$LL_OK" ] || return 0
+  local top common
+  top="$(git -C "$PROJ" rev-parse --show-toplevel 2>/dev/null || true)"
+  add_root "$top"
+  [ -n "$top" ] && [ "$(phys_dir "$PROJ")" = "$(phys_dir "$top")" ] && add_root "$PROJ"
+  common="$(git -C "$PROJ" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+  case "$common" in */.git) add_root "${common%/.git}" ;; esac
+  return 0
+}
+
+rm_target_floor() { # $1 raw target → 0 when it names /, home, a repository root, or an ancestor of one
+  local forms="" f r cwdp
+  resolve_target "$1" "$CWD"; forms="$RT"
+  cwdp="$(phys_dir "$CWD")"
+  [ -n "$cwdp" ] && { resolve_target "$1" "$cwdp"; forms="$forms"$'\n'"$RT"; }
+  resolve_target "$1" "$CWD"; phys_path "$RT"; forms="$forms"$'\n'"$PP"
+  load_roots
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    while IFS= read -r r; do [ -n "$r" ] && covers "$f" "$r" && return 0; done <<<"$ROOTS"
+  done <<<"$forms"
+  return 1
+}
+
+floor_rm_segment() {
+  seg_words "$1"; [ "${#SW[@]}" -gt 1 ] && [ "${SW[0]}" = rm ] || return 0
+  local w rec="" tg=()
+  for w in "${SW[@]:1}"; do
+    case "$w" in
+      --recursive) rec=1 ;;
+      -*) [[ "$w" =~ ^-[a-zA-Z]*[rR] ]] && rec=1 ;;
+      '<'*|'>'*|[0-9]'>'*) ;;
+      *) [ -n "$w" ] && tg+=("$w") ;;
+    esac
+  done
+  [ -n "$rec" ] || return 0
+  for w in ${tg[@]+"${tg[@]}"}; do
+    case "$w" in .|./|'*'|'./*') continue ;; esac   # D3: the folder one stands in — the existing prefixable rule
+    rm_target_floor "$w" && deny_floor "a recursive rm of '$w' — /, the home folder, a repository root, or an ancestor of one."
+  done
+  return 0
+}
+
+# --- The push floor (FR-006): a forced push to a protected branch ------------------------------------------------
+BOUND_S=3   # each ledger.sh call is cut at 3 s: two calls stay well inside the hook's own 10 s limit (spec D8)
+if command -v timeout >/dev/null 2>&1; then BOUND=(timeout "$BOUND_S")
+elif command -v gtimeout >/dev/null 2>&1; then BOUND=(gtimeout "$BOUND_S")
+else BOUND=("$HERE/run-bounded.sh" "$BOUND_S"); fi
+
+main_checkout_root() { # $1 a folder → the main checkout's root of its repository, or nothing
+  local c; c="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+  case "$c" in */.git) printf '%s\n' "${c%/.git}" ;; esac
+  return 0
+}
+
+# protected_list <the folder the push runs in> → globs, one per line; exit 1 when a branch model cannot be read.
+# The main checkout's model is united in: a session can write its worktree's config, never shrink the list that way.
+protected_list() {
+  [ -n "$LL_OK" ] || return 1
+  local d out all="" main_root
+  main_root="$(main_checkout_root "$1")"; [ "$(phys_dir "${main_root:-/nonexistent}")" = "$(phys_dir "$1")" ] && main_root=""
+  for d in "$1" ${main_root:+"$main_root"}; do
+    out="$(cd "$d" 2>/dev/null && "${BOUND[@]}" bash "$HERE/ledger.sh" branches 2>/dev/null </dev/null | jq -er '.protected[]' 2>/dev/null)" || return 1
+    all="$all$out"$'\n'
+  done
+  printf '%s' "$all"
+}
+
+current_branch() { [ -n "$LL_OK" ] || return 0; git -C "$1" branch --show-current 2>/dev/null || true; }
+
+# push_args <segment> → PDIR (where the push runs) and PA (the words after `push`); exit 1 when it is not a git push
+push_args() {
+  seg_words "$1"; [ "${SW[0]:-}" = git ] || return 1
+  local i=1 n=${#SW[@]} dir=""
+  while [ "$i" -lt "$n" ]; do
+    case "${SW[$i]}" in -C) dir="${SW[$((i + 1))]:-}"; i=$((i + 2)) ;; -c) i=$((i + 2)) ;; -*) i=$((i + 1)) ;; *) break ;; esac
+  done
+  [ "${SW[$i]:-}" = push ] || return 1
+  case "$dir" in '') PDIR="$CWD" ;; /*) PDIR="$dir" ;; *) PDIR="$CWD/$dir" ;; esac
+  PA=(); [ $((i + 1)) -lt "$n" ] && PA=("${SW[@]:$((i + 1))}")
+  return 0
+}
+
+push_forcing() { # over PA → 0 when the push forces
+  local w
+  for w in ${PA[@]+"${PA[@]}"}; do
+    case "$w" in -f|--force|--force-with-lease*|+?*) return 0 ;; --*) ;; -*f*) [[ "$w" =~ ^-[a-zA-Z]+$ ]] && return 0 ;; esac
+  done
+  return 1
+}
+
+push_destinations() { # over PA, in PDIR → the destination branches, one per line (none for a detached HEAD)
+  local w remote="" d n=0
+  for w in ${PA[@]+"${PA[@]}"}; do
+    case "$w" in -*) continue ;; esac
+    if [ -z "$remote" ]; then remote="$w"; continue; fi
+    n=$((n + 1)); d="${w#+}"; d="${d##*:}"; d="${d#refs/heads/}"
+    if [ -z "$d" ] || [ "$d" = HEAD ]; then current_branch "$PDIR"; else printf '%s\n' "$d"; fi
+  done
+  [ "$n" -gt 0 ] || current_branch "$PDIR"
+}
+
+floor_push_segment() {
+  push_args "$1" || return 0
+  push_forcing || return 0
+  local w d p dests pl
+  for w in ${PA[@]+"${PA[@]}"}; do
+    case "$w" in --all|--mirror) deny_floor "a forced push of every branch ($w)." ;; esac
+  done
+  dests="$(push_destinations)"
+  [ -n "$dests" ] || return 0
+  while IFS= read -r d; do case "$d" in main|master) deny_floor "a forced push to the protected branch $d." ;; esac; done <<<"$dests"
+  pl="$(protected_list "$PDIR")" || deny_floor "the branch model cannot be read (ledger.sh branches in $PDIR: its .claude/project-status.json branches) — a forced push is refused until it can."
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      # shellcheck disable=SC2254  # $p is a glob on purpose (branches.protected, the ledger-automerge.sh idiom)
+      case "$d" in $p) deny_floor "a forced push to the protected branch $d ($p)." ;; esac
+    done <<<"$pl"
+  done <<<"$dests"
+  return 0
+}
+
+# --- The disk floor (FR-007): mkfs, and dd onto a device ----------------------------------------------------------
+dd_dev_ok() { # $1 the part after /dev/ → 0 for the character devices dd may write (D6: an allow-list fails closed)
+  case "$1" in null|zero|full|stdout|stderr|tty|shm/*) return 0 ;; fd/*) [[ "${1#fd/}" =~ ^[0-9]+$ ]] ;; *) return 1 ;; esac
+}
+
+floor_disk_segment() {
+  seg_words "$1"
+  local c="${SW[0]:-}" w
+  case "$c" in mkfs|mkfs.*) deny_floor "$c formats a device." ;; dd) ;; *) return 0 ;; esac
+  for w in "${SW[@]:1}"; do
+    case "$w" in of=/dev/*) dd_dev_ok "${w#of=/dev/}" || deny_floor "dd onto the device ${w#of=}." ;; esac
+  done
+  return 0
 }
 
 # Split compound commands so `cd /tmp && rm -rf /` is judged per segment, and a
 # destructive command cannot hide behind a benign first half.
 SEGMENTS=$(printf '%s\n' "$NORM" | awk '{gsub(/[;&|]+/, "\n")} 1')
+
+# The floor first (FR-008): no prefix, no session kind lifts it.
+while IFS= read -r seg; do
+  floor_rm_segment "$seg"
+  floor_push_segment "$seg"
+  floor_disk_segment "$seg"
+done <<<"$SEGMENTS"
+
+# Visible, auditable bypass for when the USER explicitly requested the command — the
+# "explicit user request" clause of llm-security.md, made mechanical. The prefix lives in
+# the command string, so using it is always on the record. Mirrors CLAUDE_SKIP_VERIFY_GATE.
+# HEF-75: a person's bypass only — never a worker's or a stage lane's, which could type it from injected text.
+if [[ "$RAW" == *"CLAUDE_ALLOW_DESTRUCTIVE=1"* ]]; then
+  set_kind
+  if [ "$KIND" = interactive ]; then exit 0; fi
+fi
+
 while IFS= read -r seg; do
   check_git_segment "$seg"
   check_rm_segment "$seg"
