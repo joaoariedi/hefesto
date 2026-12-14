@@ -9,7 +9,8 @@
 #   checks <pr> [--wait s] [--after sha]     {"state":pass|fail|pending,…} from the check BUCKETS; --wait blocks in
 #                                            `gh pr checks --watch` (no model turns while CI runs); --after waits for
 #                                            the pushed sha to register a check first; --wait is the call's total budget
-#   failed-log <pr> --run <id> [--tail N]    the failed job log to <git-common-dir>/hefesto/pr-watch/, path + tail
+#   failed-log <pr> --run <id> [--tail N]    the failed job log to <git-common-dir>/hefesto/pr-watch/ (raw); prints the
+#                                            path, then the tail of the log STRIPPED of HTML comments in a nonce block
 #   threads <pr>                             unresolved review threads + new issue comments, every body STRIPPED of
 #                                            HTML comments and wrapped in per-call nonce delimiters (untrusted data)
 #   reply <pr> --thread <id> --body-file f   post a thread reply (marker appended, gitleaks-scanned when present)
@@ -111,25 +112,35 @@ need() {
 # `[^>]*` stops there — code review 2026-09-30), `--` (`--approve` defeated the old `([^-]|-[^-])*` pass, and its
 # line-deleting fallback then dropped the reviewer's visible words too — SC-004 eval runs, 2026-10-27) or newlines.
 # An UNCLOSED `<!--` drops everything after it, which loses text but never leaks it. POSIX awk: BSD and GNU alike.
-# The body is joined from its lines first and scanned ONCE: a record separator other than newline (an RS of \001)
+# The body is scanned with newline as the record separator: a record separator other than newline (an RS of \001)
 # split a comment at that byte and let the rest through (quality gate 2026-10-27).
-strip_html_comments() { # body on stdin → stdout
-  awk '{ s = (NR == 1 ? "" : s "\n") $0 }
-    END { out = ""
-      while ((i = index(s, "<!--")) > 0) {
-        out = out substr(s, 1, i - 1); s = substr(s, i + 4)
-        if ((j = index(s, "-->")) == 0) { s = ""; break }
-        s = substr(s, j + 3)
-      }
-      printf "%s", out s }'
+# It STREAMS, line by line, with an `inside` flag carried across lines (HEF-82): the old form joined the whole body
+# into one awk string first, which is quadratic in some awks on a multi-MB CI log. Same semantics, because neither
+# `<!--` nor `-->` contains a newline, and the joined form only ever removed a newline that lay inside a comment —
+# so the newline between two lines is printed only when the first ended outside a comment. No trailing newline.
+# Exit 3 when the input ends inside an unclosed `<!--` (text dropped, never leaked): failed-log turns that into a note.
+strip_html_comments() { # body on stdin → stdout; exit 3 when it ended inside an unclosed <!--
+  awk 'BEGIN { inside = 0; sep = "" }
+    { line = $0; out = ""
+      while (1) {
+        if (!inside) { if ((i = index(line, "<!--")) == 0) { out = out line; break }
+                       out = out substr(line, 1, i - 1); line = substr(line, i + 4); inside = 1 }
+        else         { if ((j = index(line, "-->")) == 0) break
+                       line = substr(line, j + 3); inside = 0 } }
+      printf "%s%s", sep, out; sep = (inside ? "" : "\n") }
+    END { exit (inside ? 3 : 0) }'
 }
-sanitise() { # $1 label; body on stdin
-  local body nonce; body=$(cat)
-  nonce="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)"
-  printf '<<<untrusted-begin %s %s\n%s\nuntrusted-end %s>>>\n' "$1" "$nonce" "$(strip_html_comments <<<"$body")" "$nonce"
+delimit() { # $1 label; already-stripped text on stdin → one per-call nonce block
+  local nonce; nonce="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)"
+  printf '<<<untrusted-begin %s %s\n%s\nuntrusted-end %s>>>\n' "$1" "$nonce" "$(cat)" "$nonce"
 }
+# $1 label; body on stdin. Captured, not piped: under pipefail a pipe would return the stripper's 3 for an
+# unclosed <!-- and make `threads` exit 3 on a commenter's say-so (plan review round 2, HEF-82).
+sanitise() { local t; t="$(strip_html_comments)"; delimit "$1" <<<"$t"; }
 # Header fields (path, login) are contributor-controlled too; outside the delimiters they get a safe charset.
 safe() { tr -cd 'A-Za-z0-9._/@:#-' <<<"$1" | head -c 200; }
+# CI-provided one-line text (a check's name, gh's relayed error): readable, but no <, >, quote, newline or control byte
+safe_line() { tr -cd 'A-Za-z0-9._/@:#() -' <<<"$1" | head -c 200; }
 
 pr_json() { # $1 pr or ""
   local out
@@ -151,15 +162,19 @@ checks_json() { # $1 pr → the raw array; "no checks reported" → []
     else
       again="$("$GH" pr checks "$1" --json name,bucket,link,workflow 2>&1 >/dev/null)"   # its stderr alone: the reason
       if grep -qi 'no checks reported' <<<"$again"; then out='[]'
-      else again="$(grep -v -e '^hint:' -e '^[[:space:]]' <<<"$again" | tail -1)"; die "pr-watch checks $1: ${again:-gh printed nothing}"; fi
+      else again="$(grep -v -e '^hint:' -e '^[[:space:]]' <<<"$again" | tail -1)"; die "pr-watch checks $1: $(safe_line "${again:-gh printed nothing}")"; fi
     fi
   fi
   printf '%s' "$out"
 }
+# A check's name and link are set by the workflow file — contributor-written on a fork PR (HEF-82): the safe /
+# safe_line charsets, capped at 200; a null link stays null, and run_id is captured from the raw link first.
 checks_state() { # $1 waited (true|false); array on stdin. cancel counts as a failure: nothing will turn it green.
-  jq -c --argjson w "$1" '{state: (if any(.[]; .bucket=="fail" or .bucket=="cancel") then "fail" elif any(.[]; .bucket=="pending") then "pending" else "pass" end),
+  jq -c --argjson w "$1" 'def safe_id: if . == null then null else tostring | gsub("[^A-Za-z0-9._/@:#-]"; "") | .[0:200] end;
+    def safe_text: (. // "") | tostring | gsub("[^A-Za-z0-9._/@:#() -]"; "") | .[0:200];
+    {state: (if any(.[]; .bucket=="fail" or .bucket=="cancel") then "fail" elif any(.[]; .bucket=="pending") then "pending" else "pass" end),
     checks: length, waited: $w,
-    failed: [.[] | select(.bucket=="fail" or .bucket=="cancel") | {name, run_id: (((.link // "") | capture("runs/(?<r>[0-9]+)").r) // null), url: .link}]}'
+    failed: [.[] | select(.bucket=="fail" or .bucket=="cancel") | {name: (.name | safe_text), run_id: (((.link // "") | capture("runs/(?<r>[0-9]+)").r) // null), url: (.link | safe_id)}]}'
 }
 # --after: a workflow registers 10–60 s after a push; until a check exists, "no checks" would read as green.
 # Prints the seconds consumed and returns 0 once the sha is the head and a check exists; returns 2 when the
@@ -201,14 +216,33 @@ cmd_checks() {
   checks_state "$waited" <<<"$cj"
 }
 
+# A CI log is untrusted data (HEF-82): a fork's PR, a test name or a dependency's output can put any text in it.
+# The file on disk keeps the RAW log (the evidence a person reads); stdout is the path, then — only when the strip
+# was cut at an unclosed <!-- — a fixed hefesto-authored note, then the tail of the STRIPPED log in one nonce block.
 cmd_failed_log() {
-  local pr="$1" run="" tail_n=120 dir f; shift
+  local pr="$1" run="" tail_n=120 dir f body rc; shift
   while [ $# -gt 0 ]; do case "$1" in --run) run="${2:-}"; shift ;; --tail) tail_n="${2:-}"; shift ;; *) usage ;; esac; shift; done
-  [ -n "$run" ] || usage
+  # header fields: they reach the file name and the begin line, so digits only — before gh or any write (HEF-82)
+  [[ "$pr" =~ ^[0-9]+$ && "$run" =~ ^[0-9]+$ && "$tail_n" =~ ^[1-9][0-9]*$ ]] || usage
   dir="$(common_dir)/hefesto/pr-watch"; mkdir -p "$dir" || die "pr-watch failed-log: cannot create $dir"
   f="$dir/$pr-$run.log"
-  "$GH" run view "$run" --log-failed > "$f" 2>"$f.err" || die "pr-watch failed-log: gh run view $run --log-failed failed: $(tail -1 "$f.err")"
-  echo "$f"; tail -n "$tail_n" "$f"
+  "$GH" run view "$run" --log-failed > "$f" 2>"$f.err" \
+    || die "pr-watch failed-log: gh run view $run --log-failed failed: $(safe_line "$(tail -1 "$f.err")")"
+  echo "$f"
+  # strip the WHOLE log, then cut: a comment opened above the tail must not leak through the cut. pipefail keeps
+  # the stripper's 3 (an unclosed <!--) as the status of the pipeline.
+  body="$(strip_html_comments < "$f" | tail -n "$tail_n")"; rc=$?
+  failed_log_note "$rc" "$f"
+  delimit "run-$run" <<<"$body"
+}
+# The stripper's status → the fixed, hefesto-authored note (outside the block, so the log can neither forge nor
+# suppress it), or a loud stop on anything but 0 and 3.
+failed_log_note() { # $1 status, $2 log file
+  case "$1" in
+    0) ;;
+    3) echo "[pr-watch failed-log: the log has an unclosed <!-- — everything after it was dropped, so this tail may not show the failure; treat it as doubtful and report it to the person]" ;;
+    *) die "pr-watch failed-log: stripping $2 failed (rc=$1)" ;;
+  esac
 }
 
 # --- threads + issue comments, fetched once into ALL = {threads: […], issue: […]} --------------------
