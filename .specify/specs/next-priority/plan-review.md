@@ -57,3 +57,5 @@ decision: no
 5. Add the `priority:` upgrade note to the CHANGELOG entry and the quickstart: a `priority:` body line that is not `P0`–`P9` now refuses registration of that item until edited.
 6. Extend the "no temp file, no `.claim.lock` left" assertion to the refresh path and to `register --board` after a refusal.
 7. In Implementation step 3, state the github list cost as two full Project scans per pass, or read both columns from one scan.
+
+## Segment — person answer — 2026-12-14 — cap 3

@@ -5,6 +5,7 @@
 <!-- Revision 2 (2026-12-14): plan-review round 2, changes 1–10, and the owner's answer to finding 11 (FR-018) -->
 <!-- Revision 3 (2026-12-14): plan-review round 3 (segment 2, round 1), changes 1–6 -->
 <!-- Revision 4 (2026-12-14): plan-review segment 2, round 2, changes 1–6 -->
+<!-- Revision 5 (2026-12-14): plan-review segment 2, round 3, changes 1–7 (owner: apply as written, no further round) -->
 
 ## Research Notes
 
@@ -19,7 +20,10 @@
 - `FILES=("$DIR"/*.json)` reads every top-level JSON in the ledger dir as an entry (`hooks/ledger.sh:1043`): the
   next-up list lives in a sub-folder, `$DIR/next-up/list.json`, beside `actions/`.
 - `write_entry` stamps `.updated` on every write (`hooks/ledger.sh:342`), so "no change" must mean "no write";
-  callers append `|| exit 1` (`hooks/ledger.sh:334-337`).
+  callers append `|| exit 1` (`hooks/ledger.sh:334-337`). `list --today` selects on `.updated` (`hooks/ledger.sh:1019`),
+  which feeds the daily cap, so the steering refresh must not stamp it (round 5 #1): it writes through
+  `write_entry_steer` (in `ledger-priority.sh`), the same temp + mv + `jq -e` discipline as `write_entry` but
+  stamping `.steer_at` and leaving `.updated` as it was.
 - The github text starts with a `## <id> — <title>` line (`hooks/board-github.sh:74-77`), and a tasks item's raw
   body starts with its heading line (`hooks/status-board.sh:203-206`): the heading-token rule reads the first line of
   `body_of` on both sources, with the item's own id removed first (review 2 #9). Every `ghb_text` is a GraphQL
@@ -52,17 +56,17 @@
 |------|------------|-------------|
 | `hooks/board-steer.sh` | create | sourced by `status-board.sh`: `key_lines`, `steer_priority`, `steer_owner`, `steer_position`, `steer_trust`, `item_steer`, and the three single-value printers (FR-001..003, FR-018) |
 | `hooks/status-board.sh` | modify | source `board-steer.sh` (`:41`), parse `--item-steer/--item-priority/--item-position/--item-owner` (`:54-57`), dispatch both sources (`:565-583`), usage line |
-| `hooks/ledger-priority.sh` | create | sourced by `ledger.sh`: `steer_refresh`, `steer_apply_trust`, `register_board`, `nextup_read/nextup_write`, `prioritize_cmd`, `NEXT_ORDER`, `LANE_SEL`, `caller_record`, `lane_map`, `lane_repos`, `lane_filter_setup`, `next_jq` |
+| `hooks/ledger-priority.sh` | create | sourced by `ledger.sh`: `steer_refresh`, `write_entry_steer` (keeps `.updated`, stamps `.steer_at`), `steer_apply_trust`, `register_board`, `nextup_read/nextup_write`, `prioritize_cmd`, `NEXT_ORDER`, `LANE_SEL`, `caller_record`, `lane_map`, `lane_repos`, `lane_filter_setup`, `next_jq` |
 | `hooks/ledger.sh` | modify | source `ledger-priority.sh`; `next`: `--lane`, `--all`, new ORDER for plan/build, lane clause in SEL (build), `next_jq` in `next` and all three `next_external` calls; `register --board` (`:858`); `init --steer-file` (parsed beside `--intake-file`, validated by `steer_file_check` in `ledger-priority.sh`, merged into the one write at `:488`); `prioritize` arm (it writes, so it stays out of the read-only list at `:456`); usage |
 | `hooks/ledger-lanes.sh` | modify | `register_item`: existing entry → `steer_refresh` (skip test first); new entry → `--item-steer` before `init` (trust applied), passed as `init --steer-file` (one write) |
-| `hooks/lane-lib.sh` | modify | `resolve_lane_map`: `lanes.build` object form, empty list refused; new `resolve_lane_repos` (`{}` for the old forms); new `lane_repos_check` (pinned copy vs config → "" or the drift/missing message, round 3 #4); `is_person_sub`: `prioritize` |
+| `hooks/lane-lib.sh` | modify | `resolve_lane_map`: `lanes.build` object form (≤ 8 keys, each key and each repo name matching `nm`; an empty list refused; every error names the offending key); new `resolve_lane_repos` (`{}` for the old forms); new `lane_repos_check` (pinned copy vs config → "" or the drift/missing message, round 3 #4); `is_person_sub`: `prioritize` |
 | `hooks/hefesto-setup.sh` | modify | at 492 code lines (limit 500): only in-line additions plus one call — `HEFESTO_LANE_REPOS: $lr` and its `--arg` on the existing `:272-274` statement, the key added inside the two existing `del(...)` lists at `:529` and `:535`, one `lane_repos_check` call beside `:474` (≤ 3 new code lines); `prioritize` in `LEDGER_SIGN_WHOLE` (`:156`) |
 | `commands/hef.orchestrate.md` | modify | step 1 = one `ledger.sh register --board` call (replaces "for every id with no ledger entry, run (one call per id)"); the "existing entry is left untouched" sentence → "only its steering fields follow the board"; stage pass `next --stage <s> --lane <your name>`; ring a builder lane only when `next --stage build --lane <lane>` names an item; brief shows `next --stage build --all`; a priority form → `prioritize` with the person's form |
 | `commands/hef.ship.md` | modify | an item already on the board the person wants first → `prioritize <id> --first --reviewed-by-human --by <name>` |
 | `docs/install.md` | modify | the `orchestrate.lanes.build` `{name: [repos]}` form beside the name/list forms; rerun setup after editing it (round 4 #4) |
 | `docs/hooks.md` | modify | register's "already registered" behaviour: the steering refresh, `register --board` and its exit codes (round 4 #4) |
-| `docs/quickstart.md`, `docs/quickstart.pt-BR.md` | modify | the `build: {name: [repos]}` form, `priority:`/`owner:` lines, rerun setup after editing repo lists, steering is routing not enforcement |
-| `CHANGELOG.md` | modify | `[Unreleased]` entry, including the lanes upgrade note and that a column reorder rewrites the steering of the entries below the moved item (their `.updated` changes, so `list --today` shows them) |
+| `docs/quickstart.md`, `docs/quickstart.pt-BR.md` | modify | the `build: {name: [repos]}` form, `priority:`/`owner:` lines, rerun setup after editing repo lists, steering is routing not enforcement; upgrade notes: rerun `hefesto-setup.sh --lanes`, and a `priority:` body line that is not `P0`–`P9` now refuses registration of that item until edited (round 5 #5) |
+| `CHANGELOG.md` | modify | `[Unreleased]` entry, including both upgrade notes (lanes rerun; a `priority:` line that is not `P0`–`P9` refuses registration of that item until edited) |
 | `tests/smoke-next-priority.sh` | create | ordering, register refresh and `--board`, list, `--all`, lane map form (FR-001..012, FR-015, FR-016) |
 | `tests/smoke-next-priority-security.sh` | create | person-only `prioritize`, worker/stage-lane refusal, done-phase refusal, `--lane` pinning and orchestrator exemption, safe-name echo, pinned repo lists vs edited config, untrusted github steering (FR-009, FR-011, FR-013, FR-014, FR-017, FR-018, SC-013, SC-014) |
 | `tests/smoke-github-board.sh` | modify | github-project fixture for `--item-priority` (title token, body line), empty `--item-position`, `--item-steer` trust fields (SC-012) |
@@ -112,8 +116,9 @@ ledger.sh register --board
    "register --board: <n> registered, <m> refreshed, <k> refused, <o> orphaned, <u> unchanged"
    exit 0 all ids processed, none refused · exit 4 all ids processed, ≥ 1 refused (each named on its own line)
    exit 1 a column could not be listed (nothing registered or refreshed)
-   orphan line: "<id> orphaned: no longer under todo or doing (left as is — never deleted)" for an entry plan/build
-   `next` could select (unowned, unblocked, queued|intake|tasks|implement) whose id neither listed column holds
+   orphan line: "<id> orphaned: no longer on the board (left as is — never deleted)" for an entry plan/build
+   `next` could select (unowned, unblocked, queued|intake|tasks|implement) whose id none of the listed columns
+   (todo, doing, and backlog where listed) holds
 ```
 
 ## Implementation Approach
@@ -139,9 +144,12 @@ ledger.sh register --board
    claimable, no lock in `register_item`, and no EXIT trap to chain. `init` validates the file: `priority` an
    integer 0–9 or null, `board_pos` null or `{column ∈ doing|todo|backlog, index ≥ 1}`, `lane_affinity` null or a
    build lane of `lane_map` — anything else refuses naming the field, no entry.
-3. **`register --board` (FR-016)**: `register_board` lists `todo` then `doing` once each (`status-board.sh --list`; a
-   non-zero exit is exit 1, nothing registered); per id: entry exists → `steer_refresh`; no entry and column `todo`
-   → `register_item`; no entry and `doing` → skipped silently (today's behaviour). Each id runs in a subshell so one
+3. **`register --board` (FR-016)**: `register_board` lists `todo` then `doing` once each, then `backlog` on a tasks
+   board and on a github-project board whose `columns.backlog` is mapped (`status-board.sh --list`; a non-zero exit
+   is exit 1, nothing registered); per id: entry exists → `steer_refresh`; no entry and column `todo` →
+   `register_item`; no entry and `doing` or `backlog` → skipped silently (today's behaviour — backlog is listed for
+   refresh and the orphan scan only, never to create an entry; round 5 #2, so an entry registered with
+   `--ref backlog#<id>` is refreshed and never reported orphaned). Each id runs in a subshell so one
    refusal is reported by id and the rest continue; output is filtered to changes, refusals, orphans and the count;
    exit 4 when any id was refused, after every id was processed (round 4 #2, constitution 5 — a refusal is never
    hidden in an exit-0 count). Orphans: today step 1 reports an entry "whose id is no longer on the board" from the
@@ -149,7 +157,11 @@ ledger.sh register --board
    listings, so it prints that report itself (API Contracts) and step 1's text says "relay the `orphaned` lines,
    never delete an entry". The `--list todo` sentence at `:177-179` is replaced by the `register --board` call and
    its exit codes (1 → report the line, register nothing; 4 → report each refused id).
-   **Per-pass budget on a github board (round 3 #5):** 2 column list reads (paged as `--list` is today) + exactly one
+   **Per-pass budget on a github board (round 3 #5, round 5 #7):** each `status-board.sh --list <col>` on github is
+   a full Project scan (every item page, filtered to the column afterwards), so the listing costs two full Project
+   scans per pass — three when `columns.backlog` is mapped — not two cheap reads; reading all columns from one scan
+   would need a new multi-column `--list` mode, which this item does not add (the cost is the same order as today's
+   one `--list todo` scan per pass, and `--list` is reused unchanged). Then exactly one
    issue query per listed SELECTABLE existing id (unowned, unblocked, `queued|intake|tasks|implement`) + one
    collaborator REST call only for such an issue whose last editor is not its author (the intake rule's own call).
    A NEW github item costs, once, today's register reads (`--item-kind`, `--item-raw`, `--item-url`, `--item-trust`,
@@ -160,7 +172,8 @@ ledger.sh register --board
    rank — precisely the items whose order the refresh exists to keep current — and replaces today's N tool calls
    with one.
 4. **Order (FR-007, FR-010)**: `NEXT_ORDER` (Sketch 3) with the pin list as `--argjson pin`, plan and build, in
-   `next` and `next_external`. Deploy untouched.
+   `next` and `next_external`. Deploy untouched: for `--stage deploy`, `PINJ='[]'` is set without reading
+   `next-up/list.json` (round 5 #3), so an invalid list file can never change or stop the deploy hand-out.
 5. **Lane filter (FR-011..014)**: `lane_filter_setup` (Sketch 4) sets `LANE`, `LREP`, `MAPPED`; `LANE_SEL` joins SEL
    for `--stage build` only. Every jq call that evaluates SEL goes through `next_jq`, so the external paths cannot
    drift. This is **routing, not enforcement** (review 2 #4): it decides what `next` offers a lane; a lane can still
@@ -245,13 +258,15 @@ steer_refresh() { # $1 id → one line; exit 1 on a refusal (entry byte-identica
   s=$(steer_apply_trust "$e" "$s")                           # untrusted → .priority/.lane_affinity from $e (FR-018)
   jq -e --argjson s "$s" '.priority == $s.priority and .board_pos == $s.board_pos and .lane_affinity == $s.lane_affinity' <<<"$e" >/dev/null \
     && { echo "$1 already registered (left untouched$(steer_note "$s"))"; return 0; }
-  jq --argjson s "$s" '.priority = $s.priority | .board_pos = $s.board_pos | .lane_affinity = $s.lane_affinity' <<<"$e" | write_entry "$1" || exit 1
+  jq --argjson s "$s" '.priority = $s.priority | .board_pos = $s.board_pos | .lane_affinity = $s.lane_affinity' <<<"$e" | write_entry_steer "$1" || exit 1   # keeps .updated (round 5 #1)
   echo "$1 already registered (steering refreshed: $(steer_diff "$e" "$s"))$(steer_note "$s")"
 }
 ```
 
 **Why this shape:** `write_entry` always stamps `.updated` (`hooks/ledger.sh:342`), so equality is checked before
-it; `claim_lock` is the ledger's mutex (`:401`), as `record --repo` re-reads inside its lock
+it, and the refresh writes through `write_entry_steer`, which stamps `.steer_at` and keeps `.updated`: a column
+reorder rewrites the steering of every entry below the moved item, and none of them must count as today's work in
+`list --today` or the daily cap (round 5 #1); `claim_lock` is the ledger's mutex (`:401`), as `record --repo` re-reads inside its lock
 (`hooks/ledger-lifecycle.sh:316`); the skip test runs again on the locked copy because a worker may claim between the
 first read and the lock.
 
@@ -336,12 +351,17 @@ without a decider (review 2 #6); the done-phase test runs on the entry read insi
 
 ```jq
 | (($l.build // []) | if type == "string" then [.] elif type == "object" then
-     (if (to_entries | all(.value | type == "array" and length > 0 and all(type == "string"))) then keys
-      else error("orchestrate.lanes.build: every map value must be a non-empty list of repo names") end)
+     (if length > 8 then error("orchestrate.lanes.build: \(length) lanes — at most 8")
+      else (to_entries | map(select((.key | nm | not)
+             or (.value | type != "array" or length == 0 or (all(nm) | not)))) | .[0].key) as $bad
+        | if $bad == null then keys
+          else error("orchestrate.lanes.build.\($bad | tostring | .[0:64] | gsub("[^A-Za-z0-9._-]"; "?")): the key must be a session name and its value a non-empty list of repo names") end end)
    else . end) as $b
 ```
 
-**Why this shape:** every caller of the map (setup, `ledger lanes`, lane-guard) keeps seeing `{name: role}`;
+**Why this shape:** every caller of the map (setup, `ledger lanes`, lane-guard) keeps seeing `{name: role}`; the
+error names the offending key (filtered to the name alphabet, as board text is) and repo names use the same `nm`
+shape as lane names (round 5 #4);
 `resolve_lane_repos` returns `.orchestrate.lanes.build` when it is an object, `{}` otherwise; an empty list is refused
 here (review 2 #9) rather than meaning "no list", which would silently widen the lane.
 
@@ -358,17 +378,18 @@ Every assertion reads `ledger.sh`/`status-board.sh` output, exit codes and entry
 |------|---------|------|----------|
 | P1 below P3 returned first (in-repo + external) | FR-007, SC-001 | `smoke-next-priority.sh` | ORDER back to `ID_SORT` |
 | column rank, index, `.created`, id tie-breaks | FR-007, SC-002 | same | drop the column key |
-| deploy order unchanged | FR-007, SC-007 | same | — (existing suites) |
+| deploy order unchanged; an invalid `next-up/list.json` leaves `next --stage deploy` returning the same id (exit 0) | FR-007, SC-007 | same | read the list file for deploy too |
 | no P-level → `--item-priority` "" at exit 0; bad/conflicting line refused, value safe-filtered; `P1` and `p1` lines are one value; an id like `P12-3` in the heading is not a P-level | FR-001 | same | remove the `|| true` on the token grep; drop the lower-casing; drop the id removal |
 | malformed `priority:` and two `owner:` lines through `--item-steer` (exit 1, empty stdout) and through `register` (new item: no entry file; existing: sha256-identical) | FR-001, FR-003, FR-004, FR-005 | same | inline the substitution (`--arg p "$(steer_priority …)"`) |
 | position, owner lines (comment, bullet, two lines); an item in `done` → `--item-position` "" at exit 0 and a selectable entry's `board_pos` refreshed to null | FR-002, FR-003 | same | let `steer_position` search `done` |
-| `register --board` with one refusing id among good ones: the others are registered/refreshed, the refused id named, exit 4; a selectable entry whose id is in neither column → `orphaned` line, entry sha256-identical; a column that cannot be listed → exit 1, nothing written | FR-016 | same | exit 0 after a refusal; drop the orphan scan |
+| `register --board` with one refusing id among good ones: the others are registered/refreshed, the refused id named, exit 4; a selectable entry whose id is in neither column → `orphaned` line, entry sha256-identical; a column that cannot be listed → exit 1, nothing written; after the run with a refusal, no temp file and no `.claim.lock` are left in the ledger dir; an entry registered with `--ref backlog#<id>` is refreshed and not reported orphaned | FR-016 | same | exit 0 after a refusal; drop the orphan scan; drop the `backlog` listing |
 | new entry is born with the fields in one write (`init --steer-file`); refusal leaves no entry; no temp file and no `.claim.lock` left behind; `init --steer-file` with a bad priority, column or a non-build-lane affinity refuses naming the field, no entry | FR-004 | same | init before the read; drop the `--steer-file` merge (fields null); drop the affinity validation |
-| refresh changes only three fields; unchanged → sha256-identical; owned, blocked, in-flight (`verify`, `pr`) and done entries not read (fake board fails if read); owner claimed between the first read and the lock → untouched | FR-005, SC-006, SC-011 | same | drop the equality check; assign `.source`; drop the in-lock skip test; drop the blocked clause of the skip test |
+| refresh changes only three fields (and `.steer_at`); unchanged → sha256-identical; owned, blocked, in-flight (`verify`, `pr`) and done entries not read (fake board fails if read); owner claimed between the first read and the lock → untouched; a refresh leaves no temp file and no `.claim.lock` | FR-005, SC-006, SC-011 | same | drop the equality check; assign `.source`; drop the in-lock skip test; drop the blocked clause of the skip test |
+| an entry with `usd_spent > 0` and `.updated` yesterday, refreshed today: `.updated` unchanged, `.steer_at` today, absent from `list --today` | FR-005, SC-006 | same | stamp `.updated` in the refresh (`write_entry` instead of `write_entry_steer`) |
 | non-lane owner → null + note | FR-006 | same | accept any owner value as the affinity |
 | `register --board`: new todo registered, existing refreshed, item moved todo→doing after registration gets column `doing`, a `doing` id with no entry gets none, one refusal does not stop the rest, count line | FR-016, US1 | same | drop the `doing` listing; create entries for `doing` ids |
 | list: end, `--first`, no duplicates, pruned on write, done ids ignored on read; `pins` log holds the decider; invalid list file → exit 1 | FR-008, FR-010 | same | drop the prune |
-| `lanes.build` map accepted; malformed or empty value refused naming the key | FR-011 | same | accept any value |
+| `lanes.build` map accepted; malformed or empty value refused naming the key; more than 8 keys refused; a key that is not a session name refused (named, filtered); a repo name outside the `nm` shape refused | FR-011 | same | accept any value; drop the key-count check; drop the key `nm` check |
 | repo-list and affinity eligibility, unmapped repo to every lane; exit 3 message names the lane and its repos — in-repo, and on the external board through BOTH `next_external` exit-3 branches (nothing eligible; every eligible repo busy) | FR-012, SC-003, SC-004 | same | drop the affinity clause; drop the repo clause; drop the lane from the external messages |
 | in-repo board with a repo map → note on stderr, result unchanged | FR-011 | same | — |
 | no `--lane` unfiltered outside lanes | FR-014 | same | — |
@@ -400,7 +421,9 @@ Every assertion reads `ledger.sh`/`status-board.sh` output, exit codes and entry
 |------|--------|------------|
 | A new top-level JSON in the ledger dir read as an entry | every `next`/`list` dies | list in `$DIR/next-up/`; a test runs `list`/`next` with a pin present |
 | `register` refresh rewriting signed fields or racing a lane | a person's data bypassed; a lost phase update | three keys assigned; skip test + equality on the entry re-read under `claim_lock`; owned entries skipped; SC-006/SC-011 + mutations |
-| Every pass now reads every listed todo/doing item | slower step 1, GraphQL calls on github boards | one `register --board` call; one issue query per new or selectable listed id (trust from the same query, cache filled in `item_steer`'s own shell); owned, blocked, in-flight and done entries skip the read (Implementation step 3 budget) |
+| A refresh stamping `.updated` | reordered entries counted as today's work (`list --today`, daily cap) | `write_entry_steer` keeps `.updated`, stamps `.steer_at`; test + mutation |
+| A `priority:` line that is not `P0`–`P9` on an existing board | that item stops registering after the upgrade | deliberate (constitution 5); CHANGELOG + quickstart upgrade note; the refusal names the value and the shape |
+| Every pass now reads every listed todo/doing/backlog item | slower step 1; on github two (three with backlog) full Project scans plus GraphQL issue reads | one `register --board` call; one issue query per new or selectable listed id (trust from the same query, cache filled in `item_steer`'s own shell); owned, blocked, in-flight and done entries skip the read (Implementation step 3 budget) |
 | Lanes projects set up before this release lack `HEFESTO_LANE_REPOS` | builder lanes' `next` and the ring check exit 1 after the upgrade | deliberate refusal naming `hefesto-setup.sh --lanes`; CHANGELOG + quickstart upgrade note; `--check` reports the missing key; fixture test (Implementation step 8) |
 | `hefesto-setup.sh` passing 500 code lines (492 today) | commit blocked by the file-size gate | comparison in `lane-lib.sh` (`lane_repos_check`); setup gets in-line additions and one call, ≤ 3 new code lines |
 | A board read failing for an existing entry | step 1 reports a refusal it did not before | reported by id, the rest continue, entry unchanged |
@@ -417,3 +440,5 @@ Every assertion reads `ledger.sh`/`status-board.sh` output, exit codes and entry
 2. `hooks/ledger-priority.sh` (refresh, `register --board`, order, lane filter, list, prioritize) and the `ledger.sh` wiring.
 3. `register_item`, `resolve_lane_map`/`resolve_lane_repos`, `is_person_sub`, setup's env + `LEDGER_SIGN_WHOLE`.
 4. The two smoke parts + github fixture + mutations; then commands, docs, CHANGELOG; tier 1.
+
+## Reviewed 2026-12-14 — approved by the person
