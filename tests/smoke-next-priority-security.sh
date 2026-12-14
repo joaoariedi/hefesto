@@ -89,6 +89,7 @@ LEDGER_SIGN_WHOLE=(); LEDGER_ALLOW=()
 eval "$(sed -n '/^LEDGER_SIGN_WHOLE=/,/^LEDGER_ALLOW_EXACT=/p' "$REPO/hooks/hefesto-setup.sh")"   # the lists, as tests/smoke-signatures.sh reads them
 case " ${LEDGER_SIGN_WHOLE[*]} " in *" prioritize "*) ;; *) bad "prioritize is a whole signature ask rule in hefesto-setup.sh (next-priority/FR-017)"; x_fail=1 ;; esac
 case " ${LEDGER_ALLOW[*]} " in *" prioritize "*) bad "prioritize is never allowlisted (next-priority/FR-017)"; x_fail=1 ;; esac
+  # shellcheck source=hooks/lane-lib.sh
 ns_psub() { (. "${NS_LL:-$REPO/hooks/lane-lib.sh}"; is_person_sub prioritize HEF-1 --reviewed-by-human --by Ana) || { bad "is_person_sub names prioritize, so lane-guard refuses it outside the orchestrator lane (next-priority/FR-017)"; x_fail=1; }; }
 ns_psub
 ns_killed "prioritize dropped from is_person_sub (next-priority/FR-017)" lane-lib.sh 's/|reopen|prioritize) return 0/|reopen) return 0/' ns_psub
@@ -143,10 +144,13 @@ ns_env
 ns_killed "the config read instead of the pinned env (next-priority/FR-011, SC-013)" ledger-priority.sh 's/if \[ "\${HEFESTO_LANES:-}" = 1 \]; then/if false; then/' ns_env
 ns_check() { # setup --check's comparison: a changed list and a missing key are both reported
   local o c="$ns_kb/.claude/project-status.json"
+  # shellcheck source=hooks/lane-lib.sh
   o="$(. "${NS_LL:-$REPO/hooks/lane-lib.sh}"; lane_repos_check "$c" '{"env": {"HEFESTO_LANE_REPOS": "{\"np-b1\": [\"app\"], \"np-b2\": [\"ops\"]}"}}')"
   [ -z "$o" ] || { bad "lane_repos_check: the pinned lists equal to the config → nothing to report (next-priority/FR-011) — $o"; x_fail=1; }
+  # shellcheck source=hooks/lane-lib.sh
   o="$(. "${NS_LL:-$REPO/hooks/lane-lib.sh}"; lane_repos_check "$c" '{"env": {"HEFESTO_LANE_REPOS": "{\"np-b1\": [\"ops\"]}"}}')"
   grep -qF 'they changed since setup' <<<"$o" || { bad "lane_repos_check reports lists changed since setup (next-priority/FR-011, SC-013) — $o"; x_fail=1; }
+  # shellcheck source=hooks/lane-lib.sh
   o="$(. "${NS_LL:-$REPO/hooks/lane-lib.sh}"; lane_repos_check "$c" '{"env": {"HEFESTO_LANES": "1"}}')"
   grep -qF 'HEFESTO_LANE_REPOS is not set' <<<"$o" || { bad "lane_repos_check reports the missing key of a project set up before this release (next-priority/FR-011) — $o"; x_fail=1; }
 }

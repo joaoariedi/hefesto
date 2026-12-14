@@ -105,7 +105,7 @@ np_reg() {
     || { bad "an owner: that is no build lane records null and says so (next-priority/FR-006) — $o"; x_fail=1; }
   o="$(np_run "$np_w" register HEF-8 --ref todo#HEF-8 2>&1)"; rc=$?
   { [ "$rc" -ne 0 ] && [ ! -e "$np_wd/HEF-8.json" ] && grep -qF 'is not P0–P9' <<<"$o"; } || { bad "a malformed priority: leaves no entry (next-priority/FR-004) — rc $rc $o"; x_fail=1; }
-  [ -z "$(ls -A "$np_wd" | grep -E '^\.(claim\.lock|HEF-)' || true)" ] || { bad "register leaves no temp file and no .claim.lock (next-priority/FR-004): $(ls -A "$np_wd" | tr '\n' ' ')"; x_fail=1; }
+  [ -z "$(find "$np_wd" -maxdepth 1 \( -name '.claim.lock*' -o -name '.HEF-*' \) -print)" ] || { bad "register leaves no temp file and no .claim.lock (next-priority/FR-004): $(ls -A "$np_wd" | tr '\n' ' ')"; x_fail=1; }
   # the person edits the board: HEF-1 drops to P3 and moves below HEF-2; the entry was last updated yesterday with spend
   np_set "$np_wd" HEF-1 '.updated = "2026-01-01T00:00:00Z" | .budget.usd_spent = 4'
   NP_TODO=$'## HEF-2 — person owner\nowner: alice\n\n## HEF-1 — thing\npriority: P3\nowner: np-b2\n'; np_cols
@@ -163,7 +163,7 @@ np_board() {
     && jq -e '.priority == 4 and .board_pos.column == "backlog"' "$np_wd/HEF-30.json" >/dev/null 2>&1; } \
     || { bad "an entry off the board is reported orphaned and left byte-identical; a backlog entry is refreshed, not orphaned (next-priority/FR-016) — $o"; x_fail=1; }
   grep -qE '^register --board: 1 registered, [0-9]+ refreshed, 1 refused, 1 orphaned, [0-9]+ unchanged$' <<<"$o" || { bad "one final count line (next-priority/FR-016) — $o"; x_fail=1; }
-  [ -z "$(ls -A "$np_wd" | grep -E '^\.(claim\.lock|HEF-)' || true)" ] || { bad "--board leaves no temp file and no .claim.lock (next-priority/FR-016): $(ls -A "$np_wd" | tr '\n' ' ')"; x_fail=1; }
+  [ -z "$(find "$np_wd" -maxdepth 1 \( -name '.claim.lock*' -o -name '.HEF-*' \) -print)" ] || { bad "--board leaves no temp file and no .claim.lock (next-priority/FR-016): $(ls -A "$np_wd" | tr '\n' ' ')"; x_fail=1; }
   rm -f "$np_w/tasks/DOING.md"; s="$(np_dirsha "$np_wd")"
   o="$(np_run "$np_w" register --board 2>&1)"; rc=$?
   { [ "$rc" = 1 ] && [ "$s" = "$(np_dirsha "$np_wd")" ]; } || { bad "a column that cannot be listed → exit 1, nothing written (next-priority/FR-016) — rc $rc $o"; x_fail=1; }
@@ -247,6 +247,7 @@ head_ "next-priority: orchestrate.lanes.build {name: [repos]} and next --lane (n
 x_fail=0
 np_map() { # resolve_lane_map's object form, read through lane-lib.sh itself
   local c="$np_t/map.json" o
+  # shellcheck source=hooks/lane-lib.sh
   np_rlm() { printf '%s\n' "$1" > "$c"; (. "${NP_LL:-$REPO/hooks/lane-lib.sh}"; resolve_lane_map "$c" "$np_t/x" 2>&1); }
   o="$(np_rlm '{"orchestrate": {"lanes": {"build": {"np-b1": ["app"], "np-b2": ["ops", "web"]}}}}')"
   jq -e '.["np-b1"] == "build" and .["np-b2"] == "build"' <<<"$o" >/dev/null 2>&1 || { bad "the map form gives every key role build (next-priority/FR-011) — $o"; x_fail=1; }

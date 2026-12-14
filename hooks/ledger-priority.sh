@@ -71,11 +71,13 @@ lane_why() { # → this lane and its repos, for an exit-3 message
   printf 'ledger next: nothing for lane %s (repos: %s)\n' "$LANE" "$(jq -r 'if . == null then "any" else join(", ") end' <<<"$LREP")"
 }
 # FR-012: the owner: lane wins; else the lane's repo list; a repo in no lane's list is every lane's (never unreachable)
+# shellcheck disable=SC2034  # read by ledger.sh next (the build stage's lane filter)
 LANE_SEL='($lane == "" or (if (.lane_affinity // null) != null then .lane_affinity == $lane
   else ($lrep == null or ((.repo // "") as $r | ($lrep | index([$r])) != null or ($mapped | index([$r])) == null)) end))'
 
 # --- the hand-out order (FR-007, Sketch 3) -------------------------------------------------------------------------------
 # pinned (list order) → priority (null after P9) → column (doing < todo < backlog < none) → index → age → ID_SORT's key
+# shellcheck disable=SC2034  # read by ledger.sh next (the hand-out order)
 NEXT_ORDER='sort_by([ (.id as $i | ($pin | index([$i])) // 1000000),
   (.priority // 10), ({"doing": 0, "todo": 1, "backlog": 2}[.board_pos.column // ""] // 3),
   (.board_pos.index // 1000000), (.created // ""),
@@ -117,7 +119,9 @@ nextup_write() { # $1 {ids, pins} → written temp + mv under the caller's claim
 prioritize_cmd() { # prioritize <id> [--first] --reviewed-by-human --by <name> [--decision-kind 2]
   local first=false e l
   ID="${1:-}"; [ -n "$ID" ] || usage; shift
+  # shellcheck disable=SC2034  # DKIND is read by decider_gate_person_only and decider_json (ledger-autonomy.sh)
   REVIEWED=0; RBY=""; DKIND=""
+  # shellcheck disable=SC2034  # DKIND, as above
   while [ $# -gt 0 ]; do case "$1" in
     --first) first=true ;; --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; --decision-kind) DKIND="${2:-}"; shift ;;
     *) die "ledger prioritize $ID: unexpected '$1' (usage: prioritize <id> [--first] --reviewed-by-human --by <name>)" ;; esac; shift; done
