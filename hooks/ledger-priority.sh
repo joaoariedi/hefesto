@@ -149,13 +149,24 @@ write_entry_steer() { # $1 id; stdin = the entry — write_entry's temp + mv + j
 }
 # what plan/build `next` cannot select — owned, blocked, or a phase other than these four — costs no board read
 steer_skip() { jq -e "$JQ_LIVE_OWNER"' live_owner or .blocked_on != null or ((.phase // "") | IN("queued","intake","tasks","implement") | not)' <<<"$1" >/dev/null; }
+steer_lane_map() { # → the lane map an owner: line is checked against. A project with no lane config whose folder name is
+  # no session name has no lanes ({}), never a refusal (review F1: dev registered it); a configured map that is broken refuses
+  local c; c=$(project_config 2>/dev/null) || c=""
+  if [ -z "${HEFESTO_LANE_MAP:-}" ] && ! jq -e '.orchestrate | has("lanes") or has("lane_prefix") or has("pane_sessions")' "$c" >/dev/null 2>&1; then
+    resolve_lane_map "$c" "$(jq -r '.board_top // empty' <<<"$BCTX")" 2>/dev/null || echo "$EMPTY_OBJ"
+    return 0
+  fi
+  lane_map
+}
 steer_from_board() { # $1 id → {priority, board_pos, lane_affinity, ignored, trusted, why}, or exit 1 (the board said why)
-  local j lm
+  local j lm="$EMPTY_OBJ" b
   j=$("$HERE/status-board.sh" --item-steer "$1") || exit 1
-  lm=$(lane_map) || exit 1
+  if jq -e '(.owners // []) | length > 0' <<<"$j" >/dev/null 2>&1; then lm=$(steer_lane_map) || exit 1; fi  # no owner: no map read
+  b=$(jq -r --argjson lm "$lm" '[(.owners // [])[] | select($lm[.] == "build")] | "\(length) \(join(" and "))"' <<<"$j" 2>/dev/null) || b=0
+  [ "${b%% *}" -le 1 ] || die "ledger register $1: names ${b%% *} lanes ($(steer_safe_text "${b#* }")) — keep one owner: line"
   jq -ce --argjson lm "$lm" '{priority, board_pos: (if .column != null then {column, index} else null end),
-      lane_affinity: (if .owner != null and $lm[.owner] == "build" then .owner else null end),
-      ignored: (if .owner != null and $lm[.owner] != "build" then .owner else null end), trusted, why}' <<<"$j" \
+      lane_affinity: ([(.owners // [])[] | select($lm[.] == "build")][0] // null),
+      ignored: [(.owners // [])[] | select($lm[.] != "build")], trusted, why}' <<<"$j" \
     || die "ledger register $1: status-board.sh --item-steer answered '$(steer_safe_text "$j")', not its JSON line"
 }
 steer_apply_trust() { # $1 the entry (or {}), $2 steer_from_board's line → untrusted text keeps the entry's own steering (FR-018)
@@ -163,8 +174,10 @@ steer_apply_trust() { # $1 the entry (or {}), $2 steer_from_board's line → unt
 }
 steer_note() { # $1 the steer line → "; owner: '…' is not a build lane — ignored" and/or "; steering not applied: …"
   local ig why
-  ig=$(jq -r '.ignored // empty' <<<"$1"); why=$(jq -r 'if .trusted then empty else .why end' <<<"$1")
-  [ -z "$ig" ] || printf "; owner: '%s' is not a build lane — ignored" "$(steer_safe "$ig")"
+  while IFS= read -r ig; do
+    [ -z "$ig" ] || printf "; owner: '%s' is not a build lane — ignored" "$(steer_safe "$ig")"
+  done < <(jq -r '(.ignored // [])[]' <<<"$1")
+  why=$(jq -r 'if .trusted then empty else .why end' <<<"$1")
   [ -z "$why" ] || printf '; steering not applied: %s' "$(steer_safe_text "$why")"
   return 0
 }
@@ -203,7 +216,7 @@ steer_file_check() { # $1 init's --steer-file → {priority, board_pos, lane_aff
           and (.board_pos.index | type) == "number" and .board_pos.index >= 1 and .board_pos.index == (.board_pos.index | floor))' <<<"$j" >/dev/null \
     || die "ledger init $ID: --steer-file board_pos must be null or {column: doing|todo|backlog, index: 1…} (got $(jq -c .board_pos <<<"$j" | cut -c1-80))"
   if [ "$(jq -r '.lane_affinity // empty' <<<"$j")" != "" ]; then
-    lm=$(lane_map) || exit 1
+    lm=$(steer_lane_map) || exit 1
     jq -e --argjson lm "$lm" '(.lane_affinity | type) == "string" and $lm[.lane_affinity] == "build"' <<<"$j" >/dev/null \
       || die "ledger init $ID: --steer-file lane_affinity '$(steer_safe "$(jq -r '.lane_affinity | tostring' <<<"$j")")' is not a build lane of the lane map"
   fi

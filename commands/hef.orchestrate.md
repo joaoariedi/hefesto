@@ -492,7 +492,9 @@ never contain it.
    - `train`: per repo, in the scope's order — the state step, the checks, the merge — and record each before the next
      repo; a failure stops the action before any later repo is touched. `done` checks every head; no item phase moves
      (items reach `released` through `deployed`).
-1. `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh next --stage <stage> --lane <your name>`. Exit 3 → nothing to do: ring the
+1. `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh next --stage <stage> --lane <your name>` — under **`--stage all`** (this
+   session is the orchestrator, which is no build lane) run it without `--lane`: the orchestrator's pass takes
+   every lane's items. Exit 3 → nothing to do: ring the
    orchestrator `<your name>: done idle` (if its lane is open) and stop. Any other non-zero exit is an error, never
    "nothing to do": report its stderr in this pane and stop.
 2. **Interactive lane mode** (`${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh lanes --modes` names this stage `interactive`, #134):
