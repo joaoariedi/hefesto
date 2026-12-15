@@ -144,6 +144,8 @@ pc_o="$(cd "$AU_W" && env CLAUDE_CONFIG_DIR="$AU_CFGDIR" HEFESTO_WORKER=1 bash "
 [ $? = 1 ] && grep -qF worker <<<"$pc_o" || { bad "a worker's answer is refused at once, naming the worker (plan-review-cap-delegation/FR-009) — got ${pc_o:0:200}"; au_fail=1; }
 # an inherited DG_PRE=1 never skips the classifier
 AU_ENV="DG_PRE=1"; pc_no HEF-330 "$PC_FREE" answer HEF-330 --file "$au_t/pc-more.md" --by orchestrator; AU_ENV=""
+# review F1: in POSIX mode the DG_PRE=1 prefix outlives the call — answer_item resets it before the full gate
+AU_ENV="POSIXLY_CORRECT=1"; pc_no HEF-330 "$PC_FREE" answer HEF-330 --file "$au_t/pc-more.md" --by orchestrator; AU_ENV=""
 [ "$au_fail" -eq 0 ] && ok "free text (+1 word, a changed word, two answers, a leading blank, over 1 KB), an empty, symlinked, missing or absent file and an inherited DG_PRE=1 are refused, nothing written; --file in any position; no decider and a worker refused at once (plan-review-cap-delegation/FR-008, FR-009, SC-003)"
 
 # --- T14: a grant signed before plan_cap no longer matches -------------------------------------------------------------
@@ -231,8 +233,19 @@ au_mut ledger-plancap.sh '/^au_cap_answer_id()/,/^}/s/^  while \[ \$# -gt 0 \].*
 # T20: the pre-gate moved after the read waits on stdin; an inherited DG_PRE no longer reset skips the classifier
 au_mut ledger-lanes.sh '/^  DG_PRE=1 decider_gate "\$k" answer$/d; s/^  lanes_take_text "\$1" "\$st" answer$/&\n  DG_PRE=1 decider_gate "$k" answer/'
 au_kill "$(pc_t20)" "the text-independent gate moved after the read, yet no decider was still refused at once (FR-009, R4.1)"; AU_LG=""
-pc_item HEF-345; au_mut ledger-autonomy.sh 's/^DG_PRE=""$/:/'; AU_ENV="DG_PRE=1"
-au_kill "$(au_lg answer HEF-345 --file "$au_t/pc-more.md" --by orchestrator >/dev/null 2>&1 && echo caught)" "the DG_PRE reset removed, yet an inherited DG_PRE=1 did not skip the classifier (FR-009)"; AU_ENV=""; AU_LG=""
+# the load-time reset guards every other decider_gate caller (answer resets it itself): record --rfc after a person's
+# plan approval is kind 1 — an inherited DG_PRE=1 must not skip that classifier
+au_entry HEF-11 '.phase = "plan-review" | .reviewed = [{kind: "human:plan-approval", by: "Ana"}]'
+AU_ENV="DG_PRE=1"; grep -qF 'a person approved the plan' <<<"$(au_lg record HEF-11 --rfc --by orchestrator 2>&1)" \
+  || { bad "control: an inherited DG_PRE=1 must not skip record --rfc's classifier (plan-review-cap-delegation/FR-009)"; au_fail=1; }
+au_mut ledger-autonomy.sh 's/^DG_PRE=""$/:/'
+au_kill "$(au_lg record HEF-11 --rfc --by orchestrator >/dev/null 2>&1 && echo caught)" "the DG_PRE reset removed, yet an inherited DG_PRE=1 did not skip the classifier (FR-009)"; AU_ENV=""; AU_LG=""
+# only where this bash keeps a function call's prefix assignment in POSIX mode (bash 5.3 does not; older ones did):
+# elsewhere the mutant is equivalent, as the cut-under-pipefail mutant of part 11 is on macOS
+if [ "$(POSIXLY_CORRECT=1 bash -c 'X=; f() { :; }; X=1 f; printf %s "$X"')" = 1 ]; then
+  pc_item HEF-347; au_mut ledger-lanes.sh '/^  DG_PRE=""   # in POSIX mode/d'; AU_ENV="POSIXLY_CORRECT=1"
+  au_kill "$(au_lg answer HEF-347 --file "$au_t/pc-more.md" --by orchestrator >/dev/null 2>&1 && echo caught)" "the DG_PRE reset after the pre-gate removed, yet POSIX mode did not skip the classifier (FR-009, review F1)"; AU_ENV=""; AU_LG=""
+else ok "the POSIX-mode DG_PRE mutant is equivalent on this bash (a function call's prefix does not persist) — not run"; fi
 rm -rf -- "${au_md:?}"
 [ "$au_fail" -eq 0 ] && ok "$au_mc mutants caught — item kind, phase, open round, symlinked and oversized log, segment parse, cap count, segment kind, the decision line, verdict, decision: yes, NEEDS_DISCUSSION, the log's [DECISION], marker, [DECISION] in spec.md and the question, the tag verdict and its empty list, a narrowed tag rule, the fixed compare, the trim, the answer file's link and size, --file by position, the pre-gate's place and the DG_PRE reset (plan-review-cap-delegation/FR-016, SC-004)"
 

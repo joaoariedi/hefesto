@@ -155,7 +155,9 @@ prr_change_scan() { # stdin: findings → "<n>\t<decision|optional|required>" pe
        END { for (i = s; i <= NR; i++) { l = a[i]; if (l !~ /^[[:space:]>*_`-]*[0-9]+[.)]/) continue
                n = l; sub(/^[[:space:]>*_`-]*/, "", n); sub(/[.)].*/, "", n)
                t = l; sub(/^[[:space:]>*_`-]*[0-9]+[.)]/, "", t); sub(/^[*_`[:space:]]+/, "", t)
-               print n "\t" (t ~ /^\[DECISION\]/ ? "decision" : t ~ /^\[OPTIONAL\]/ ? "optional" : "required") } }'
+               # both prefixes in either order are a decision (spec US6 Edge): [OPTIONAL] [DECISION] is no optional
+               d = t; sub(/^\[OPTIONAL\][*_`[:space:]]*/, "", d)
+               print n "\t" (d ~ /^\[DECISION\]/ ? "decision" : t ~ /^\[OPTIONAL\]/ ? "optional" : "required") } }'
 }
 prr_change_lists() { # stdin: prr_change_scan's lines → the round's `required:` and `optional:` log lines (a decision is required)
   awk -F'\t' '{ if ($2 == "optional") o = o (o ? "," : "") $1; else r = r (r ? "," : "") $1 }

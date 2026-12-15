@@ -181,6 +181,8 @@ answer_item() { # $1 file|-
   # HEF-61: the person's form or the delegated one. HEF-84 R2.5/R4.1: the refusals that read no text (worker, lane,
   # decider form, decision kind, grant) run first, so a refused call never waits on stdin; the full gate classifies the text
   DG_PRE=1 decider_gate "$k" answer
+  # shellcheck disable=SC2034  # read by decider_gate (ledger-autonomy.sh)
+  DG_PRE=""   # in POSIX mode (POSIXLY_CORRECT) an older bash keeps the prefix after the call: it would skip the full gate (review F1)
   LANES_ANSWER_STAGE=$(mktemp -d "${TMPDIR:-/tmp}/hef-answer.XXXXXX") || die "ledger answer $ID: cannot create a staging folder"
   lanes_stage_trap_chain
   st="$LANES_ANSWER_STAGE/answer.md"

@@ -213,6 +213,7 @@ pr_case_k() {
   # T17 (FR-001, SC-005)
   pr_k "$t" $'1. add a test row\n2. [OPTIONAL] reword the intro\n3. a mutant' revise 'decision: no|required: 1,3|optional: 2|' "FR-001 (k) an [OPTIONAL] change listed optional, the rest required"
   pr_k "$t" $'1. [DECISION] [OPTIONAL] pick a store\n2. [OPTIONAL] a nicety' "block decision" 'decision: yes|required: 1|optional: 2|' "FR-001 (k) [DECISION] + [OPTIONAL] is a decision, listed required"
+  pr_k "$t" '1. [OPTIONAL] **[DECISION]** pick a store' "block decision" 'decision: yes|required: 1|optional: none|' "FR-001 (k) [OPTIONAL] then [DECISION] is a decision too (review F2)"
   pr_k "$t" $'1. a fix that mentions [OPTIONAL] mid-line' revise 'decision: no|required: 1|optional: none|' "FR-001 (k) a mid-line [OPTIONAL] leaves the change required"
   pr_k "$t" $'1. outside the list\n## Suggested Changes\n1. [OPTIONAL] inside\n2. inside too' revise 'decision: no|required: 2|optional: 1|' "FR-001 (k) only the lines under the Suggested Changes heading count"
   pr_k "$t" 'no numbered change at all' revise 'decision: no|required: none|optional: none|' "FR-001 (k) no numbered change → none and none"
@@ -237,6 +238,7 @@ pr_mut "plan-review-cap-delegation/FR-017 the substring match restored" plan-rev
 pr_mut "plan-review-cap-delegation/FR-017 the markup prefix dropped from the change regex" plan-review-lib.sh 's/(l !~ \/^\[\[:space:\]>\*_`-\]\*/(l !~ \/^[[:space:]]*/' pr_case_k
 pr_mut "plan-review-cap-delegation/FR-017 the first-heading guard dropped" plan-review-lib.sh 's/ !h && \/^#+/ \/^#+/' pr_case_k
 pr_mut "plan-review-cap-delegation/FR-001 the anchor dropped (a mid-line [OPTIONAL] reads optional)" plan-review-lib.sh 's/t ~ \/^\\\[OPTIONAL\\\]\//t ~ \/\\[OPTIONAL\\]\//' pr_case_k
+pr_mut "plan-review-cap-delegation/FR-001 [OPTIONAL] before [DECISION] read as optional (review F2)" plan-review-lib.sh 's/d = t; sub(\/^\\\[OPTIONAL\\\]\[\*_`\[:space:\]\]\*\/, "", d)/d = t/' pr_case_k
 pr_mut "plan-review-cap-delegation/FR-001 the forgery regex reverted" plan-review-lib.sh "s/|decision: |required: |optional: )'/|decision: )'/" pr_case_k
 
 # --- the launcher: cap validation (d), prompts (e), a retry keeps the segment's cap (g), the fake planner (a)–(c) ------
