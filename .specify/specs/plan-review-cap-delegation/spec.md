@@ -69,6 +69,8 @@ clarification marker or kind tag, and the item is no `vulnerability` or `inciden
   word, two answers, an empty file)
 - **Then** it is refused as `kind 4: unclassified — at the plan-review cap the orchestrator answers only with one of
   the two fixed answers`, and nothing is written
+- **Edge**: an empty file through `ledger.sh answer` is refused earlier, by the text store itself
+  (`ledger answer <id>: the text is empty — …`), still before any write
 
 ### US5: A block that is not the cap's stays the person's [P1]
 - **Given** a `human:plan-review` block whose log does not show the cap reached in the open segment (fewer rounds than
@@ -83,6 +85,8 @@ clarification marker or kind tag, and the item is no `vulnerability` or `inciden
 - **Then** `plan-review.md` carries, after `decision:`, a `required: <numbers>` line and an `optional: <numbers>` line
   (`none` when empty); an unmarked change is required (fail closed); findings cannot forge either line
 - **Edge**: a change both `[DECISION]` and `[OPTIONAL]` → it is a decision (`decision: yes`), and listed required
+- **Edge**: a change that quotes `[DECISION]` or `[OPTIONAL]` mid-line → neither a decision nor optional (FR-017; a
+  mid-line `[OPTIONAL]` leaves the change required)
 
 ### US7: The merge moment shows the cap approval [P2]
 - **Given** an item whose plan was approved at the cap by the orchestrator
@@ -102,19 +106,20 @@ clarification marker or kind tag, and the item is no `vulnerability` or `inciden
 | FR-001 | The plan-review round helper writes, per round, `required: <n,…\|none>` and `optional: <n,…\|none>` after `decision:`, read from the numbered Suggested Changes (`[OPTIONAL]` prefix = optional; everything else required; `[DECISION]` always required); `prr_consume_findings` refuses findings holding a `required:` or `optional:` log line | P1 | US6 |
 | FR-002 | `commands/hef.review.md`'s reviewer brief defines the `[OPTIONAL]` prefix (a change the plan is sound without) | P1 | US6 |
 | FR-003 | `au_classify_answer` on a `human:plan-review` block returns `delegable:plan-cap` only when every condition of FR-004–FR-008 holds; otherwise it keeps today's lines (kind 1 for `[DECISION]`/`decision: yes`, kind 4 otherwise) | P1 | US1–US5 |
-| FR-004 | Cap condition: the spec folder's `plan-review.md` is a regular file (not a symlink) inside the resolved spec folder, ≤ 32 KB, its last `## Segment` line parses, the segment's kind is not `person review`, and its round count equals its cap | P1 | US5 |
+| FR-004 | Cap condition: the block is a planner's — the entry's phase is one of `AU_PLAN_PHASES` and no rework or merge-forward round is open (`au_open_round`), as the clarify arm requires; the spec folder's `plan-review.md` is a regular file (not a symlink) inside the resolved spec folder, ≤ 32 KB, its last `## Segment` line parses, the segment's kind is not `person review`, and its round count equals its cap. A log parser that cannot be loaded refuses (kind 4, naming the file). One cap answer per round: an entry whose `answers[]` already holds a `plan-cap` row (consumed or not) with `cap_round.log_sha256` equal to the log's sha256 now refuses (kind 4) — the planner's new block on the same log is the person's | P1 | US5 |
 | FR-005 | Decision condition: the open segment's last round has verdict `REVISE_PLAN` and the line `decision: no`; `decision: yes`, `NEEDS_DISCUSSION`, or a missing/duplicated `decision:` line refuses (kind 1 for a decision, kind 4 for a malformed round) | P1 | US2 |
-| FR-006 | Marker condition: neither `spec.md` nor the question file (full text, comments stripped as `au_strip_comments` does) holds a `NEEDS CLARIFICATION` line (any case, whatever its tag) or a `[DECISION]`; and every question `au_question_tags` reads in them (the same reader as the `answer` classifier: an answered question is no open one, except a `{kind: 1}`, which always counts) is tagged `{kind: none}` — a kind 1–4, an added kind, or an unclassified tag refuses | P1 | US3 |
+| FR-006 | Marker condition: neither `spec.md` nor the question file (full text, comments stripped as `au_strip_comments` does) holds a `NEEDS CLARIFICATION` line (any case, whatever its tag) or a `[DECISION]`; and every question `au_question_tags` reads in them (the same reader as the `answer` classifier: an answered question is no open one, except a `{kind: 1}`, which always counts) is tagged `{kind: none}` — a kind 1–4, an added kind, or an unclassified tag refuses. Sources with no question line at all pass this condition (a capped block is no clarification question; `au_tags_verdict`'s "names no question" refusal does not apply here) | P1 | US3 |
 | FR-007 | Item-kind condition: the entry's `item_kind` and `intake_kind` are neither `vulnerability` nor `incident` (absent = feature) | P1 | US3 |
 | FR-008 | Answer condition: the answer text, with trailing whitespace trimmed, equals byte for byte one of the two fixed answers — `apply the last round's changes and approve` (id `apply-and-approve`) or `approve the revision as it stands` (id `approve-as-is`); the classifier reads the text before any write (the answer is staged, classified, then placed) | P1 | US4 |
 | FR-009 | Every refusal happens before any write: no answers file placed, no entry change, no log append | P1 | US2–US5 |
 | FR-010 | The delegated cap answer's row in `answers[]` carries `{decider: "orchestrator", autonomy_class: "plan-cap", cap_answer: <id>, cap_round: {segment, round, cap, log_sha256}}` beside the existing fields | P1 | US1 |
 | FR-011 | The plan launcher gives a cap answer its own fixed instruction block (not the generic delegated-answer block): `apply-and-approve` → apply the last round's numbered changes to `plan.md`; both → append `## Reviewed <date> — approved at the plan-review cap by the orchestrator (round N)`, run no further review round, go on to `/hefesto:hef.tasks`. The person's `plan_review: "human"` approval (`human:plan-approval`) still follows | P1 | US1 |
 | FR-012 | The grant's preview carries the new delegation (a fixed `plan_cap` entry naming the two answer ids), so a grant signed before this change does not cover it and the orchestrator asks the grant again (the existing rule of `ledger-autonomy.sh:22-24`) | P1 | US1 |
-| FR-013 | `hef.orchestrate.md`'s decision table routes a `human:plan-review` block to `ledger.sh autonomy classify answer <id>` first: delegable → the orchestrator picks the fixed answer (no form); refused → the person's form as today | P1 | US1, US2 |
+| FR-013 | `hef.orchestrate.md`'s decision table routes a `human:plan-review` block this way: the orchestrator picks a fixed answer and writes it to a file first, then runs `ledger.sh autonomy classify answer <id> --by orchestrator --file <f>`; delegable → `ledger.sh answer <id> --by orchestrator --file <f>` with the same file (no form); refused → the person's form as today | P1 | US1, US2 |
 | FR-014 | The merge form shows "plan approved at the review cap by the orchestrator (round N of cap C, <answer id>)" for an entry with a `plan-cap` answer, read from the entry's `answers[]` row (`ledger.sh show <id>`) | P2 | US7 |
 | FR-015 | `docs/` (the autonomy section of `docs/install.md` and the plan-review description) states what stays the person's (US8) | P2 | US8 |
 | FR-016 | Each admission rule (FR-004, FR-005, FR-006, FR-007, FR-008, FR-009) has a mutant that is caught, in a `tests/smoke-*security*.sh` part | P1 | US1–US5 |
+| FR-017 | The round helper sets `decision: yes` from the findings only for a numbered change whose text begins with `[DECISION]` (after the number and any markup such as `**`, `` ` `` or `_`); a `[DECISION]` quoted or mentioned mid-line, or outside a numbered change, does not set it. `--decision` and `NEEDS_DISCUSSION` keep their meaning | P1 | US6 |
 
 ## Success Criteria
 
@@ -126,6 +131,7 @@ clarification marker or kind tag, and the item is no `vulnerability` or `inciden
 | SC-004 | For every rule in FR-016 a `sed` mutant of the rule's line turns its case red | mutation loop in the security part (the `pr_mut` idiom of `tests/smoke-plan-review.sh`) |
 | SC-005 | `required:`/`optional:` lines are written per round and cannot be forged by findings | `tests/smoke-plan-review.sh` cases + a mutant |
 | SC-006 | A grant signed before the change does not match the new preview | smoke case: old preview sha vs new |
+| SC-008 | `decision: yes` for a change beginning with `[DECISION]`; `decision: no` for a change quoting `[DECISION]` mid-line and for findings without it; a mutant restoring the substring match turns the mid-line case red | `tests/smoke-plan-review.sh` cases (a)–(c) + `pr_mut` |
 | SC-007 | Tier 1 (`tests/smoke.sh`) and every touched smoke part pass; shellcheck clean; no file grows past 500 lines of code | run the suite |
 
 ## Decisions made here (no clarification needed)
@@ -142,4 +148,13 @@ clarification marker or kind tag, and the item is no `vulnerability` or `inciden
 - **New grant on upgrade** (FR-012): follows the file's own rule that widening delegation needs a new grant.
 
 ## Clarifications
-_None yet._
+
+### Session 2026-12-15 (owner decision of 2026-12-14, answered on a form, plan review round 1)
+- Q: Round 1 was logged `decision: yes` although none of its ten changes asked for a decision — change 2 only quotes
+  the literal `[DECISION]`, and `prr_record_round` (`hooks/plan-review-lib.sh:174`) sets the flag on any `[DECISION]`
+  substring. Apply round 1's changes and review again? → A: Apply round 1's ten changes as written in
+  `plan-review.md`, then run the next review round.
+- Q: What about the substring match itself? → A: In HEF-84's scope: the round helper sets `decision: yes` only for a
+  numbered change whose text begins with `[DECISION]` (after the number and any markup), never for a quotation or a
+  mention mid-line (FR-017). Tested by (a) a change starting with `[DECISION]` → yes, (b) a change quoting
+  `[DECISION]` mid-line → no, (c) no change mentioning it → no, and a mutant that restores the substring match (SC-008).
