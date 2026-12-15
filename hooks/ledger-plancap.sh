@@ -36,12 +36,18 @@ au_cap_planner_block() { # $1 entry — FR-004: a planner's block, as the clarif
 }
 au_cap_log_read() { # $1 the log — in a subshell that sourced plan-review-lib.sh → "<segment kind>\t<round>\t<cap>" (0),
   # a reason (4), or 5 when the last round asked for a decision
-  local cap kind n blk v
+  local cap kind n
   cap=$(prr_segment_cap "$1"); kind=$(prr_segment_kind "$1")
   [ -n "$cap" ] && [ -n "$kind" ] || { echo "its last segment line does not parse"; return 4; }
   [ "$kind" != "person review" ] || { echo "a person review segment"; return 4; }
   n=$(prr_rounds_in_segment "$1")
   [ "$n" = "$cap" ] || { echo "round $n of cap $cap: the cap is not reached"; return 4; }
+  au_cap_last_round "$1" || return
+  printf '%s\t%s\t%s\n' "$kind" "$n" "$cap"
+}
+au_cap_last_round() { # $1 the log → 0 when the open segment's last round is REVISE_PLAN, one `decision: no`, no [DECISION];
+  # else a reason (4) or 5 (a decision). Split from au_cap_log_read to keep each under the complexity limit
+  local blk v
   # the open segment's last round, up to the next round or segment line (findings cannot forge either; a findings
   # heading such as `## Suggested Changes` stays inside the round, so a [DECISION] after it is still read)
   blk=$(awk '/^## Segment /{b=""; next} /^## Round /{b=""} {b=b $0 "\n"} END{printf "%s", b}' "$1")
@@ -52,7 +58,6 @@ au_cap_log_read() { # $1 the log — in a subshell that sourced plan-review-lib.
   [ "$v" = REVISE_PLAN ] || { echo "the last round's verdict is not REVISE_PLAN"; return 4; }
   # R4.2: the log is the helper's, the question file the planner's — the round's own findings decide, as a substring
   ! grep -qF '[DECISION]' <<<"$blk" || return 5
-  printf '%s\t%s\t%s\n' "$kind" "$n" "$cap"
 }
 au_cap_log_state() { # $1 the log → AU_CAP_STATE; FR-004/FR-005 — a parser that cannot be loaded refuses, never reads as a state
   local lib="$HERE/plan-review-lib.sh" st r

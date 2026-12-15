@@ -196,7 +196,7 @@ rm -f "$AU_LD/HEF-344.answers-9.md"; AU_LG=""
 # --- the rule mutants (FR-016, SC-004): each turns its row red ---------------------------------------------------------
 # plan-review-cap-delegation/FR-016 plan-review-cap-delegation/SC-004 plan-review-cap-delegation/FR-008
 head_ "Plan-review cap mutations: every admission rule, removed, delegates its row (HEF-84, SC-004)"
-au_fail=0; au_mc=0; PC_LR='/^au_cap_log_read()/,/^}/'
+au_fail=0; au_mc=0; PC_LR='/^au_cap_log_read()/,/^au_cap_log_state()/'   # the log reader and its last-round half
 pc_kill ledger-plancap.sh 's/^  au_cap_item_kind "\$e" || return$/  :/' HEF-308 "the item-kind check removed (FR-007)"
 pc_kill ledger-plancap.sh '/^au_cap_planner_block()/,/^}/s/^  case .*$/  :/' HEF-317 "the planner-phase check removed (FR-004)"
 pc_kill ledger-plancap.sh '/^au_cap_planner_block()/,/^}/s/^  ! au_open_round .*$/  :/' HEF-318 "the open-round check removed (FR-004)"
