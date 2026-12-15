@@ -141,8 +141,25 @@ prr_consume_findings() { # sets PRR_FX
   # would be consumed and lost (code review of HEF-21: a one-argument slip deleted the log and reopened a blocked segment).
   [ "$(basename -- "$ff")" = .review-findings.md ] || prr_die "--findings-file $ff must be named .review-findings.md — the helper deletes it after reading"
   PRR_FX="$(cat -- "$ff")"; rm -f -- "$ff"
-  ! grep -qE '^(## (Round|Segment) |decision: )' <<<"$PRR_FX" \
-    || prr_die "--findings-file $ff holds a '## Round'/'## Segment'/'decision:' line — findings cannot forge a log line"
+  ! grep -qE '^(## (Round|Segment) |decision: |required: |optional: )' <<<"$PRR_FX" \
+    || prr_die "--findings-file $ff holds a '## Round'/'## Segment'/'decision:'/'required:'/'optional:' line — findings cannot forge a log line"
+}
+
+# plan-review-cap-delegation FR-001/FR-017 (HEF-84): one scanner for the round's decision and its required/optional
+# lists, so they can never disagree. Only the numbered changes count — under the FIRST `Suggested Changes` heading when
+# there is one (a later heading never hides a change above it), else every line (the findings file is the list itself).
+# A change's prefix counts only at the start of its text, after the number and any markup: a `[DECISION]` quoted
+# mid-line set `decision: yes` on any substring (round 1 of HEF-84 was blocked by a quotation). Unmarked = required.
+prr_change_scan() { # stdin: findings → "<n>\t<decision|optional|required>" per numbered change
+  awk 'BEGIN { s = 1; h = 0 } { a[NR] = $0 } !h && /^#+[[:space:]]*Suggested Changes/ { s = NR + 1; h = 1 }
+       END { for (i = s; i <= NR; i++) { l = a[i]; if (l !~ /^[[:space:]>*_`-]*[0-9]+[.)]/) continue
+               n = l; sub(/^[[:space:]>*_`-]*/, "", n); sub(/[.)].*/, "", n)
+               t = l; sub(/^[[:space:]>*_`-]*[0-9]+[.)]/, "", t); sub(/^[*_`[:space:]]+/, "", t)
+               print n "\t" (t ~ /^\[DECISION\]/ ? "decision" : t ~ /^\[OPTIONAL\]/ ? "optional" : "required") } }'
+}
+prr_change_lists() { # stdin: prr_change_scan's lines → the round's `required:` and `optional:` log lines (a decision is required)
+  awk -F'\t' '{ if ($2 == "optional") o = o (o ? "," : "") $1; else r = r (r ? "," : "") $1 }
+              END { print "required: " (r ? r : "none"); print "optional: " (o ? o : "none") }'
 }
 
 prr_round_refusals() { # the checks a round meets before its segment is settled
@@ -160,6 +177,7 @@ prr_settle_segment() { # the first segment of a new log; a lane's --cap over a p
 }
 prr_append_round() { # n decision 0|1
   { printf '\n## Round %s — %s — %s\ndecision: %s\n' "$1" "$(date +%F)" "$PRR_VERDICT" "$([ "$2" = 1 ] && echo yes || echo no)"
+    prr_change_lists <<<"${PRR_SCAN:-}"
     [ -z "$PRR_FX" ] || printf '%s\n' "$PRR_FX"; } >> "$PRR_LOGF"
 }
 prr_record_round() { # the verdict path: every refusal before the first byte is written; then append; then print
@@ -171,7 +189,10 @@ prr_record_round() { # the verdict path: every refusal before the first byte is 
     || prr_die "the open segment's cap is $(prr_segment_cap "$log"), not $cap — a person's input opens a new segment"
   n=$(( $(prr_rounds_in_segment "$log") + 1 ))
   [ "$bound" = 0 ] || [ "$n" -le "$cap" ] || prr_die "round $n would pass the cap $cap — the item waits on a person (human:plan-review)"
-  grep -qF '[DECISION]' <<<"$PRR_FX" && dec=1
+  # FR-017: a decision only from a change that begins with [DECISION]; a here-string, never a pipe, so the flag cannot
+  # depend on a pipeline's exit status (R3.5)
+  PRR_SCAN=$(prr_change_scan <<<"$PRR_FX")
+  grep -q $'\tdecision$' <<<"$PRR_SCAN" && dec=1
   act="$(prr_next_action "$PRR_VERDICT" "$dec" "$n" "$cap" "$bound")"
   prr_append_round "$n" "$dec"
   echo "$act"
@@ -205,7 +226,7 @@ prr_question_tail() { # worktree spec-dir budget-bytes
   [ -f "$log" ] || return 0
   path="Full log: $log"
   left=$(( $3 - $(printf '%s' "$path" | wc -c) - 64 )); [ "$left" -gt 0 ] || return 0   # 64 B: headers + newlines
-  idx="$(awk '/^## Segment /{buf=""} /^## Round /{buf=buf $0 "\n"} /^decision:/{buf=buf "  " $0 "\n"} END{printf "%s", buf}' "$log" | head -c "$left")"
+  idx="$(awk '/^## Segment /{buf=""} /^## Round /{buf=buf $0 "\n"} /^(decision|required|optional):/{buf=buf "  " $0 "\n"} END{printf "%s", buf}' "$log" | head -c "$left")"
   left=$(( left - $(printf '%s' "$idx" | wc -c) )); [ "$left" -gt 0 ] || left=0
   printf '\n## Review rounds\n%s\n' "$idx"
   printf '\n## Open findings (last round)\n'; awk '/^## Segment /{f=""; next} /^## Round /{f=""} {f=f $0 "\n"} END{printf "%s", f}' "$log" | head -c "$left"

@@ -190,10 +190,54 @@ pr_case_i() {
 }
 x_fail=0; pr_case_i
 [ "$x_fail" = 0 ] && ok "every refusal (forged lines ×3, malformed or missing header, blocked, cap mismatch, past cap, worker, paths) leaves the log byte-identical and consumes the findings (FR-001)"
-pr_mut "FR-001 the forgery check dropped" plan-review-lib.sh "s/'^(## (Round|Segment) |decision: )'/'^NEVER-MATCHES'/" pr_case_i
-pr_mut "FR-001 the forgery check narrowed to the two headers" plan-review-lib.sh "s/'^(## (Round|Segment) |decision: )'/'^## (Round|Segment) '/" pr_case_i
+# retargeted at HEF-84: the regex also names required: and optional: (plan-review-cap-delegation/FR-001)
+pr_mut "FR-001 the forgery check dropped" plan-review-lib.sh "s/'^(## (Round|Segment) |decision: |required: |optional: )'/'^NEVER-MATCHES'/" pr_case_i
+pr_mut "FR-001 the forgery check narrowed to the two headers" plan-review-lib.sh "s/'^(## (Round|Segment) |decision: |required: |optional: )'/'^## (Round|Segment) '/" pr_case_i
 pr_mut "FR-001 the findings-file name pin dropped" plan-review-lib.sh '/= .review-findings.md \] || prr_die/d' pr_case_i
 pr_mut "FR-001 the delete-on-refusal dropped" plan-review-lib.sh 's/; rm -f -- "\$ff"$//' pr_case_i
+
+# --- (k) required:/optional: per round and the anchored [DECISION] (HEF-84) -------------------------------------------
+# plan-review-cap-delegation/FR-001 plan-review-cap-delegation/FR-017 plan-review-cap-delegation/SC-005 plan-review-cap-delegation/SC-008
+head_ "plan-review-round: required:/optional: logged per round; [DECISION] and [OPTIONAL] count only at a change's start (HEF-84)"
+pr_rec() { # repo findings-text → the helper's action on a fresh log
+  local t="$1"; rm -f "$t/.specify/specs/pr/plan-review.md"; printf '%s\n' "$2" > "$t/.specify/specs/pr/.review-findings.md"
+  pr_h "$t" --spec-dir .specify/specs/pr --cap 5 --verdict REVISE_PLAN --findings-file .specify/specs/pr/.review-findings.md || echo refused
+}
+pr_round() { sed -n '/^## Round /,$p' "$1/.specify/specs/pr/plan-review.md" 2>/dev/null | sed -n '2,4p' | tr '\n' '|'; }   # decision|required|optional|
+pr_k() { # repo findings want-action want-lines label
+  local a r; a="$(pr_rec "$1" "$2")"; r="$(pr_round "$1")"
+  [ "$a" = "$3" ] && [ "$r" = "$4" ] || { bad "$5 → '$3' with '$4' (got '$a' with '$r')"; x_fail=1; }
+}
+pr_case_k() {
+  local t; t="$(pr_repo)"
+  # T17 (FR-001, SC-005)
+  pr_k "$t" $'1. add a test row\n2. [OPTIONAL] reword the intro\n3. a mutant' revise 'decision: no|required: 1,3|optional: 2|' "FR-001 (k) an [OPTIONAL] change listed optional, the rest required"
+  pr_k "$t" $'1. [DECISION] [OPTIONAL] pick a store\n2. [OPTIONAL] a nicety' "block decision" 'decision: yes|required: 1|optional: 2|' "FR-001 (k) [DECISION] + [OPTIONAL] is a decision, listed required"
+  pr_k "$t" $'1. a fix that mentions [OPTIONAL] mid-line' revise 'decision: no|required: 1|optional: none|' "FR-001 (k) a mid-line [OPTIONAL] leaves the change required"
+  pr_k "$t" $'1. outside the list\n## Suggested Changes\n1. [OPTIONAL] inside\n2. inside too' revise 'decision: no|required: 2|optional: 1|' "FR-001 (k) only the lines under the Suggested Changes heading count"
+  pr_k "$t" 'no numbered change at all' revise 'decision: no|required: none|optional: none|' "FR-001 (k) no numbered change → none and none"
+  PR_LINE='required: 1' pr_refusal "a findings line forging required:" pr_ff --cap 5 --verdict REVISE_PLAN
+  PR_LINE='optional: 2' pr_refusal "a findings line forging optional:" pr_ff --cap 5 --verdict REVISE_PLAN
+  # T18 (FR-017, SC-008): (a) a change starting with [DECISION]; (b) quoted mid-line; (c) not mentioned; (d) markup; (e) a later heading
+  pr_k "$t" '1. [DECISION] which queue' "block decision" 'decision: yes|required: 1|optional: none|' "FR-017 (a) a change beginning [DECISION]"
+  pr_k "$t" $'1. a fix\n2. the brief quotes "[DECISION]" mid-line' revise 'decision: no|required: 1,2|optional: none|' "FR-017 (b) a [DECISION] quoted mid-line"
+  pr_k "$t" '1. a fix' revise 'decision: no|required: 1|optional: none|' "FR-017 (c) no [DECISION] at all"
+  local m; for m in '**1.** [DECISION] which queue' '- 1. [DECISION] which queue' '> 1. [DECISION] which queue' '1. **[DECISION]** which queue'; do
+    pr_k "$t" "$m" "block decision" 'decision: yes|required: 1|optional: none|' "FR-017 (d) markup before the prefix: $m"; done
+  pr_k "$t" $'## Suggested Changes\n1. [DECISION] which queue\n## Suggested Changes\n2. a fix' "block decision" 'decision: yes|required: 1,2|optional: none|' "FR-017 (e) a second Suggested Changes heading does not hide the first's [DECISION]"
+  # the question tail's round index shows both lines
+  pr_rec "$t" $'1. a fix\n2. [OPTIONAL] a nicety' >/dev/null
+  grep -qF '  optional: 2' <<<"$(pr_tail "$t" "$t/.specify/specs/pr" 7000)" || { bad "FR-001 (k) the question tail's round index shows required:/optional:"; x_fail=1; }
+  rm -rf "$t"
+}
+pr_tail() { bash -c '. "$1"; shift; prr_question_tail "$@"' _ "${PR_HOOKS:-$REPO/hooks}/plan-review-lib.sh" "$@"; }   # (h) below reuses it
+x_fail=0; pr_case_k
+[ "$x_fail" = 0 ] && ok "required:/optional: written per round (unmarked = required, [DECISION] required), forged lines refused; [DECISION] decides only at a change's start, through list, quote and emphasis markup (plan-review-cap-delegation/FR-001, FR-017)"
+pr_mut "plan-review-cap-delegation/FR-017 the substring match restored" plan-review-lib.sh "s/^  grep -q \$'\\\\tdecision\$' <<<\"\$PRR_SCAN\" && dec=1/  grep -qF '[DECISION]' <<<\"\$PRR_FX\" \&\& dec=1/" pr_case_k
+pr_mut "plan-review-cap-delegation/FR-017 the markup prefix dropped from the change regex" plan-review-lib.sh 's/(l !~ \/^\[\[:space:\]>\*_`-\]\*/(l !~ \/^[[:space:]]*/' pr_case_k
+pr_mut "plan-review-cap-delegation/FR-017 the first-heading guard dropped" plan-review-lib.sh 's/ !h && \/^#+/ \/^#+/' pr_case_k
+pr_mut "plan-review-cap-delegation/FR-001 the anchor dropped (a mid-line [OPTIONAL] reads optional)" plan-review-lib.sh 's/t ~ \/^\\\[OPTIONAL\\\]\//t ~ \/\\[OPTIONAL\\]\//' pr_case_k
+pr_mut "plan-review-cap-delegation/FR-001 the forgery regex reverted" plan-review-lib.sh "s/|decision: |required: |optional: )'/|decision: )'/" pr_case_k
 
 # --- the launcher: cap validation (d), prompts (e), a retry keeps the segment's cap (g), the fake planner (a)–(c) ------
 pr_bin="$(mktemp -d)"; pr_cfg="$(mktemp -d)"
@@ -263,6 +307,10 @@ pr_case_e() {
   grep -qF "Print \`next: <the helper's line>\`" <<<"$md" || { bad "FR-006 (e) hef.review.md prints next: and acts on it"; x_fail=1; }
   grep -qF 'Prefix a suggested change with `[DECISION]`' <<<"$md" || { bad "FR-006 (e) the reviewer brief asks for [DECISION] tags"; x_fail=1; }
   grep -qF 'plan-review-round --person-input review' <<<"$md" || { bad "FR-006 (e) a run without --cap opens a person review segment first"; x_fail=1; }
+  # plan-review-cap-delegation/FR-002 plan-review-cap-delegation/FR-017 (T19): the brief defines [OPTIONAL], anchors both prefixes, forbids forged lines
+  grep -qF 'Prefix a suggested change with `[OPTIONAL]`' <<<"$md" || { bad "plan-review-cap-delegation/FR-002 the reviewer brief defines [OPTIONAL]"; x_fail=1; }
+  grep -qF 'Both prefixes count only at the start of a change' <<<"$md" || { bad "plan-review-cap-delegation/FR-017 the brief says the prefixes count only at a change's start"; x_fail=1; }
+  grep -qF 'No findings line may start with `required:` or `optional:`' <<<"$md" || { bad "plan-review-cap-delegation/FR-002 the brief forbids findings lines starting required:/optional:"; x_fail=1; }
   grep -qF 'refusal naming a blocked round → outcome `blocked`' <<<"$md" && grep -qF 'any other refusal → outcome `failed`' <<<"$md" \
     || { bad "FR-006 (e) hef.review.md carries the refusal mapping"; x_fail=1; }
   rm -rf "$t"
@@ -292,6 +340,9 @@ pr_mdmut "FR-006 the next: line deleted" "Print \`next: <the helper's line>\`"
 pr_mdmut "FR-006 the [DECISION] brief sentence deleted" 'Prefix a suggested change with `[DECISION]`'
 pr_mdmut "FR-006 the person-review first step deleted" 'plan-review-round --person-input review'
 pr_mdmut "FR-006 the refusal mapping deleted" 'refusal naming a blocked round'
+pr_mdmut "plan-review-cap-delegation/FR-002 the [OPTIONAL] definition deleted" 'Prefix a suggested change with `[OPTIONAL]`'
+pr_mdmut "plan-review-cap-delegation/FR-017 the prefix-at-the-start sentence deleted" 'Both prefixes count only at the start of a change'
+pr_mdmut "plan-review-cap-delegation/FR-002 the no-forged-lines sentence deleted" 'No findings line may start with `required:` or `optional:`'
 
 head_ "session-launch plan: a retry keeps the open segment's cap after a config change (FR-004)"
 pr_case_g() {
@@ -395,7 +446,6 @@ pr_mut "autonomy-followups/FR-001 the old post-placement append re-added" sessio
 
 # --- (h) the question tail's skip paths and its byte budget (FR-009) --------------------------------------------------
 head_ "prr_question_tail: a note for a symlink or an outside spec dir, nothing without a log, inside 8,000 bytes (FR-009)"
-pr_tail() { bash -c '. "$1"; shift; prr_question_tail "$@"' _ "${PR_HOOKS:-$REPO/hooks}/plan-review-lib.sh" "$@"; }
 pr_case_h() {
   local t o qf; t="$(pr_repo)"
   [ -z "$(pr_tail "$t" "$t/.specify/specs/pr" 7000)" ] || { bad "FR-009 (h) no log → nothing appended, not even a note"; x_fail=1; }

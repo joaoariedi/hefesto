@@ -161,23 +161,47 @@ answer_question_sha() { # → sha256 of the text the answer classifier read for 
   [ -n "$s$qp" ] || return 0
   cat -- ${s:+"$s"} ${qp:+"$qp"} | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64
 }
+# HEF-84 (plan-review-cap-delegation FR-008/FR-009): the answer is staged OUTSIDE the ledger folder, classified on its
+# text, then placed — a refused answer leaves the ledger folder byte-identical. The stage is a GLOBAL so the chained EXIT
+# trap removes it on every die (no trap over a local); lanes_stage_trap_chain keeps any prior trap, as checkwt_trap_chain does.
+LANES_ANSWER_STAGE=""
+lanes_stage_cleanup() { [ -z "$LANES_ANSWER_STAGE" ] || rm -rf -- "$LANES_ANSWER_STAGE"; LANES_ANSWER_STAGE=""; }
+# shellcheck disable=SC2120  # "$3" is the prior trap's command, after eval "set -- …" — no argument is passed
+lanes_stage_trap_chain() { # reads the current EXIT trap through a file (no $(trap -p) subshell, whatever bash 3.2 does there)
+  local f prior=""; f=$(mktemp "${TMPDIR:-/tmp}/hef-trap.XXXXXX") || die "ledger answer $ID: cannot create a temp file"
+  trap -p EXIT > "$f"; prior=$(cat "$f"); rm -f "$f"
+  [ -z "$prior" ] || { eval "set -- $prior"; prior="$3"; }   # trap -- '<command>' EXIT, quoted by bash itself
+  # shellcheck disable=SC2064  # expanded now on purpose: the prior command is captured as it is
+  trap "lanes_stage_cleanup${prior:+; $prior}" EXIT
+}
 answer_item() { # $1 file|-
-  local k n dst
+  local k n dst st cx='{}'
   k=$(jq -r '.blocked_on.kind // empty' <<<"$E")
   case "$k" in human:clarify|human:plan-review) ;; *) die "ledger answer $ID: it waits on ${k:-nothing} — answers clear human:clarify or human:plan-review only" ;; esac
-  # HEF-61: the person's form or the delegated one (the classifier reads the entry; answer stays asked until phase B)
-  decider_gate "$k" answer "$E"
+  # HEF-61: the person's form or the delegated one. HEF-84 R2.5/R4.1: the refusals that read no text (worker, lane,
+  # decider form, decision kind, grant) run first, so a refused call never waits on stdin; the full gate classifies the text
+  DG_PRE=1 decider_gate "$k" answer
+  LANES_ANSWER_STAGE=$(mktemp -d "${TMPDIR:-/tmp}/hef-answer.XXXXXX") || die "ledger answer $ID: cannot create a staging folder"
+  lanes_stage_trap_chain
+  st="$LANES_ANSWER_STAGE/answer.md"
+  lanes_take_text "$1" "$st" answer
+  decider_gate "$k" answer "$E" --file "$st"
+  # the gate classified in a command substitution: the cap record is recomputed here, on the bytes about to be placed (R1.3)
+  if [ "${AU_CLASS:-}" = plan-cap ]; then
+    cx=$(au_cap_record_json "$E" --file "$st") || die "ledger answer $ID: the cap answer no longer classifies — nothing written; classify again (ledger.sh autonomy classify answer $ID --by orchestrator --file <f>)"
+  fi
   n=$(( $(jq '.answers // [] | length' <<<"$E") + 1 )); dst="$DIR/$ID.answers-$n.md"
-  lanes_take_text "$1" "$dst" answer
+  cp -- "$st" "$dst" || { rm -f -- "$dst"; die "ledger answer $ID: cannot store the text"; }
+  lanes_stage_cleanup
   # question: the file of the block this answer clears — a ruling pairs on it (HEF-57 verify: pairing by count alone
   # let an answer to a swapped-in question rule on a dispute)
   # HEF-61 Amendment A2: the question text's sha256 rides on the record (tags are hints; the hash is the audit trail).
   # Round 3 F12: a delegated answer keeps the stall counters — only the person's clear resets them, so an
   # orchestrator-planner loop still meets the three-plan-claims cap
-  jq --arg p "$dst" --arg s "$(lanes_sha256 "$dst")" --arg by "$RBY" --arg k "$k" --arg qs "$(answer_question_sha)" --argjson dz "$(decider_json)" \
+  jq --arg p "$dst" --arg s "$(lanes_sha256 "$dst")" --arg by "$RBY" --arg k "$k" --arg qs "$(answer_question_sha)" --argjson dz "$(decider_json)" --argjson cx "$cx" \
     '(.blocked_on.question_path // null) as $q | (if $dz.decider == "orchestrator" then . else .role_attempts = {} | .attempts = 0 end)
      | .blocked_on = null | .answers = ((.answers // []) + [{path: $p, sha256: $s, by: $by, kind: $k, question: $q,
-       question_sha256: (if $qs == "" then null else $qs end), at: (now | todate)} + $dz])' <<<"$E" | write_entry "$ID" || exit 1
+       question_sha256: (if $qs == "" then null else $qs end), at: (now | todate)} + $dz + $cx])' <<<"$E" | write_entry "$ID" || exit 1
   echo "$ID answered by $RBY ($k cleared) — the planner resumes with the answers on its next pass"
   lanes_echo_text "$dst"
 }
