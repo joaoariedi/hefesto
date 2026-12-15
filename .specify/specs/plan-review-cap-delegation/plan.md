@@ -4,6 +4,8 @@
 <!-- Revised: 2026-12-15 — plan review round 1's ten changes (R1.1–R1.10) and the owner's FR-017 scope (Clarifications) -->
 <!-- Revised: 2026-12-15 — plan review round 2's eight changes (R2.1–R2.8) -->
 <!-- Revised: 2026-12-15 — plan review round 3's five changes (R3.1–R3.5; R3.5 optional, applied) -->
+<!-- Revised: 2026-12-15 — the log's round 3 of the second person-answer segment, five changes (R4.1–R4.5; R4.4 and
+     R4.5 optional, applied), applied without a further round by the owner's decision at the cap (spec Clarifications) -->
 
 ## Research Notes
 See `research.md` (truth map). Key findings:
@@ -32,18 +34,19 @@ See `research.md` (truth map). Key findings:
 | `tests/smoke.sh` (sibling lists) | modify | every fixed sibling list naming `ledger-autonomy-cmds.sh` gains `ledger-plancap.sh` — today `:2044`, `:2067`, `:2290`, `:2535`, `:2788`, `:3217`, `:3347`, `:3397`, `:3491`, `:3802`, `:6169` (the task greps `ledger-autonomy-cmds.sh` under `tests/` again; any other part's list too); a list that classifies a plan-review block also gains `plan-review-lib.sh` (R2.3) |
 | `tests/smoke-lifecycle.sh` | modify | the two "parts that must die loudly when missing" loops (`:159`, `:164`) gain `ledger-plancap.sh` (R2.3) |
 | `docs/architecture.md` | modify | `:19`'s list of the ledger's parts gains `ledger-plancap.sh` (R2.3) |
-| `hooks/ledger-autonomy.sh` | modify | `au_classify_answer`'s `human:plan-review` arm becomes `au_classify_plan_cap "$e" "${@:2}"; return ;;`; **`au_plan_review_kind` is removed** — its kind 1 line moves byte-identical into `au_cap_decision_file`, its kind 4 line becomes the not-at-the-cap refusal; `au_policy` adds the fixed `plan_cap` entry (FR-012); `decider_gate`'s text-independent checks (`:182-187`) move into `decider_gate_pre`, which `decider_gate` calls first (unchanged behaviour) and `answer_item` calls before reading the text (R2.5) |
-| `hooks/ledger-lanes.sh` | modify | `answer_item`: run `decider_gate_pre` (worker, lane, decider form, decision kind, grant — no text read) first (R2.5), then stage the text in a `mktemp -d` outside the ledger folder (global `LANES_ANSWER_STAGE`, removed by a chained EXIT trap and explicitly after placing), `decider_gate … "$E" --file "$stage"`, a `plan-cap` decision computes `au_cap_record_json` (dying on refusal) **before** `cp` to `$DIR/$ID.answers-$n.md`; the row merges the record |
+| `hooks/ledger-autonomy.sh` | modify | `au_classify_answer`'s `human:plan-review` arm becomes `au_classify_plan_cap "$e" "${@:2}"; return ;;`; **`au_plan_review_kind` is removed** — its kind 1 line moves byte-identical into `au_cap_decision_file`, its kind 4 line becomes the not-at-the-cap refusal; `au_policy` adds the fixed `plan_cap` entry (FR-012); `decider_gate`'s text-independent checks (`:182-187`) **stay where they are** (R4.1: no split, so the seds keyed to those lines still match); one line is added after `au_grant_match "$2" \|\| exit 1`: `[ "${DG_PRE:-0}" != 1 ] \|\| return 0` — an early-return mode that `answer_item` calls first as `DG_PRE=1 decider_gate "$k" answer` (R2.5) |
+| `hooks/ledger-lanes.sh` | modify | `answer_item`: run `DG_PRE=1 decider_gate "$k" answer` (worker, lane, decider form, decision kind, grant — no text read) first (R2.5, R4.1), then stage the text in a `mktemp -d` outside the ledger folder (global `LANES_ANSWER_STAGE`, removed by a chained EXIT trap and explicitly after placing), `decider_gate … "$E" --file "$stage"`, a `plan-cap` decision computes `au_cap_record_json` (dying on refusal) **before** `cp` to `$DIR/$ID.answers-$n.md`; the row merges the record |
 | `hooks/launch-item.sh` | modify | `person_text_as_data`'s orchestrator selection skips `autonomy_class == "plan-cap"` rows; new `plan_cap_block` checks the row against the log, then prints the fixed instruction from `cap_answer` and `cap_round` (no stored text relayed) |
 | `hooks/session-launch.sh` | modify | the plan arm appends `$(plan_cap_block)` beside `OANSBLK` (one line) |
 | `commands/hef.review.md` | modify | the brief defines `[OPTIONAL]` (FR-002), says a `[DECISION]` or `[OPTIONAL]` counts only at the start of a change's text (FR-017), and that no findings line may start with `required:` or `optional:` (R1.10); the recording paragraph says the helper writes `required:`/`optional:` |
 | `commands/hef.orchestrate.md` | modify | the `human:plan-review` row (`:218`): classify first, delegable → write the fixed answer file (exact content given) and answer `--by orchestrator`; `approve-as-is` only when every required change of the last round is already in `plan.md`; refused → the person's form; the merge form (`:226`) shows the cap approval line (FR-014) |
-| `docs/install.md` | modify | 8d "What is delegated" (`:625`) adds the cap answer with both fixed texts, and "What stays yours" (FR-015); the plan-review paragraph (`:439-443`) names `required:`/`optional:` and FR-017 |
+| `docs/install.md` | modify | 8d "What is delegated" (`:625`) adds the cap answer with both fixed texts, and "What stays yours" (FR-015), and that under `merge_by: auto` the cap approval is in the entry's `answers[]` row and the orchestrator's brief, with no merge form (R4.4); the plan-review paragraph (`:439-443`) names `required:`/`optional:` and FR-017 |
 | `docs/hooks.md` | modify | one row for `ledger-plancap.sh` (the hooks table lists every part) |
-| `tests/smoke-autonomy-plancap-security.sh` | create | part 21s3: SC-001..SC-004, SC-006, the launcher rows (FR-011), the structural rows (FR-002/013/014/015) and the fixed-text guard — admitted, refused, free text, one caught mutant per rule |
+| `tests/smoke-autonomy-plancap-security.sh` | create | part 21s3: SC-001..SC-004, SC-006, the structural rows (FR-002/013/014/015) and the fixed-text guard — admitted, refused, free text, one caught mutant per rule. Estimate (R4.5): ~330 code lines (T1–T9, T14–T16, T20–T23 with their mutants and the ledger fixtures) |
+| `tests/smoke-autonomy-plancap-launch-security.sh` | create | part 21s4 (R4.5): the launcher rows T10–T13 (FR-011), split out because they use the `session-launch.sh` stub harness (`pr_sl`'s stub claude) rather than the ledger fixtures; estimate ~150 code lines. Together the two parts would be ~480, near the 500 limit, so the split is made up front |
 | `tests/smoke-autonomy-security.sh` | modify | the HEF-180 mutant (`:435`) is rewritten for the new arm line: `s/^    human:plan-review) au_classify_plan_cap .*$/    human:plan-review) ;;/`. 397 code lines today; +0 net, checked under 500 by the delta gate |
-| `tests/smoke-autonomy.sh` | unchanged | must stay green: HEF-91 (a `[DECISION]` question file → kind 1, today's line) and HEF-92 (no log → kind 4) |
-| `tests/smoke.sh` | modify | source the new part after part 21s2 |
+| `tests/smoke-autonomy.sh` | unchanged | must stay green: HEF-91 (a `[DECISION]` question file → kind 1, today's line) and HEF-92 (no log → kind 4). Its `decider_gate` mutants (`:544`, `:546`, `:548`, `:560`, `:564`, `:568`) address lines inside `/^decider_gate() {/,/^}/` that R4.1 keeps in place, so they still match; the task greps `tests/` for `decider_gate` and `answer "$E"` seds again and retargets any that no longer match |
+| `tests/smoke.sh` | modify | source the two new parts after part 21s2; **retarget `:6024`** (R4.1): `answer_item` no longer has the line `decider_gate "$k" answer "$E"`, so the mutant becomes `/^  DG_PRE=1 decider_gate "\$k" answer$/d; s/^  decider_gate "\$k" answer "\$E" --file "\$st"$/  true/` — both calls removed, as the original removed the one gate, so "a nameless answer was refused" still turns red |
 | `tests/smoke-plan-review.sh` | modify | SC-005 and SC-008: `required:`/`optional:` written, `[DECISION]`+`[OPTIONAL]` listed required, mid-line `[OPTIONAL]` required, FR-017 (a)–(c), forgery refused, three mutants. 384 code lines today; the new cases go in one `pr_case_k` (~40 lines) |
 | `CHANGELOG.md` | modify | `[Unreleased]` entry (the cap delegation, the stale grant, and the FR-017 fix) |
 
@@ -109,6 +112,9 @@ Grant preview gains `"plan_cap": {"answers": ["apply-and-approve", "approve-as-i
       kind 1 line of 2.1; tags: `au_question_tags … | awk '$2 != "none"'` — the first non-`none` line refuses through
       `au_tags_verdict` (its kind line); **no line at all passes** (R1.2: the `n=0` branch of `au_tags_verdict`,
       "names no question", is never reached, because the verdict is only called on a non-empty non-`none` list).
+      What US3 names is covered (R4.3): a `{kind: 2}` tag, an unparseable tag (`{kind: maybe}`, read as unclassified),
+      two tags on one line, and an answered `{kind: 1}` question in `spec.md` (`au_question_tags` keeps an answered
+      kind 1) each refuse.
    7. `au_cap_answer_id` (FR-008) — scans the flags for `--file <f>` (R1.4: any position; `--by <x>` skipped); no
       `--file`, a missing file, a symlink, over 1 KB, or a text equal to neither fixed answer → the US4 kind 4 line.
    Only when all pass → `au_line delegable:plan-cap`.
@@ -117,14 +123,21 @@ Grant preview gains `"plan_cap": {"answers": ["apply-and-approve", "approve-as-i
    incomplete`), never an empty state read as a parse result (R2.3, constitution 5); the log must be `$AU_RSD/plan-review.md`, a regular
    non-symlink file; `prr_segment_cap` non-empty; `prr_segment_kind` ≠ `person review`; `prr_rounds_in_segment` = cap;
    the open segment's last `## Round` line ends in `REVISE_PLAN` and exactly one `decision:` line follows it, `no`.
+   Then (R4.2) the log itself is read for the DECISION prefix: when the findings of that last round (the lines after
+   its `## Round` line up to the next `## ` heading or the end) hold the literal `[DECISION]` anywhere — a substring,
+   as the question-file check does — it refuses with the kind 1 line of 2.5 ("the last plan-review round asked for a
+   decision"). The question file is the planner's to write, can be absent (`question_path: null`) or cut before the
+   prefix; the log is the helper's, so this check is what keeps the arm fail closed, not `au_cap_decision_file`.
    Prints `<segment kind>\t<round>\t<cap>` for the record.
 4. **Answer text.** Refuse a missing file, a symlink, or one over 1 KB before reading; read it whole in bash, strip
    trailing whitespace only (`t="${t%"${t##*[![:space:]]}"}"`), and compare with each fixed text byte for byte (`=`,
    never a pattern match: a `*` in the text must not match). A NUL byte cannot survive `$(<f)` equal to a fixed text,
    so it refuses by inequality.
-5. **Write order (FR-009, R1.3, R2.5).** `answer_item`: first `decider_gate_pre "$k" answer` — the worker, lane,
-   decider-form, decision-kind and grant refusals, which read no text, keep today's lines and come before any read of
-   the file or stdin (an `answer` with no decider form and an open stdin is refused at once, never waits for input);
+5. **Write order (FR-009, R1.3, R2.5, R4.1).** `answer_item`: first `DG_PRE=1 decider_gate "$k" answer` — the worker,
+   lane, decider-form, decision-kind and grant refusals, which read no text, keep today's lines and come before any read
+   of the file or stdin (an `answer` with no decider form and an open stdin is refused at once, never waits for input);
+   `decider_gate`'s body is not split — the early return sits right after `au_grant_match`, so every existing sed keyed
+   to its lines still matches, and the full call later re-runs the same checks (idempotent) before classifying;
    then `LANES_ANSWER_STAGE=$(mktemp -d)` (a global, so the chained EXIT
    trap — built as `checkwt_trap_chain` builds its own, prior trap read through a file and kept — removes it on every
    `die`), `lanes_take_text` into it, `decider_gate … --file "$stage/answer.md"`; when `AU_CLASS = plan-cap`,
@@ -160,7 +173,9 @@ Grant preview gains `"plan_cap": {"answers": ["apply-and-approve", "approve-as-i
    approve` or `approve the revision as it stands` — then `ledger.sh autonomy classify answer <id> --by orchestrator
    --file <f>`; `delegable:plan-cap` → `ledger.sh answer <id> --by orchestrator --file <f>` with the same file;
    anything else → the person's form. Both texts appear byte-identical in `hef.orchestrate.md` and
-   `docs/install.md`.
+   `docs/install.md`. `docs/install.md` also says (R4.4, FR-015) that under `merge_by: auto` there is no merge form:
+   the cap approval is then in the entry's `answers[]` row and in the orchestrator's brief, not shown at a merge
+   moment.
 10. **Tests (FR-016, R1.1/2/4/5/6/7/8, R2.2–R2.7, SC-008).** See the test table below.
 
 ## Tests
@@ -168,25 +183,25 @@ Grant preview gains `"plan_cap": {"answers": ["apply-and-approve", "approve-as-i
 |-----|------|-------|---------|------------------------------|
 | T1 admitted, either answer | plancap part | FR-003, FR-010, SC-001 | exit 0, row via `jq -e` (`autonomy_class`, `cap_answer`, `cap_round` incl. `log_sha256`) | — (control) |
 | T2 admitted, no question line in `spec.md` nor the question file | plancap part | FR-006, SC-001 (R1.2) | exit 0 | the marker check routed through `au_tags_verdict` on an empty list |
-| T3 refusals: `decision: yes`, `NEEDS_DISCUSSION`, marker, `[DECISION]` (kind 1 line byte-identical), `{kind: 1}`, `item_kind: vulnerability`, `intake_kind: incident`, below cap, `person review`, symlinked log, over-32 KB log, unparseable `## Segment` line, missing `decision:` line, duplicated `decision:`, phase `implement`, an open rework row | plancap part | FR-004–FR-007, FR-009, SC-002 (R2.2, R2.7) | the kind line; `cmp` of entry, ledger folder and log before/after | one per rule: item kind, planner phase, open round, symlinked log, 32 KB on the log, segment parse, cap count, segment kind, decision line (missing and duplicated), verdict, marker, `[DECISION]`, tag verdict |
+| T3 refusals: `decision: yes`, `NEEDS_DISCUSSION`, marker, `[DECISION]` (kind 1 line byte-identical), `{kind: 1}`, `item_kind: vulnerability`, `intake_kind: incident`, below cap, `person review`, symlinked log, over-32 KB log, unparseable `## Segment` line, missing `decision:` line, duplicated `decision:`, phase `implement`, an open rework row; a `{kind: 2}` tag, an unparseable tag (`{kind: maybe}`), two tags on one line, an answered `{kind: 1}` question in `spec.md` (R4.3); a capped `decision: no` block whose last round's findings hold `[DECISION]` mid-line with `question_path: null`, and the same with a question file cut before the prefix (R4.2) | plancap part | FR-004–FR-007, FR-009, SC-002 (R2.2, R2.7, R4.2, R4.3) | the kind line; `cmp` of entry, ledger folder and log before/after | one per rule: item kind, planner phase, open round, symlinked log, 32 KB on the log, segment parse, cap count, segment kind, decision line (missing and duplicated), verdict, marker, `[DECISION]`, tag verdict; `$2 != "none"` → `$2 == "1"` in `au_cap_markers` turns the `{kind: 2}` and `{kind: maybe}` rows red (R4.3); the log's `[DECISION]` check removed from `au_cap_log_state` turns both R4.2 rows red |
 | T4 free text: +1 word, other word, two answers, no `--file`; answer file a symlink, over 1 KB, missing | plancap part | FR-008, SC-003 (R2.7) | the US4 kind 4 line, nothing written | fixed-answer `=` → pattern match; trailing-only trim → full trim; the symlink check removed; the 1 KB check removed |
 | T5 empty file through `answer` | plancap part | FR-009 (R1.9) | `the text is empty` refusal, nothing written | — |
 | T6 `classify answer <id> --by orchestrator --file f` | plancap part | FR-003 (R1.4) | `delegable:plan-cap` | `--file` read by position (`$2`/`$3`) |
 | T7 gate before place | plancap part | FR-009 | a refused answer leaves no staged file in the ledger folder | `cp` moved before `decider_gate` in `ledger-lanes.sh` |
 | T8 record re-checked before `cp` | plancap part | FR-010 (R1.3) | a log edited between gate and record → die, nothing placed (driven by a stub `au_cap_record_json` returning 1) | the `|| die` after `au_cap_record_json` removed |
 | T9 arm wiring | `smoke-autonomy-security.sh:435` | FR-003 (R1.1) | HEF-180 refused | the rewritten HEF-180 sed |
-| T10 launcher block per answer id | plancap part, via `session-launch.sh plan` with the stub claude of `pr_sl` | FR-011 (R1.7, R2.7, R3.2, R3.3) | the prompt holds the `apply-and-approve` text only for that id; the `## Reviewed … (round N)` text and the "replaces the rule to run /hefesto:hef.review" sentence for both; a round without `required:`/`optional:` lines gets the "every numbered change" text; the block is printed for a spec folder resolved by `SPEC_DIR` (an entry whose `spec_dir` is relative to the worktree) | the id test in `plan_cap_block` inverted; the old-log branch removed; the replaces-review sentence deleted |
+| T10 launcher block per answer id | plancap launch part (R4.5), via `session-launch.sh plan` with the stub claude of `pr_sl` | FR-011 (R1.7, R2.7, R3.2, R3.3) | the prompt holds the `apply-and-approve` text only for that id; the `## Reviewed … (round N)` text and the "replaces the rule to run /hefesto:hef.review" sentence for both; a round without `required:`/`optional:` lines gets the "every numbered change" text; the block is printed for a spec folder resolved by `SPEC_DIR` (an entry whose `spec_dir` is relative to the worktree) | the id test in `plan_cap_block` inverted; the old-log branch removed; the replaces-review sentence deleted |
 | T22 the record checks admission itself | plancap part | FR-010, FR-009 (R3.4) | with the gate's classifier mutated to always print `delegable:plan-cap` (a copy of `ledger-autonomy.sh` whose `decider_gate` line `c=$(au_classify …)` becomes `c=delegable:plan-cap`), an inadmissible fixture (below the cap) dies at the record, nothing placed | the record's own check of the arm's result removed (`au_cap_record_json` prints the record whatever the arm said) |
 | T23 one cap answer per round | plancap part | FR-004 (R3.1) | a cap answer, the planner re-blocks `human:plan-review` on the unchanged log (the row consumed), a second fixed answer → the "already given" kind 4 line, nothing written; a new round (a changed log) admits again | the already-given check removed |
-| T11 launcher dies on an unknown `cap_answer` | plancap part | FR-011 (R1.7) | non-zero, names the row | the id validation removed |
-| T12 `person_text_as_data` skips `plan-cap` rows | plancap part | FR-011 (R1.7) | no generic delegated block for a cap row | the `plan-cap` skip removed |
-| T13 row/log mismatch (round, segment, `log_sha256`) and a later person row | plancap part | FR-011 (R1.6) | mismatch → die; later person row → no cap block | the sha comparison removed |
+| T11 launcher dies on an unknown `cap_answer` | plancap launch part | FR-011 (R1.7) | non-zero, names the row | the id validation removed |
+| T12 `person_text_as_data` skips `plan-cap` rows | plancap launch part | FR-011 (R1.7) | no generic delegated block for a cap row | the `plan-cap` skip removed |
+| T13 row/log mismatch (round, segment, `log_sha256`) and a later person row | plancap launch part | FR-011 (R1.6) | mismatch → die; later person row → no cap block | the sha comparison removed |
 | T14 grant staleness | plancap part | FR-012, SC-006 (R2.6) | a grant signed on a preview produced without `plan_cap` (a copy of `ledger-autonomy.sh` with `plan_cap` dropped from `au_policy`'s jq), then `answer --by orchestrator` on an admissible capped block with the real hooks → refused with the policy-changed line naming `plan_cap`, nothing written | `plan_cap: $pc` dropped from `au_policy`'s jq in the real hooks → the old grant matches and the row goes green, so it must turn red |
 | T15 structural | plancap part | FR-002, FR-013, FR-014, FR-015 (R1.8, R2.1) | `[OPTIONAL]` defined in `hef.review.md`; the `human:plan-review` row of `hef.orchestrate.md` holds `autonomy classify answer <id> --by orchestrator --file` and writes the file before it; the merge-form cap line; install.md's "What stays yours" names decision, marker, tag, vulnerability, incident | one `sed` deletion per sentence |
 | T16 fixed-text guard | plancap part | FR-008, FR-013, FR-015 (R1.8) | `AU_CAP_A1`/`AU_CAP_A2` (read from `ledger-plancap.sh`) appear byte-identical in `hef.orchestrate.md` and `docs/install.md` | one word changed in the constant |
 | T17 `required:`/`optional:` | `smoke-plan-review.sh` | FR-001, SC-005 (R1.5) | lists written; `[DECISION]`+`[OPTIONAL]` required; a required change mentioning `[OPTIONAL]` mid-line listed required; only lines under `Suggested Changes` counted; a forged `required:` line refused | the anchor removed (mid-line `[OPTIONAL]` → optional); the forgery regex reverted |
 | T18 FR-017 | `smoke-plan-review.sh` | FR-017, SC-008 | (a) `1. [DECISION] …` → `decision: yes`, `block decision`; (b) `2. … quotes "[DECISION]" mid-line` → `decision: no`, `revise`; (c) no mention → `decision: no`; (d) `**1.** [DECISION] …`, `- 1. [DECISION] …`, `> 1. [DECISION] …` → `decision: yes` each; (e) a second `## Suggested Changes` heading after a `[DECISION]` change → still `decision: yes` (R2.4) | `dec=1` restored to `grep -qF '[DECISION]' <<<"$PRR_FX"`; the markup prefix dropped from the change regex; the first-heading guard (`!h`) removed |
-| T20 refusals before the read | plancap part | FR-009 (R2.5) | `answer <id>` with no decider form, stdin an open pipe that never closes (`sleep 30 \|`), under `timeout 10` → today's "name the decider" line, exit 1 within the timeout; the same for a launched worker (`HEFESTO_WORKER=1`) | `decider_gate_pre` moved after `lanes_take_text` |
+| T20 refusals before the read | plancap part | FR-009 (R2.5) | `answer <id>` with no decider form, stdin an open pipe that never closes (`sleep 30 \|`), under `timeout 10` → today's "name the decider" line, exit 1 within the timeout; the same for a launched worker (`HEFESTO_WORKER=1`) | the `DG_PRE=1 decider_gate "$k" answer` call moved after `lanes_take_text` (R4.1) |
 | T21 log parser missing | plancap part | FR-004 (R2.3) | a hooks mirror without `plan-review-lib.sh` → the kind 4 "cannot be loaded" line naming the file | the load check replaced by `:` |
 | T19 brief | `smoke-plan-review.sh` (`pr_mdmut`) | FR-002, FR-017 (R1.10) | `hef.review.md` says no findings line starts with `required:`/`optional:` and that the prefixes count only at a change's start | the sentence deleted |
 
@@ -247,7 +262,8 @@ LANES_ANSWER_STAGE=""
 lanes_stage_cleanup() { [ -z "$LANES_ANSWER_STAGE" ] || rm -rf -- "$LANES_ANSWER_STAGE"; LANES_ANSWER_STAGE=""; }
 answer_item() {
   local k n dst st cx='{}'; k=…; case "$k" in …) esac
-  decider_gate_pre "$k" answer              # worker, lane, decider form, grant: no text read yet (R2.5)
+  DG_PRE=1 decider_gate "$k" answer         # worker, lane, decider form, grant: no text read yet (R2.5); returns
+                                            # right after au_grant_match — decider_gate is not split (R4.1)
   LANES_ANSWER_STAGE=$(mktemp -d) || die "ledger answer $ID: mktemp failed"
   lanes_stage_trap_chain                    # chains lanes_stage_cleanup before the prior EXIT trap (checkwt_trap_chain's way)
   st="$LANES_ANSWER_STAGE/answer.md"
@@ -309,20 +325,24 @@ Text-only changes (`commands/hef.review.md`, `commands/hef.orchestrate.md`, `doc
 | Risk | Impact | Mitigation |
 |------|--------|------------|
 | The preview change stales every live grant | one extra grant form per project after upgrade | CHANGELOG and docs say so; the stale-grant message already names the changed key (`plan_cap`) |
-| A planner's summary in the question file, or `spec.md`, quotes `[DECISION]` | a mechanical cap goes to the person | fail closed by design: FR-006 and today's kind 1 line keep the substring rule for those files (FR-017 anchors only the round helper's findings, as the owner scoped); the person's form is the old behaviour |
-| The question file carries the last round's findings (`prr_question_tail`, `plan-review-lib.sh:211`), so a cap round whose findings quote `[DECISION]` mid-line still trips `au_cap_decision_file` | that cap goes to the person (kind 1), although FR-017 recorded `decision: no` | by design (R2.8): fail closed; the question file keeps today's substring rule, the person's form is the old behaviour |
-| `answer_item` now stages the text before the gate | a text-independent refusal could wait on stdin or report "the text is empty" | `decider_gate_pre` runs those refusals first, with today's lines (T20) |
+| A planner's summary in the question file, or `spec.md`, quotes `[DECISION]` | a mechanical cap goes to the person | fail closed by design: FR-006 and today's kind 1 line keep the substring rule for those files (FR-017 anchors only the round helper's findings, as the owner scoped); the person's form is the old behaviour. What keeps the arm fail closed on the round itself is the log (R4.2): `au_cap_log_state` reads the last round's findings in `plan-review.md` for the prefix, so a question file that is absent or cut cannot let it through |
+| A cap round whose findings quote `[DECISION]` mid-line | that cap goes to the person (kind 1), although FR-017 recorded `decision: no` | by design (R2.8, R4.2): fail closed; the log's last round is read for the substring by `au_cap_log_state` (the question file's copy via `prr_question_tail`, `plan-review-lib.sh:211`, is no longer what the rule depends on); the person's form is the old behaviour |
+| `answer_item` now stages the text before the gate | a text-independent refusal could wait on stdin or report "the text is empty" | `DG_PRE=1 decider_gate "$k" answer` runs those refusals first, with today's lines (T20, R4.1) |
 | A planner's summary mentions "needs clarification" in prose | a mechanical cap goes to the person | fail closed by design |
 | FR-017 lets a reviewer's mid-line `[DECISION]` through | a real decision recorded `decision: no` | the brief (T19) says the prefix counts only at a change's start; `NEEDS_DISCUSSION` and `--decision` still block |
 | Old logs without `required:`/`optional:` | apply-and-approve has no list | the launcher block says "every numbered change" when the lines are absent |
-| The orchestrator picks `approve-as-is` while a change is unapplied | a plan approved without a fix | `hef.orchestrate.md` requires checking each required change against `plan.md` first; the record names the answer and round, shown at merge (FR-014); `plan_review: "human"` still asks plan approval |
+| The orchestrator picks `approve-as-is` while a change is unapplied | a plan approved without a fix | `hef.orchestrate.md` requires checking each required change against `plan.md` first; the record names the answer and round, shown at merge (FR-014); `plan_review: "human"` still asks plan approval. Under `merge_by: auto` there is no merge form (R4.4): the cap approval is then in the entry's `answers[]` row and in the orchestrator's brief only, not shown at a merge moment — `docs/install.md` says so |
 | `answer_item` staging changes a person's answer path | regressions in existing answer tests | the person's form goes through the same stage → place; existing part 21 / lanes tests must stay green |
 | The EXIT trap chain in `answer_item` replaces a prior trap | a caller's cleanup lost | chained as `checkwt_trap_chain` does (prior trap read and kept); T7 asserts no stage leaks |
 | File length (`ledger-autonomy.sh`, `session-launch.sh`, `smoke-plan-review.sh`) | delta gate blocks the commit | new logic in `ledger-plancap.sh`, `launch-item.sh` and the new part; one-line call sites in the big files; `au_plan_review_kind` removed |
 
 ## Quick Start
-1. Write `tests/smoke-autonomy-plancap-security.sh` rows T1–T16, T20–T23 (red), wire it in `tests/smoke.sh`, add
-   `ledger-plancap.sh` to every sibling list and `smoke-lifecycle.sh`'s loops; rewrite HEF-180.
+1. Write `tests/smoke-autonomy-plancap-security.sh` rows T1–T9, T14–T16, T20–T23 and
+   `tests/smoke-autonomy-plancap-launch-security.sh` rows T10–T13 (red), wire both in `tests/smoke.sh`, add
+   `ledger-plancap.sh` to every sibling list and `smoke-lifecycle.sh`'s loops; rewrite HEF-180; retarget
+   `tests/smoke.sh:6024` (R4.1) after grepping `tests/` for `decider_gate` and `answer "$E"` seds.
 2. `hooks/plan-review-lib.sh` scanner + lines + FR-017; `tests/smoke-plan-review.sh` T17–T19.
 3. `hooks/ledger-plancap.sh`, source it, rewire `au_classify_answer`, stage/gate/record/place in `answer_item`.
 4. Launcher block, grant preview, orchestrator text, docs, CHANGELOG; run `bash tests/smoke.sh` tier 1.
+
+## Reviewed 2026-12-15 — approved by the person

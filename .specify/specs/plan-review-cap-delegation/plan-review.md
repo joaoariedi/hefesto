@@ -44,3 +44,5 @@ decision: no
 3. Extend T3's tag cases to what US3 states: a `{kind: 2}` tag, an unparseable tag (`{kind: maybe}`), two tags on one line, and an answered `{kind: 1}` question in `spec.md` are each refused with nothing written. Add the mutant `$2 != "none"` → `$2 == "1"` in `au_cap_markers`, which must turn the first two red.
 4. [OPTIONAL] Say in `docs/install.md` (FR-015) and in the Risks row for `approve-as-is` that under `merge_by: auto` there is no merge form: the cap approval is in the entry's `answers[]` row and in the orchestrator's brief, not shown at a merge moment.
 5. [OPTIONAL] Give a code-line estimate for `tests/smoke-autonomy-plancap-security.sh`, and name the split if it nears 500 (the launcher rows T10–T13 in their own part, since they use the `session-launch.sh` stub harness rather than the ledger fixtures).
+
+## Segment — person answer — 2026-12-15 — cap 3
