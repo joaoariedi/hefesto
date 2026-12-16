@@ -145,7 +145,12 @@ pc_o="$(cd "$AU_W" && env CLAUDE_CONFIG_DIR="$AU_CFGDIR" HEFESTO_WORKER=1 bash "
 # an inherited DG_PRE=1 never skips the classifier
 AU_ENV="DG_PRE=1"; pc_no HEF-330 "$PC_FREE" answer HEF-330 --file "$au_t/pc-more.md" --by orchestrator; AU_ENV=""
 # review F1: in POSIX mode the DG_PRE=1 prefix outlives the call — answer_item resets it before the full gate
-AU_ENV="POSIXLY_CORRECT=1"; pc_no HEF-330 "$PC_FREE" answer HEF-330 --file "$au_t/pc-more.md" --by orchestrator; AU_ENV=""
+# The POSIX-mode rows need a bash that keeps process substitution in POSIX mode: macOS /bin/bash 3.2 does not, and there
+# ledger.sh cannot even load (board-lib.sh reads with `< <(…)`), so the rows run only where the probe says so (CI smoke-macos, PR #264).
+PC_POSIX_OK=0; [ "$(POSIXLY_CORRECT=1 bash -c 'cat < <(echo ok)' 2>/dev/null)" = ok ] && PC_POSIX_OK=1
+if [ "$PC_POSIX_OK" = 1 ]; then
+  AU_ENV="POSIXLY_CORRECT=1"; pc_no HEF-330 "$PC_FREE" answer HEF-330 --file "$au_t/pc-more.md" --by orchestrator; AU_ENV=""
+else ok "the POSIX-mode refusal row needs process substitution in POSIX mode, which this bash lacks — not run"; fi
 [ "$au_fail" -eq 0 ] && ok "free text (+1 word, a changed word, two answers, a leading blank, over 1 KB), an empty, symlinked, missing or absent file and an inherited DG_PRE=1 are refused, nothing written; --file in any position; no decider and a worker refused at once (plan-review-cap-delegation/FR-008, FR-009, SC-003)"
 
 # --- T14: a grant signed before plan_cap no longer matches -------------------------------------------------------------
@@ -242,7 +247,7 @@ au_mut ledger-autonomy.sh 's/^DG_PRE=""$/:/'
 au_kill "$(au_lg record HEF-11 --rfc --by orchestrator >/dev/null 2>&1 && echo caught)" "the DG_PRE reset removed, yet an inherited DG_PRE=1 did not skip the classifier (FR-009)"; AU_ENV=""; AU_LG=""
 # only where this bash keeps a function call's prefix assignment in POSIX mode (bash 5.3 does not; older ones did):
 # elsewhere the mutant is equivalent, as the cut-under-pipefail mutant of part 11 is on macOS
-if [ "$(POSIXLY_CORRECT=1 bash -c 'X=; f() { :; }; X=1 f; printf %s "$X"')" = 1 ]; then
+if [ "$PC_POSIX_OK" = 1 ] && [ "$(POSIXLY_CORRECT=1 bash -c 'X=; f() { :; }; X=1 f; printf %s "$X"')" = 1 ]; then
   pc_item HEF-347; au_mut ledger-lanes.sh '/^  DG_PRE=""   # in POSIX mode/d'; AU_ENV="POSIXLY_CORRECT=1"
   au_kill "$(au_lg answer HEF-347 --file "$au_t/pc-more.md" --by orchestrator >/dev/null 2>&1 && echo caught)" "the DG_PRE reset after the pre-gate removed, yet POSIX mode did not skip the classifier (FR-009, review F1)"; AU_ENV=""; AU_LG=""
 else ok "the POSIX-mode DG_PRE mutant is equivalent on this bash (a function call's prefix does not persist) — not run"; fi
