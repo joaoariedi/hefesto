@@ -37,6 +37,22 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+### Added
+
+- **`next` follows the board's priorities and the person's order (HEF-40).** `ledger.sh next --stage plan|build`
+  hands out the ids the person pinned first (`ledger.sh prioritize <id> [--first] --reviewed-by-human --by <name>`,
+  person-only, recorded in `<ledger>/next-up/list.json`), then by priority (a `priority: P<d>` body line, or a
+  `P<d>` token in the heading), then the board column (`doing`, `todo`, `backlog`) and the place in it, then age.
+  `--stage deploy` keeps its order. `next --all` prints the whole order.
+- **Build lanes take their own repositories' items.** `orchestrate.lanes.build` also accepts
+  `{"<lane>": ["<repo>", …]}`; `next --stage build --lane <lane>` offers a lane only its repositories' items, and an
+  item's `owner: <lane>` line sends it to that lane. A builder lane that passes no `--lane` is filtered as itself.
+  This is routing, not enforcement.
+- **`register` keeps an entry's steering current.** An existing entry's priority, board position and owner lane
+  follow the board (nothing else; `.updated` is kept, so a reorder never counts as today's work), and
+  `ledger.sh register --board` registers and refreshes the whole board in one call (exit 4 when an id was refused).
+  On a GitHub board, an issue that fails the intake trust read never steers.
+
 ### Security
 
 - **A CI log is untrusted data by mechanism, not only by prose (HEF-82).** `pr-watch.sh failed-log` prints the
@@ -47,6 +63,14 @@ it is what caught the hand-bumped era:
   `strip_html_comments` now streams (a 200 000-line log: 98 s → 0.06 s on gawk) and `threads` keeps exiting 0 on
   an unclosed comment. `/hefesto:hef.babysit` says the worker never opens the raw log and treats CI labels as
   doubtful.
+
+### Upgrading
+
+- After upgrading, rerun `hefesto-setup.sh --lanes` in every lanes project: it pins the repo lists
+  (`HEFESTO_LANE_REPOS`), and builder lanes stop with a message naming that command until then
+  (`hefesto-setup.sh --check` reports the missing key).
+- A `priority:` body line that is not `P0`–`P9` (`priority: high`) now refuses that item's registration until it is
+  edited.
 
 ## [11.0.0] - 2026-12-12
 

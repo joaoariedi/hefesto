@@ -122,7 +122,13 @@ each recording exit 143 and releasing its claim, and the next driver launches th
    claude --name myproduct-deployer
    ```
    An explicit map works too: `"lanes": {"orchestrator": "…", "plan": "…", "build": ["…", "…"], "deploy": "…"}`. Run
-   the setup again after changing the names.
+   the setup again after changing the names. With an external board feeding several repositories, `build` may map
+   each builder to its repositories, `"build": {"myproduct-builder": ["app"], "myproduct-ops": ["ops"]}`: a builder
+   is then offered only its repositories' items (a repository in no list goes to every builder). Run the setup
+   again after editing the lists too — the lanes read the copy setup pinned. An item's `owner: <builder>` line
+   sends it to that builder, and a `priority: P1` line (or `P1` in its heading) ranks it: `next` hands out the
+   items you pinned (`ledger.sh prioritize`) first, then by priority, then by their place on the board. This is
+   routing, not enforcement: it decides what each lane is offered.
 3. **Start each stage lane once:** `/hefesto:hef.orchestrate --stage plan` in the planner, `--stage build` in the
    builder, `--stage deploy` in the deployer. From then on they wait for the orchestrator's doorbell, and each
    narrates its run as it goes (`· /hefesto:hef.spec`, `· write …/plan.md`, `· run: go test ./...`, `■ done`). The
@@ -298,6 +304,10 @@ wrote, so read each form and dialog before you answer it.
 ## Upgrade notes
 
 Run the install command, then the setup in each project (section 2). Beyond that:
+
+- **After 11.0 (next-priority, HEF-40):** run `hefesto-setup.sh --lanes` again in every lanes project — until then
+  the builder lanes stop with a message naming that command (`hefesto-setup.sh --check` reports it). An item whose
+  `priority:` line is not `P0`–`P9` (`priority: high`) is now refused at registration until you edit the line.
 
 - **After 9.6.1 (who decides, HEF-61):** run the setup again in each project and reopen the lanes: it allows the
   orchestrator's `--by orchestrator` form and asks only for yours. Until you sign the autonomy grant, every decision

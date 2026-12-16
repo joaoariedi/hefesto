@@ -459,7 +459,11 @@ For the short path — install, one lane or four, a new or a running project —
      (`--strict` keeps 8.0's every-command-asks);
    - the trusted project folder, the context gauge;
    - with `--lanes`: `crossSessionInbound: "accept"`, `HEFESTO_LANES` and the lane map (`HEFESTO_LANE_MAP`, from
-     `orchestrate.lanes`, `orchestrate.lane_prefix` or the folder name).
+     `orchestrate.lanes`, `orchestrate.lane_prefix` or the folder name), and the build lanes' repo lists
+     (`HEFESTO_LANE_REPOS`). `orchestrate.lanes.build` is a name, a list of up to 8 names, or a map of up to 8
+     names to the repositories each one builds — `{"proj-builder": ["app"], "proj-ops": ["ops"]}` — on an external
+     board; a repository in no list goes to every build lane. The lanes read the pinned copy, never the config:
+     run the setup again after editing the names or the lists (`--check` reports a change since setup).
 
    **The forge, for the workers.** `hefesto-setup.sh` also sets the HTTPS push rewrite and the forge's hosts, for the
    project and each repository of an external board's `repos` map — a terminal is the one place outside the sandbox

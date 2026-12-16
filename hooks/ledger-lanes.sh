@@ -15,9 +15,10 @@ REG_TMP=""; REG_ERR=""
 register_item() { # $1 id, $2 ref
   local id="$1" ref="$2" sb="$HERE/status-board.sh" r="" k
   [ -n "$ref" ] || die "ledger register $id: --ref <column>#<id> is required"
-  if [ -f "$DIR/$id.json" ]; then echo "$id already registered (left untouched)"; return 0; fi
+  # next-priority FR-005: an existing entry's steering fields — and only those — follow the board (ledger-priority.sh)
+  if [ -f "$DIR/$id.json" ]; then steer_refresh "$id"; return $?; fi
   REG_TMP=$(mktemp) && REG_ERR=$(mktemp) || die "ledger register $id: mktemp failed"
-  trap 'rm -f "$REG_TMP" "$REG_ERR"' EXIT
+  trap 'rm -f "$REG_TMP" "$REG_ERR" "$REG_TMP.steer"' EXIT
   if is_external; then
     r=$("$sb" --item-repo "$id" 2>"$REG_ERR") || die "$(cat "$REG_ERR")"
     r="${r%%$'\t'*}"
@@ -37,10 +38,12 @@ register_item() { # $1 id, $2 ref
   REG_WHY=""
   if [ "$src" = github-project ]; then register_gh_args "$id" "$sb"; g=("${REG_GH[@]}"); else src=tasks-repo; fi   # REG_GH, REG_WHY
   [ -z "$r" ] || g+=(--repo "$r")
-  bash "$HERE/ledger.sh" init "$id" --kind "$src" --ref "$ref" --body-file "$REG_TMP" --item-kind "$k" ${g[@]+"${g[@]}"} >/dev/null || { rm -f "$REG_TMP.intake"; exit 1; }
+  # FR-004: the steering is read BEFORE init (a refusal leaves no entry) and the entry is born with it, in init's one write
+  local st; st=$(steer_new "$id" "$REG_TMP.steer") || { rm -f "$REG_TMP.intake"; exit 1; }
+  bash "$HERE/ledger.sh" init "$id" --kind "$src" --ref "$ref" --body-file "$REG_TMP" --item-kind "$k" --steer-file "$REG_TMP.steer" ${g[@]+"${g[@]}"} >/dev/null || { rm -f "$REG_TMP.intake"; exit 1; }
   rm -f "$REG_TMP.intake"
   [ -z "$app" ] || bash "$HERE/ledger.sh" record "$id" --spec-root "$app" >/dev/null || exit 1
-  echo "$id registered (kind $k${r:+, repo $r})${REG_WHY:+ — blocked human:intake: $REG_WHY}"
+  echo "$id registered (kind $k${r:+, repo $r})${REG_WHY:+ — blocked human:intake: $REG_WHY}$(steer_note "$st")"
 }
 
 # github-project-board FR-006/FR-007: the issue's url, and its author's trust — read BEFORE init, so an untrusted
