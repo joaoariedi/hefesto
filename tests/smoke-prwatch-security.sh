@@ -243,7 +243,11 @@ psx_mut 'M9 truncation note removed' 's/^    3) echo "\[pr-watch failed-log: [^"
 psx_mut 'M10a checks relay unlimited' 's/\$(safe_line "\${again:-gh printed nothing}")/${again:-gh printed nothing}/' psx_sc006_checks
 psx_mut 'M10b failed-log relay unlimited' 's/failed: \$(safe_line "\$(tail -1 "\$f\.err")")"/failed: $(tail -1 "$f.err")"/' psx_sc006_log
 psx_mut 'M11 sanitise pipes the status' 's/^sanitise() { local t; t="\$(strip_html_comments)"; delimit "\$1" <<<"\$t"; }/sanitise() { strip_html_comments | delimit "$1"; }/' psx_sc013
-psx_mut 'M13 NUL bytes kept'          's/tr -d .\\000. | awk /awk /' psx_sc001   # code review of HEF-82: <\0!-- slipped past awk
+# M13 differs from the code only where awk keeps a NUL byte inside a line (gawk, mawk). BSD awk on macOS cuts the line at
+# the NUL, so there the mutant is equivalent and survives (CI smoke-macos, PR #262): run it only where the probe says so.
+if [ "$(printf 'a\0b\n' | awk '{print}' | wc -c | tr -d ' ')" = 4 ]; then
+  psx_mut 'M13 NUL bytes kept'          's/tr -d .\\000. | awk /awk /' psx_sc001   # code review of HEF-82: <\0!-- slipped past awk
+else ok "M13 (NUL bytes kept) is equivalent with this awk, which cuts a line at a NUL byte — not run"; fi
 pw_checks "$PW_PASS"
 # M12 (SC-009): the old joined stripper ($pw_fx/join.sh, the equivalence reference above) restored — its definition
 # placed after the streaming one, so it wins. The plan made this mutant conditional on the runner's awk being measured
