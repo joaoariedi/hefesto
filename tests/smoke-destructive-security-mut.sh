@@ -140,8 +140,13 @@ bdm A1j 's/w="\${ws\[\$i\]\/\/\\\\\/}"/w="${ws[$i]}"/'
 bdm_rc 2 person - "$BDX_R" "$BDX_A1_BSL"
 bdm A1k 's/case "\$1" in \*\[\*?\[\]\*) ;; \*) return 1 ;; esac/return 1/'
 bdm_rc 2 person - "$BDX_R" "$BDX_A1_GLOB"
-bdm A1l 's/^if \[ -z "\${HOME:-}" \]; then HOME=~;.*$/:/'   # HOME defaulted
-BDX_NOHOME=1 bdm_rc 0 person - "$BDX_R" "$P rm -rf sub"
+# A1l differs from the hook only where bash leaves HOME unset at startup (bash 5). macOS /bin/bash 3.2 fills HOME in from
+# the user database when it is missing, so there the default line never runs and the mutant is equivalent (CI smoke-macos,
+# PR #261): run it only where the probe says HOME stays empty.
+if [ -z "$(env -u HOME bash -c 'printf %s "${HOME:-}"')" ]; then
+  bdm A1l 's/^if \[ -z "\${HOME:-}" \]; then HOME=~;.*$/:/'   # HOME defaulted
+  BDX_NOHOME=1 bdm_rc 0 person - "$BDX_R" "$P rm -rf sub"
+else bdm_n=$((bdm_n + 1)); bdm_c=$((bdm_c + 1)); ok "A1l (HOME defaulted) is equivalent on this bash, which sets HOME itself when it is unset — not run"; fi
 bdm A1m 's/if (q != "") open = 1/open = 0/'                  # a quote left open at the line's end
 bdm_rc 2 person - "$BDX_R" "$BDX_A1_QUOTE"
 bdm A1n 's/(ba|z|da|k)?sh/(ba|z|da|k)?shnone/'             # sh -c is hard text
