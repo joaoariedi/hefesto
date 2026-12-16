@@ -109,7 +109,17 @@ pc_item HEF-322 $'# Spec\n- Q: the session store {kind: 1}\n  → A: Postgres'; 
 pc_item HEF-323 "$PC_SPEC" -; pc_log "$AU_SD" "lane review" 3 3 REVISE_PLAN "decision: no" '1. a change that quotes [DECISION] mid-line'; pc_no HEF-323 "$PC_K1D"
 pc_item HEF-324; pc_log "$AU_SD" "lane review" 3 3 REVISE_PLAN "decision: no" $'## Suggested Changes\n1. a fix\n2. [DECISION] the store'; pc_no HEF-324 "$PC_K1D"
 pc_item HEF-325; pc_log "$AU_SD" "lane review" 3 3 APPROVE "decision: no"; pc_no HEF-325 "not REVISE_PLAN"
-[ "$au_fail" -eq 0 ] && ok "refused, nothing written: decision: yes, NEEDS_DISCUSSION, a marker in spec.md or the question, [DECISION] in either (today's line), {kind: 1}, 2, an unparseable or doubled tag, an answered {kind: 1}, vulnerability, incident, below the cap, person review, a symlinked, over-32 KB or unparseable log, a missing or doubled decision: line, an APPROVE round, a builder's phase, an open round, a [DECISION] in the log's last round (plan-review-cap-delegation/FR-004..FR-007, FR-009, SC-002)"
+# review of HEF-84: one decision: line that is neither yes nor no
+pc_item HEF-326; pc_log "$AU_SD" "lane review" 3 3 REVISE_PLAN "decision: maybe"; pc_no HEF-326 "no single decision: line"
+# review of HEF-84: the plain-file check comes before the size read (a FIFO or a link to /dev/zero hung it) — a link to an
+# over-32 KB log is refused as a link, so the order is checked without a row that could hang
+pc_item HEF-327; pc_log "$AU_SD" "lane review" 3 3 REVISE_PLAN "decision: no" "1. $(head -c 33000 /dev/zero | tr '\0' x)"
+mv "$AU_SD/plan-review.md" "$au_t/pc-big-log.md"; ln -s "$au_t/pc-big-log.md" "$AU_SD/plan-review.md"; pc_no HEF-327 "no plain plan-review.md"
+# review of HEF-84: a question file whose name carries ESC and BEL — the refusal names it by role, no control byte printed
+pc_item HEF-328; PC_QE="$AU_SD/q"$'\033]0;x\a'".md"; printf 'Q1: [needs clarification: the port]\n' > "$PC_QE"
+au_qentry HEF-328 human:plan-review "$AU_SD" "$PC_QE" plan; pc_no HEF-328 "the question file holds a NEEDS CLARIFICATION marker"
+case "$AU_O" in *$'\033'*|*$'\a'*) bad "HEF-328: the refusal printed a control byte from the question file's name (plan-review-cap-delegation/FR-006)"; au_fail=1 ;; esac
+[ "$au_fail" -eq 0 ] && ok "refused, nothing written: decision: yes, NEEDS_DISCUSSION, a marker in spec.md or the question (named by role, no control byte), [DECISION] in either (today's line), {kind: 1}, 2, an unparseable or doubled tag, an answered {kind: 1}, vulnerability, incident, below the cap, person review, a symlinked (checked before its size), over-32 KB or unparseable log, a missing, doubled or neither-yes-nor-no decision: line, an APPROVE round, a builder's phase, an open round, a [DECISION] in the log's last round (plan-review-cap-delegation/FR-004..FR-007, FR-009, SC-002)"
 
 # --- T4–T7, T20: free text, empty text, flags in any order, nothing staged in the ledger, refusals before the read ----
 # plan-review-cap-delegation/FR-008 plan-review-cap-delegation/FR-009 plan-review-cap-delegation/SC-003
@@ -122,6 +132,8 @@ pc_no HEF-330 "$PC_FREE" answer HEF-330 --file "$(pc_txt word "${PC_T1/approve/a
 pc_no HEF-330 "$PC_FREE" answer HEF-330 --file "$(pc_txt two "$PC_T1"$'\n'"$PC_T2")" --by orchestrator
 pc_no HEF-330 "$PC_FREE" answer HEF-330 --file "$(pc_txt lead " $PC_T1")" --by orchestrator
 pc_no HEF-330 "$PC_FREE" answer HEF-330 --file "$(pc_txt big "$PC_T1$(printf '%1100s' '')")" --by orchestrator
+printf '%s\0' "$PC_T1" > "$au_t/pc-nul.md"   # review of HEF-84: a NUL byte, which $(<f) would drop to compare equal
+pc_no HEF-330 "$PC_FREE" answer HEF-330 --file "$au_t/pc-nul.md" --by orchestrator
 pc_no HEF-330 "the text is empty" answer HEF-330 --file "$(pc_txt empty '')" --by orchestrator   # T5: the store refuses first
 ln -sf "$PC_A1" "$au_t/pc-link.md"
 for pc_f in "$au_t/pc-link.md" "$au_t/pc-gone.md" ""; do
@@ -234,6 +246,13 @@ pc_kill ledger-plancap.sh 's/if \[ "\$t" = "\$AU_CAP_A1" \]; then/if [[ "$t" == 
 pc_kill ledger-plancap.sh 's/^  t=\$(<"\$f"); /  t=$(<"$f"); t="${t#"${t%%[![:space:]]*}"}"; /' HEF-330 "a full trim instead of a trailing one (FR-008)" "$au_t/pc-lead.md"
 pc_kill ledger-plancap.sh 's/ && \[ ! -L "\$f" \]//' HEF-330 "the answer file's symlink check removed (FR-008)" "$au_t/pc-link.md"
 pc_kill ledger-plancap.sh 's/-le 1024 \]/-le 999999 ]/' HEF-330 "the 1 KB check removed (FR-008)" "$au_t/pc-big.md"
+pc_kill ledger-plancap.sh 's/^    && \[ "\$(tr -d .*$/    || { au_line "$AU_CAP_FREE"; return; }/' HEF-330 "the NUL-byte check removed (FR-008, review of HEF-84)" "$au_t/pc-nul.md"
+# review of HEF-84: the decision: no match, the plain-log check before the size read, the question file named by role
+pc_kill ledger-plancap.sh 's/ && grep -qx .decision: no. <<<"\$blk"//' HEF-326 "the decision: no match removed — a decision: maybe line (FR-005)"
+pc_unkill ledger-plancap.sh '/^  au_cap_log_plain "\$AU_RSD\/plan-review.md" || return$/d' HEF-327 "no plain plan-review.md" "the plain-log check before the size read removed (FR-004)"
+pc_esc() { case "$(pc_cls HEF-328)" in *$'\033'*|*$'\a'*) echo caught ;; esac; }
+[ -z "$(pc_esc)" ] || { bad "control: HEF-328's refusal must print no control byte"; au_fail=1; }
+au_mut ledger-plancap.sh 's/ — \$n holds/ — ${f##*\/} holds/'; au_kill "$(pc_esc)" "the question file named by its own name, yet no control byte reached the output (FR-006)"; AU_LG=""
 au_mut ledger-plancap.sh '/^au_cap_answer_id()/,/^}/s/^  while \[ \$# -gt 0 \].*$/  f="${2:-}"/'; au_kill "$([ -z "$(pc_pass HEF-330)" ] && echo caught)" "--file read by position, yet --by orchestrator --file f still classified (FR-008, R1.4)"; AU_LG=""
 # T20: the pre-gate moved after the read waits on stdin; an inherited DG_PRE no longer reset skips the classifier
 au_mut ledger-lanes.sh '/^  DG_PRE=1 decider_gate "\$k" answer$/d; s/^  lanes_take_text "\$1" "\$st" answer$/&\n  DG_PRE=1 decider_gate "$k" answer/'
@@ -252,7 +271,7 @@ if [ "$PC_POSIX_OK" = 1 ] && [ "$(POSIXLY_CORRECT=1 bash -c 'X=; f() { :; }; X=1
   au_kill "$(au_lg answer HEF-347 --file "$au_t/pc-more.md" --by orchestrator >/dev/null 2>&1 && echo caught)" "the DG_PRE reset after the pre-gate removed, yet POSIX mode did not skip the classifier (FR-009, review F1)"; AU_ENV=""; AU_LG=""
 else ok "the POSIX-mode DG_PRE mutant is equivalent on this bash (a function call's prefix does not persist) — not run"; fi
 rm -rf -- "${au_md:?}"
-[ "$au_fail" -eq 0 ] && ok "$au_mc mutants caught — item kind, phase, open round, symlinked and oversized log, segment parse, cap count, segment kind, the decision line, verdict, decision: yes, NEEDS_DISCUSSION, the log's [DECISION], marker, [DECISION] in spec.md and the question, the tag verdict and its empty list, a narrowed tag rule, the fixed compare, the trim, the answer file's link and size, --file by position, the pre-gate's place and the DG_PRE reset (plan-review-cap-delegation/FR-016, SC-004)"
+[ "$au_fail" -eq 0 ] && ok "$au_mc mutants caught — item kind, phase, open round, symlinked and oversized log, segment parse, cap count, segment kind, the decision line, verdict, decision: yes, NEEDS_DISCUSSION, the log's [DECISION], marker, [DECISION] in spec.md and the question, the tag verdict and its empty list, a narrowed tag rule, the fixed compare, the trim, the answer file's link, size and NUL byte, the decision: no match, the plain-log check's place, the question file named by role, --file by position, the pre-gate's place and the DG_PRE reset (plan-review-cap-delegation/FR-016, SC-004)"
 
 # --- T15, T16: the orchestrator text, the docs, and the fixed texts byte-identical ---------------------------------------
 # plan-review-cap-delegation/FR-002 plan-review-cap-delegation/FR-013 plan-review-cap-delegation/FR-014 plan-review-cap-delegation/FR-015 plan-review-cap-delegation/FR-008

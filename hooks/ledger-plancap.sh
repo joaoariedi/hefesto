@@ -59,10 +59,13 @@ au_cap_last_round() { # $1 the log → 0 when the open segment's last round is R
   # R4.2: the log is the helper's, the question file the planner's — the round's own findings decide, as a substring
   ! grep -qF '[DECISION]' <<<"$blk" || return 5
 }
-au_cap_log_state() { # $1 the log → AU_CAP_STATE; FR-004/FR-005 — a parser that cannot be loaded refuses, never reads as a state
+au_cap_log_plain() { # $1 the log — FR-004; runs BEFORE au_under_32k: `wc -c` on a FIFO, or on a link to /dev/zero, never
+  # returns (review of HEF-84: classify and answer hung). -f is false for a FIFO or a device, -L refuses any link
+  [ -f "$1" ] && [ ! -L "$1" ] || { au_line "$AU_CAP_K4 (no plain plan-review.md in the spec folder)"; return; }
+}
+au_cap_log_state() { # $1 the log, already au_cap_log_plain's → AU_CAP_STATE; FR-004/FR-005 — a parser that cannot be loaded refuses, never reads as a state
   local lib="$HERE/plan-review-lib.sh" st r
   AU_CAP_STATE=""
-  [ -f "$1" ] && [ ! -L "$1" ] || { au_line "$AU_CAP_K4 (no plain plan-review.md in the spec folder)"; return; }
   # shellcheck source=hooks/plan-review-lib.sh
   st=$( { . "$lib"; } 2>/dev/null || exit 9; au_cap_log_read "$1" ); r=$?
   case "$r" in
@@ -78,11 +81,13 @@ au_cap_once() { # $1 entry, $2 the log → AU_CAP_SHA; one cap answer per round 
     || { au_line "kind 4: unclassified — the cap answer for this round was already given — the planner's new block is the person's"; return; }
 }
 au_cap_markers() { # $1 spec.md, $2 the question file or "" — FR-006; a source with no question line at all passes
-  local f t
+  local f t n
   for f in "$1" "$2"; do
     [ -n "$f" ] && [ -f "$f" ] || continue
     t=$(au_strip_comments "$f") || return 1
-    ! grep -qi 'needs clarification' <<<"$t" || { au_line "kind 4: unclassified — ${f##*/} holds a NEEDS CLARIFICATION marker: the person answers it"; return; }
+    # a fixed name, never the file's: a question file's name may carry ESC or BEL to the orchestrator's terminal (review of HEF-84)
+    n="the question file"; [ "$f" != "$1" ] || n=spec.md
+    ! grep -qi 'needs clarification' <<<"$t" || { au_line "kind 4: unclassified — $n holds a NEEDS CLARIFICATION marker: the person answers it"; return; }
     ! grep -qF '[DECISION]' <<<"$t" || { au_line "kind 1: architecture/security — a plan-review [DECISION] is the person's call on the plan"; return; }
   done
   t=$(au_question_tags "$1" "$2" "$(au_kinds_added)" | awk '$2 != "none"') || return 1
@@ -106,6 +111,7 @@ au_classify_plan_cap() { # <entry JSON> [flags…: --file f, --by x, any order] 
   au_cap_item_kind "$e" || return
   au_cap_planner_block "$e" || return
   au_answer_sources "$e" || { au_line "$AU_WHY"; return; }
+  au_cap_log_plain "$AU_RSD/plan-review.md" || return
   au_under_32k "$AU_RSD/spec.md" "$AU_RQP" "$AU_RSD/plan-review.md" \
     || { au_line "kind 4: unclassified — spec.md, the question file or plan-review.md is over 32 KB: nothing is classified on a text not fully read"; return; }
   au_cap_log_state "$AU_RSD/plan-review.md" || return

@@ -191,8 +191,8 @@ pr_case_i() {
 x_fail=0; pr_case_i
 [ "$x_fail" = 0 ] && ok "every refusal (forged lines ×3, malformed or missing header, blocked, cap mismatch, past cap, worker, paths) leaves the log byte-identical and consumes the findings (FR-001)"
 # retargeted at HEF-84: the regex also names required: and optional: (plan-review-cap-delegation/FR-001)
-pr_mut "FR-001 the forgery check dropped" plan-review-lib.sh "s/'^(## (Round|Segment) |decision: |required: |optional: )'/'^NEVER-MATCHES'/" pr_case_i
-pr_mut "FR-001 the forgery check narrowed to the two headers" plan-review-lib.sh "s/'^(## (Round|Segment) |decision: |required: |optional: )'/'^## (Round|Segment) '/" pr_case_i
+pr_mut "FR-001 the forgery check dropped" plan-review-lib.sh "s/'^(## (Round|Segment) |decision:|required:|optional:)'/'^NEVER-MATCHES'/" pr_case_i
+pr_mut "FR-001 the forgery check narrowed to the two headers" plan-review-lib.sh "s/'^(## (Round|Segment) |decision:|required:|optional:)'/'^## (Round|Segment) '/" pr_case_i
 pr_mut "FR-001 the findings-file name pin dropped" plan-review-lib.sh '/= .review-findings.md \] || prr_die/d' pr_case_i
 pr_mut "FR-001 the delete-on-refusal dropped" plan-review-lib.sh 's/; rm -f -- "\$ff"$//' pr_case_i
 
@@ -219,6 +219,8 @@ pr_case_k() {
   pr_k "$t" 'no numbered change at all' revise 'decision: no|required: none|optional: none|' "FR-001 (k) no numbered change → none and none"
   PR_LINE='required: 1' pr_refusal "a findings line forging required:" pr_ff --cap 5 --verdict REVISE_PLAN
   PR_LINE='optional: 2' pr_refusal "a findings line forging optional:" pr_ff --cap 5 --verdict REVISE_PLAN
+  # review of HEF-84: no space after the colon is a forged line too — it reached the log and the questions index
+  PR_LINE='required:9' pr_refusal "a findings line forging required: with no space" pr_ff --cap 5 --verdict REVISE_PLAN
   # T18 (FR-017, SC-008): (a) a change starting with [DECISION]; (b) quoted mid-line; (c) not mentioned; (d) markup; (e) a later heading
   pr_k "$t" '1. [DECISION] which queue' "block decision" 'decision: yes|required: 1|optional: none|' "FR-017 (a) a change beginning [DECISION]"
   pr_k "$t" $'1. a fix\n2. the brief quotes "[DECISION]" mid-line' revise 'decision: no|required: 1,2|optional: none|' "FR-017 (b) a [DECISION] quoted mid-line"
@@ -239,7 +241,8 @@ pr_mut "plan-review-cap-delegation/FR-017 the markup prefix dropped from the cha
 pr_mut "plan-review-cap-delegation/FR-017 the first-heading guard dropped" plan-review-lib.sh 's/ !h && \/^#+/ \/^#+/' pr_case_k
 pr_mut "plan-review-cap-delegation/FR-001 the anchor dropped (a mid-line [OPTIONAL] reads optional)" plan-review-lib.sh 's/t ~ \/^\\\[OPTIONAL\\\]\//t ~ \/\\[OPTIONAL\\]\//' pr_case_k
 pr_mut "plan-review-cap-delegation/FR-001 [OPTIONAL] before [DECISION] read as optional (review F2)" plan-review-lib.sh 's/d = t; sub(\/^\\\[OPTIONAL\\\]\[\*_`\[:space:\]\]\*\/, "", d)/d = t/' pr_case_k
-pr_mut "plan-review-cap-delegation/FR-001 the forgery regex reverted" plan-review-lib.sh "s/|decision: |required: |optional: )'/|decision: )'/" pr_case_k
+pr_mut "plan-review-cap-delegation/FR-001 the forgery regex reverted" plan-review-lib.sh "s/|decision:|required:|optional:)'/|decision:)'/" pr_case_k
+pr_mut "plan-review-cap-delegation/FR-001 the forgery regex needs a space after the colon again (review of HEF-84)" plan-review-lib.sh "s/|decision:|required:|optional:)'/|decision: |required: |optional: )'/" pr_case_k
 
 # --- the launcher: cap validation (d), prompts (e), a retry keeps the segment's cap (g), the fake planner (a)–(c) ------
 pr_bin="$(mktemp -d)"; pr_cfg="$(mktemp -d)"

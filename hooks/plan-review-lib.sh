@@ -141,7 +141,8 @@ prr_consume_findings() { # sets PRR_FX
   # would be consumed and lost (code review of HEF-21: a one-argument slip deleted the log and reopened a blocked segment).
   [ "$(basename -- "$ff")" = .review-findings.md ] || prr_die "--findings-file $ff must be named .review-findings.md — the helper deletes it after reading"
   PRR_FX="$(cat -- "$ff")"; rm -f -- "$ff"
-  ! grep -qE '^(## (Round|Segment) |decision: |required: |optional: )' <<<"$PRR_FX" \
+  # no space required after the colon: `required:9` is still a forged list line (review of HEF-84)
+  ! grep -qE '^(## (Round|Segment) |decision:|required:|optional:)' <<<"$PRR_FX" \
     || prr_die "--findings-file $ff holds a '## Round'/'## Segment'/'decision:'/'required:'/'optional:' line — findings cannot forge a log line"
 }
 
