@@ -70,7 +70,7 @@ is_launcher_sub() { # $1 subcommand, then its arguments
 is_person_sub() { # $1 subcommand, then its arguments → 0 when it records a person's decision
   local a
   case "${1:-}" in
-    approve|answer|revise|request|direct|op|unblock|drop|fold|supersede|reopen) return 0 ;;
+    approve|answer|revise|request|direct|op|unblock|drop|fold|supersede|reopen|prioritize) return 0 ;;   # prioritize: next-priority FR-009
     merge-auto) case "${2:-}" in grant|revoke) return 0 ;; esac ;;   # HEF-30 FR-015; ledger-automerge.sh gates it too
     autonomy) case "${2:-}" in grant|revoke) return 0 ;; esac ;;     # HEF-61 FR-002/FR-011; ledger-autonomy.sh gates it too
     release|record) shift; for a in "$@"; do case "$a" in --reviewed-by-human|--repo|--body-file|--body-from-board|--rfc) return 0 ;; esac; done ;;   # --repo: record's re-file (HEF-66)
@@ -106,7 +106,14 @@ resolve_lane_map() { # $1 board config (may not exist), $2 the main folder → t
     if (.lanes | type) == "object" then
       .lanes as $l
       | ([$l.orchestrator, $l.plan, $l.deploy] | map(select(. != null)) | all(nm)) as $ok
-      | (($l.build // []) | if type == "string" then [.] else . end) as $b
+      # next-priority FR-011: build may also be {name: [repo, …]} — the same {name: "build"} entries; the repo lists are
+      # in resolve_lane_repos. Every error names the offending key, filtered to the name alphabet (it is config text).
+      | (($l.build // []) | if type == "string" then [.] elif type == "object" then
+           (if length > 8 then error("orchestrate.lanes.build: \(length) lanes — at most 8")
+            else (to_entries | map(select((.key | nm | not) or (.value | type != "array" or length == 0 or (all(nm) | not)))) | .[0].key) as $bad
+              | if $bad == null then keys
+                else error("orchestrate.lanes.build.\($bad | tostring | .[0:64] | gsub("[^A-Za-z0-9._-]"; "?")): the key must be a session name and its value a non-empty list of repo names") end end)
+         else . end) as $b
       | if ($ok | not) then bad("lanes.*")
         elif ($b | type) != "array" or ($b | length) > 8 or ($b | all(nm) | not) then bad("lanes.build (a name or a list of up to 8)")
         else ({} + (if $l.orchestrator then {($l.orchestrator): "orchestrator"} else {} end)
@@ -122,6 +129,18 @@ resolve_lane_map() { # $1 board config (may not exist), $2 the main folder → t
     else .pane_sessions as $s
       | [["orchestrator","orchestrator"],["plan","plan"],["build","build"],["deploy","deploy"]]
       | map(. as [$k,$r] | $s[$k] | select(nm) | {(.): $r}) | add // {} end' <<<"$cfg"
+}
+# The build lanes' repo lists (next-priority FR-011): orchestrate.lanes.build when it is the {name: [repos]} form, {} for
+# the name and list forms (every build lane takes every repo). resolve_lane_map validated the shape.
+resolve_lane_repos() { # $1 board config (may not exist) → {lane: [repo, …]} as one JSON line
+  [ -f "$1" ] || { echo '{}'; return 0; }
+  jq -ce '(.orchestrate.lanes.build? // null) | if type == "object" then . else {} end' "$1" 2>/dev/null || echo '{}'
+}
+lane_repos_check() { # $1 board config, $2 the settings JSON → "" when the pinned HEFESTO_LANE_REPOS is current, else why not
+  local pin now; pin=$(jq -r '.env.HEFESTO_LANE_REPOS // empty' <<<"$2" 2>/dev/null)
+  [ -n "$pin" ] || { echo "HEFESTO_LANE_REPOS is not set — a project set up before this release: run hefesto-setup.sh --lanes again"; return 0; }
+  now=$(resolve_lane_repos "$1")
+  [ "$(jq -S . <<<"$now" 2>/dev/null)" = "$(jq -S . <<<"$pin" 2>/dev/null)" ] || echo "the repo lists of $1 (they changed since setup — run it again with --lanes)"
 }
 
 # Every hefesto hook runs outside the sandbox, in a repository a lane can write: its git calls ignore the config keys

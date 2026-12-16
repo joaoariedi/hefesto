@@ -28,7 +28,9 @@ overwrites) and `${CLAUDE_PLUGIN_ROOT}/hooks/status-board.sh --detailed`.
 ## Instructions
 
 1. **An id** (the argument matches an item heading on the board): run
-   `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh register <id> --ref <column>#<id>` and go to step 4.
+   `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh register <id> --ref <column>#<id>`. When the person wants it done first,
+   pin it with their form: `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh prioritize <id> --first --reviewed-by-human --by "<name>"`
+   (priority is the person's — never `--by orchestrator`). Then go to step 4.
 
 2. **Text: bug fix or feature?** Ask one form. Recommend first what the text reads as: a defect with a
    reproduction (an error, a crash, a wrong result) → **Bug fix**; anything that adds or changes behaviour →

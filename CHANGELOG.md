@@ -37,6 +37,22 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+### Added
+
+- **`next` follows the board's priorities and the person's order (HEF-40).** `ledger.sh next --stage plan|build`
+  hands out the ids the person pinned first (`ledger.sh prioritize <id> [--first] --reviewed-by-human --by <name>`,
+  person-only, recorded in `<ledger>/next-up/list.json`), then by priority (a `priority: P<d>` body line, or a
+  `P<d>` token in the heading), then the board column (`doing`, `todo`, `backlog`) and the place in it, then age.
+  `--stage deploy` keeps its order. `next --all` prints the whole order.
+- **Build lanes take their own repositories' items.** `orchestrate.lanes.build` also accepts
+  `{"<lane>": ["<repo>", …]}`; `next --stage build --lane <lane>` offers a lane only its repositories' items, and an
+  item's `owner: <lane>` line sends it to that lane. A builder lane that passes no `--lane` is filtered as itself.
+  This is routing, not enforcement.
+- **`register` keeps an entry's steering current.** An existing entry's priority, board position and owner lane
+  follow the board (nothing else; `.updated` is kept, so a reorder never counts as today's work), and
+  `ledger.sh register --board` registers and refreshes the whole board in one call (exit 4 when an id was refused).
+  On a GitHub board, an issue that fails the intake trust read never steers.
+
 ### Security
 
 - **The `CLAUDE_ALLOW_DESTRUCTIVE=1` prefix is honoured only in a person's interactive session (HEF-75).**
@@ -66,6 +82,14 @@ it is what caught the hand-bumped era:
 - **Behaviour change:** `git push --mirror` is refused with or without `-f` (it overwrites every remote branch).
 - **Behaviour change:** `rm -rf ./*` is now denied like `rm -rf .`, `./` and `*` (with the prefix, a person's
   interactive session may still run it); it was not caught before.
+
+### Upgrading
+
+- After upgrading, rerun `hefesto-setup.sh --lanes` in every lanes project: it pins the repo lists
+  (`HEFESTO_LANE_REPOS`), and builder lanes stop with a message naming that command until then
+  (`hefesto-setup.sh --check` reports the missing key).
+- A `priority:` body line that is not `P0`–`P9` (`priority: high`) now refuses that item's registration until it is
+  edited.
 
 ## [11.0.0] - 2026-12-12
 
