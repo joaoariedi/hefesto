@@ -96,21 +96,48 @@ deny_floor() {
 # a legitimate command mentioning a floor command inside hard text (a heredoc commit message naming `rm -rf /`) is
 # refused too, and the person runs it outside Claude Code.
 
-floor_shaped() { # RAW mentions, anywhere: rm with a recursive flag, mkfs, dd, or git push with a force/mirror option
-  # Quotes and backslashes are dropped first: "r"m, r\m and "-rf" are rm -rf to the shell.
-  local s="${RAW//[\"\'\\]/}" b='(^|[^A-Za-z0-9_.-])' e='([^A-Za-z0-9_.-]|$)' f='[[:space:]]'
-  [[ "$s" =~ ${b}rm${f}(.*${f})?-(-r[a-z]*|[a-zA-Z]*[rR][a-zA-Z]*) ]] && return 0
-  [[ "$s" =~ ${b}mkfs ]] && return 0
-  [[ "$s" =~ ${b}dd${e} ]] && return 0
-  [[ "$s" =~ ${b}git${e} ]] && [[ "$s" =~ ${b}push${e} ]] || return 1
-  [[ "$s" =~ ${f}(--force|--mirror|-[a-zA-Z]*f|[+][^[:space:]]) ]]
+# top_segments: RAW cut at the ; & | and newlines that are surely separators — outside quotes, ( ), $( ), <( ) and
+# backticks, not escaped, and not the & of a redirect (2>&1, &>f) — one piece per line, inner newlines as blanks. Where
+# the reading is unsure (a quote left open) nothing is cut: the piece only grows, and floor_shaped only says yes more.
+top_segments() {
+  printf '%s' "$RAW" | awk 'BEGIN { RS = "\001" } {
+    out = ""; q = ""; d = 0; bt = 0; n = length($0)
+    for (i = 1; i <= n; i++) {
+      c = substr($0, i, 1)
+      if (q == "'\''") { if (c == q) q = ""; out = out (c == "\n" ? " " : c); continue }
+      if (c == "\\") { e = substr($0, i + 1, 1); out = out c (e == "\n" ? " " : e); i++; continue }
+      if (q == "\"") { if (c == q) q = ""; out = out (c == "\n" ? " " : c); continue }
+      if (c == "\"" || c == "'\''") { q = c; out = out c; continue }
+      if (c == "`") bt = !bt
+      else if (c == "(") d++
+      else if (c == ")" && d > 0) d--
+      cut = (c == ";" || c == "|" || c == "\n" || (c == "&" && substr($0, i - 1, 1) !~ /[<>]/ && substr($0, i + 1, 1) != ">"))
+      if (cut && d == 0 && !bt) out = out "\n"; else out = out (c == "\n" ? " " : c)
+    }
+    print out }'
 }
 
-hard_text() { # RAW holds a heredoc, $( ), a backtick, a backslash-newline, an escaped quote, eval, sh -c, or a quote
-  # that does not close on the line it opens
-  case "$RAW" in *'<<'*|*'$('*|*'`'*|*$'\\\n'*|*'\"'*|*"\\'"*) return 0 ;; esac
+floor_shaped() { # one piece of RAW mentions rm with a recursive flag, mkfs, dd, or git push with a force/mirror option
+  # Quotes and backslashes are dropped first: "r"m, r\m and "-rf" are rm -rf to the shell. Per piece (verify round 2):
+  # `rm a && grep -r x "$(pwd)"` is no recursive rm, and `git push origin x && date +%F` no forced push.
+  local seg s b='(^|[^A-Za-z0-9_.-])' e='([^A-Za-z0-9_.-]|$)' f='[[:space:]]'
+  local pf='[[:space:]](--for|--mir|-[a-zA-Z]*f|[+][A-Za-z0-9_/.@:*${-])'   # git takes --for…/--mir… as prefixes
+  while IFS= read -r seg; do
+    s="${seg//[\"\'\\]/}"
+    [[ "$s" =~ ${b}rm${f}(.*${f})?-(-r[a-z]*|[a-zA-Z]*[rR][a-zA-Z]*) ]] && return 0
+    [[ "$s" =~ ${b}mkfs ]] && return 0
+    [[ "$s" =~ ${b}dd${e} ]] && return 0
+    [[ "$s" =~ ${b}git${e} ]] && [[ "$s" =~ ${b}push${e} ]] && [[ "$s" =~ $pf ]] && return 0
+  done <<<"$(top_segments)"
+  return 1
+}
+
+hard_text() { # RAW holds a heredoc, $( ), <( ) or >( ), a backtick, a backslash-newline, an escaped quote, eval,
+  # sh -c (options before the -c too), or a quote that does not close on the line it opens
+  case "$RAW" in *'<<'*|*'$('*|*'<('*|*'>('*|*'`'*|*$'\\\n'*|*'\"'*|*"\\'"*) return 0 ;; esac
   [[ "$RAW" =~ (^|[^A-Za-z0-9_])eval([^A-Za-z0-9_]|$) ]] && return 0
-  [[ "$RAW" =~ (^|[^A-Za-z0-9_-])(ba|z|da|k)?sh[[:space:]]+-[a-zA-Z]*c ]] && return 0
+  # verify round 2: `bash -x -c` and `bash -o errexit -c` put options before the -c
+  [[ "$RAW" =~ (^|[^A-Za-z0-9_.-])(ba|z|da|k)?sh([[:space:]].*)?[[:space:]]-[a-zA-Z]*c ]] && return 0
   printf '%s\n' "$RAW" | awk '{
     q = ""; n = length($0)
     for (i = 1; i <= n; i++) {
@@ -232,7 +259,8 @@ seg_words() {
       timeout) opt="$w"; dur=1 ;;   # its first plain word is the duration (HEF-75 review)
       then|do|else|'!'|exec|nohup|command|if|elif|while|until) opt="" ;;
       -*) [ -n "$opt" ] || break
-          case "$opt $w" in 'sudo -u'|'sudo -g'|'xargs -n'|'xargs -I'|'xargs -P'|'env -u'|'nice -n'|'timeout -s'|'timeout -k') i=$((i + 1)) ;; esac ;;
+          # sudo -p/-C/-D/-r/-t/-T/-U and env -C take an argument too (HEF-75 rework 2: `sudo -p x rm -rf /` hid the rm)
+          case "$opt $w" in 'sudo -u'|'sudo -g'|'sudo -p'|'sudo -C'|'sudo -D'|'sudo -r'|'sudo -t'|'sudo -T'|'sudo -U'|'xargs -n'|'xargs -I'|'xargs -P'|'env -u'|'env -C'|'nice -n'|'timeout -s'|'timeout -k') i=$((i + 1)) ;; esac ;;
       *=*) # NAME=value is skipped; NAME=$(cmd …) runs cmd (`out=$(git push -f origin main)`, HEF-75 review)
           if [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*=\$\((.*)$ ]]; then ws[$i]="${BASH_REMATCH[1]}"; [ -z "${ws[$i]}" ] || break
           elif ! [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then break; fi ;;
@@ -253,6 +281,34 @@ user_home() { # $1 a user name → that account's home folder, or nothing when i
   elif command -v dscl >/dev/null 2>&1; then dscl . -read "/Users/$1" NFSHomeDirectory 2>/dev/null | sed -n 's/^NFSHomeDirectory: //p' || true; fi
 }
 
+# expand_vars <text> → EV: each $NAME, ${NAME} and ${NAME<op>…} as the shell would read it — HOME, PWD and
+# CLAUDE_PROJECT_DIR as the home, working and project folders, any other name from the environment it inherited (verify
+# round 2: `${HOME:?}` and `/home/$USER` named home unseen). An unset name stays as written; an operator the hook does
+# not compute (${x/a/b}, ${x:1}, a pattern holding $ or a backtick) gives / — fail closed.
+expand_vars() {
+  local t="$1" out="" name op val w re='^([^$]*)[$]([{]([A-Za-z_][A-Za-z0-9_]*)([^}]*)[}]|([A-Za-z_][A-Za-z0-9_]*))(.*)$'
+  while [[ "$t" =~ $re ]]; do
+    out="$out${BASH_REMATCH[1]}"; w="${BASH_REMATCH[2]}"; name="${BASH_REMATCH[3]}${BASH_REMATCH[5]}"
+    op="${BASH_REMATCH[4]}"; t="${BASH_REMATCH[6]}"
+    case "$name" in
+      HOME) val="$HOME" ;; PWD) val="$CWD" ;; CLAUDE_PROJECT_DIR) val="$PROJ" ;;
+      *) val="$(printenv "$name" 2>/dev/null)" || { out="$out\$$w"; continue; } ;;   # the environment, not this hook's own variables
+    esac
+    case "$op" in
+      '') ;;
+      :[-=?]*|[-=?]*) if [ -z "$val" ]; then w="${op#:}"; val="${w#?}"; fi ;;
+      :+*|+*) w="${op#:}"; if [ -n "$val" ]; then val="${w#?}"; fi ;;
+      %*|\#*) case "$op" in %%*|\#\#*) w="${op#??}" ;; *) w="${op#?}" ;; esac
+        # shellcheck disable=SC2295  # the operand is a pattern on purpose, as the shell reads it
+        if [[ "$w" =~ [\$\`] ]]; then val=/
+        else case "$op" in %%*) val="${val%%$w}" ;; %*) val="${val%$w}" ;; \#\#*) val="${val##$w}" ;; *) val="${val#$w}" ;; esac; fi ;;
+      *) val=/ ;;
+    esac
+    out="$out$val"
+  done
+  EV="$out$t"
+}
+
 resolve_target() {
   local t="${1//$'\001'/ }" out="" part parts=() u h   # a quoted span's blanks come back (see NORM)
   # shellcheck disable=SC2088  # the literal ~ the command text holds is matched here, then expanded by hand
@@ -262,13 +318,8 @@ resolve_target() {
     '~'*) # ~user (verify round 1): that account's home; one the hook cannot read is taken as / — fail closed
       u="${t#\~}"; u="${u%%/*}"; h="$(user_home "$u")"
       if [ -n "$h" ]; then t="$h${t#\~"$u"}"; else t=/; fi ;;
-    '$HOME'*) t="$HOME${t#\$HOME}" ;;
-    '${HOME}'*) t="$HOME${t#\$\{HOME\}}" ;;
-    '$PWD'*) t="$CWD${t#\$PWD}" ;;
-    '${PWD}'*) t="$CWD${t#\$\{PWD\}}" ;;
-    '$CLAUDE_PROJECT_DIR'*) t="$PROJ${t#\$CLAUDE_PROJECT_DIR}" ;;
-    '${CLAUDE_PROJECT_DIR}'*) t="$PROJ${t#\$\{CLAUDE_PROJECT_DIR\}}" ;;
   esac
+  expand_vars "$t"; t="$EV"
   # A brace list is a glob for this reading (verify round 1: /{home,x} names /home): covers() matches globs. ?* and
   # not *: a trailing /* is dropped below, and ./{dist,build} must not become the folder itself.
   while [[ "$t" =~ ^(.*)\{([^{}]*)\}(.*)$ ]]; do t="${BASH_REMATCH[1]}?*${BASH_REMATCH[3]}"; done
@@ -375,17 +426,61 @@ main_checkout_root() { # $1 a folder → the main checkout's root of its reposit
   return 0
 }
 
-# protected_list <the folder the push runs in> → globs, one per line; exit 1 when a branch model cannot be read.
-# The main checkout's model is united in: a session can write its worktree's config, never shrink the list that way.
-protected_list() {
-  [ -n "$LL_OK" ] || return 1
-  local d out all="" main_root
-  main_root="$(main_checkout_root "$1")"; [ "$(phys_dir "${main_root:-/nonexistent}")" = "$(phys_dir "$1")" ] && main_root=""
-  for d in "$1" ${main_root:+"$main_root"}; do
-    out="$(cd "$d" 2>/dev/null && "${BOUND[@]}" bash "$HERE/ledger.sh" branches 2>/dev/null </dev/null | jq -er '.protected[]' 2>/dev/null)" || return 1
-    all="$all$out"$'\n'
+# model_dirs → the folders whose branch models are united for this push, physical, each once: where it runs (PDIR,
+# required) and the session's working and project folders when they are in a repository, each with its main checkout.
+# A session can write its worktree's config, or point the push elsewhere (--work-tree, GIT_DIR, export GIT_DIR=…;
+# verify round 2), never shrink the list that way.
+model_dirs() {
+  local d m p seen=$'\n'
+  for d in "$PDIR" "$CWD" "$PROJ"; do
+    [ "$d" = "$PDIR" ] || git -C "$d" rev-parse --git-dir >/dev/null 2>&1 || continue
+    for m in "$d" "$(main_checkout_root "$d")"; do
+      [ -n "$m" ] || continue
+      p="$(phys_dir "$m")"; [ -n "$p" ] || p="$m"
+      case "$seen" in *$'\n'"$p"$'\n'*) continue ;; esac
+      seen="$seen$p"$'\n'; printf '%s\n' "$p"
+    done
   done
-  printf '%s' "$all"
+}
+
+# read_models <folder>… → one line per folder, "<folder>\t<its globs joined by \037>" or "<folder>\t-" when its model
+# cannot be read. The reads run side by side, each cut at BOUND_S: one forced push costs one bound, not one per folder.
+read_models() {
+  local d
+  for d in "$@"; do
+    ( o="$(cd "$d" 2>/dev/null && "${BOUND[@]}" bash "$HERE/ledger.sh" branches 2>/dev/null </dev/null | jq -er '.protected[]' 2>/dev/null)" \
+        && printf '%s\t%s\n' "$d" "${o//$'\n'/$'\037'}" || printf '%s\t-\n' "$d" ) &
+  done
+  wait
+}
+
+MODELS=""   # the lines read_models gave, kept for the whole command: a folder is read once (spec D8, HEF-75 review)
+model_of() { # $1 folder → its globs part ("-" unreadable), or exit 1 when it was not read
+  local l
+  while IFS= read -r l; do [ "${l%%$'\t'*}" = "$1" ] && { printf '%s\n' "${l#*$'\t'}"; return 0; }; done <<<"$MODELS"
+  return 1
+}
+
+# push_models → PL: the protected globs of every folder model_dirs names, one per line; exit 1 without lane-lib.sh
+push_models() {
+  PL=""
+  [ -n "$LL_OK" ] || return 1
+  local dirs d m need=()
+  dirs="$(model_dirs)"
+  while IFS= read -r d; do [ -z "$d" ] || model_of "$d" >/dev/null || need+=("$d"); done <<<"$dirs"
+  if [ "${#need[@]}" -gt 0 ]; then
+    # Verify round 1: reads past the hook's own 10 s limit meet Claude Code's timeout, not a denial. A read that could
+    # end after 9 s is not started: refused, as a model that cannot be read is.
+    [ $((SECONDS + 2 * BOUND_S)) -le 9 ] \
+      || deny_floor "the branch model of $PDIR cannot be read within the hook's time limit — a forced push is refused until it can (one repository per command)."
+    MODELS="$MODELS$(read_models "${need[@]}")"$'\n'
+  fi
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    m="$(model_of "$d")" || m=-
+    [ "$m" != - ] || deny_floor "the branch model cannot be read (ledger.sh branches in $d: its .claude/project-status.json branches) — a forced push is refused until it can."
+    PL="$PL${m//$'\037'/$'\n'}"$'\n'
+  done <<<"$dirs"
 }
 
 current_branch() { [ -n "$LL_OK" ] || return 0; git -C "$1" branch --show-current 2>/dev/null || true; }
@@ -393,33 +488,40 @@ current_branch() { [ -n "$LL_OK" ] || return 0; git -C "$1" branch --show-curren
 # push_args <segment> → PDIR (where the push runs) and PA (the words after `push`); exit 1 when it is not a git push
 push_args() {
   seg_words "$1"; [ "${SW[0]:-}" = git ] || return 1
-  local i=1 n=${#SW[@]} dir="" gd="" wt=""
-  # --git-dir/--work-tree name the repository too, and take a separate argument like -C (verify round 1: the argument
-  # was read as the subcommand, so `git --git-dir x push -f …` was no push at all)
+  local i=1 n=${#SW[@]} dir="$CWD" gd="" w ws=()
+  # GIT_DIR names the repository from the environment (verify round 2: `GIT_DIR=… git -C x push` read x's model)
+  read -r -a ws <<<"$1" || true
+  for w in ${ws[@]+"${ws[@]}"}; do case "$w" in GIT_DIR=?*) gd="${w#GIT_DIR=}" ;; esac; done
+  # --git-dir takes a separate argument like -C (verify round 1: the argument was read as the subcommand, so
+  # `git --git-dir x push -f …` was no push at all). --work-tree does not name the repository (verify round 2: reading
+  # its model let `--work-tree=<other>` shrink the protected list); each -C is taken from the folder before it.
   while [ "$i" -lt "$n" ]; do
     case "${SW[$i]}" in
-      -C) dir="${SW[$((i + 1))]:-}"; i=$((i + 2)) ;;
+      -C) resolve_target "${SW[$((i + 1))]:-}" "$dir"; dir="$RT"; i=$((i + 2)) ;;   # ~, $PWD, relative (HEF-75 review)
       --git-dir) gd="${SW[$((i + 1))]:-}"; i=$((i + 2)) ;;
-      --work-tree) wt="${SW[$((i + 1))]:-}"; i=$((i + 2)) ;;
       --git-dir=*) gd="${SW[$i]#*=}"; i=$((i + 1)) ;;
-      --work-tree=*) wt="${SW[$i]#*=}"; i=$((i + 1)) ;;
-      -c|--namespace|--config-env) i=$((i + 2)) ;;
+      -c|--namespace|--config-env|--work-tree) i=$((i + 2)) ;;
       -*) i=$((i + 1)) ;;
       *) break ;;
     esac
   done
   [ "${SW[$i]:-}" = push ] || return 1
-  PDIR="$CWD"; [ -z "$dir" ] || { resolve_target "$dir" "$CWD"; PDIR="$RT"; }   # ~, $PWD, relative (HEF-75 review)
-  if [ -n "$wt" ]; then resolve_target "$wt" "$PDIR"; PDIR="$RT"
-  elif [ -n "$gd" ]; then resolve_target "$gd" "$PDIR"; PDIR="${RT%/.git}"; PDIR="${PDIR:-/}"; fi
+  PDIR="$dir"
+  if [ -n "$gd" ]; then resolve_target "$gd" "$dir"; PDIR="${RT%/.git}"; PDIR="${PDIR:-/}"; fi
   PA=(); [ $((i + 1)) -lt "$n" ] && PA=("${SW[@]:$((i + 1))}")
   return 0
 }
 
-push_forcing() { # over PA → 0 when the push forces
+long_opt() { # $1 a word, $2 a long option, $3 its shortest prefix git reads as it → 0 when the word spells the option:
+  # git takes any unique prefix of a long option (verify round 2: --force-with-l and --mirr)
+  local w="${1%%=*}"
+  case "$2" in "$w"*) [ "${#w}" -ge "${#3}" ] ;; *) return 1 ;; esac
+}
+
+push_forcing() { # over PA → 0 when the push forces (--for… is a prefix of --force and of --force-with-lease alike)
   local w
   for w in ${PA[@]+"${PA[@]}"}; do
-    case "$w" in -f|--force|--force-with-lease*|+?*) return 0 ;; --*) ;; -*f*) [[ "$w" =~ ^-[a-zA-Z]+$ ]] && return 0 ;; esac
+    case "$w" in -f|+?*) return 0 ;; --*) long_opt "$w" --force-with-lease --for && return 0 ;; -*f*) [[ "$w" =~ ^-[a-zA-Z]+$ ]] && return 0 ;; esac
   done
   return 1
 }
@@ -443,30 +545,24 @@ push_destinations() {
   [ "$n" -gt 0 ] || current_branch "$PDIR"
 }
 
-PL_DIR=""; PL=""
+PL=""
 floor_push_segment() {
   push_args "$1" || return 0
   local w d p dests pl
-  # --mirror force-updates every remote ref with or without -f (HEF-75 review)
-  for w in ${PA[@]+"${PA[@]}"}; do case "$w" in --mirror) deny_floor "a mirror push overwrites every branch." ;; esac; done
+  # --mirror force-updates every remote ref with or without -f (HEF-75 review); --mi… is its prefix (verify round 2)
+  for w in ${PA[@]+"${PA[@]}"}; do
+    if long_opt "$w" --mirror --mi; then deny_floor "a mirror push overwrites every branch."; fi
+  done
   push_forcing || return 0
   for w in ${PA[@]+"${PA[@]}"}; do
-    case "$w" in --all|--branches) deny_floor "a forced push of every branch ($w)." ;; esac
+    if long_opt "$w" --all --al || long_opt "$w" --branches --br; then deny_floor "a forced push of every branch ($w)."; fi
   done
   dests="$(push_destinations)"
   [ -n "$dests" ] || return 0
   while IFS= read -r d; do
     case "$d" in main|master) deny_floor "a forced push to the protected branch $d." ;; *'*'*) deny_floor "a forced push to the branches $d." ;; esac
   done <<<"$dests"
-  # Read once per folder: a command of many forced pushes must not spend 3 s per segment (spec D8, HEF-75 review)
-  if [ "$PL_DIR" != "$PDIR" ]; then
-    # Verify round 1: two folders at 2 × 3 s each went past the hook's own 10 s limit — Claude Code's timeout, not a
-    # denial. A read that could end after 9 s is not started: refused, as a model that cannot be read is.
-    [ $((SECONDS + 2 * BOUND_S)) -le 9 ] \
-      || deny_floor "the branch model of $PDIR cannot be read within the hook's time limit — a forced push is refused until it can (one repository per command)."
-    PL="$(protected_list "$PDIR")" || deny_floor "the branch model cannot be read (ledger.sh branches in $PDIR: its .claude/project-status.json branches) — a forced push is refused until it can."
-    PL_DIR="$PDIR"
-  fi
+  push_models || deny_floor "the branch model cannot be read (ledger.sh branches in $PDIR: its .claude/project-status.json branches) — a forced push is refused until it can."
   pl="$PL"
   while IFS= read -r d; do
     [ -n "$d" ] || continue
@@ -502,7 +598,8 @@ floor_disk_segment() {
 
 # Split compound commands so `cd /tmp && rm -rf /` is judged per segment, and a
 # destructive command cannot hide behind a benign first half.
-SEGMENTS=$(printf '%s\n' "$NORM" | awk '{gsub(/[;&|]+/, "\n")} 1')
+# The & of a redirect (2>&1, >&2, &>f) is not a separator: `git push 2>&1 -f origin main` is one push (HEF-75 rework 2).
+SEGMENTS=$(printf '%s\n' "$NORM" | awk '{gsub(/>&/, ">\003"); gsub(/<&/, "<\003"); gsub(/&>/, "\003>"); gsub(/[;&|]+/, "\n"); gsub(/\003/, "\\&")} 1')
 
 # The floor first (FR-008): no prefix, no session kind lifts it.
 while IFS= read -r seg; do

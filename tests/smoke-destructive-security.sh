@@ -294,6 +294,51 @@ for bdx_c in 'echo "$(date)"; rm -f x' "git commit -m \"a${NL}b\"" "cat <<'EOF'$
 done
 [ "$bdx_fail" -eq 0 ] && ok "amendment A1: a quoted heredoc opener, a short delimiter, a two-line quote (worker, as dev refused it), an escaped quote, a glued redirect, \$( ), --git-dir, //dev, ~user, \\/, a glob naming home, eval, sh -c and bash -c, a backtick, a backslash-newline flag — refused with the prefix; HOME unset and unreadable input refuse instead of crashing; a third folder's read past the time limit is refused inside 10 s; hard text with no floor command passes (destructive-floor/FR-002, FR-004..FR-007, FR-011, FR-014)"
 
+# --- Verify round 2: the nine reproduced findings, each refused (or, for the over-match, passed) ---------------------
+# destructive-floor/FR-001 destructive-floor/FR-002 destructive-floor/FR-004 destructive-floor/FR-005
+# destructive-floor/FR-006 destructive-floor/FR-007 destructive-floor/FR-007a destructive-floor/FR-014
+bdx_fail=0
+BDX_V2_SHX="$P bash -x -c \"rm -rf /\""                                          # F1: options before the -c
+BDX_V2_PSUB="$P cat <(rm -rf ~)"                                                 # F5: process substitution
+BDX_V2_ABBR="$P git push --force-with-l origin main"                              # F4: a long option's prefix
+BDX_V2_HOMEQ="$P rm -rf \"\${HOME:?}\""                                          # F6: \${HOME:?}
+BDX_V2_GITDIR="$P GIT_DIR=$BDX_R/.git git push -f origin release/1.2"           # F7: GIT_DIR names the repository
+BDX_V2_ELSE="$P GIT_DIR=$BDX_O/.git git push -f origin release/1.2"             # F7: the session's own model is kept
+BDX_V2_OVER="git push origin feature/x && ls -f \"\$(pwd)\""                     # F2: the -f is ls's
+BDX_V2_MKFS="$P sh -c 'mkfs.ext4 /dev/sdb1'"                                     # F9: only the hard-text rule sees it
+BDX_V2_DD="$P eval 'dd if=x of=/dev/sda'"
+for bdx_c in 'bash -x -c "rm -rf /"' 'bash -o errexit -c "rm -rf /"' 'cat <(rm -rf ~)' 'git push --force-with-l origin main' \
+  'git push --mirr origin' 'rm -rf "${HOME:?}"'; do
+  bdr 2 worker - "$BDX_R" "$bdx_c" FR-002
+done
+for bdx_c in "$BDX_V2_SHX" "$BDX_V2_PSUB" "$BDX_V2_ABBR" "$BDX_V2_HOMEQ" "$BDX_V2_GITDIR" "$BDX_V2_ELSE" "$BDX_V2_MKFS" "$BDX_V2_DD" \
+  "$P git push --mirr origin" "$P git push --forc origin main" "$P git push -f --al origin" "$P rm -rf \${HOME%/*}" \
+  "$P rm -rf \${HOME:-/x}" "$P git --work-tree=$BDX_O push -f origin release/1.2" "$P git push 2>&1 -f origin main" \
+  "$P sudo -p x rm -rf /"; do
+  bdr 2 person - "$BDX_R" "$bdx_c" FR-004
+done
+export HEF75_ROOT="$BDX_R"
+BDX_PROJ="$BDX_R" bdr 2 person - "$bdx_t" "$P rm -rf \"\$HEF75_ROOT\"" FR-005  # a variable from the environment
+BDX_PROJ="$BDX_R" bdr 2 person - "$bdx_t" "$P rm -rf \${HEF75_ROOT}/sub/.." FR-005
+BDX_PROJ="$BDX_R" bdr 0 person - "$bdx_t" "$P rm -rf \${HEF75_ROOT}/sub" FR-005
+unset HEF75_ROOT
+BDX_PROJ="$BDX_O" bdr 2 person - "$BDX_O" "$BDX_V2_GITDIR" FR-006              # from O: GIT_DIR still names R
+bdr 0 person - "$BDX_R" "$P rm -rf \$HOMEDIR" FR-005                            # \$HOMEDIR is not \$HOME
+for bdx_c in "$BDX_V2_OVER" 'git push origin x && echo "$(date +%F)"' 'rm a && grep -r x "$(pwd)"' 'git push origin "release-$(date +%F)"'; do
+  bdr 0 person - "$BDX_R" "$bdx_c" FR-014                                        # F2, F3: not floor-shaped
+done
+# F8: a stage lane's record outlives the 30-day pruning; a record with no role does not
+bdx_pr="$bdx_t/prune"; mkdir -p "$bdx_pr"
+printf '{"role":"build","worker":false}\n' > "$bdx_pr/lane-old-0001.json"; printf '{"role":"","worker":false}\n' > "$bdx_pr/none-old-0001.json"
+printf 'not json\n' > "$bdx_pr/junk-old-0001.json"; printf '{"role":"plan"}\n' > "$bdx_pr/new-0001.json"
+touch -t 202001010000 "$bdx_pr/lane-old-0001.json" "$bdx_pr/none-old-0001.json" "$bdx_pr/junk-old-0001.json"
+( . "$REPO/hooks/lane-lib.sh" && prune_session_records "$bdx_pr" )
+{ [ -f "$bdx_pr/lane-old-0001.json" ] && [ -f "$bdx_pr/new-0001.json" ] && [ ! -e "$bdx_pr/none-old-0001.json" ] && [ ! -e "$bdx_pr/junk-old-0001.json" ]; } \
+  || { bad "destructive-floor/FR-001: prune_session_records must keep an old lane record and drop old role-less ones: $(ls "$bdx_pr" | tr '\n' ' ')"; bdx_fail=1; }
+grep -qF 'prune_session_records "$SDIR"' "$REPO/hooks/session-start-context.sh" \
+  || { bad "destructive-floor/FR-001: session-start-context.sh no longer prunes through prune_session_records"; bdx_fail=1; }
+[ "$bdx_fail" -eq 0 ] && ok "verify round 2: bash -x -c and -o errexit -c, <( ), --force-with-l/--mirr/--forc/--al, \${HOME:?} \${HOME%/*} \${HOME:-…} and an environment variable naming a root, GIT_DIR (both ways) and --work-tree, 2>&1 before -f, sudo -p, mkfs and dd seen only by the hard-text rule — refused; a forced push or recursive rm across a separator is not floor-shaped; \$HOMEDIR is not home; a lane's session record outlives the pruning (destructive-floor/FR-001, FR-002, FR-004..FR-007a, FR-014)"
+
 # --- Amendment A1: no regression against dev's hook (T032) ---------------------------------------------------------
 # destructive-floor/FR-002 destructive-floor/FR-014
 # dev's hook is the one HEF-75 replaces (last changed in ab454b9): whatever it refused, the branch refuses.

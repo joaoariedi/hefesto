@@ -73,19 +73,19 @@ bdm M13 's/\*\/.git) add_root "\${common%\/.git}" ;;/*\/.git) ;;/'
 bdm_rc 2 person - "$BDX_W" "$P rm -rf $BDX_R"
 bdm M14 "s/case \"\\\$w\" in .|.\\/|'\\*'|'.\\/\\*') rm_target_floor/case \"\$w\" in none-such) rm_target_floor/"
 bdm_rc 0 person - "$BDX_R" "$P rm -rf ."
-bdm M15 's/-f|--force|--force-with-lease\*|+?\*) return 0/-f|--force|+?*) return 0/'
+bdm M15 's/--force-with-lease --for/--force --for/'
 bdm_rc 2 person - "$BDX_R" "$P git push --force-with-lease origin main"
-bdm M16 's/--force-with-lease\*|+?\*) return 0/--force-with-lease*) return 0/'
+bdm M16 's/-f|+?\*) return 0/-f) return 0/'
 bdm_rc 2 person - "$BDX_R" "$P git push origin +staging"
 bdm M17 's/d="\${d#heads\/}"/:/'
 bdm_rc 2 person - "$BDX_R" "$P git push -f origin HEAD:refs/heads/dev"
 bdm M18 's/\[ "\$n" -gt 0 \] || current_branch "\$PDIR"/true/'
 bdm_rc 2 person - "$BDX_W" "$P git push -f origin"
-bdm M19 's/--all|--branches) deny_floor/--none-such) deny_floor/'
+bdm M19 's/if long_opt "\$w" --all --al || long_opt "\$w" --branches --br; then/if false; then/'
 bdm_rc 2 person - "$BDX_D" "$P git push -f --all origin"
 bdm M20 's/^  \[ -n "\$LL_OK" \] || return 1$/  return 0/'
 bdm_rc 2 person - "$BDX_R" "$P git push -f origin release/1.2"
-bdm M21 's/PL="\$(protected_list "\$PDIR")" || deny_floor/PL="$(protected_list "$PDIR")" || true; : deny_floor/'
+bdm M21 's/\[ "\$m" != - \] || deny_floor/true || deny_floor/'
 bdm_rc 2 person - "$BDX_B" "$P git push -f origin feature/x"
 bdm M22a 's/mkfs|mkfs.\*) deny_floor/mkfs-none-such) deny_floor/'
 bdm_rc 2 person - "$BDX_R" "$P mkfs.ext4 /dev/sdb1"
@@ -106,7 +106,7 @@ bdm M26 's/resolve_target "\$1" "\$CWD"; phys_path "\$RT"; forms=/resolve_target
 BDX_PROJ="$BDX_R" bdm_rc 2 person - "$bdx_t" "$P rm -rf $BDX_L/"
 bdm M27 "s/then|do|else|'!'|exec/else|'!'|exec/"
 bdm_rc 2 person - "$BDX_R" "$P if true; then rm -rf /; fi"
-bdm M28 's/for d in "\$1" \${main_root:+"\$main_root"}; do/for d in "$1"; do/'
+bdm M28 's/for m in "\$d" "\$(main_checkout_root "\$d")"; do/for m in "$d"; do/'
 printf '{"branches":{"integration":"main"}}\n' > "$BDX_W/.claude/project-status.json"
 bdm_rc 2 person - "$BDX_W" "$P git push -f origin release/1.2"
 git -C "$BDX_W" checkout -q -- .claude/project-status.json
@@ -153,11 +153,35 @@ BDX_HOOK="$bdm_three/block-destructive-commands.sh" bdm_rc 2 person - "$BDX_R" "
 bdm A1p 's/^trap hook_failed EXIT$/:/'                       # every internal failure denies
 bdm_e="$(printf 'not json\n' | env -u HEFESTO_WORKER bash "$BDX_HOOK" 2>/dev/null)"; bdm_e=$?
 if [ "$bdm_e" != 2 ]; then bdm_kill caught; else bdm_kill alive "unreadable input still exits 2"; fi
+
+# Verify round 2: each fix mutated lets its row through again (F9: the mkfs and dd clauses of floor_shaped included).
+bdm V2a 's/sh(\[\[:space:\]\]\.\*)?/sh/'                     # options before sh's -c
+bdm_rc 2 person - "$BDX_R" "$BDX_V2_SHX"
+bdm V2b "s/|\\*'<('\\*|\\*'>('\\*//"                          # <( ) is hard text
+bdm_rc 2 person - "$BDX_R" "$BDX_V2_PSUB"
+bdm V2c 's/case "\$2" in "\$w"\*)/case "$2" in "$w")/'        # a long option's prefix
+bdm_rc 2 person - "$BDX_R" "$BDX_V2_ABBR"
+bdm V2d 's/^  while \[\[ "\$t" =~ \$re \]\]; do$/  while false; do/'   # variables in a target
+bdm_rc 2 person - "$BDX_R" "$BDX_V2_HOMEQ"
+bdm V2e 's/GIT_DIR=?\*) gd=/GIT_DIR_NONE=?*) gd=/'           # GIT_DIR names the repository
+BDX_PROJ="$BDX_O" bdm_rc 2 person - "$BDX_O" "$BDX_V2_GITDIR"
+bdm V2f 's/for d in "\$PDIR" "\$CWD" "\$PROJ"; do/for d in "$PDIR"; do/'   # the session's own model is united in
+bdm_rc 2 person - "$BDX_R" "$BDX_V2_ELSE"
+bdm V2g 's/if (cut && d == 0/if (0 \&\& cut \&\& d == 0/'    # floor_shaped reads one piece at a time
+bdm_rc 0 person - "$BDX_R" "$BDX_V2_OVER"
+bdm V2h 's/{b}mkfs ]]/{b}mkfsnone ]]/'                       # F9: floor_shaped's mkfs clause
+bdm_rc 2 person - "$BDX_R" "$BDX_V2_MKFS"
+bdm V2i 's/{b}dd\${e} ]]/{b}ddnone${e} ]]/'                  # F9: floor_shaped's dd clause
+bdm_rc 2 person - "$BDX_R" "$BDX_V2_DD"
+bdm V2j "s/'sudo -p'|//"                                     # sudo -p takes its argument
+bdm_rc 2 person - "$BDX_R" "$P sudo -p x rm -rf /"
+bdm V2k 's/gsub(\/>&\/,/gsub(\/>\&NONE\/,/'                  # the & of 2>&1 is no separator
+bdm_rc 2 person - "$BDX_R" "$P git push 2>&1 -f origin main"
 unset BDX_HOOK
 
-[ "$bdm_n" -eq 48 ] && [ "$bdm_c" -eq 48 ] && [ "$bdm_fail" -eq 0 ] \
-  && ok "SC-004: 48 of 48 mutants caught — worker env/record, stage lane, the prefix's kind guard and the prefix itself, floor before prefix, /, home, ancestors, command-position words, repository roots (physical cwd, main checkout, physical target), the . exception, lease/+refspec/refs/heads/no refspec/--all/the ledger/fail closed/main-checkout union/the 3 s bound, mkfs, dd and its allow-list, the three denial texts, the unknown kind; amendment A1: heredoc (×2), dev's reading, escaped quote, glued redirect, \$( ), --git-dir, dd normalised, ~user, backslash, glob, HOME default, open quote, sh -c, the time limit, the exit trap (destructive-floor/FR-013)" \
-  || bad "SC-004: $bdm_c of $bdm_n mutants caught, want 48 of 48 (destructive-floor/FR-013)"
+[ "$bdm_n" -eq 59 ] && [ "$bdm_c" -eq 59 ] && [ "$bdm_fail" -eq 0 ] \
+  && ok "SC-004: 59 of 59 mutants caught — worker env/record, stage lane, the prefix's kind guard and the prefix itself, floor before prefix, /, home, ancestors, command-position words, repository roots (physical cwd, main checkout, physical target), the . exception, lease/+refspec/refs/heads/no refspec/--all/the ledger/fail closed/main-checkout union/the 3 s bound, mkfs, dd and its allow-list, the three denial texts, the unknown kind; amendment A1: heredoc (×2), dev's reading, escaped quote, glued redirect, \$( ), --git-dir, dd normalised, ~user, backslash, glob, HOME default, open quote, sh -c, the time limit, the exit trap; verify round 2: sh options, <( ), long-option prefixes, variables, GIT_DIR, the session's model, one piece at a time, floor_shaped's mkfs and dd, sudo -p, 2>&1 (destructive-floor/FR-013)" \
+  || bad "SC-004: $bdm_c of $bdm_n mutants caught, want 59 of 59 (destructive-floor/FR-013)"
 
 # The fixture of part 24s, and its session records, go.
 git -C "$BDX_R" worktree remove --force "$BDX_W" 2>/dev/null; git -C "$BDX_R" worktree remove --force "$BDX_D" 2>/dev/null

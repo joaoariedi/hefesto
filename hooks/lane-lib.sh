@@ -10,6 +10,16 @@
 hef_cache() { printf '%s\n' "$HOME/.cache/hefesto"; }   # $HOME, never XDG (board-lib.sh says why)
 valid_sid() { [[ "${1:-}" =~ ^[A-Za-z0-9_-]{8,80}$ ]]; }
 session_file() { printf '%s\n' "$(hef_cache)/sessions/$1.json"; }
+# prune_session_records <folder> — removes the records older than 30 days, except one that names a lane role: without
+# its record a stage lane reads as the person's interactive session, and block-destructive-commands.sh would honour
+# the destructive prefix there (HEF-75 verify round 2). A record with no role reads as interactive either way.
+prune_session_records() {
+  local f
+  find "$1" -name '*.json' -mtime +30 2>/dev/null | while IFS= read -r f; do
+    [ -n "$(jq -r 'if type == "object" then (.role // empty | strings) else empty end' "$f" 2>/dev/null)" ] || rm -f -- "$f"
+  done
+  return 0
+}
 session_get() { # $1 session id, $2 field → the value, or nothing
   valid_sid "$1" || return 0
   jq -r --arg f "$2" '.[$f] // empty | if type == "string" then . else tojson end' "$(session_file "$1")" 2>/dev/null
