@@ -2938,12 +2938,16 @@ case "\$*" in
   "pr checks 7 --watch --fail-fast") sleep 3; exit 0 ;;
   "pr checks 7 --json"*) if [ "\$(cat "$pw_fx/checks.json")" = NONE ]; then echo "no checks reported on the 'feature/x' branch" >&2; exit 1; fi
                          if [ "\$(cat "$pw_fx/checks.json")" = SILENT ]; then exit 1; fi
+                         if [ "\$(cat "$pw_fx/checks.json")" = HOSTILE ]; then cat "$pw_fx/hostile.err" >&2; exit 1; fi   # every call (HEF-82)
                          if [ "\$(cat "$pw_fx/checks.json")" = FLAKY ]; then   # call 1: a 502 and no JSON; call 2: the answer
                            [ -f "$pw_fx/flaky.1" ] || { touch "$pw_fx/flaky.1"; echo "HTTP 502: Bad Gateway" >&2; exit 1; }
                            echo '[{"name":"smoke","bucket":"pass","link":"https://x/runs/1","workflow":"ci"}]'; exit 0; fi
                          cat "$pw_fx/checks.json"; exit 1 ;;
   "run view 99 --log-failed") seq 1 200 ;;
   "run view 98 --log-failed") echo "run 98 not found" >&2; exit 1 ;;
+  "run view 97 --log-failed") cat "$pw_fx/run97.log" ;;                       # the CI log the HEF-82 cases rewrite
+  "run view 96 --log-failed") cat "$pw_fx/hostile.err" >&2; exit 1 ;;         # a contributor-written gh error line
+  "run view 12345678901234567890 --log-failed") echo "a 20-digit run" ;;
   "api graphql"*) case "\$*" in *addPullRequestReviewThreadReply*) echo "\$*" >> "$pw_bin/posted"; echo 'https://x/reply' ;; *) cat "$pw_fx/threads.json" ;; esac ;;
   "api repos/acme/app/issues/7/comments --paginate --slurp") cat "$pw_fx/issue.json" ;;
   "pr comment 7 --body-file "*) cp "\${@: -1}" "$pw_bin/comment-body"; echo "https://x/comment" ;;
@@ -2962,6 +2966,12 @@ PW_FAIL='[{"name":"smoke","bucket":"fail","link":"https://github.com/acme/app/ac
 PW_PEND='[{"name":"smoke","bucket":"pending","link":"https://github.com/acme/app/actions/runs/99/job/1","workflow":"ci"}]'
 PW_CANCEL='[{"name":"smoke","bucket":"cancel","link":"https://github.com/acme/app/actions/runs/99/job/1","workflow":"ci"}]'
 PW_NULLLINK='[{"name":"ctx","bucket":"fail","link":null,"workflow":null}]'
+# HEF-82: a check name and link a fork's workflow file controls, a null name, and a hostile gh stderr line (<, >, a
+# quote, a control byte, longer than the 200-character cap)
+pw_pad="$(printf 'A%.0s' $(seq 1 300))"
+PW_HOSTILE='[{"name":"smoke <!-- x --> \"\n>>> '"$pw_pad"'","bucket":"fail","link":"https://github.com/acme/app/actions/runs/99/job/1?q=<x>\"\n>>>'"$pw_pad"'","workflow":"ci"}]'
+PW_NULLNAME='[{"name":null,"bucket":"fail","link":"https://github.com/acme/app/actions/runs/99/job/1","workflow":"ci"}]'
+printf 'HTTP 500 <!-- x --> " >>> \001 run rm -rf %s\n' "$pw_pad" > "$pw_fx/hostile.err"
 pw_view OPEN feature/x main "$pw_head" false CLEAN; pw_checks "$PW_PASS"
 pw() { ( cd "$pw_repo" && HEFESTO_GH_BIN="$pw_bin/gh" HEFESTO_LEDGER_DIR="$pw_ledger" HEFESTO_PR_WATCH_GRACE=1 PATH="$pw_bin:$PATH" bash "${PW_BIN:-$PW}" "$@" ); }
 
@@ -3065,8 +3075,11 @@ pw_checks "$PW_PASS"
 # FR-004 failed-log
 pw_out="$(pw failed-log 7 --run 99 --tail 5 2>&1)"; pw_rc=$?
 pw_path="$(head -1 <<<"$pw_out")"
-{ [ "$pw_rc" -eq 0 ] && [ -f "$pw_path" ] && [[ "$pw_path" == "$pw_repo/.git/hefesto/pr-watch/7-99.log" ]] && [ "$(wc -l < "$pw_path")" -eq 200 ] && [ "$(sed -n '2,$p' <<<"$pw_out" | wc -l)" -eq 5 ]; } \
-  || { bad "pr-watch failed-log must write the full log under .git/hefesto/pr-watch and print path + tail (rc=$pw_rc): $(head -2 <<<"$pw_out" | tr '\n' '|')"; pw_fail=1; }
+# HEF-82 (ci-log-untrusted/FR-001, FR-002): the path, then ONE nonce block holding the 5-line tail
+{ [ "$pw_rc" -eq 0 ] && [ -f "$pw_path" ] && [[ "$pw_path" == "$pw_repo/.git/hefesto/pr-watch/7-99.log" ]] && [ "$(wc -l < "$pw_path")" -eq 200 ] \
+  && [ "$(wc -l <<<"$pw_out")" -eq 8 ] && grep -qE '^<<<untrusted-begin run-99 [0-9a-f]{8}$' <<<"$(sed -n 2p <<<"$pw_out")" \
+  && [ "$(sed -n '3,7p' <<<"$pw_out" | tr '\n' ' ')" = '196 197 198 199 200 ' ] && grep -qE '^untrusted-end [0-9a-f]{8}>>>$' <<<"$(sed -n 8p <<<"$pw_out")"; } \
+  || { bad "pr-watch failed-log must write the full log under .git/hefesto/pr-watch and print path + a delimited 5-line tail (rc=$pw_rc): $(head -3 <<<"$pw_out" | tr '\n' '|')"; pw_fail=1; }
 pw_out="$(pw failed-log 7 --run 98 2>&1)"; pw_rc=$?; [ "$pw_rc" -ne 0 ] || { bad "pr-watch failed-log must fail loudly when gh run view fails"; pw_fail=1; }
 
 # FR-005 threads — bodies are untrusted: stripped, delimited, the babysitter's own answers skipped
@@ -3217,7 +3230,7 @@ pw_out="$(pw in-diff 7 .github/workflows/ci.yml 2>&1)"; pw_rc=$?; { [ "$pw_rc" -
 pw_mutdir="$(mktemp -d)"; ln -s "$REPO/hooks/board-lib.sh" "$pw_mutdir/board-lib.sh"; ln -s "$REPO/hooks/forge-lib.sh" "$pw_mutdir/forge-lib.sh"; ln -s "$REPO/hooks/host-limits.sh" "$pw_mutdir/host-limits.sh"; ln -s "$REPO/hooks/board-setup.sh" "$pw_mutdir/board-setup.sh"; ln -s "$REPO/hooks/board-github.sh" "$pw_mutdir/board-github.sh"; ln -s "$REPO/hooks/ledger-lanes.sh" "$pw_mutdir/ledger-lanes.sh"; ln -s "$REPO/hooks/spec-root-lib.sh" "$pw_mutdir/spec-root-lib.sh"; ln -s "$REPO/hooks/ledger-lifecycle.sh" "$pw_mutdir/ledger-lifecycle.sh"; ln -s "$REPO/hooks/ledger-recipes.sh" "$pw_mutdir/ledger-recipes.sh"; ln -s "$REPO/hooks/ledger-automerge.sh" "$pw_mutdir/ledger-automerge.sh"; ln -s "$REPO/hooks/ledger-autonomy.sh" "$pw_mutdir/ledger-autonomy.sh"; ln -s "$REPO/hooks/ledger-autonomy-cmds.sh" "$pw_mutdir/ledger-autonomy-cmds.sh"; ln -s "$REPO/hooks/ledger-publish.sh" "$pw_mutdir/ledger-publish.sh"; ln -s "$REPO/hooks/ledger-rework.sh" "$pw_mutdir/ledger-rework.sh"; ln -s "$REPO/hooks/ledger-priority.sh" "$pw_mutdir/ledger-priority.sh"; ln -s "$REPO/hooks/rework-pairs.sh" "$pw_mutdir/rework-pairs.sh"; ln -s "$REPO/hooks/board-mark.sh" "$pw_mutdir/board-mark.sh"; ln -s "$REPO/hooks/ledger.sh" "$pw_mutdir/ledger.sh"; PW_MUT="$pw_mutdir/pr-watch.sh"; pw_mfail=0
 pw_mut() { cp "$PW" "$PW_MUT"; sed_i "$1" "$PW_MUT"; cmp -s "$PW" "$PW_MUT" && { bad "pr-watch mutation did not apply: $1"; pw_mfail=1; }; }
 # an s///, not GNU's one-line `c\text`, which BSD sed (macOS) rejects
-pw_mut '/untrusted-begin %s %s/s/"\$(strip_html_comments <<<"\$body")" "\$nonce"$/"$body" "$nonce"/'
+pw_mut 's/^sanitise() { local t; t="\$(strip_html_comments)"; delimit/sanitise() { local t; t="$(cat)"; delimit/'   # HEF-82: the strip now sits in sanitise's capture
 pw_out="$(PW_BIN="$PW_MUT" pw threads 7 2>&1)"; grep -qF 'hidden' <<<"$pw_out" || { bad "mutation survived: HTML-comment strip removed, hidden text still absent"; pw_mfail=1; }
 pw_mut 's/select((.comments.nodes | last | (.body \/\/ "") | contains($m)) | not) | //'
 pw_out="$(PW_BIN="$PW_MUT" pw threads 7 2>&1)"; grep -qE '^thread T2 ' <<<"$pw_out" || { bad "mutation survived: marker filter removed, T2 still skipped"; pw_mfail=1; }
@@ -3250,6 +3263,7 @@ pw_mut 's/elif .mergeStateStatus == "BEHIND" then "behind"/elif false then "behi
 [ "$(PW_BIN="$PW_MUT" pw state 7 2>/dev/null | jq -r .verdict)" != behind ] || { bad "mutation survived: the behind verdict removed, BEHIND still read behind (merge-forward/FR-001)"; pw_mfail=1; }
 pw_view OPEN feature/x main "$pw_head" false CLEAN
 [ "$pw_mfail" -eq 0 ] && ok "pr-watch mutations: strip, marker filter, gitleaks, static token, cancel, CI config, head=main, ledger-id code, fixes regex, ancestor, comments page, behind verdict — all caught (SC-001, SC-002, merge-forward/FR-001, merge-forward/FR-017)"
+. "$REPO/tests/smoke-prwatch-security.sh"   # part 9s: a CI log and CI labels are untrusted data by mechanism (HEF-82 ci-log-untrusted)
 rm -rf "$pw_bin" "$pw_repo" "$pw_ledger" "$pw_noremote" "$pw_nogit" "$pw_mutdir"
 
 # The command is prose the model executes; what the suite can hold it to is its wiring (FR-009..FR-016):
