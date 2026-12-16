@@ -51,9 +51,9 @@ bdm M2 's/if .worker == true then "worker" else/if false then "worker" else/'
 bdm_rc 2 person hef75-worker-0001 "$BDX_R" "$BDX_RH"
 bdm M3 's/worker) KIND=worker ;; plan|build|deploy) KIND=stage-lane ;;/worker) KIND=worker ;;/'
 bdm_rc 2 person hef75-build-0001 "$BDX_R" "$BDX_RH"
-bdm M4 's/if \[ "\$KIND" = interactive \]; then exit 0; fi/exit 0/'
+bdm M4 's/if \[ "\$KIND" = interactive \]; then allow; fi/allow/'
 bdm_rc 2 worker - "$BDX_R" "$BDX_RH"
-bdm M5 's/if \[ "\$KIND" = interactive \]; then exit 0; fi/true/'
+bdm M5 's/if \[ "\$KIND" = interactive \]; then allow; fi/true/'
 bdm_rc 0 person - "$BDX_R" "$BDX_RH"
 bdm M6 's/^  floor_rm_segment "\$seg"$/  [[ "$RAW" == *CLAUDE_ALLOW_DESTRUCTIVE=1* ]] || floor_rm_segment "$seg"/'
 bdm_rc 2 person - "$BDX_R" "$P rm -rf /"
@@ -153,6 +153,10 @@ BDX_HOOK="$bdm_three/block-destructive-commands.sh" bdm_rc 2 person - "$BDX_R" "
 bdm A1p 's/^trap hook_failed EXIT$/:/'                       # every internal failure denies
 bdm_e="$(printf 'not json\n' | env -u HEFESTO_WORKER bash "$BDX_HOOK" 2>/dev/null)"; bdm_e=$?
 if [ "$bdm_e" != 2 ]; then bdm_kill caught; else bdm_kill alive "unreadable input still exits 2"; fi
+# Rework T040: only allow() allows — an unplanned exit 0 (what bash 3.2 makes of a fatal error) denies. The mutant reads
+# status 0 as allowed again; the fault is an unplanned exit 0 at the head of the rm floor check.
+bdm A1q 's/^  \[ "\$s" = 0 \] && \[ -n "\${HOOK_ALLOWED:-}" \] && /  [ "$s" = 0 ] \&\& /; s/^floor_rm_segment() {$/floor_rm_segment() { exit 0;/'
+bdm_rc 2 person - "$BDX_R" "$P rm -rf sub"
 
 # Verify round 2: each fix mutated lets its row through again (F9: the mkfs and dd clauses of floor_shaped included).
 bdm V2a 's/sh(\[\[:space:\]\]\.\*)?/sh/'                     # options before sh's -c
@@ -179,9 +183,9 @@ bdm V2k 's/gsub(\/>&\/,/gsub(\/>\&NONE\/,/'                  # the & of 2>&1 is 
 bdm_rc 2 person - "$BDX_R" "$P git push 2>&1 -f origin main"
 unset BDX_HOOK
 
-[ "$bdm_n" -eq 59 ] && [ "$bdm_c" -eq 59 ] && [ "$bdm_fail" -eq 0 ] \
-  && ok "SC-004: 59 of 59 mutants caught — worker env/record, stage lane, the prefix's kind guard and the prefix itself, floor before prefix, /, home, ancestors, command-position words, repository roots (physical cwd, main checkout, physical target), the . exception, lease/+refspec/refs/heads/no refspec/--all/the ledger/fail closed/main-checkout union/the 3 s bound, mkfs, dd and its allow-list, the three denial texts, the unknown kind; amendment A1: heredoc (×2), dev's reading, escaped quote, glued redirect, \$( ), --git-dir, dd normalised, ~user, backslash, glob, HOME default, open quote, sh -c, the time limit, the exit trap; verify round 2: sh options, <( ), long-option prefixes, variables, GIT_DIR, the session's model, one piece at a time, floor_shaped's mkfs and dd, sudo -p, 2>&1 (destructive-floor/FR-013)" \
-  || bad "SC-004: $bdm_c of $bdm_n mutants caught, want 59 of 59 (destructive-floor/FR-013)"
+[ "$bdm_n" -eq 60 ] && [ "$bdm_c" -eq 60 ] && [ "$bdm_fail" -eq 0 ] \
+  && ok "SC-004: 60 of 60 mutants caught — worker env/record, stage lane, the prefix's kind guard and the prefix itself, floor before prefix, /, home, ancestors, command-position words, repository roots (physical cwd, main checkout, physical target), the . exception, lease/+refspec/refs/heads/no refspec/--all/the ledger/fail closed/main-checkout union/the 3 s bound, mkfs, dd and its allow-list, the three denial texts, the unknown kind; amendment A1: heredoc (×2), dev's reading, escaped quote, glued redirect, \$( ), --git-dir, dd normalised, ~user, backslash, glob, HOME default, open quote, sh -c, the time limit, the exit trap, an unplanned exit 0; verify round 2: sh options, <( ), long-option prefixes, variables, GIT_DIR, the session's model, one piece at a time, floor_shaped's mkfs and dd, sudo -p, 2>&1 (destructive-floor/FR-013)" \
+  || bad "SC-004: $bdm_c of $bdm_n mutants caught, want 60 of 60 (destructive-floor/FR-013)"
 
 # The fixture of part 24s, and its session records, go.
 git -C "$BDX_R" worktree remove --force "$BDX_W" 2>/dev/null; git -C "$BDX_R" worktree remove --force "$BDX_D" 2>/dev/null

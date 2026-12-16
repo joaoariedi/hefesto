@@ -294,6 +294,38 @@ for bdx_c in 'echo "$(date)"; rm -f x' "git commit -m \"a${NL}b\"" "cat <<'EOF'$
 done
 [ "$bdx_fail" -eq 0 ] && ok "amendment A1: a quoted heredoc opener, a short delimiter, a two-line quote (worker, as dev refused it), an escaped quote, a glued redirect, \$( ), --git-dir, //dev, ~user, \\/, a glob naming home, eval, sh -c and bash -c, a backtick, a backslash-newline flag — refused with the prefix; HOME unset and unreadable input refuse instead of crashing; a third folder's read past the time limit is refused inside 10 s; hard text with no floor command passes (destructive-floor/FR-002, FR-004..FR-007, FR-011, FR-014)"
 
+# --- Rework (T040–T042): an internal error inside any floor check denies, on bash 3.2 as on bash 5 --------------------
+# destructive-floor/FR-002 destructive-floor/FR-011
+# Root cause (reproduced in docker bash:3.2): bash 3.2 runs the EXIT trap after a fatal error (an unbound variable under
+# set -u) with $? = 0 in the MAIN shell, so a trap that read 0 as "allowed" let the command run. The hook now allows only
+# through allow(), which marks the exit as planned; an exit 0 it did not plan is a failure. Each floor check gets two
+# faults at its head: an unbound variable (the real error — red on bash 3.2) and an unplanned `exit 0` (what bash 3.2
+# makes of that error — red on every bash). Each command passes without the fault.
+bdx_fail=0
+bdx_inject() { # <function> <statement> → BDX_HOOK = the hook with the statement at the head of that function
+  local d="$bdx_t/inject" f; rm -rf -- "${d:?}"; mkdir -p "$d"
+  for f in "$REPO"/hooks/*.sh; do ln -s "$f" "$d/${f##*/}"; done
+  rm -f "$d/block-destructive-commands.sh"
+  sed "s/^$1() {\$/$1() { $2;/" "$REPO/hooks/block-destructive-commands.sh" > "$d/block-destructive-commands.sh"
+  BDX_HOOK="$d/block-destructive-commands.sh"
+  cmp -s "$REPO/hooks/block-destructive-commands.sh" "$BDX_HOOK" || return 0
+  bad "destructive-floor/FR-002: the fault could not be injected into $1"; bdx_fail=1
+}
+for bdx_f in "floor_rm_segment|$P rm -rf sub" "floor_push_segment|$P git push -f origin feature/x" \
+  "floor_disk_segment|dd if=/dev/zero of=/dev/null"; do
+  bdx_fn="${bdx_f%%|*}"; bdx_c="${bdx_f#*|}"
+  unset BDX_HOOK   # the real hook: the previous function's injected copy must not answer for this one
+  bdr 0 person - "$BDX_R" "$bdx_c" FR-014
+  for bdx_fs in ': "$HEF75_INJECTED_UNSET"' 'exit 0'; do
+    bdx_inject "$bdx_fn" "$bdx_fs"
+    bdr 2 person - "$BDX_R" "$bdx_c" FR-002
+    grep -qF 'block-destructive-commands.sh failed internally' <<<"$BDX_ERR" \
+      || { bad "destructive-floor/FR-011: a fault ($bdx_fs) in $bdx_fn must be refused naming the hook: $(head -c 300 <<<"$BDX_ERR")"; bdx_fail=1; }
+  done
+done
+unset BDX_HOOK
+[ "$bdx_fail" -eq 0 ] && ok "rework: an unbound variable and an unplanned exit 0 inside the rm, push and disk floor checks are each refused naming the hook, and each command passes without the fault (destructive-floor/FR-002, FR-011)"
+
 # --- Verify round 2: the nine reproduced findings, each refused (or, for the over-match, passed) ---------------------
 # destructive-floor/FR-001 destructive-floor/FR-002 destructive-floor/FR-004 destructive-floor/FR-005
 # destructive-floor/FR-006 destructive-floor/FR-007 destructive-floor/FR-007a destructive-floor/FR-014

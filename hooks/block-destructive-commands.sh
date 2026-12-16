@@ -22,9 +22,17 @@ set -euo pipefail
 
 # Amendment A1 (HEF-75 verify round 1): every internal failure denies. Under set -u an unset HOME exited 1, and any
 # exit but 2 lets the command run — so every exit but 0 (allow) and 2 (deny) becomes a denial that names this hook.
+#
+# HEF-75 rework (reproduced in docker bash:3.2, macOS /bin/bash 3.2.57): bash 3.2 runs this trap after a fatal error —
+# an unbound variable under set -u — with $? = 0, in the main shell, so reading 0 as "allowed" let the command run.
+# Status 0 therefore no longer means allowed: only allow() does, by marking the exit as planned first. An exit 0 it did
+# not plan, or any exit from a subshell (T041: never 0 there, so the parent sees the failure), denies.
+HOOK_ALLOWED=""
+allow() { HOOK_ALLOWED=1; exit 0; }
 hook_failed() {
   local s=$?
-  case "$s" in 0|2) return 0 ;; esac
+  [ "$s" = 2 ] && return 0
+  [ "$s" = 0 ] && [ -n "${HOOK_ALLOWED:-}" ] && [ "${BASH_SUBSHELL:-0}" = 0 ] && return 0
   echo "Blocked: block-destructive-commands.sh failed internally (exit $s), so the command is refused rather than let through. Report the exact command and this failure." >&2
   exit 2
 }
@@ -45,7 +53,7 @@ INPUT=$(cat)
 # empty command from being read as the folder once $( ) has dropped the trailing newline.
 READ=$(echo "$INPUT" | jq -r '(.cwd // "" | gsub("\n"; "")) + "\n:" + (.tool_input.command // "")')
 CWD="${READ%%$'\n'*}"; CMD="${READ#*$'\n'}"; CMD="${CMD#:}"
-[ -z "$CMD" ] && exit 0
+[ -z "$CMD" ] && allow
 CWD="${CWD:-$PWD}"; PROJ="${CLAUDE_PROJECT_DIR:-$CWD}"
 RAW="$CMD"
 
@@ -614,7 +622,7 @@ done <<<"$SEGMENTS"
 # HEF-75: a person's bypass only — never a worker's or a stage lane's, which could type it from injected text.
 if [[ "$RAW" == *"CLAUDE_ALLOW_DESTRUCTIVE=1"* ]]; then
   set_kind
-  if [ "$KIND" = interactive ]; then exit 0; fi
+  if [ "$KIND" = interactive ]; then allow; fi
 fi
 
 # Amendment A1, no regression against dev: the checks also read the command exactly as dev's hook did (its heredoc
@@ -640,4 +648,4 @@ while IFS= read -r seg; do
   check_rm_segment "$seg"
 done <<<"$SEGMENTS"$'\n'"$DEV_SEGMENTS"
 
-exit 0
+allow

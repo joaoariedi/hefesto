@@ -78,7 +78,9 @@ it is what caught the hand-bumped era:
   quote over several lines, a backslash-newline, an escaped quote, `$( )`, a backtick, `eval` or `sh -c` is refused as
   a floor command in every session. This includes a heredoc commit message that names such a command: commit it with
   `git commit -F <file>`, or run it outside Claude Code. Every command the previous hook refused is still refused, and
-  an internal failure (an unset `HOME`, unreadable input) now refuses instead of letting the command through.
+  an internal failure (an unset `HOME`, unreadable input) now refuses instead of letting the command through, on
+  macOS `/bin/bash` 3.2 too: that bash ends its exit handler with status 0 after such an error, so the hook allows a
+  command only through an explicit allow path and refuses any other way out.
 - **Behaviour change:** `git push --mirror` is refused with or without `-f` (it overwrites every remote branch).
 - **Behaviour change:** `rm -rf ./*` is now denied like `rm -rf .`, `./` and `*` (with the prefix, a person's
   interactive session may still run it); it was not caught before.

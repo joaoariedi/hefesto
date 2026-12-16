@@ -64,6 +64,12 @@ amendment A1's "every internal failure denies" is false on macOS for any error i
 smoke-macos (PR #261) was this, not an equivalent mutant; the orchestrator's earlier probe-gate (28bafa1) was wrong and
 is reverted.
 
-- [ ] T040 [FR-002] Find what makes the floor check run in a subshell under bash 3.2 and remove it, or make every floor check report through an explicit status the main hook tests, so an internal error in any floor check denies (exit 2) under bash 3.2 as under bash 5 `hooks/block-destructive-commands.sh`
-- [ ] T041 [FR-002] `hook_failed` must not turn a failure into an allow inside a subshell: when it runs with `BASH_SUBSHELL` > 0 it exits non-zero (never 0) so the parent sees the failure `hooks/block-destructive-commands.sh`
-- [ ] T042 [FR-002] A test row that injects an internal error inside each floor check (rm, push, disk) and wants exit 2; it must pass under `docker run bash:3.2` or macOS CI, and A1l must be caught on smoke-macos with no probe gate `tests/smoke-destructive-security.sh` `tests/smoke-destructive-security-mut.sh`
+Rework finding (implement, 2026-12-16, docker bash:3.2.57): the error is not one subshell deep. `BASH_SUBSHELL` is 0
+when the trap runs; bash 3.2 runs the EXIT trap after a fatal unbound-variable error in the main shell with `$?` = 0.
+So status 0 can no longer mean allowed: the hook allows only through `allow()`, which marks the exit as planned, and the
+trap denies any other exit 0 (and any exit 0 from a subshell, T041). Red/green measured under bash 3.2: with 0 read as
+allowed, A1l and an unbound variable in each floor check exit 0; with `allow()`, each exits 2 and the clean commands 0.
+
+- [x] T040 [FR-002] Find what makes the floor check run in a subshell under bash 3.2 and remove it, or make every floor check report through an explicit status the main hook tests, so an internal error in any floor check denies (exit 2) under bash 3.2 as under bash 5 `hooks/block-destructive-commands.sh`
+- [x] T041 [FR-002] `hook_failed` must not turn a failure into an allow inside a subshell: when it runs with `BASH_SUBSHELL` > 0 it exits non-zero (never 0) so the parent sees the failure `hooks/block-destructive-commands.sh`
+- [x] T042 [FR-002] A test row that injects an internal error inside each floor check (rm, push, disk) and wants exit 2; it must pass under `docker run bash:3.2` or macOS CI, and A1l must be caught on smoke-macos with no probe gate `tests/smoke-destructive-security.sh` `tests/smoke-destructive-security-mut.sh`
