@@ -37,14 +37,21 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
-### Upgrading
-
-- **The autonomy grant goes stale once** (HEF-84): the preview now pins the plan-review cap answer (`plan_cap`), so a
-  grant signed before this change no longer matches and every `--by orchestrator` form is refused until the person
-  grants again — the orchestrator asks the grant form on its next pass (`ledger.sh autonomy preview`, then `grant`).
-
 ### Added
 
+- **`next` follows the board's priorities and the person's order (HEF-40).** `ledger.sh next --stage plan|build`
+  hands out the ids the person pinned first (`ledger.sh prioritize <id> [--first] --reviewed-by-human --by <name>`,
+  person-only, recorded in `<ledger>/next-up/list.json`), then by priority (a `priority: P<d>` body line, or a
+  `P<d>` token in the heading), then the board column (`doing`, `todo`, `backlog`) and the place in it, then age.
+  `--stage deploy` keeps its order. `next --all` prints the whole order.
+- **Build lanes take their own repositories' items.** `orchestrate.lanes.build` also accepts
+  `{"<lane>": ["<repo>", …]}`; `next --stage build --lane <lane>` offers a lane only its repositories' items, and an
+  item's `owner: <lane>` line sends it to that lane. A builder lane that passes no `--lane` is filtered as itself.
+  This is routing, not enforcement.
+- **`register` keeps an entry's steering current.** An existing entry's priority, board position and owner lane
+  follow the board (nothing else; `.updated` is kept, so a reorder never counts as today's work), and
+  `ledger.sh register --board` registers and refreshes the whole board in one call (exit 4 when an id was refused).
+  On a GitHub board, an issue that fails the intake trust read never steers.
 - **The orchestrator clears a mechanical plan-review cap** (HEF-84; `hooks/ledger-plancap.sh`, `hooks/ledger.sh`,
   `hooks/ledger-autonomy.sh`, `hooks/ledger-lanes.sh`, `hooks/launch-item.sh`, `hooks/session-launch.sh`,
   `commands/hef.orchestrate.md`, `docs/install.md`, `docs/hooks.md`). A `human:plan-review` block at the round cap
@@ -65,6 +72,18 @@ it is what caught the hand-bumped era:
   helper set `decision: yes` on any `[DECISION]` substring of the findings, so a change that only quoted the prefix
   blocked the item on a decision nobody asked for. It now counts only a numbered change whose text begins with
   `[DECISION]` (after list, quote or emphasis markup).
+
+### Upgrading
+
+- After upgrading, rerun `hefesto-setup.sh --lanes` in every lanes project: it pins the repo lists
+  (`HEFESTO_LANE_REPOS`), and builder lanes stop with a message naming that command until then
+  (`hefesto-setup.sh --check` reports the missing key).
+- A `priority:` body line that is not `P0`–`P9` (`priority: high`) now refuses that item's registration until it is
+  edited.
+- **The autonomy grant goes stale once** (HEF-84): the preview now pins the plan-review cap answer (`plan_cap`), so a
+  grant signed before this change no longer matches and every `--by orchestrator` form is refused until the person
+  grants again — the orchestrator asks the grant form on its next pass (`ledger.sh autonomy preview`, then `grant`).
+
 
 ## [11.0.0] - 2026-12-12
 

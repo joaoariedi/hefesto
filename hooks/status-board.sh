@@ -38,7 +38,7 @@ hef_sib() { # $1 file name → its path beside this script
   printf '%s/%s' "$d" "$1"
 }
 # shellcheck source=/dev/null
-for HEF_F in board-setup.sh board-github.sh board-mark.sh; do HEF_F="$(hef_sib "$HEF_F")"; [ -f "$HEF_F" ] && . "$HEF_F"; done
+for HEF_F in board-setup.sh board-github.sh board-mark.sh board-steer.sh; do HEF_F="$(hef_sib "$HEF_F")"; [ -f "$HEF_F" ] && . "$HEF_F"; done
 need_fn() { declare -F "$1" >/dev/null || die "status-board: $1 is missing — hooks/$2 must sit beside status-board.sh"; }
 
 MODE="run"; CONFIG=""; ITEM_ID=""; MARK=""; WAS=""; ADD_TITLE=""; ADD_INC=0; ADD_RFC=0; ADD_APP=""; LIST_COL=""; SET_STATE=""; NOTE_FILE=""; BODY_FILE=""
@@ -55,6 +55,7 @@ while [ $# -gt 0 ]; do
     --item-repo) shift; MODE="item-repo"; ITEM_ID="${1:-}" ;;
     --item-rfc) shift; MODE="item-rfc"; ITEM_ID="${1:-}" ;;
     --item-app) shift; MODE="item-app"; ITEM_ID="${1:-}" ;;   # the item's app: line, shape only (#172; spec-root-lib.sh)
+    --item-steer|--item-priority|--item-position|--item-owner) MODE="${1#--}"; shift; ITEM_ID="${1:-}" ;;   # next-priority (board-steer.sh)
     --config) shift; CONFIG="${1:-}" ;;
     --init) MODE="init" ;;
     --detect) MODE="detect" ;;
@@ -62,13 +63,13 @@ while [ $# -gt 0 ]; do
     --incident) ADD_INC=1 ;;
     --rfc) ADD_RFC=1 ;;
     --app) shift; ADD_APP="${1:-}"; [[ "$ADD_APP" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { echo "status-board --app: a name like backend (got '$(printf '%s' "$ADD_APP" | tr -cd 'a-zA-Z0-9._-' | head -c 40)')" >&2; exit 2; } ;;
-    --help|-h) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; echo "Usage: $(basename "$0") [--check | --detailed | --item <id> | --item-raw <id> | --item-kind <id> | --item-repo <id> | --item-rfc <id> | --mark <id> <marker|-> [--was <marker>] | --locate <id>] [--config <path>]"; exit 0 ;;
+    --help|-h) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; echo "Usage: $(basename "$0") [--check | --detailed | --item <id> | --item-raw <id> | --item-kind <id> | --item-repo <id> | --item-rfc <id> | --item-steer|--item-priority|--item-position|--item-owner <id> | --mark <id> <marker|-> [--was <marker>] | --locate <id>] [--config <path>]"; exit 0 ;;
     *) n=0; if declare -F ghb_parse_arg >/dev/null; then ghb_parse_arg "$@"; n=$?; fi   # board-github.sh: count consumed
        if [ "$n" -gt 1 ]; then shift $((n - 1)); elif [ "$n" -eq 0 ]; then echo "unknown option: $1 (try --check, --detailed, --item <id>, --item-raw <id>, --item-kind <id>, --item-repo <id>, --item-rfc <id>, --mark <id> <marker>, --locate <id>, --config <path>, or --help)" >&2; exit 2; fi ;;
   esac
   shift
 done
-case "$MODE" in item|item-raw|mark|locate|item-kind|item-repo|item-rfc|item-app|item-url|item-trust|set-status|as-untrusted)
+case "$MODE" in item|item-raw|mark|locate|item-kind|item-repo|item-rfc|item-app|item-url|item-trust|set-status|as-untrusted|item-steer|item-priority|item-position|item-owner)
   [ -n "$ITEM_ID" ] || { echo "status-board: --$MODE needs an item id" >&2; exit 2; }
   [ "$MODE" != mark ] || [ -n "$MARK" ] || { echo "status-board: --mark needs <id> <marker> (or - for no marker)" >&2; exit 2; }
   # A marker is ONE token with no backslash: a space would stack under the next mark, a backslash or a
@@ -566,12 +567,13 @@ case "$SOURCE" in
     [ "$MODE" = list ] && { [ "$LIST_COL" != review ] || die "status-board --list review: a tasks board has no review column"; column_items "$TROOT/$(col "$LIST_COL")" | cut -f1; exit 0; }
     case "$MODE" in item-url|item-trust|set-status) die "status-board --$MODE: a github-project board mode (this board is tasks-repo)" ;; esac
     [ "$MODE" = add ] && { add_item; exit $?; }
+    case "$MODE" in item-steer|item-priority|item-position|item-owner) need_fn steer_print board-steer.sh; steer_print "$MODE" "$ITEM_ID"; exit $? ;; esac
     case "$MODE" in item-app) A="$(body_of "$ITEM_ID")" || exit 1; item_app_shape "status-board --item-app $ITEM_ID" "$(strip_comments <<<"$A")"; exit $? ;; esac
     case "$MODE" in item) item_body "$ITEM_ID" clean; exit $? ;; item-raw) item_body "$ITEM_ID" raw; exit $? ;; mark|locate) need_fn mark_item board-mark.sh; [ "$MODE" = mark ] || { locate_item "$ITEM_ID"; exit $?; }; mark_item "$ITEM_ID" "$MARK" "$WAS"; exit $? ;; item-rfc) item_rfc "$ITEM_ID"; exit $? ;; item-kind) item_kind "$ITEM_ID"; exit $? ;; item-repo) item_repo "$ITEM_ID"; exit $? ;; esac
     source_tasks ;;
   github-project)
     case "$MODE" in
-      list|item|item-raw|item-kind|item-rfc|item-app|item-url|item-trust|add|set-status) need_fn ghb_config board-github.sh; ghb_config ;;
+      list|item|item-raw|item-kind|item-rfc|item-app|item-url|item-trust|add|set-status|item-steer|item-priority|item-position|item-owner) need_fn ghb_config board-github.sh; ghb_config ;;
       item-repo) die "status-board --item-repo: a github-project board is in-repo only — there is no repo to route to" ;;
       mark|locate) die "status-board --$MODE: a github-project board is published with ledger.sh publish (--set-status), not by editing a file" ;;
     esac
@@ -580,6 +582,7 @@ case "$SOURCE" in
       item-raw) ghb_text "$ITEM_ID"; exit $? ;; item-kind) ghb_kind "$ITEM_ID"; exit $? ;; item-rfc) item_rfc "$ITEM_ID"; exit $? ;;
       item-app) A="$(ghb_text "$ITEM_ID")" || exit 1; item_app_shape "status-board --item-app $ITEM_ID" "$(strip_comments <<<"$A")"; exit $? ;;
       item-url) ghb_url "$ITEM_ID"; exit $? ;; item-trust) ghb_trust "$ITEM_ID"; exit $? ;;
+      item-steer|item-priority|item-position|item-owner) need_fn steer_print board-steer.sh; steer_print "$MODE" "$ITEM_ID"; exit $? ;;
       add) ghb_add; exit $? ;; set-status) ghb_set_status "$ITEM_ID" "$SET_STATE" "$NOTE_FILE"; exit $? ;;
     esac
     source_github ;;
