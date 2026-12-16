@@ -131,7 +131,7 @@ else die "ledger: EVAL_GH_BIN=$EVAL_GH_BIN is set but $HERE/lane-lib.sh is missi
 . "$HERE/ledger-autonomy-cmds.sh"   # approve's classifier, its own part so ledger-autonomy.sh stays under the limit
 [ -f "$HERE/ledger-plancap.sh" ] || die "ledger: $HERE/ledger-plancap.sh not found — the plugin install is incomplete (reinstall it)"
 # shellcheck source=hooks/ledger-plancap.sh
-. "$HERE/ledger-plancap.sh"   # answer's plan-review cap arm (HEF-84), its own part for the same reason
+. "$HERE/ledger-plancap.sh"   # the plan-review cap arm of answer (HEF-84), its own part for the same reason
 # publish_commit: publish commits the marked column on an external board (HEF-16)
 [ -f "$HERE/ledger-publish.sh" ] || die "ledger: $HERE/ledger-publish.sh not found — the plugin install is incomplete (reinstall it)"
 # shellcheck source=hooks/ledger-publish.sh
