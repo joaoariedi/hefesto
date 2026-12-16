@@ -75,6 +75,18 @@ pcl_case_guard() {
   pcl_cap apply-and-approve 2; pcl_sl >/dev/null && { bad "T13 a round mismatch must stop the launch (plan-review-cap-delegation/FR-011)"; x_fail=1; }
   pcl_cap apply-and-approve; pcl_row 2 person "use the Postgres store"; o="$(pcl_sl)"
   pcl_lacks "$o" "$PCL_REPL" "T13 a later person row outranks the cap answer"; pcl_has "$o" 'use the Postgres store' "T13 the person's answer is relayed"
+  pcl_case_reblock
+}
+# --- T13: a real launch over a changed log re-blocks on human:plan-review, so the fix it names (ledger.sh answer) works
+# (HEF-84 verify round 2 BLOCKING 1: the item sat queued, blocked_on null, and `answer` refused "it waits on nothing")
+pcl_case_reblock() {
+  local o; pcl_log 1; pcl_cap apply-and-approve 3 0000000000000000000000000000000000000000000000000000000000000000
+  o="$(cd "$pcl_w" && unset XDG_CACHE_HOME && PATH="$pcl_bin:$PATH" CLAUDE_CONFIG_DIR="$pcl_cfg" bash "${PCL_HOOKS:-$REPO/hooks}/session-launch.sh" plan HEF-1 </dev/null 2>&1)" \
+    && { bad "T13 a real launch over a changed log must stop (plan-review-cap-delegation/FR-011)"; x_fail=1; }
+  jq -e '.blocked_on.kind == "human:plan-review"' "$pcl_ld/HEF-1.json" >/dev/null \
+    || { bad "T13 a changed log must leave the item blocked on human:plan-review — got $(jq -c .blocked_on "$pcl_ld/HEF-1.json"); ${o:0:200}"; x_fail=1; }
+  (cd "$pcl_w" && printf 'approve the revision as it stands\n' | bash "$REPO/hooks/ledger.sh" answer HEF-1 --reviewed-by-human --by Ana) >/dev/null 2>&1 \
+    || { bad "T13 the fix the refusal names (ledger.sh answer) must then be accepted (plan-review-cap-delegation/FR-011)"; x_fail=1; }
 }
 head_ "Plan-review cap launcher: a fixed block per answer id, bound to its log; a person's later answer wins (HEF-84)"
 x_fail=0; pcl_case_block; pcl_case_guard
@@ -90,7 +102,8 @@ pcl_mut "plan-review-cap-delegation/FR-011 the answer-id test inverted" 's/\[ "\
 pcl_mut "plan-review-cap-delegation/FR-011 the old-log branch removed" 's/^    if plan_cap_has_lists "\$log"; then /    if true; then /' pcl_case_block
 pcl_mut "plan-review-cap-delegation/FR-011 the replaces-review sentence deleted" '/For this run this replaces the rule/d' pcl_case_block
 pcl_mut "plan-review-cap-delegation/FR-011 the plan-cap skip in person_text_as_data removed" 's/ | select(\$d != "orchestrator" or .value.autonomy_class != "plan-cap")//' pcl_case_block
-pcl_mut "plan-review-cap-delegation/FR-011 the cap_answer validation removed" 's/^  case "\$a" in apply-and-approve|approve-as-is) ;; \*) die .*$/  :/' pcl_case_guard
+pcl_mut "plan-review-cap-delegation/FR-011 the cap_answer validation removed" 's/^  case "\$a" in apply-and-approve|approve-as-is) ;; \*) plan_cap_reblock; die .*$/  :/' pcl_case_guard
 pcl_mut "plan-review-cap-delegation/FR-011 the log sha comparison removed" '/^plan_cap_matches_log()/,/^}/s/^  \[ "\$({ sha256sum.*$/  true/' pcl_case_guard
+pcl_mut "plan-review-cap-delegation/FR-011 a changed log no longer re-blocks on human:plan-review" 's/^  \[ "\${DRY:-0}" = 1 \] || "\$LEDGER" block /  true || "$LEDGER" block /' pcl_case_reblock
 pcl_mut "plan-review-cap-delegation/FR-011 a later person row no longer outranks it" 's/| length'"'"' <<<"\$E")" = 0 \] || return 0$/| length'"'"' <<<"$E")" = 0 ] || :/' pcl_case_guard
 rm -rf "$pcl_t"

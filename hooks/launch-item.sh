@@ -102,9 +102,9 @@ plan_cap_block() { # → the block, nothing, or die
   # a person's answer recorded after it outranks it: their block is printed as today, this one not at all
   [ "$(jq --argjson i "$i" '[.answers[$i+1:][] | select(.consumed != true and (.decider // "person") != "orchestrator")] | length' <<<"$E")" = 0 ] || return 0
   r=$(jq -c --argjson i "$i" '.answers[$i]' <<<"$E"); a=$(jq -r '.cap_answer // empty' <<<"$r")
-  case "$a" in apply-and-approve|approve-as-is) ;; *) die "session-launch plan $ID: answer row $((i + 1)) has an unknown cap_answer — record it again (ledger.sh answer $ID)" ;; esac
+  case "$a" in apply-and-approve|approve-as-is) ;; *) plan_cap_reblock; die "session-launch plan $ID: answer row $((i + 1)) has an unknown cap_answer — blocked on human:plan-review: record it again (ledger.sh answer $ID)" ;; esac
   log="$SPEC_DIR/plan-review.md"
-  plan_cap_matches_log "$r" "$log" || die "session-launch plan $ID: the review log changed after the orchestrator's cap answer (segment, round or sha256) — record it again (ledger.sh answer $ID)"
+  plan_cap_matches_log "$r" "$log" || { plan_cap_reblock; die "session-launch plan $ID: the review log changed after the orchestrator's cap answer (segment, round or sha256) — blocked on human:plan-review: record it again (ledger.sh answer $ID)"; }
   rd=$(jq -r '.cap_round.round' <<<"$r")
   printf 'The orchestrator cleared the plan-review cap (round %s of %s, answer %s, recorded decider orchestrator). ' "$rd" "$(jq -r '.cap_round.cap' <<<"$r")" "$a"
   if [ "$a" = apply-and-approve ]; then
@@ -113,6 +113,13 @@ plan_cap_block() { # → the block, nothing, or die
   fi
   printf 'For this run this replaces the rule to run /hefesto:hef.review plan after every plan change: the review is settled at the cap. '
   printf 'Append "## Reviewed <today> — approved at the plan-review cap by the orchestrator (round %s)" to plan.md, do not run /hefesto:hef.review again, and go on to /hefesto:hef.tasks.\n' "$rd"
+}
+# the cap answer cleared blocked_on, so without this the named fix (ledger.sh answer) refused "it waits on nothing" and
+# every later plan launch died here again — the item sat queued with no block (HEF-84 verify round 2, BLOCKING 1).
+# Same shape as rfc_drifted's re-block in session-launch.sh: a dry run reports, never writes the ledger.
+plan_cap_reblock() {
+  [ "${DRY:-0}" = 1 ] || "$LEDGER" block "$ID" --kind human:plan-review >/dev/null \
+    || die "session-launch plan $ID: the cap answer no longer holds and re-blocking on human:plan-review failed — run ledger.sh block $ID --kind human:plan-review"
 }
 plan_cap_matches_log() { # $1 the row, $2 the log → 0 when the log is still the one the answer was given on (every
   # number printed into the prompt is compared with the log's, so no row text reaches the planner)
