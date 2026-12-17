@@ -16,3 +16,5 @@ decision: yes
 9. Tests: list existing fixture files that change; add mutants (record --verify-mode from worker/lane; --findings-refused from non-launcher; FR-003 no-rework/none head; no-head and no-reproduction clauses; FR-002 link/size/array refusals; FR-012 brief); an evals/ case asserting review-repro.sh is invoked once per handed recipe in --confirm.
 10. Line budget: session-launch.sh code-line count before/after per edit, as a task with its own check.
 11. [DECISION] Fix-route items: (a) fix-route review FAILs keep today's rework without stored findings, next verify always full; or (b) keep D4 as specified. Reviewer recommends (a).
+
+## Segment — person answer — 2026-12-17 — cap 3

@@ -62,8 +62,9 @@
 ## Resolved points (no open question)
 - "Scope gate" = `/hefesto:hef.verify` (FR→tests, scope creep, `commands/hef.verify.md:73-98`); "lint, secret" =
   `/hefesto:hef.quality` (`commands/hef.quality.md:14-15`). `/hefesto:hef.scan` stays because `:405` requires it.
-- A `fix`-route item's single reviewer already must back each finding with "a command you ran"
-  (`commands/hef.review.md:227-229`): its verify run fills `findings[]` from that command and output the same way.
+- A `fix`-route item's single reviewer backs each finding with "a command you ran" (`commands/hef.review.md:227-229`)
+  but not a `review-repro.sh` recipe. Owner decision 2026-12-17 (spec D11): a fix-route review FAIL stores no findings
+  and its next verify is always full; confirm mode and the recipe requirement are full-route (light/full) only.
 - The ancestor test runs from the board top (`git -C <top> merge-base --is-ancestor`): a linked worktree shares the
   object database.
 

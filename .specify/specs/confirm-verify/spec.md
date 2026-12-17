@@ -55,17 +55,22 @@ the command and the output that showed it; a blocker without one is refused when
   gate changes in confirm mode; the tier-1 `tests` step runs exactly as today.
 - **D3 — a recorded reproduction is a review blocker's.** A `tests`, `quality`, `scan` or `verify` FAIL is confirmed
   by re-running the gate itself, which confirm mode does anyway; the per-blocker reproduction rule (FR-001, FR-002)
-  applies to the `review` gate's blockers. A reproduction is `{id, where (file:line), recipe, exit, output}` — the
+  applies to the `review` gate's blockers on a full-route item (route `light` or `full`, the exhaustive round — D11).
+  A reproduction is `{id, where (file:line), recipe, exit, output}` — the
   recipe as run through `review-repro.sh`, the `exit:` line and the output it printed (≤ 2000 characters).
-- **D4 — refused means nothing written, and a person decides.** `ledger.sh verdict` for a review FAIL without a
-  findings file in which every blocker has a recipe, an exit and an output is refused before any write (constitution
-  5). The launcher then writes the review FAIL with `--findings-refused` (a launcher-only flag, so the gate's result
+- **D4 — refused means nothing written, and a person decides.** On a full-route item (D11), `ledger.sh verdict` for a
+  review FAIL without a findings file, or with one holding an item that lacks a non-empty recipe, exit or output, is
+  refused before any write (constitution 5). An empty array is accepted: the launcher's own synthesized review FAILs
+  (`session-launch.sh:399` "no review verdict was reported", the mode mismatch, an `INCOMPLETE` review) carry no
+  blocker, and the next round falls to `full no recorded reproduction`. The launcher then writes the review FAIL with `--findings-refused` (a launcher-only flag, so the gate's result
   is never lost), and blocks the entry on `verdict` with a question naming the blockers that lack a reproduction —
   no rework is routed, no verified head is recorded. An `UNREPRODUCED` blocker (reproduction unavailable) therefore
   goes to a person, as `commands/hef.review.md:210` already sends a contested one.
 - **D5 — what a confirm round confirms.** Every reproduction recorded since the last full verify of the item (since
-  its last reopen) is re-run, not only the last round's: a fix that undoes an earlier fix is caught. A confirm round's
-  own new blockers (from the changed lines) are recorded with reproductions too and join the set.
+  its last reopen) is re-run, not only the last round's: a fix that undoes an earlier fix is caught. "The last full
+  verify" is read from the mode history (`verify_rounds[]`, FR-005): the newest round with `mode: full` after the
+  last reopen. A confirm round's FAIL stores the old reproductions that failed (`STILL_REPRODUCES`/`UNCONFIRMED`, as
+  recorded) plus the worker's new findings, de-duplicated by recipe, so the set carries forward.
 - **D6 — "still reproduces" has a mechanical floor.** A fresh verifier re-runs each recipe through `review-repro.sh`
   and gives it `FIXED` or `STILL_REPRODUCES` with the new `exit:` line and output. Whatever it says, a reproduction
   whose new exit status and output are identical to the recorded ones is `STILL_REPRODUCES`; a recorded reproduction
@@ -86,6 +91,12 @@ the command and the output that showed it; a blocker without one is refused when
 - **D10 — the merge moment.** `--verified-head` records `verified_mode: full|confirm` beside `verified_head`; the
   merge form, the auto-merge's merged event and `ledger.sh show` say which kind of verify passed the head. A head
   verified before this feature carries no mode and is shown as `full`.
+- **D11 — fix-route items (owner decision 2026-12-17, Clarifications).** A `fix`-route item's review FAIL keeps
+  today's rework: no `--findings`, nothing stored, and its next verify is always `full` (reason `route fix`). Confirm
+  mode and the recipe requirement apply to full-route reviews (routes `light` and `full`) only.
+- **D12 — a ruling forces full.** Any ruling since the last reopen (`verify_ruled_jq` non-empty,
+  `hooks/session-launch-rework.sh:151`) makes the next verify `full` (reason `ruled findings`): a waived finding has no
+  reproduction to expect gone, and a ruled verify already records no head (verify-fix-loop D10).
 
 ## User Scenarios
 
@@ -106,9 +117,10 @@ the command and the output that showed it; a blocker without one is refused when
 - **When** the next verify launches
 - **Then** the prompt runs `/hefesto:hef.review --confirm` (no exhaustive round, no five finders), the outcome passes,
   the verified head is recorded with `verified_mode: confirm`, and the entry advances to `pr`
-- *Edge:* a rework that pushed nothing (every finding waived by a ruling) confirms the reproductions over an empty
-  change list and records no head, as a ruled verify never does (verify-fix-loop D10).
-- *Error:* a reported mode other than the launched one → gate `review` FAIL "launched confirm, reported full".
+- *Edge:* a rework answered by a ruling (findings waived) launches `full` with reason `ruled findings` (D12), never
+  confirm.
+- *Error:* a reported mode other than the launched one → gate `review` FAIL "launched confirm, reported full" (and
+  the reverse in a full launch).
 - Touches: `hooks/session-launch.sh`, a sourced verify-mode file, `commands/hef.review.md`, `hooks/code-review-lib.sh`.
 
 ### US3: A reproduction that still reproduces fails the round, naming it [P1]
@@ -154,21 +166,21 @@ the command and the output that showed it; a blocker without one is refused when
 
 | ID | Requirement | Priority | Scenario |
 |----|-------------|----------|----------|
-| FR-001 | The verify outcome schema carries `findings[]` — per review blocker `{id, where, recipe, exit, output}` (recipe ≤ 4000, output ≤ 2000 chars); `commands/hef.review.md` tells a verify run to fill it from the exhaustive report's recipe blocks and the verifier's quoted `exit:` line and output | P1 | US1 |
-| FR-002 | `ledger.sh verdict --gate review --verdict FAIL` takes `--findings <file>` and is refused, nothing written, when the file is absent, empty, a link, over 64 KB, or holds a blocker without a non-empty recipe, exit and output; the findings are stored on the entry with the verdict row | P1 | US1 |
-| FR-003 | On that refusal the transcription writes the review FAIL with the launcher-only `--findings-refused` and blocks the entry on `verdict` with a question naming each blocker that lacks a reproduction, routes no rework and records verified head `none` | P1 | US1 |
-| FR-004 | One rule decides the mode at the verify launch: `confirm` only when a rework row since the last reopen is consumed, the round before it was a recorded full or confirm FAIL with stored findings, `orchestrate.verify_mode` is `confirm` (the default), `item_kind` is `feature`, the latest scan since the last reopen is not FAIL nor `high`/`critical`, the row is not `full: true`, and its `head_sha` is an ancestor of `HEAD`; otherwise `full` with the first reason that applied | P1 | US2, US5 |
-| FR-005 | The mode and its reason are recorded on the verify run at launch (`run` and `--prepare`) and read back by the transcription (`run` and `--finish`) | P1 | US2 |
+| FR-001 | The verify outcome schema carries `mode` (required) and `findings[]` — per review blocker `{id, where, recipe, exit, output}` (recipe ≤ 4000 chars, at most 40 items; output cut to 2000 by the transcription, never a schema failure); `commands/hef.review.md` tells a verify run on the exhaustive round (routes `light`/`full`) to fill it from the report's recipe blocks and the verifier's quoted `exit:` line and output | P1 | US1 |
+| FR-002 | On a full-route item, `ledger.sh verdict --gate review --verdict FAIL` takes `--findings <file>` and is refused, nothing written, when the file is absent, a link, over 512 KB, not a JSON array, or holds an item without a non-empty recipe, exit and output; an empty array is accepted; the findings are stored on the entry with the verdict row. On a `fix`-route item, or any other gate or verdict, `--findings` is refused (D11) | P1 | US1 |
+| FR-003 | On that refusal the transcription writes the review FAIL with the launcher-only `--findings-refused` and blocks the entry on `verdict` with a question naming each blocker that lacks a reproduction (at most 10 named, then `… +k more`), routes no rework and records verified head `none` | P1 | US1 |
+| FR-004 | One rule decides the mode at the verify launch, the first `full` reason winning, in this order: `orchestrate.verify_mode` is `full`; `item_kind` is not `feature`; the route is `fix` (D11); the latest scan since the last reopen is FAIL or `high`/`critical`; any ruling since the last reopen (D12); no consumed rework row since the last reopen; the newest row is `full: true`; its `head_sha` is missing; no reproduction recorded since the last full verify (D5); its `head_sha` is not an ancestor of `HEAD`. Only when none applies is the mode `confirm` | P1 | US2, US5 |
+| FR-005 | Each verify launch (`run` and `--prepare`) appends `{mode, reason, at, base}` to the entry's `verify_rounds[]` (launcher-only); the transcription (`run` and `--finish`) reads the newest row, never recomputes | P1 | US2 |
 | FR-006 | `orchestrate.verify_mode` absent → `confirm`; `confirm` or `full` accepted; anything else makes the verify launch die naming the value, before the claim | P1 | US5 |
 | FR-007 | A confirm launch's prompt runs the same chain with `/hefesto:hef.review --confirm` in place of the code review, and hands as delimited data: every reproduction recorded since the last full verify (D5) and the list of files changed by `git diff <head_sha>..HEAD` | P1 | US2, US4 |
 | FR-008 | `/hefesto:hef.review --confirm`: one verifier re-runs each recipe via `review-repro.sh` and reports `FIXED` or `STILL_REPRODUCES` with the new exit line and output; one finder with all four lenses reviews only the changed hunks and writes `reviewed: <file>` per changed file; its blockers go to a verifier for reproduction; `code-review-check --confirm` computes the verdict | P1 | US2, US3, US4 |
-| FR-009 | `code-review-check --confirm` returns `REQUEST_CHANGES` for any `STILL_REPRODUCES`, `UNCONFIRMED` or new reproduced/unreproduced blocker, and `INCOMPLETE` for a changed file without `reviewed:`; `APPROVE` only otherwise | P1 | US3, US4 |
-| FR-010 | The transcription re-checks the confirmations mechanically: a reproduction with no confirmation is `UNCONFIRMED`, one whose new exit and output equal the recorded ones is `STILL_REPRODUCES`; either makes gate `review` FAIL naming its id, whatever the verifier reported | P1 | US3 |
-| FR-011 | A worker outcome reporting a mode other than the launched one fails gate `review` | P1 | US2 |
+| FR-009 | `code-review-check --confirm` (built on `crc_check`'s helpers: recipes stripped before matching, statuses per finding, `REFUTED` blockers cleared) returns `REQUEST_CHANGES` for any `STILL_REPRODUCES`, `UNCONFIRMED` or new reproduced/unreproduced blocker, and `INCOMPLETE` for a changed file without `reviewed:`; `APPROVE` only otherwise | P1 | US3, US4 |
+| FR-010 | The transcription re-checks the confirmations mechanically: a reproduction with no confirmation is `UNCONFIRMED`, one whose new exit and output equal the recorded ones is `STILL_REPRODUCES`, and the outcome's `reviewed[]` must hold every file in the launcher's changed-file list (else `INCOMPLETE`); any of these makes gate `review` FAIL naming it, whatever the verifier reported | P1 | US3, US4 |
+| FR-011 | A worker outcome reporting a mode other than the launched one — either way — fails gate `review` | P1 | US2 |
 | FR-012 | The rework brief lists each open blocker's id, `where`, recipe and recorded output, as data | P1 | US1, US3 |
 | FR-013 | `ledger.sh rework <id> --full --by <name>` marks the open rework row (or, with `--past-cap`, the new row) `full: true` with the name; refused from a worker, a lane, without a person's name, or with no open row — nothing written | P2 | US6 |
 | FR-014 | `--verified-head` records `verified_mode` (`full` or `confirm`) on the current PR; the merge form, the auto-merge merged event and `ledger.sh show` show it; a head without a mode reads `full` | P2 | US7 |
-| FR-015 | A full-mode verify after this change is byte-identical in its chain to today's, apart from FR-001's schema field and instruction | P1 | US5 |
+| FR-015 | A full-mode verify after this change is byte-identical in its chain to today's, apart from the schema additions (`mode`, `findings[]`, scan `severity`; `confirmations[]` and `reviewed[]` are optional and unused in full mode) and FR-001's instruction | P1 | US5 |
 | FR-016 | Docs: `docs/hooks.md`, `commands/hef.orchestrate.md` (merge form), `commands/hef.review.md` and the CHANGELOG `[Unreleased]` describe confirm mode, `orchestrate.verify_mode` and `rework --full` | P2 | US2, US7 |
 
 ## Success Criteria
@@ -178,11 +190,19 @@ the command and the output that showed it; a blocker without one is refused when
 | SC-001 | A rework that fixes every recorded blocker passes in confirm mode: its prompt holds `/hefesto:hef.review --confirm` and no exhaustive-round instruction, the entry reaches `pr` with `verified_mode: confirm` | smoke test over a fixture ledger and a stub worker outcome |
 | SC-002 | A confirm outcome with one reproduction still reproducing (or byte-identical, or missing) fails gate `review` naming that id | smoke test, three cases |
 | SC-003 | A changed file without `reviewed:` makes `code-review-check --confirm` print `INCOMPLETE` | smoke test on a fixture report |
-| SC-004 | `vulnerability` and `incident` items, a scan FAIL/high/critical, a `--full` row, `verify_mode: full`, and a non-ancestor head each launch `full` with the reason | smoke test, `--dry-run` launch per case |
+| SC-004 | `vulnerability` and `incident` items, a `fix`-route item, a ruling, a scan FAIL/high/critical, a `--full` row, `verify_mode: full`, a missing head, no recorded reproduction, and a non-ancestor head each launch `full` with the reason | smoke test, `--dry-run` launch per case |
 | SC-005 | A review FAIL without a reproduction per blocker is refused by `ledger.sh verdict` and the entry blocks on `verdict` | smoke test |
 | SC-006 | Each rule has a mutant that turns the suite red: the mode rule's each clause (FR-004), the refusal (FR-002), the identical-output floor and the unconfirmed rule (FR-010), the `reviewed:` check (FR-009), the mode mismatch (FR-011), `--full`'s person check (FR-013), the bad `verify_mode` value (FR-006) | mutation list in the plan, each run and seen red |
 | SC-007 | Tier 1 (`tests/smoke.sh`) and `node --test` stay green; every new file is under the 500-code-line limit | CI / local run |
 
 ## Clarifications
 
-_None — every open point was decided from the code (D1–D10)._
+### Session 2026-12-17 (plan review round 1, finding 11 — owner decision on a form)
+
+- Q: A `fix`-route item gets the single reviewer, whose findings carry no ```` ```recipe ```` block run through
+  `review-repro.sh`. Should its review FAIL (a) keep today's rework without stored findings, its next verify always
+  full, or (b) keep D4 as specified (a recipe per blocker on every route)?
+  → A: **(a)**. A fix-route review FAIL keeps today's rework, stores no findings, and its next verify is always a full
+  one. Confirm mode applies to full-route reviews only — the exhaustive round, routes `light` and `full`
+  (`hooks/code-review-lib.sh:259-272`). D4's recipe requirement applies to that route only. Recorded as D11; D3, D4,
+  FR-001..FR-004 amended.
