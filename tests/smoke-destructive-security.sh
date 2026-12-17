@@ -323,8 +323,23 @@ for bdx_f in "floor_rm_segment|$P rm -rf sub" "floor_push_segment|$P git push -f
       || { bad "destructive-floor/FR-011: a fault ($bdx_fs) in $bdx_fn must be refused naming the hook: $(head -c 300 <<<"$BDX_ERR")"; bdx_fail=1; }
   done
 done
+# HEF-75 review F1/F3: floor helpers that run inside $( ) where set -e is off (floor_shaped in an `if`, push_models in
+# `|| deny_floor`) — a failure there was lost and read as "no floor command" / "no protected branch". The faults are an
+# unbound variable (bash 3.2 exits 1 inside $( ), measured) and a plain failing exit; an exit 0 inside $( ) is not one
+# bash can produce from an error, so it is not a row.
+for bdx_f in "top_segments|$P rm -rf sub" "model_dirs|$P git push -f origin feature/x"; do
+  bdx_fn="${bdx_f%%|*}"; bdx_c="${bdx_f#*|}"
+  for bdx_fs in ': "$HEF75_INJECTED_UNSET"' 'exit 3'; do
+    bdx_inject "$bdx_fn" "$bdx_fs"
+    bdr 2 person - "$BDX_R" "$bdx_c" FR-002
+    grep -qF 'block-destructive-commands.sh failed internally' <<<"$BDX_ERR" \
+      || { bad "destructive-floor/FR-011: a fault ($bdx_fs) in $bdx_fn must be refused naming the hook: $(head -c 300 <<<"$BDX_ERR")"; bdx_fail=1; }
+  done
+done
+bdx_inject top_segments 'exit 3'
+bdr 2 person - "$BDX_R" "$P bash -c \"rm -rf /\"" FR-004   # F1's own command: the hard-text floor no longer skipped
 unset BDX_HOOK
-[ "$bdx_fail" -eq 0 ] && ok "rework: an unbound variable and an unplanned exit 0 inside the rm, push and disk floor checks are each refused naming the hook, and each command passes without the fault (destructive-floor/FR-002, FR-011)"
+[ "$bdx_fail" -eq 0 ] && ok "rework: an unbound variable and an unplanned exit 0 inside the rm, push and disk floor checks, and an unbound variable or a failing exit inside top_segments and model_dirs (run in \$( )), are each refused naming the hook, and each command passes without the fault (destructive-floor/FR-002, FR-004, FR-011)"
 
 # --- Verify round 2: the nine reproduced findings, each refused (or, for the over-match, passed) ---------------------
 # destructive-floor/FR-001 destructive-floor/FR-002 destructive-floor/FR-004 destructive-floor/FR-005

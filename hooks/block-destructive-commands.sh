@@ -130,13 +130,17 @@ floor_shaped() { # one piece of RAW mentions rm with a recursive flag, mkfs, dd,
   # `rm a && grep -r x "$(pwd)"` is no recursive rm, and `git push origin x && date +%F` no forced push.
   local seg s b='(^|[^A-Za-z0-9_.-])' e='([^A-Za-z0-9_.-]|$)' f='[[:space:]]'
   local pf='[[:space:]](--for|--mir|-[a-zA-Z]*f|[+][A-Za-z0-9_/.@:*${-])'   # git takes --for…/--mir… as prefixes
+  local pieces
+  # HEF-75 review (F1): a failure inside $( ) is lost in a here-string, and set -e is off inside an `if` condition, so
+  # it read as "no floor command" and skipped this floor. Its status is tested here: exit 3 → hook_failed denies.
+  pieces="$(top_segments)" || exit 3
   while IFS= read -r seg; do
     s="${seg//[\"\'\\]/}"
     [[ "$s" =~ ${b}rm${f}(.*${f})?-(-r[a-z]*|[a-zA-Z]*[rR][a-zA-Z]*) ]] && return 0
     [[ "$s" =~ ${b}mkfs ]] && return 0
     [[ "$s" =~ ${b}dd${e} ]] && return 0
     [[ "$s" =~ ${b}git${e} ]] && [[ "$s" =~ ${b}push${e} ]] && [[ "$s" =~ $pf ]] && return 0
-  done <<<"$(top_segments)"
+  done <<<"$pieces"
   return 1
 }
 
@@ -474,14 +478,17 @@ push_models() {
   PL=""
   [ -n "$LL_OK" ] || return 1
   local dirs d m need=()
-  dirs="$(model_dirs)"
+  # HEF-75 review (F1/F3): push_models runs as `push_models || deny_floor`, where set -e is off — a failed $( ) here
+  # would leave the protected list empty, so each status is tested (exit 3 → hook_failed denies).
+  dirs="$(model_dirs)" || exit 3
   while IFS= read -r d; do [ -z "$d" ] || model_of "$d" >/dev/null || need+=("$d"); done <<<"$dirs"
   if [ "${#need[@]}" -gt 0 ]; then
     # Verify round 1: reads past the hook's own 10 s limit meet Claude Code's timeout, not a denial. A read that could
     # end after 9 s is not started: refused, as a model that cannot be read is.
     [ $((SECONDS + 2 * BOUND_S)) -le 9 ] \
       || deny_floor "the branch model of $PDIR cannot be read within the hook's time limit — a forced push is refused until it can (one repository per command)."
-    MODELS="$MODELS$(read_models "${need[@]}")"$'\n'
+    m="$(read_models "${need[@]}")" || exit 3
+    MODELS="$MODELS$m"$'\n'
   fi
   while IFS= read -r d; do
     [ -n "$d" ] || continue

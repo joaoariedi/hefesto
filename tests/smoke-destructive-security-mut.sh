@@ -157,6 +157,11 @@ if [ "$bdm_e" != 2 ]; then bdm_kill caught; else bdm_kill alive "unreadable inpu
 # status 0 as allowed again; the fault is an unplanned exit 0 at the head of the rm floor check.
 bdm A1q 's/^  \[ "\$s" = 0 \] && \[ -n "\${HOOK_ALLOWED:-}" \] && /  [ "$s" = 0 ] \&\& /; s/^floor_rm_segment() {$/floor_rm_segment() { exit 0;/'
 bdm_rc 2 person - "$BDX_R" "$P rm -rf sub"
+# Review F1/F3: a failed $( ) in floor_shaped and push_models is tested — each test turned off, with the fault injected
+bdm A1r 's/pieces="\$(top_segments)" || exit 3/pieces="$(top_segments)" || true/; s/^top_segments() {$/top_segments() { exit 3;/'
+bdm_rc 2 person - "$BDX_R" "$P rm -rf sub"
+bdm A1s 's/dirs="\$(model_dirs)" || exit 3/dirs="$(model_dirs)" || true/; s/^model_dirs() {$/model_dirs() { exit 3;/'
+bdm_rc 2 person - "$BDX_R" "$P git push -f origin feature/x"
 
 # Verify round 2: each fix mutated lets its row through again (F9: the mkfs and dd clauses of floor_shaped included).
 bdm V2a 's/sh(\[\[:space:\]\]\.\*)?/sh/'                     # options before sh's -c
@@ -183,9 +188,9 @@ bdm V2k 's/gsub(\/>&\/,/gsub(\/>\&NONE\/,/'                  # the & of 2>&1 is 
 bdm_rc 2 person - "$BDX_R" "$P git push 2>&1 -f origin main"
 unset BDX_HOOK
 
-[ "$bdm_n" -eq 60 ] && [ "$bdm_c" -eq 60 ] && [ "$bdm_fail" -eq 0 ] \
-  && ok "SC-004: 60 of 60 mutants caught — worker env/record, stage lane, the prefix's kind guard and the prefix itself, floor before prefix, /, home, ancestors, command-position words, repository roots (physical cwd, main checkout, physical target), the . exception, lease/+refspec/refs/heads/no refspec/--all/the ledger/fail closed/main-checkout union/the 3 s bound, mkfs, dd and its allow-list, the three denial texts, the unknown kind; amendment A1: heredoc (×2), dev's reading, escaped quote, glued redirect, \$( ), --git-dir, dd normalised, ~user, backslash, glob, HOME default, open quote, sh -c, the time limit, the exit trap, an unplanned exit 0; verify round 2: sh options, <( ), long-option prefixes, variables, GIT_DIR, the session's model, one piece at a time, floor_shaped's mkfs and dd, sudo -p, 2>&1 (destructive-floor/FR-013)" \
-  || bad "SC-004: $bdm_c of $bdm_n mutants caught, want 60 of 60 (destructive-floor/FR-013)"
+[ "$bdm_n" -eq 62 ] && [ "$bdm_c" -eq 62 ] && [ "$bdm_fail" -eq 0 ] \
+  && ok "SC-004: 62 of 62 mutants caught — worker env/record, stage lane, the prefix's kind guard and the prefix itself, floor before prefix, /, home, ancestors, command-position words, repository roots (physical cwd, main checkout, physical target), the . exception, lease/+refspec/refs/heads/no refspec/--all/the ledger/fail closed/main-checkout union/the 3 s bound, mkfs, dd and its allow-list, the three denial texts, the unknown kind; amendment A1: heredoc (×2), dev's reading, escaped quote, glued redirect, \$( ), --git-dir, dd normalised, ~user, backslash, glob, HOME default, open quote, sh -c, the time limit, the exit trap, an unplanned exit 0, a failed \$( ) in floor_shaped and push_models; verify round 2: sh options, <( ), long-option prefixes, variables, GIT_DIR, the session's model, one piece at a time, floor_shaped's mkfs and dd, sudo -p, 2>&1 (destructive-floor/FR-013)" \
+  || bad "SC-004: $bdm_c of $bdm_n mutants caught, want 62 of 62 (destructive-floor/FR-013)"
 
 # The fixture of part 24s, and its session records, go.
 git -C "$BDX_R" worktree remove --force "$BDX_W" 2>/dev/null; git -C "$BDX_R" worktree remove --force "$BDX_D" 2>/dev/null
