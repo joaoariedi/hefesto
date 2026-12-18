@@ -52,6 +52,26 @@ it is what caught the hand-bumped era:
   follow the board (nothing else; `.updated` is kept, so a reorder never counts as today's work), and
   `ledger.sh register --board` registers and refreshes the whole board in one call (exit 4 when an id was refused).
   On a GitHub board, an issue that fails the intake trust read never steers.
+- **The orchestrator clears a mechanical plan-review cap** (HEF-84; `hooks/ledger-plancap.sh`, `hooks/ledger.sh`,
+  `hooks/ledger-autonomy.sh`, `hooks/ledger-lanes.sh`, `hooks/launch-item.sh`, `hooks/session-launch.sh`,
+  `commands/hef.orchestrate.md`, `docs/install.md`, `docs/hooks.md`). A `human:plan-review` block at the round cap
+  whose last round asked for no decision is answered `--by orchestrator` with exactly one of two fixed texts —
+  `apply the last round's changes and approve` or `approve the revision as it stands` — never free text. A decision in
+  the round, a `NEEDS CLARIFICATION` marker, a `[DECISION]` or non-`none` `{kind: …}` tag, a `vulnerability` or
+  `incident` item, a block below the cap or in a `person review` segment, and a second cap answer on the same log stay
+  the person's. `answer` now stages the text outside the ledger folder and classifies it before placing it; the row
+  records `cap_answer` and `cap_round` (segment, round, cap, the log's sha256), and the plan launcher turns it into a
+  fixed instruction checked against the log. The merge form shows the cap approval.
+- **`required:` and `optional:` per plan-review round** (HEF-84; `hooks/plan-review-lib.sh`, `commands/hef.review.md`):
+  the reviewer marks a change the plan is sound without `[OPTIONAL]`; the round helper logs which numbered changes are
+  required and which optional (unmarked = required), and refuses findings that forge either line.
+
+### Fixed
+
+- **A quoted `[DECISION]` no longer blocks a plan-review round** (HEF-84; `hooks/plan-review-lib.sh`): the round
+  helper set `decision: yes` on any `[DECISION]` substring of the findings, so a change that only quoted the prefix
+  blocked the item on a decision nobody asked for. It now counts only a numbered change whose text begins with
+  `[DECISION]` (after list, quote or emphasis markup).
 
 ### Security
 
@@ -71,6 +91,10 @@ it is what caught the hand-bumped era:
   (`hefesto-setup.sh --check` reports the missing key).
 - A `priority:` body line that is not `P0`–`P9` (`priority: high`) now refuses that item's registration until it is
   edited.
+- **The autonomy grant goes stale once** (HEF-84): the preview now pins the plan-review cap answer (`plan_cap`), so a
+  grant signed before this change no longer matches and every `--by orchestrator` form is refused until the person
+  grants again — the orchestrator asks the grant form on its next pass (`ledger.sh autonomy preview`, then `grant`).
+
 
 ## [11.0.0] - 2026-12-12
 
