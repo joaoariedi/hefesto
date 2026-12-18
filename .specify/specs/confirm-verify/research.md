@@ -65,8 +65,10 @@
 - A `fix`-route item's single reviewer backs each finding with "a command you ran" (`commands/hef.review.md:227-229`)
   but not a `review-repro.sh` recipe. Owner decision 2026-12-17 (spec D11): a fix-route review FAIL stores no findings
   and its next verify is always full; confirm mode and the recipe requirement are full-route (light/full) only.
-- The ancestor test runs from the board top (`git -C <top> merge-base --is-ancestor`): a linked worktree shares the
-  object database.
+- The ancestor test and the changed-file diff run in the launcher, in the item's worktree
+  (`git -C "$WORKTREE" merge-base --is-ancestor`, `session-launch.sh:545-546,676`), never in `ledger.sh`: on an
+  external board the entry's repository is not the board's (`session-launch.sh:153-160`). The ledger's `verify-mode`
+  is pure jq and returns only a candidate (plan-review rounds 2–3).
 
 ## Open Questions
 - None.

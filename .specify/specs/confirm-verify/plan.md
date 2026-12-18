@@ -3,6 +3,7 @@
 <!-- Date: 2026-12-16 -->
 <!-- Revised: 2026-12-17 — plan-review round 1 changes 1–10, amended for the owner's decision (a) on finding 11 (spec D11) -->
 <!-- Revised: 2026-12-18 — plan-review round 2 changes 1–7 (record after the claim, ancestor test in the launcher, real size ceilings, guard fails closed, narrowed no-reproduction clause, confirm report shape, shared ruled jq) -->
+<!-- Revised: 2026-12-18 — plan-review round 3 changes 1–5 (TESTS_ONLY skips the guard, diff base = last completed review's head, $WORKTREE, one-line confirmations, nits) -->
 <!-- Board item: HEF-76 -->
 
 ## Research Notes
@@ -29,8 +30,8 @@ file over 32 KB (`session-launch.sh:439`). The budgets below are sized against t
 
 | File | Change Type | Description |
 |------|------------|-------------|
-| `hooks/ledger-verify-mode.sh` | create | sourced by ledger.sh: `verify-mode <id>` (the FR-004 rule, pure jq, read-only → `confirm <base>` candidate or `full <reason>`), `record --verify-mode` (appends `verify_rounds[]`), `findings_read` + store for `verdict --findings`, `rework --full` mark |
-| `hooks/ledger.sh` | modify | source the new file; `verdict` takes `--findings <file>`, `--findings-refused`, `--findings-total <n>`, `--severity` (FR-002, D9); `record` takes `--verify-mode <m> --reason <r> [--base <sha>]` (launcher-only, FR-005); `verify-mode` verb; usage lines |
+| `hooks/ledger-verify-mode.sh` | create | sourced by ledger.sh: `verify-mode <id>` (the FR-004 rule, pure jq, read-only → `confirm <base>` candidate or `full <reason>`), `record --verify-mode` (appends `verify_rounds[]`), `record --reviewed-head` (sets it on `.verify_rounds[-1]`), `findings_read` + store for `verdict --findings`, `rework --full` mark |
+| `hooks/ledger.sh` | modify | source the new file; `verdict` takes `--findings <file>`, `--findings-refused`, `--findings-total <n>`, `--severity` (FR-002, D9); `record` takes `--verify-mode <m> --reason <r> [--base <sha>]` and `--reviewed-head <sha>` (both launcher-only, FR-005, D7); `verify-mode` verb; usage lines |
 | `hooks/rework-pairs.sh` | modify | gains `VERIFY_RULED_JQ` (the body of today's `verify_ruled_jq`, `session-launch-rework.sh:151`) beside `REWORK_PAIRS_JQ` — the one file both the ledger and the launcher already source |
 | `hooks/ledger-rework.sh` | modify | `rework_args` accepts `--full` (with `--by`); `rework_cmd` routes `--full` without `--past-cap` to `rework_full_mark` (FR-013); `rework_findings` carries `findings`; `rework_brief` prints each open blocker's reproduction within a byte budget (FR-012); `rework_brief` and `rework_cap_question` take the findings on stdin (`--slurpfile`), never `--argjson` |
 | `hooks/ledger-automerge.sh` | modify | `verified_head_set` writes `verified_mode` from `.verify_rounds[-1].mode` (FR-014) |
@@ -55,7 +56,8 @@ file over 32 KB (`session-launch.sh:439`). The budgets below are sized against t
 Ledger entry additions (all written by the launcher or by a person's `rework --full`; none by a worker):
 
 ```jsonc
-"verify_rounds[]": { "mode": "confirm|full", "reason": "<text>", "at": "<iso>", "base": "<head_sha|null>" },  // FR-005, one per claimed launch
+"verify_rounds[]": { "mode": "confirm|full", "reason": "<text>", "at": "<iso>", "base": "<sha|null>",   // FR-005, one per claimed launch
+                     "reviewed_head": "<sha>" },  // set at transcription only when the worker's review verdict stood (D7, round 3 change 2)
 "verdicts[]":   { ..., "findings": [ { "id": "F1", "where": "a.sh:12", "recipe": "...", "exit": "1", "output": "..." } ],  // full-route review FAIL only (FR-002)
                   "findings_total": 14,                                                                   // blockers the round reported (≥ findings length)
                   "severity": "none|low|medium|high|critical" },                                          // scan only, optional (D9)
@@ -72,6 +74,16 @@ by a launch that did not get the run (the claim is one-worker-per-entry). The tr
 `.verify_rounds[-1]`; `--finish` first cross-checks it against the prepare record (`vmode`, `vbase`, `vcf_sha`) and
 dies on a mismatch naming both, before any verdict is written (constitution 5).
 
+**The confirm diff base = the last completed review (D7, round 3 change 2).** The base is **not** the newest rework
+row's `head_sha`: a round whose review never ran (a tier-1 FAIL, `TESTS_ONLY`) or did not finish cleanly would
+otherwise move the base past lines no one reviewed. At transcription the launcher runs
+`record --reviewed-head <the head the verifier saw>` on `.verify_rounds[-1]` **only** when the worker's own review
+verdict stood: not `TESTS_ONLY`, no synthesized review FAIL (`:399`), and the guard found no mode mismatch, no
+`INCOMPLETE` and no guard error. A full round's head and a clean confirm round's head both qualify; a confirm round
+whose guard found only `STILL_REPRODUCES`/`UNCONFIRMED` also qualifies (its changed lines were reviewed — the blockers
+carry forward as findings). The candidate base is the newest `reviewed_head` since the last reopen; none → `full no
+completed review since the last reopen`. The rework row's `head_sha` stays what the brief shows the builder.
+
 **Reproductions since the last full verify (D5).** Let `$r` = `rework_reopen_at`; `$f` = the `at` of the newest
 `verify_rounds[]` row with `mode == "full"` and `at > $r` (none → `$r`). The set = the `findings` of every `review`
 verdict with `at >= $f`, keyed by `recipe` (ids renumber per round), a later verdict's item replacing an earlier one.
@@ -87,6 +99,8 @@ CLI surface (all refusals before any write, non-zero exit, message names the val
   on an unreadable entry or a bad `orchestrate.verify_mode`.
 - `ledger.sh record <id> --verify-mode confirm|full --reason <text> [--base <sha>]` — launcher-only
   (`am_is_launcher`, not a worker, not a lane); appends a `verify_rounds[]` row.
+- `ledger.sh record <id> --reviewed-head <sha>` — launcher-only; sets `reviewed_head` on `.verify_rounds[-1]`; refused
+  (nothing written) when the entry has no `verify_rounds[]` row or the value is not a 40/64-hex sha.
 - `ledger.sh verdict <id> --gate review --verdict FAIL --findings <file> [--findings-total <n>] …` — full-route entries
   only. The file is a JSON array of `{id, where, recipe, exit, output}`; refused when missing, a link, over 64 KB, not
   an array, over 12 items, or any item lacks a non-empty `recipe`, `exit` or `output`; `[]` accepted.
@@ -129,13 +143,17 @@ CLI surface (all refusals before any write, non-zero exit, message names the val
    findings via `--findings-refused` so the gate's result is never lost, and sets `FREFUSED=1`; after the
    verified-head line, `findings_refused_block` blocks `verdict` with the question naming the blockers (FR-003) instead
    of calling `rework_route`. The launcher's own synthesized review FAILs — `session-launch.sh:399` ("no review verdict
-   was reported"), the mode mismatch, an `INCOMPLETE` review rewritten by the guard, a guard error — pass `[]` on a
-   full-route entry, so the next round falls to `full review FAIL recorded no reproduction`.
+   was reported") — passes `[]` on a full-route entry, so the next round falls to `full review FAIL recorded no
+   reproduction`. A review FAIL the **guard** writes (mode mismatch, `INCOMPLETE`, guard error, `STILL_REPRODUCES`,
+   `UNCONFIRMED`) always goes through `confirm_fail_review` and its merge (Approach 7) — one path, never `[]` — and the
+   base does not advance on a mismatch, `INCOMPLETE` or guard error (no `reviewed_head`, data model above), so the next
+   confirm round re-reviews every line since the last completed review.
 2. **Compute the mode (read-only, before the claim).** `verify_mode_compute` runs in the verify prompt arm
    (`:547-554`), after `verify_rounds_check`: calls `ledger.sh verify-mode $ID`; on a `confirm <base>` candidate it
-   runs, in the item's worktree, `git -C "$WT" merge-base --is-ancestor <base> HEAD` and
-   `git -C "$WT" diff --name-only <base>..HEAD`, then the budgets above; any failure turns the candidate into
-   `full <reason>`. It sets `VMODE`, `VREASON`, `VBASE`, `VCF` (the changed-file list, in memory) and writes nothing.
+   runs, in the item's worktree — `$WORKTREE`, the path the arm itself checked (`:545-546`) and the run enters
+   (`:676`); `$WT` is still `$TOP/.claude/worktrees/$ID` there (`:278`) — `git -C "$WORKTREE" merge-base
+   --is-ancestor <base> HEAD` and `git -C "$WORKTREE" diff --name-only <base>..HEAD`, then the budgets above; any
+   failure turns the candidate into `full <reason>`. It sets `VMODE`, `VREASON`, `VBASE`, `VCF` (the changed-file list, in memory) and writes nothing.
 3. **Record the mode (after the claim).** `verify_mode_record` runs right after the claim — beside `rfc_pin_record` at
    `:714` (run) and after the claim at `:614` (prepare): `record --verify-mode … --base`, and in confirm mode writes
    `<ledger dir>/<id>.changed-files` (never through a link). A failure there unwinds as the RFC pin's does (`undo` in
@@ -154,7 +172,12 @@ CLI surface (all refusals before any write, non-zero exit, message names the val
    `REQUEST_CHANGES` (never a pass). The outcome carries `mode: confirm`, `confirmations[]`, `reviewed[]` and, for new
    blockers, `findings[]` and `findings_total`.
 6. **Transcription guard (fails closed).** `confirm_transcribe_guard` runs before the verdict loop in every verify
-   transcription, in two independent steps. (a) Mode: a reported `mode` ≠ `.verify_rounds[-1].mode` (either way) →
+   transcription **except `TESTS_ONLY`** (round 3 change 1): a tier-1 FAIL's outcome is `{summary, verdicts:[tests
+   FAIL]}` with no `mode` (`session-launch-tests.sh:50-51,70`) and the transcription synthesizes no review on that path
+   (`session-launch.sh:396-398`) — no verifier ran, so there is nothing to confirm, no review row is written, and no
+   `reviewed_head` is recorded; in either mode a tier-1 FAIL behaves exactly as today (D2, FR-015). Otherwise the
+   guard runs in two independent steps, and after it `verify_reviewed_head_record` sets `reviewed_head` when the
+   worker's review verdict stood (data model). (a) Mode: a reported `mode` ≠ `.verify_rounds[-1].mode` (either way) →
    review FAIL `launched <m>, reported <r>` (FR-011) — its own jq call over `SO` on stdin. (b) Only when the recorded
    mode is `confirm`: `<id>.changed-files` must exist (missing → review FAIL `INCOMPLETE: changed-file list missing`);
    for each reproduction in `vm_findings_since_full` look up its confirmation by `recipe_sha`: none → `UNCONFIRMED`;
@@ -186,7 +209,7 @@ verify_mode_cmd() { # verify-mode <id> → "confirm <base>" | "full <reason>"; n
   local id="$1" e cfg
   cfg=$(verify_mode_value) || exit 1                           # absent→confirm; confirm|full; else die
   e=$(entry "$id") || exit 1
-  jq -r --arg c "$cfg" "$REWORK_PAIRS_JQ $VERIFY_RULED_JQ_DEF $VM_FINDINGS_JQ $VM_RULE_JQ" <<<"$e" \
+  jq -r --arg c "$cfg" "$REWORK_PAIRS_JQ def verify_ruled: $VERIFY_RULED_JQ; $VM_FINDINGS_JQ $VM_RULE_JQ" <<<"$e" \
     || die "ledger verify-mode $id: cannot read the entry"
 }
 ```
@@ -200,6 +223,7 @@ rework_reopen_at as $r
 | [(.verdicts // [])[] | select((.at // "") > $r and .gate == "scan")] | last as $scan
 | vm_last_full_at as $f
 | [(.verdicts // [])[] | select((.at // "") >= $f and .gate == "review")] | last as $rv
+| [(.verify_rounds // [])[] | select((.at // "") > $r and .reviewed_head != null)] | last | .reviewed_head as $base
 | if $c == "full" then "full orchestrate.verify_mode is full"
   elif (.item_kind // "feature") != "feature" then "full item kind \(.item_kind)"
   elif ((.route // "fix") | IN("light","full") | not) then "full route \(.route // "fix")"
@@ -207,12 +231,15 @@ rework_reopen_at as $r
   elif (verify_ruled | length) > 0 then "full ruled findings"
   elif ($rows | length) == 0 or ($rows | last | .consumed != true) then "full first verify since the last reopen"
   elif ($rows | last | .full) == true then "full the owner asked (\($rows | last | .full_by))"
-  elif ($rows | last | .head_sha) == null then "full no head recorded for the rework"
+  elif $base == null then "full no completed review since the last reopen"
   elif $rv == null then "full no review verdict since the last full round"
   elif $rv.verdict == "FAIL" and (($rv.findings // []) | length) == 0 then "full review FAIL recorded no reproduction"
   elif $rv.verdict == "FAIL" and ($rv.findings_total // 0) > (($rv.findings // []) | length) then "full blockers beyond the recorded reproductions"
-  else "confirm \($rows | last | .head_sha)" end
+  else "confirm \($base)" end
 ```
+The "first verify" clause is read as written: no rework row since the last reopen, or **the newest one** not consumed
+(an open row means no verify has run on it yet); FR-004 uses the same wording. Round 3 change 2: the base is the
+newest `reviewed_head`, not the rework row's `head_sha`.
 Round 2 change 5: the no-reproduction clause is narrowed to the **latest review verdict since the last full round**
 being a FAIL with no stored findings (`[]`, or written `--findings-refused`). A round whose review PASSed and whose
 `quality`/`scan`/`verify`/`tests` FAILed confirms with zero reproductions (Approach 4). `verify_ruled` is
@@ -243,9 +270,9 @@ verify_mode_compute() { # read-only: sets VMODE VREASON VBASE VCF; writes nothin
   local l h; l="$("$LEDGER" verify-mode "$ID")" || exit 1
   VMODE="${l%% *}"; VREASON="${l#* }"; VBASE=""; VCF=""
   [ "$VMODE" = confirm ] || return 0
-  VBASE="$VREASON"; h="$(git -C "$WT" rev-parse HEAD)" || die "session-launch verify $ID: cannot read HEAD in $WT"
-  git -C "$WT" merge-base --is-ancestor "$VBASE" "$h" 2>/dev/null || { vm_full "the head the verifier saw ($VBASE) is not an ancestor of $h"; return 0; }
-  VCF="$(git -C "$WT" diff --name-only "$VBASE..$h")" || { vm_full "cannot compute the diff $VBASE..$h"; return 0; }
+  VBASE="$VREASON"; h="$(git -C "$WORKTREE" rev-parse HEAD)" || die "session-launch verify $ID: cannot read HEAD in $WORKTREE"
+  git -C "$WORKTREE" merge-base --is-ancestor "$VBASE" "$h" 2>/dev/null || { vm_full "the last reviewed head ($VBASE) is not an ancestor of $h"; return 0; }
+  VCF="$(git -C "$WORKTREE" diff --name-only "$VBASE..$h")" || { vm_full "cannot compute the diff $VBASE..$h"; return 0; }
   [ "$(grep -c . <<<"$VCF")" -le 120 ] || { vm_full "more than 120 changed files"; return 0; }
   VREASON="rework since $VBASE"
 }
@@ -263,6 +290,7 @@ that reason and the full prompt is built instead (still before the claim).
 
 ```bash
 confirm_transcribe_guard() { # rewrites SO before the verdict loop; every jq reads files, never --argjson
+  [ "${TESTS_ONLY:-0}" = 0 ] || return 0                  # round 3 change 1: no verifier ran — nothing to confirm, no review row (as today)
   local m bad so="$RUNDIR/$ID.so.json"; printf '%s' "$SO" > "$so" || { SO="$(confirm_fail_review "confirm guard error: cannot write $so")"; return; }
   m="$(jq -r '.verify_rounds[-1].mode // "full"' <<<"$E")" || { SO="$(confirm_fail_review "confirm guard error: cannot read the recorded mode")"; return; }
   bad="$(jq -c --arg m "$m" 'if (.mode // "") != $m then ["launched \($m), reported \(.mode // "none")"] else [] end' "$so" 2>&1)" \
@@ -276,7 +304,9 @@ confirm_transcribe_guard() { # rewrites SO before the verdict loop; every jq rea
 }
 ```
 `confirm_check_json` is the UNCONFIRMED / STILL_REPRODUCES / `reviewed[]` program of round 1, reading `SO`, the
-reproductions and the changed files with `--slurpfile`/`--rawfile`.
+reproductions and the changed files with `--slurpfile`/`--rawfile`. The guard sets `VGUARD=clean|blockers|broken`
+(`broken` = mismatch, `INCOMPLETE` or guard error); `verify_reviewed_head_record` runs `record --reviewed-head` only
+for `clean` or `blockers` and only when the review verdict is the worker's own (not the `:399` synthesis).
 
 ### Sketch 6: the confirm report shape and `code-review-check --confirm`
 **Files:** `agents/code-reviewer.md` ("Confirm round report"), `hooks/code-review-lib.sh`
@@ -284,7 +314,7 @@ reproductions and the changed files with `--slurpfile`/`--rawfile`.
 ```
 Finders: changed-lines (<tier>) · confirm verifier (<tier>)
 ## Confirmations
-C1 <recipe_sha>: FIXED — exit: 0 — <output, one line or a fenced block>
+C1 <recipe_sha>: FIXED — exit: 0 — <output, ONE line: newlines shown as ⏎, cut at 600; never a fenced block>
 C2 <recipe_sha>: STILL_REPRODUCES — exit: 1 — …
 (or the single line `none — no reproduction handed`)
 ## Reviewed
@@ -312,9 +342,12 @@ crc_confirm_check() { # $1 changed-files file, $2 recipe-sha file; report on std
 ```
 Fixtures (`tests/smoke-code-review.sh`): a well-formed confirm report, every confirmation `FIXED`, every file reviewed,
 no new blocker → APPROVE; a new `[BLOCKING]` finding `REFUTED` → APPROVE; a recipe whose body contains
-`STILL_REPRODUCES` and `reviewed: x` with every confirmation `FIXED` → APPROVE and `x` still counted unreviewed when
-only the recipe names it; a missing `reviewed:` → INCOMPLETE; a handed sha with no `C<n>` line → INCOMPLETE; zero
-handed recipes with the `none` line → APPROVE.
+`STILL_REPRODUCES`, every confirmation `FIXED`, every changed file reviewed → APPROVE (the status inside the recipe is
+not read); a recipe whose body contains `reviewed: x`, with `x` in the changed-file list and no `reviewed: x` line of
+its own → INCOMPLETE (the recipe's line is not counted); a `C<n>` line whose output text holds `reviewed: x`, `x` in
+the list and not otherwise reviewed → INCOMPLETE (only a line that **starts** `reviewed: ` in `## Reviewed` counts); a
+missing `reviewed:` → INCOMPLETE; a handed sha with no `C<n>` line → INCOMPLETE; a multi-line confirmation output →
+INCOMPLETE (shape); zero handed recipes with the `none` line → APPROVE.
 
 ### Sketch 7: `rework --full`
 **File:** `hooks/ledger-rework.sh` `rework_args:37`, `rework_cmd:22`
@@ -387,7 +420,9 @@ task's own verification step and again in `tests/smoke.sh` (structural: code lin
 | A fixed-then-reverted blocker after a confirm FAIL | regression passes | D5 reads every review verdict since the last full round, not only the latest |
 | `session-launch.sh` over its code-line limit | commit delta gate blocks | T-LB count before/after each edit |
 | Head rewritten (force-push) between rounds | wrong "changed lines" | ancestor check in the worktree → `full` |
-| An external board (entry repo ≠ board repo) | confirm never works there | git runs in `$WT`, never in the ledger; external-board fixture |
+| A round whose review never ran or did not finish moves the diff base | lines never reviewed | base = newest `reviewed_head`, recorded only when the worker's review stood; `TESTS_ONLY` records none |
+| A tier-1 FAIL turned into a review FAIL | spurious full rounds | the guard skips `TESTS_ONLY`; fixture + M34 |
+| An external board (entry repo ≠ board repo) | confirm never works there | git runs in `$WORKTREE` (the item's worktree), never in the ledger; external-board fixture |
 | Recipe ids renumber per round | confirmations mis-paired | pair by `recipe_sha`, never by `F<n>`; merge de-duplicates by `recipe` |
 
 ## Mutations (SC-006) — each must turn `tests/smoke-confirm-verify.sh` (or the named file) red
@@ -398,7 +433,7 @@ M10a confirm→full, M10b full→confirm) · M11 `reviewed:` check removed (`smo
 `reviewed[]` check removed · M12 `--full` accepted from a worker · M13 bad `verify_mode` accepted · M14 `verified_mode`
 not written · M15 ruled clause dropped · M16 route clause dropped (or widened back to `!= "fix"`: an unknown route
 confirms) · M17 `record --verify-mode` accepted from a worker / lane · M18 `--findings-refused` accepted from a
-non-launcher · M19 FR-003 path routes a rework (or records a head) instead of blocking · M20 no-head clause dropped ·
+non-launcher · M19 FR-003 path routes a rework (or records a head) instead of blocking · M20 no-completed-review clause dropped (no `reviewed_head` since the reopen confirms) ·
 M21 the narrowed no-reproduction clause dropped (a review FAIL with `[]` confirms) — and its converse fixture: a
 review PASS + quality FAIL round launches `confirm` with `reproductions: none` · M22 `findings_read` refuses `[]` ·
 M23 `findings_read` accepts a link / > 64 KB / a non-array (three cases) · M24 `--findings` accepted on a fix-route
@@ -408,7 +443,13 @@ before the claim (a `busy` launch or a `--dry-run` appends a `verify_rounds[]` r
 byte-identical) · M29 a guard jq error passes the round (`bad` empty read as clean) · M30 the `findings_total` clause
 dropped (13 blockers, 12 stored, next round confirms) · M31 `crc_confirmations_ok` accepts a missing `C<n>` line ·
 M32 the ancestor test moved back to the ledger (the external-board fixture confirms wrongly or always goes full) ·
-M33 `--finish` skips `verify_prepare_check`.
+M33 `--finish` skips `verify_prepare_check` · M34 the guard runs on `TESTS_ONLY` (fixture: a tier-1 FAIL in a confirm
+round writes no review row, records no `reviewed_head`, and the next launch is `confirm` from the older base) · M35 the
+base read from the rework row's `head_sha` instead of `reviewed_head` (fixture: full FAIL at A, confirm at B fails tier
+1, fix at C → the next confirm's changed-file list is A..C, not B..C) · M36 `reviewed_head` recorded on a `broken`
+guard result (fixture: an `INCOMPLETE` + `STILL_REPRODUCES` round → findings merged, base unchanged, the next list
+still holds the unreviewed file) · M37 `record --reviewed-head` accepted from a worker / lane · M38 `crc_confirm_head`
+counts a `reviewed:` that appears inside a confirmation's output text.
 
 Size-limit case (round 2 change 3): 12 findings at full recipe and output length, then 3 more rounds merged to the
 48 KB budget, through the verdict write, the brief (cut line present, jq never given `--argjson` > 128 KB), the confirm
