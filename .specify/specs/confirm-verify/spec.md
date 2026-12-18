@@ -222,3 +222,9 @@ the command and the output that showed it; a blocker without one is refused when
 
 - D7/FR-004: the confirm diff base is the newest `reviewed_head` (a round whose own review verdict stood), not the
   rework row's `head_sha`. A tier-1-only round (`TESTS_ONLY`) runs no guard and writes no review row, as today (D2).
+
+### Session 2026-12-18 (plan review round 4 — the cap; amendments applied after it, no owner decision in them)
+
+- D6/FR-010: the recorded and the confirmed output are both `review-repro.sh`'s whole output after `exit:`, in one
+  normalised form (newlines as `⏎`, cut at 600), `exit` the bare number; both sides normalised before the
+  identical-output comparison.

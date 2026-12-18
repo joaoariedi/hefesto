@@ -4,6 +4,7 @@
 <!-- Revised: 2026-12-17 — plan-review round 1 changes 1–10, amended for the owner's decision (a) on finding 11 (spec D11) -->
 <!-- Revised: 2026-12-18 — plan-review round 2 changes 1–7 (record after the claim, ancestor test in the launcher, real size ceilings, guard fails closed, narrowed no-reproduction clause, confirm report shape, shared ruled jq) -->
 <!-- Revised: 2026-12-18 — plan-review round 3 changes 1–5 (TESTS_ONLY skips the guard, diff base = last completed review's head, $WORKTREE, one-line confirmations, nits) -->
+<!-- Revised: 2026-12-18 — plan-review round 4 changes 1–3 + nits applied after the cap (one output form, fresh entry in the guard, guard temp folder on every path) — unreviewed by a further round -->
 <!-- Board item: HEF-76 -->
 
 ## Research Notes
@@ -84,6 +85,14 @@ whose guard found only `STILL_REPRODUCES`/`UNCONFIRMED` also qualifies (its chan
 carry forward as findings). The candidate base is the newest `reviewed_head` since the last reopen; none → `full no
 completed review since the last reopen`. The rework row's `head_sha` stays what the brief shows the builder.
 
+**One output form (D6, FR-010; round 4 change 1).** `findings[].output` (recorded by the full round) and
+`confirmations[].output` (the confirm round) are both `review-repro.sh`'s **whole** output after its `exit:` line —
+never an excerpt the verifier chose — normalised the same way: newlines → `⏎`, trailing whitespace trimmed, cut at
+600 characters with the marker `… (cut)`. `exit` is the bare number (`"1"`, never `"exit: 1"`) on both sides. The
+verify-run rule in `commands/hef.review.md` and the exhaustive verifier's role in `agents/code-reviewer.md` say so for
+the recorded copy; `confirm_check_json` applies the same `vm_norm` jq to both sides before the identical-output
+comparison, so a model that re-formats cannot dodge the floor.
+
 **Reproductions since the last full verify (D5).** Let `$r` = `rework_reopen_at`; `$f` = the `at` of the newest
 `verify_rounds[]` row with `mode == "full"` and `at > $r` (none → `$r`). The set = the `findings` of every `review`
 verdict with `at >= $f`, keyed by `recipe` (ids renumber per round), a later verdict's item replacing an earlier one.
@@ -115,8 +124,8 @@ CLI surface (all refusals before any write, non-zero exit, message names the val
   `$TMPDIR/hef-confirm-recipes` and passes those paths; the launcher does not trust those copies — its own guard
   re-checks against `<ledger dir>/<id>.changed-files` and `vm_findings_since_full` (FR-010).
 - Verify outcome schema adds: `mode` (`full|confirm`, required), `findings[]` (`maxItems` 12; `where` `maxLength`
-  200, `recipe` `maxLength` 1200, `exit` `maxLength` 16, `output` `maxLength` 600 — the review command cuts the
-  verifier's quoted output to 600 with `… (cut)`), `findings_total` (integer), `confirmations[]`
+  200, `recipe` `maxLength` 1200, `exit` `maxLength` 16, `output` `maxLength` 600 — `review-repro.sh`'s whole output
+  in the one normalised form, data model "One output form"), `findings_total` (integer), `confirmations[]`
   `{recipe_sha (64), status: FIXED|STILL_REPRODUCES, exit (16), output (600)}` (`maxItems` 32), `reviewed[]` (strings
   `maxLength` 150, `maxItems` 120), and `severity` on a verdict item.
 
@@ -130,7 +139,7 @@ CLI surface (all refusals before any write, non-zero exit, message names the val
 | Rework brief (`rework_brief`, `:111`) | 128 KB argv for the jq call; the brief file is read by the builder | findings on stdin (`--slurpfile`); the reproduction block ≤ **48 KB**: whole items in order until the budget, then `- F<n> at <where>` per remaining item and `… +k more (recipes in the ledger)` | cut as described, never refused |
 | Rework cap question (`rework_cap_question`, `:146`) | 128 KB argv | findings on stdin; names at most 10 blockers then `… +k more` | cut |
 | FR-003 question | 2000-char question field | at most 10 blockers then `… +k more` | cut |
-| Guard and merge jq (Sketch 5, Approach 6) | 128 KB argv | `SO`, the reproductions and the changed files go in as files (`--slurpfile`/`--rawfile` from `$RUNDIR` temp files), never `--argjson` | — |
+| Guard and merge jq (Sketch 5, Approach 6) | 128 KB argv | `SO`, the reproductions and the changed files go in as files (`--slurpfile`/`--rawfile`), never `--argjson`; the temp folder is `$RUNDIR` in run mode and a launcher-private `mktemp -d "$LDF/.guard.XXXXXX"` on `--finish` (where `RUNDIR`, assigned at `:699`, is unset), removed on exit | — |
 
 ## Implementation Approach
 
@@ -147,7 +156,8 @@ CLI surface (all refusals before any write, non-zero exit, message names the val
    reproduction`. A review FAIL the **guard** writes (mode mismatch, `INCOMPLETE`, guard error, `STILL_REPRODUCES`,
    `UNCONFIRMED`) always goes through `confirm_fail_review` and its merge (Approach 7) — one path, never `[]` — and the
    base does not advance on a mismatch, `INCOMPLETE` or guard error (no `reviewed_head`, data model above), so the next
-   confirm round re-reviews every line since the last completed review.
+   confirm round re-reviews every line since the last completed review — or, when no blocker carries forward (the
+   merged findings are `[]`), the next round is `full review FAIL recorded no reproduction` (the safer outcome).
 2. **Compute the mode (read-only, before the claim).** `verify_mode_compute` runs in the verify prompt arm
    (`:547-554`), after `verify_rounds_check`: calls `ledger.sh verify-mode $ID`; on a `confirm <base>` candidate it
    runs, in the item's worktree — `$WORKTREE`, the path the arm itself checked (`:545-546`) and the run enters
@@ -272,7 +282,7 @@ verify_mode_compute() { # read-only: sets VMODE VREASON VBASE VCF; writes nothin
   [ "$VMODE" = confirm ] || return 0
   VBASE="$VREASON"; h="$(git -C "$WORKTREE" rev-parse HEAD)" || die "session-launch verify $ID: cannot read HEAD in $WORKTREE"
   git -C "$WORKTREE" merge-base --is-ancestor "$VBASE" "$h" 2>/dev/null || { vm_full "the last reviewed head ($VBASE) is not an ancestor of $h"; return 0; }
-  VCF="$(git -C "$WORKTREE" diff --name-only "$VBASE..$h")" || { vm_full "cannot compute the diff $VBASE..$h"; return 0; }
+  VCF="$(git -C "$WORKTREE" -c core.quotePath=false diff --name-only "$VBASE..$h")" || { vm_full "cannot compute the diff $VBASE..$h"; return 0; }
   [ "$(grep -c . <<<"$VCF")" -le 120 ] || { vm_full "more than 120 changed files"; return 0; }
   VREASON="rework since $VBASE"
 }
@@ -291,7 +301,13 @@ that reason and the full prompt is built instead (still before the claim).
 ```bash
 confirm_transcribe_guard() { # rewrites SO before the verdict loop; every jq reads files, never --argjson
   [ "${TESTS_ONLY:-0}" = 0 ] || return 0                  # round 3 change 1: no verifier ran — nothing to confirm, no review row (as today)
-  local m bad so="$RUNDIR/$ID.so.json"; printf '%s' "$SO" > "$so" || { SO="$(confirm_fail_review "confirm guard error: cannot write $so")"; return; }
+  local m bad tmp so
+  # round 4 change 2: $E was read at :232, BEFORE the claim; verify_mode_record appended this round's row after it — re-read
+  E="$("$LEDGER" show "$ID")" || { SO="$(confirm_fail_review "confirm guard error: cannot re-read the entry")"; return; }
+  # round 4 change 3: RUNDIR is unset on --finish (assigned at :699, after that branch)
+  tmp="${RUNDIR:-}"; [ -n "$tmp" ] || { tmp="$(mktemp -d "$LDF/.guard.XXXXXX")" && GUARD_TMP="$tmp"; } \
+    || { SO="$(confirm_fail_review "confirm guard error: no temp folder")"; return; }   # GUARD_TMP removed by the exit trap
+  so="$tmp/$ID.so.json"; printf '%s' "$SO" > "$so" || { SO="$(confirm_fail_review "confirm guard error: cannot write $so")"; return; }
   m="$(jq -r '.verify_rounds[-1].mode // "full"' <<<"$E")" || { SO="$(confirm_fail_review "confirm guard error: cannot read the recorded mode")"; return; }
   bad="$(jq -c --arg m "$m" 'if (.mode // "") != $m then ["launched \($m), reported \(.mode // "none")"] else [] end' "$so" 2>&1)" \
     || { SO="$(confirm_fail_review "confirm guard error: ${bad%%$'\n'*}")"; return; }
@@ -449,7 +465,16 @@ base read from the rework row's `head_sha` instead of `reviewed_head` (fixture: 
 1, fix at C → the next confirm's changed-file list is A..C, not B..C) · M36 `reviewed_head` recorded on a `broken`
 guard result (fixture: an `INCOMPLETE` + `STILL_REPRODUCES` round → findings merged, base unchanged, the next list
 still holds the unreviewed file) · M37 `record --reviewed-head` accepted from a worker / lane · M38 `crc_confirm_head`
-counts a `reviewed:` that appears inside a confirmation's output text.
+counts a `reviewed:` that appears inside a confirmation's output text · M39 the guard reads the stale `$E` (fixture: a
+run-mode transcription — stub worker returns a clean confirm outcome after a recorded full round → PASS with
+`verified_mode: confirm`; the mutant reports `launched full, reported confirm`) · M40 the guard's temp path taken from
+`$RUNDIR` on `--finish` (fixture: a lane `--finish` confirm round PASSes; a forced unwritable temp folder reports
+`confirm guard error`) · M8's target is the normalisation fixture: recorded output multi-line, the confirmation the
+same output in `⏎` form, the verifier says `FIXED`, the guard must say `STILL_REPRODUCES` (dropping `vm_norm` on either
+side turns it red).
+
+A path longer than 150 characters cannot be listed in `reviewed[]`, so such a round is `INCOMPLETE` and the next one
+`full` — safe; `docs/hooks.md` says so.
 
 Size-limit case (round 2 change 3): 12 findings at full recipe and output length, then 3 more rounds merged to the
 48 KB budget, through the verdict write, the brief (cut line present, jq never given `--argjson` > 128 KB), the confirm
