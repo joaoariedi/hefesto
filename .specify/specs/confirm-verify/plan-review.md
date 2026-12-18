@@ -18,3 +18,7 @@ decision: yes
 11. [DECISION] Fix-route items: (a) fix-route review FAILs keep today's rework without stored findings, next verify always full; or (b) keep D4 as specified. Reviewer recommends (a).
 
 ## Segment — person answer — 2026-12-17 — cap 3
+
+> **Owner decision 2026-12-18 (answered on a form):** until the Fable limit resets on 2026-12-21 09:00 UTC, the plan
+> reviewer may run on the Opus tier. Run plan review round 2 now with the reviewer on Opus, and record in the round's
+> heading that it ran on Opus because Fable was unavailable.
