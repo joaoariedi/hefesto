@@ -84,6 +84,14 @@ it is what caught the hand-bumped era:
 - **Behaviour change:** `git push --mirror` is refused with or without `-f` (it overwrites every remote branch).
 - **Behaviour change:** `rm -rf ./*` is now denied like `rm -rf .`, `./` and `*` (with the prefix, a person's
   interactive session may still run it); it was not caught before.
+- **A CI log is untrusted data by mechanism, not only by prose (HEF-82).** `pr-watch.sh failed-log` prints the
+  log's path, then the tail of the log stripped of HTML comments inside one per-call nonce block, as comment bodies
+  already were; the raw log stays on disk as evidence, and a log cut at an unclosed `<!--` gets a fixed note that
+  makes the check doubtful. `<pr>` and `--run` must be digits and `--tail` a positive integer (exit 2 otherwise).
+  A check's `name`/`url` in `checks` and every gh error line the helper relays are limited to a safe charset.
+  `strip_html_comments` now streams (a 200 000-line log: 98 s → 0.06 s on gawk) and `threads` keeps exiting 0 on
+  an unclosed comment. `/hefesto:hef.babysit` says the worker never opens the raw log and treats CI labels as
+  doubtful.
 
 ### Upgrading
 
