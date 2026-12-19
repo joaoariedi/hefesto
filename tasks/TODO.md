@@ -1231,3 +1231,32 @@ block as the person's call whatever is open ("the plan-review gate's block (its 
 - The same with `decision: yes`, with a clarification marker, or on a `vulnerability` item is refused and asked.
 - A free-text delegated answer is refused.
 - Each rule has a mutant that is caught, in a `*security*` test part.
+
+## HEF-85 — the suite in two tiers: behaviour checks fast, mutation checks on their own
+
+Owner decision 2026-12-16 (kind: improvement; first item of the week of 2026-12-21, before HEF-62). The full suite takes
+about 25 minutes locally, about 30–40 on Linux CI and 50–70 on macOS CI. Every builder, every verify and every CI run
+pays for all of it, even for a one-file change. Measured on a macOS CI run on 2026-12-16 (63.6 min, 292 sections): lines
+that name a mutant or a mutation took 37.7 min, 59% of the run. No single section dominates: the slowest (the
+single-lane driver end to end) took 7.2 min, and the 15 slowest together 49%.
+
+**Change:**
+- `tests/smoke.sh` runs the behaviour checks only. `tests/smoke.sh --mutants` runs the mutation checks. `--all` runs
+  both, as today. Every mutation check moves behind the flag; none is dropped.
+- A mutation check runs only when its own behaviour fixture passed in the same run, so a red behaviour check is never
+  hidden behind a wall of mutant noise.
+- `tests/smoke.sh --mutants --for <path>…` runs only the mutation checks that mutate the named hooks. Each mutation
+  check declares the hook it mutates (it already names it in its `sed` target), and the selection reads that.
+- CI runs the two tiers as parallel jobs on both platforms, both required. Nothing is checked less often than today.
+- The verify stage and the orchestrator's own checks run the behaviour tier plus `--mutants --for` the hooks the
+  branch changed. The builder's in-session run does the same.
+- `docs/` and the test-writing guidance say where a new mutation check goes and how it names its hook.
+
+**Done when:**
+- The behaviour tier finishes in under half of today's time on the same machine, with every behaviour check still
+  present (the count of ok lines outside mutation checks is unchanged).
+- `--mutants` runs every mutation check that `--all` ran before the split (the same count).
+- `--mutants --for hooks/pr-watch.sh` runs only pr-watch's mutants.
+- A mutation check whose behaviour fixture failed is reported as not run, not as a survivor.
+- CI on a PR shows the two tiers as separate required jobs.
+- Each rule has a mutant that is caught.
