@@ -489,3 +489,5 @@ outcome (accepted for verify; a 33 KB outcome still refused for implement).
 4. Add `hooks/session-launch-confirm.sh` and the launcher one-liners (compute before the claim, record after it;
    re-count after each); then the review command, the confirm report shape, `crc_confirm_check`, the fixture updates
    (T-FX), the size-limit case and the eval.
+
+## Reviewed 2026-12-19 — approved by the person

@@ -228,3 +228,10 @@ the command and the output that showed it; a blocker without one is refused when
 - D6/FR-010: the recorded and the confirmed output are both `review-repro.sh`'s whole output after `exit:`, in one
   normalised form (newlines as `⏎`, cut at 600), `exit` the bare number; both sides normalised before the
   identical-output comparison.
+
+### Session 2026-12-19 (plan review at the cap — owner decision on a form)
+
+- Q: Plan review reached its cap after round 4. Approve the plan as revised (round 4's applied changes included), run
+  another review round, or block?
+  → A: The plan is **approved as revised**, round 4's applied changes included, with no further review round. Plan
+  review is closed; tasks.md is written next.

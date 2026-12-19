@@ -50,3 +50,5 @@ decision: no
 2. Guard reads a fresh entry in run mode: $E is read at session-launch.sh:232 before the claim and transcribe never re-reads it, so .verify_rounds[-1] is the previous round's row (every run-mode confirm round would fail "launched full, reported confirm"); re-read the entry at the guard's start (and for vm_findings_since_full) or reset E after verify_mode_record; run-mode transcription fixture (clean confirm after a recorded full round → PASS, verified_mode confirm) and a stale-$E mutant.
 3. Guard temp folder on every path: $RUNDIR in run mode; on --finish a launcher-private mktemp file in $LDF removed on exit ($RUNDIR is unset there, assigned at :699 after the --finish branch); fix the budget-table row; --finish confirm fixture that passes, and one where a bad temp path reports `confirm guard error`.
 Nits: Approach 1 — after INCOMPLETE/mismatch/guard error with no blocker carried, merged findings are [] so the next round is full (say so); `git diff --name-only -z` or core.quotePath=false; document that a path over 150 chars makes the round INCOMPLETE → full.
+
+## Segment — person answer — 2026-12-19 — cap 3
