@@ -106,3 +106,13 @@
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
+
+## Orchestrator note (2026-12-21, before verify): the lizard delta
+
+- [ ] T020 [FR-001] Bring the changed test files back under the delta gate (`lizard -C 10 -L 50 -w`, compared with
+  `origin/dev`; rules/code-quality.md). Real new excesses: `tests/smoke-publish-commit.sh` `pc_off` (57 lines),
+  `tests/smoke-tiers-selftest.sh` `st_run` (55 lines) and `c_real_entry` (CCN 11), `tests/smoke-tiers.sh`
+  `tiers_parse` (CCN 11) and `mut_close_here` (52 lines) — split each, behaviour unchanged. Misparses to fix by
+  rewording: lizard reads `rw_vres` (`tests/smoke-rework.sh:84`) as 314 lines and `bad` (`tests/smoke-tiers.sh:74`)
+  as 74 — an apostrophe in a comment or an unbalanced quote nearby skews its parse (known trap); reword until lizard
+  reports the real size. Then rerun the behaviour tier and the tier self-test.
