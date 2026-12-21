@@ -176,8 +176,9 @@ review_verdict_write() { # $1 verdict, $2 evidence[, $3 synth] → the review ro
   HEFESTO_LAUNCHER=1 "$LEDGER" verdict "$ID" --gate review --verdict FAIL --by "$NAME" --evidence "$2" --findings-refused >/dev/null
 }
 
-findings_file_write() { # [$1 synth] → <ledger dir>/<id>.findings.json: the outcome's findings[] ([] for a synthesized FAIL)
-  local f; f="$("$LEDGER" dir)/$ID.findings.json" || return 1
+findings_file_write() { # [$1 synth] → <ledger dir>/<id>.findings: the outcome's findings[] ([] for a synthesized FAIL). Never
+  # *.json (review round 2, R3): list, next, metrics and claim's busy check read every top-level *.json as an entry
+  local f; f="$("$LEDGER" dir)/$ID.findings" || return 1
   rm -f -- "$f" || return 1
   if [ -n "${1:-}" ]; then (set -C; printf '[]\n' > "$f"); else (set -C; jq -c '.findings // []' <<<"$SO" > "$f"); fi || return 1
   printf '%s\n' "$f"
@@ -192,13 +193,16 @@ findings_refused_block() { # FR-003: blocked on verdict with a question naming t
   rm -f -- "$q" || return 1
   { printf '# %s — the verify review FAILed and its findings were refused\n\n' "$ID"
     printf 'ledger.sh verdict refused the review FAIL'"'"'s findings: %s\n' "${VREFUSED_WHY:-see the launcher output}"
-    printf 'Blockers without a reproduction (a non-empty recipe, exit and output): %s\n\n' "${names:-none named — the refusal above says why}"
+    printf 'Blockers without a reproduction (a non-empty recipe, exit and output): %s\n\n' "${names:-none listed in findings[] — the refusal above says how many were reported}"
     printf 'The review FAIL is recorded without findings: no rework was routed and no head is verified. A person decides: another round (ledger.sh rework %s --past-cap --by <name>) or re-verify (ledger.sh unblock %s).\n' "$ID" "$ID"
   } | sed 's/<!--/<!-\\-/g' | (set -C; cat > "$q") || return 1
   "$LEDGER" block "$ID" --kind verdict --question "$q" >/dev/null
 }
 
 confirm_transcribe_guard() { # Sketch 5 (FR-010, FR-011): before the verdict loop — rewrites SO; VGUARD clean|blockers|broken
+  # review round 2, R6: whether the worker's OWN review verdict stood is read here, before the guard writes a review FAIL
+  # into SO — no PASS/FAIL review verdict of its own (none, or SKIPPED) is a synthesized one: no reviewed_head (D7)
+  jq -e '[.verdicts[]? | select(.gate == "review" and (.verdict == "PASS" or .verdict == "FAIL"))] | length > 0' <<<"$SO" >/dev/null 2>&1 || VSYNTH=1
   [ "${TESTS_ONLY:-0}" = 0 ] || return 0   # round 3 change 1: a tier-1 FAIL ran no verifier — nothing to confirm, no review row
   local d tmp
   VGUARD=broken; GUARD_TMP=""

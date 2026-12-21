@@ -319,10 +319,62 @@ cv_c_121 || { bad "F11: 121 changed files launch full naming the 120-file budget
 cv_try session-launch-confirm.sh '/more than \$VM_FILES_BUDGET changed files/d' "F11 the 120-file budget dropped, yet 121 files went full (confirm-verify/FR-007)" cv_c_121
 [ "$x_fail" -eq 0 ] && ok "review round 1: the launcher writes both check files in the git dir after the claim (a stale link replaced, a dry run none) and names them, code-review-check approves on them; 33 reproductions go full, 32 confirm; a broken full round keeps F1; a 151-character path goes full, 150 and 120 two-byte characters confirm; a 593 + marker cut equals a hard 600 cut, the schema caps output at 610; 121 changed files go full; each guard's mutant caught (confirm-verify/FR-004 confirm-verify/FR-007 confirm-verify/FR-008 confirm-verify/FR-010)"
 
+# --- review round 2: R3 no *.json beside the entries, R6 the worker's own review verdict, R8 [] beside a total, R9a the
+# same exit with another output ------------------------------------------------------------------------------------------
+head_ "Confirm-verify: review round 2 through the launcher — the findings file is no ledger entry; a review the worker never gave records no reviewed head; [] beside a total blocks (confirm-verify FR-002 FR-003 FR-010 D7)"
+x_fail=0; cv_cfg '{}'
+cv_wrap() { # a scratch hooks copy whose ledger.sh, before each verdict, logs the ledger folder's listing and whether `list` parses
+  local l="$REPO/hooks/ledger.sh"; cv_mkmut; rm -f "$cv_t/mut/ledger.sh"; : > "$cv_t/ls.log"
+  printf '#!/bin/bash\nif [ "$1" = verdict ]; then ls -a "$(bash %q dir)" >> %q; bash %q list >/dev/null 2>&1 || echo LIST-FAILED >> %q; fi\nexec bash %q "$@"\n' \
+    "$l" "$cv_t/ls.log" "$l" "$cv_t/ls.log" "$l" > "$cv_t/mut/ledger.sh" && chmod +x "$cv_t/mut/ledger.sh"
+}
+cv_c_r3() { # $1 a findings JSON — a review FAIL written through the wrapper: the findings file was there, no *.json but entries, list parsed
+  cv_id CV-J; cv_wt "$CV_ID" >/dev/null; cv_entry "$CV_ID" '.verdicts = []'
+  cv_fso '.verdicts[1] = {gate: "review", verdict: "FAIL", evidence: "B"} | .findings = $f | .findings_total = ($f | length)' --argjson f "$1"
+  cv_sl verify "$CV_ID" >/dev/null 2>&1
+  grep -qxF "$CV_ID.findings" "$cv_t/ls.log" && ! grep -qF LIST-FAILED "$cv_t/ls.log" && ! grep -qE '\..*\.json$' "$cv_t/ls.log" && [ ! -e "$cv_ld/$CV_ID.findings" ]
+}
+cv_r3dash='[{"id": "F1", "where": "a.sh:1", "recipe": "r", "exit": "-", "output": "reproduction unavailable"}]'
+cv_wrap; cv_c_r3 "$(cv_fs 1)" && cv_j "$CV_ID" '.phase == "implement"' \
+  || { bad "R3: while an accepted review FAIL's findings are written, the ledger folder holds no *.json but entries and list parses (confirm-verify/FR-002) — got: $(tr '\n' ' ' < "$cv_t/ls.log" | head -c 300)"; x_fail=1; }
+cv_wrap; cv_c_r3 "$cv_r3dash" && cv_j "$CV_ID" '.blocked_on.kind == "verdict"' \
+  || { bad "R3: while a refused review FAIL's findings are written, the ledger folder holds no *.json but entries and list parses (confirm-verify/FR-003) — got: $(tr '\n' ' ' < "$cv_t/ls.log" | head -c 300)"; x_fail=1; }
+cv_wrap; cv_mut_add session-launch-confirm.sh 's/\$ID.findings" || return 1/$ID.findings.json" || return 1/' \
+  && { cv_c_r3 "$(cv_fs 1)" && cv_survived "R3 the findings file named *.json again, yet no *.json beside the entries (confirm-verify/FR-002)"; }; cv_unmut
+cv_unmut
+# R6 (a): a confirm round whose worker gave no review verdict (or SKIPPED) and whose guard finds UNCONFIRMED — the review FAIL
+# is the guard's, not the worker's: no reviewed_head, the base stays
+cv_c_r6a() { cv_crun "$(cv_fs 2)" ".confirmations = [.confirmations[0]] | $1"
+  cv_rvj "$CV_ID" '.verdict == "FAIL" and (.evidence | contains("UNCONFIRMED F2"))' && cv_j "$CV_ID" '.verify_rounds[-1] | .mode == "confirm" and (has("reviewed_head") | not)'; }
+cv_c_r6n() { cv_c_r6a '.verdicts |= map(select(.gate != "review"))'; }
+cv_c_r6s() { cv_c_r6a '.verdicts |= map(if .gate == "review" then .verdict = "SKIPPED" else . end)'; }
+# R6 (b): a full round whose worker gave no review verdict — the synthesized FAIL records no reviewed_head
+cv_c_r6b() { cv_id CV-Y; cv_wt "$CV_ID" >/dev/null; cv_entry "$CV_ID" '.verdicts = []'; cv_fso '.verdicts |= map(select(.gate != "review"))'
+  cv_sl verify "$CV_ID" >/dev/null 2>&1
+  cv_rvj "$CV_ID" '.verdict == "FAIL" and .evidence == "no review verdict was reported" and .findings == []' && cv_j "$CV_ID" '.verify_rounds[-1] | .mode == "full" and (has("reviewed_head") | not)'; }
+for cv_c in cv_c_r6n cv_c_r6s cv_c_r6b; do "$cv_c" || { bad "R6 $cv_c: no review verdict of the worker's own → no reviewed_head (confirm-verify/FR-010 D7) — got: $(cv_rv "$CV_ID" | head -c 200) / $(jq -c '.verify_rounds[-1]' "$cv_ld/$CV_ID.json")"; x_fail=1; }; done
+cv_try session-launch-confirm.sh '/<<<"\$SO" >\/dev\/null 2>&1 || VSYNTH=1$/d' "R6 the worker's own review verdict no longer read before the guard, yet no reviewed_head (confirm-verify/D7 confirm-verify/FR-010)" cv_c_r6n
+cv_try session-launch-confirm.sh '/<<<"\$SO" >\/dev\/null 2>&1 || VSYNTH=1$/d' "R6 a SKIPPED review read as the worker's, yet no reviewed_head (confirm-verify/D7 confirm-verify/FR-010)" cv_c_r6s
+cv_try session-launch-confirm.sh 's/ && \[ "\$VSYNTH" = 0 \]//' "R6 the VSYNTH check dropped, yet the synthesized FAIL recorded no reviewed_head (confirm-verify/D7)" cv_c_r6b
+# R8: the worker's review FAIL with findings [] and findings_total 3 → refused, blocked on verdict naming the count, no rework
+cv_c_r8() { cv_id CV-Z; cv_wt "$CV_ID" >/dev/null; cv_entry "$CV_ID" '.verdicts = []'
+  cv_fso '.verdicts[1] = {gate: "review", verdict: "FAIL", evidence: "BLOCKING 3"} | .findings = [] | .findings_total = 3'; cv_sl verify "$CV_ID" >/dev/null 2>&1
+  cv_rvj "$CV_ID" '.verdict == "FAIL" and has("findings") == false' && cv_j "$CV_ID" '.blocked_on.kind == "verdict" and (.reworks // []) == []' \
+    && grep -qF '3 blockers reported, none with a reproduction' "$(jq -r '.blocked_on.question_path // "/nonexistent"' "$cv_ld/$CV_ID.json")"; }
+cv_c_r8 || { bad "R8: a review FAIL of 3 blockers with findings [] blocks on verdict naming '3 blockers reported, none with a reproduction', no rework (confirm-verify/FR-003) — got: $(jq -c '{blocked_on, reworks}' "$cv_ld/$CV_ID.json")"; x_fail=1; }
+cv_try ledger-verify-mode.sh '/none with a reproduction/s/|| die/|| true/' "R8 [] beside a positive total accepted, yet the round blocked (confirm-verify/FR-003)" cv_c_r8
+# R9 (a): the same exit with another output is no identical output — FIXED stands
+cv_c_r9() { cv_crun '[{"id": "F1", "where": "r.sh:2", "recipe": "bash t.sh cnt", "exit": "0", "output": "count: 0"}]' '.confirmations[0] += {exit: "0", output: "count: 3"}'
+  cv_j "$CV_ID" '.phase == "pr" and ([.verdicts[] | select(.gate == "review")][-1].verdict == "PASS")'; }
+cv_c_r9 || { bad "R9: recorded exit 0 'count: 0', confirmed exit 0 'count: 3' FIXED → not STILL_REPRODUCES, the round passes (confirm-verify/FR-010) — got: $(cv_rv "$CV_ID" | head -c 300)"; x_fail=1; }
+cv_try session-launch-confirm.sh 's/(\$c.exit | vm_exit) == (\$x.exit | vm_exit) and/($c.exit | vm_exit) == ($x.exit | vm_exit) or/' "R9 the identical-output floor's 'and' made 'or', yet the same exit with another output passed (confirm-verify/FR-010)" cv_c_r9
+[ "$x_fail" -eq 0 ] && ok "review round 2 through the launcher: the findings file (<id>.findings) is never *.json — list parses while it exists, accepted or refused; a confirm round with no review verdict of the worker's own (none, SKIPPED) and a guard finding records no reviewed_head, nor does a synthesized FAIL; [] beside 3 blockers blocks on verdict naming them; the same exit with another output is FIXED; each mutant caught (confirm-verify/FR-002 confirm-verify/FR-003 confirm-verify/FR-010)"
+
 # --- cleanup: part 18c's fixture and this part's, their ledgers, run folders, the lane records ---------------------------
 rm -f "$HOME"/.cache/hefesto/sessions/sid-cv-*-0001.json
 rm -rf -- "${XDG_CACHE_HOME:-$HOME/.cache}/hefesto/runs/$(printf '%s' "$cv_ld" | cksum | cut -d' ' -f1)" "${cv_ld:?}" "${cv_xld:?}" "${cv_t:?}"
 unset -f cv cvl cvn cvw cvs cv_lane cvlb cvlo cv_sl cv_vm cv_mut cv_mkmut cv_mut_add cv_unmut cv_case cv_vmmut cv_vmis cv_step cv_want cv_ff cv_entry cv_wt \
   cv_id cv_sha cv_add cv_fs cv_fso cv_cso cv_ires cv_cfx cv_rv cv_rvj cv_try cv_crun cv_c_still cv_c_ident cv_c_missing cv_c_clean cv_c_m10a cv_c_m10b \
   cv_c_rev cv_c_err cv_c_broken cv_c_refused cv_c_busy cv_c_anc cv_c_ext cv_c_t1 cv_c_t1b cv_lp cv_lf cv_c_lclean cv_c_lmis cv_fbig cv_bud \
-  cv_fx cv_f1s cv_f1r cv_f1n cv_try1 cv_gd cv_c_files cv_fo cv_c_many cv_c_33 cv_c_bfull cv_c_long cv_c_151 cv_c_cut cv_c_121
+  cv_fx cv_f1s cv_f1r cv_f1n cv_try1 cv_gd cv_c_files cv_fo cv_c_many cv_c_33 cv_c_bfull cv_c_long cv_c_151 cv_c_cut cv_c_121 \
+  cv_r2m cv_r4 cv_r4a cv_r4b cv_r4c cv_r4d cv_r7 cv_wrap cv_c_r3 cv_c_r6a cv_c_r6n cv_c_r6s cv_c_r6b cv_c_r8 cv_c_r9

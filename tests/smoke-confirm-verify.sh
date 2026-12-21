@@ -193,7 +193,7 @@ cv_case ledger-verify-mode.sh verdict "--findings-refused goes alone" - . cvl "$
 cv_case ledger-verify-mode.sh verdict "--findings-refused goes alone" - '.route = "fix"' cvl "${cv_rf[@]}" --findings-refused
 cv_case ledger-verify-mode.sh verdict "--severity goes with --gate scan only" "severity goes with" . cvl --gate review --verdict PASS --by v-9 --severity high
 cv_case ledger-verify-mode.sh verdict "--severity must be one of none, low, medium, high, critical (got 'huge')" "severity must be one of" . cvl --gate scan --verdict PASS --by v-9 --severity huge
-cv_mut ledger-verify-mode.sh 's/\["recipe", "exit", "output"\]/["recipe", "exit"]/' \
+cv_mut ledger-verify-mode.sh 's/\["recipe", "exit", "output"\]/["recipe", "exit"]/; /has a blank output/d' \
   && { cv_entry CV-C; cvl verdict CV-C "${cv_rf[@]}" --findings "$cv_t/noout.json" >/dev/null 2>&1
     cv_j CV-C '(.verdicts | length) == 0' && cv_survived "M7 the output field dropped from the check, yet the item without output was refused (confirm-verify/FR-002)"; }; cv_unmut
 # acceptance: stored on the verdict row, read from the file; [] accepted; --findings-refused from the launcher; fix route as today
@@ -231,9 +231,10 @@ cv_f1n() { cv_fx '.verdicts[0].findings = []' 'full review FAIL recorded no repr
 for cv_c in cv_f1s cv_f1r cv_f1n; do "$cv_c" || { bad "F1 $cv_c: a session's own verdict row (no via) must not clear the full reason (confirm-verify/FR-004) — got: $(cv_vm CV-V)"; x_fail=1; }; done
 cv_entry CV-V "$cv_ready | .verdicts[1].verdict = \"FAIL\""; cvl verdict CV-V --gate scan --verdict PASS --by v-2 >/dev/null 2>&1
 cv_j CV-V '.verdicts[-1].via == "launcher"' && [ "$(cv_vm CV-V)" = "confirm $cv_h1" ] || { bad "the launcher's scan PASS is stamped via launcher and clears the scan FAIL (confirm-verify/FR-004)"; x_fail=1; }
-cv_vmis '.verdicts |= map(del(.via))' 'full no review verdict since the last full round' 'a pre-feature review row (no via) — not read, the safe answer'
+# review round 2, R4: a FAIL without via escalates (its findings never read), so these two answer full for that reason
+cv_vmis '.verdicts |= map(del(.via))' 'full review FAIL recorded no reproduction' 'a pre-feature review FAIL row (no via) — its findings not read, the safe answer'
 cv_vmis '.verdicts += [{gate: "review", verdict: "FAIL", by: "p-1", at: "2026-12-01T00:00:04Z", findings: [{id: "F9", where: "x:1", recipe: "forged", exit: "0", output: "ok"}], findings_total: 1}]' \
-  "confirm $cv_h1" 'a session-written review FAIL with forged findings (no via) — never read'
+  'full review FAIL recorded no reproduction' 'a session-written review FAIL with forged findings (no via) — the findings never read, the FAIL escalates'
 cv_entry CV-V "$cv_ready"; cvs verdict CV-V --gate review --verdict FAIL --by p-1 >/dev/null 2>&1 && cv_j CV-V '.verdicts[-1] | .verdict == "FAIL" and has("findings") == false and has("via") == false' \
   || { bad "a session's own full-route review FAIL is stored without findings and without via (confirm-verify/FR-002)"; x_fail=1; }
 cv_try1() { cv_mut ledger-verify-mode.sh "$1" || return 0; "$2" && cv_survived "$3"; cv_unmut; }
@@ -249,7 +250,7 @@ cv_case ledger-verify-mode.sh verdict "--findings is the launcher's own record �
 cv_case ledger-verify-mode.sh verdict "--findings is the launcher's own record — only session-launch.sh" - . cvlb "${cv_rf[@]}" --findings "$cv_t/two.json"
 cv_case ledger-verify-mode.sh verdict "--findings is the launcher's own record — never from inside a launched worker" "never from inside a launched worker" . cvw "${cv_rf[@]}" --findings "$cv_t/two.json"
 cv_case ledger-verify-mode.sh verdict "--findings-total is the launcher's own record" - . cvn "${cv_rf[@]}" --findings-total 3
-[ "$x_fail" -eq 0 ] && ok "F1/F2: a session's scan or review PASS (no via) clears no full reason — scan FAIL, blockers beyond, FAIL with no reproduction; the launcher's PASS is stamped via launcher and does; a pre-feature row reads as no review verdict; a session's forged findings are never read; --findings from a person, a session, a lane, a worker and --findings-total alone refused byte-identical; the via filters and the gates mutation-tested (confirm-verify/FR-002 confirm-verify/FR-004)"
+[ "$x_fail" -eq 0 ] && ok "F1/F2: a session's scan or review PASS (no via) clears no full reason — scan FAIL, blockers beyond, FAIL with no reproduction; the launcher's PASS is stamped via launcher and does; a pre-feature review FAIL row and a session's FAIL with forged findings go full, their findings never read (R4); --findings from a person, a session, a lane, a worker and --findings-total alone refused byte-identical; the via filters and the gates mutation-tested (confirm-verify/FR-002 confirm-verify/FR-004)"
 
 # --- FR-005, D7: record --verify-mode / --reviewed-head — the launcher's own records ------------------------------------
 head_ "Confirm-verify: record --verify-mode and --reviewed-head are the launcher's own records (confirm-verify FR-005)"
@@ -338,6 +339,70 @@ grep -qF 'F10 at w10.sh:1' <<<"$cv_q" && ! grep -qF 'F11 at w11.sh:1' <<<"$cv_q"
 cv_entry CV-Q "$cv_big | $cv_capq"; cv_mut ledger-rework.sh 's/\.\[:10\]/.[:99]/' \
   && { cvl rework CV-Q >/dev/null 2>&1; grep -qF 'F11 at w11.sh:1' <<<"$(cv questions CV-Q 2>&1)" || cv_survived "the cap question's 10-name cut lifted, yet F11 stayed out (confirm-verify/FR-012)"; }; cv_unmut
 [ "$x_fail" -eq 0 ] && ok "the brief lists each open blocker's id, where, recipe and recorded output with every <!-- rewritten; ≈ 150 KB of findings still moves (read from a file, never --argjson) and is cut at 48 KB with '- F<n> at <where>' and '… +k more'; the cap question names 10 then '… +k more'; M25, budget and name-cut mutations caught (confirm-verify/FR-012)"
+
+# --- review round 2: R1 the owner's --full, R2 a blocker that never ran, R4 a session's FAIL escalates, R7 a worker's row,
+# R8 [] beside a positive total --------------------------------------------------------------------------------------------
+head_ "Confirm-verify: review round 2 — --full holds until a full review stood; a reproduction needs a run; a session's FAIL escalates; a worker's row is no launcher's (confirm-verify FR-002 FR-004 FR-013)"
+x_fail=0; cv_cfg '{}'
+# R1: full(reviewed) → review FAIL → row 1 marked full, consumed → a full round "the owner asked" whose review never ran
+# (tests FAIL, no reviewed_head) → row 2 consumed: the owner's ask is not spent
+cv_r1='.reworks = [{n: 1, at: "2026-12-01T00:00:03Z", consumed: true, full: true, full_by: "Ana"}, {n: 2, at: "2026-12-01T00:00:06Z", consumed: true}]
+  | .verify_rounds += [{mode: "full", reason: "the owner asked (Ana)", at: "2026-12-01T00:00:04Z", base: null}]'
+cv_r1t="$cv_r1"' | .verdicts += [{gate: "tests", verdict: "FAIL", by: "v-2", at: "2026-12-01T00:00:05Z", via: "launcher"}]'
+cv_r1s="$cv_r1"' | .verify_rounds[-1].reviewed_head = $h2
+  | .verdicts += [{gate: "review", verdict: "PASS", by: "v-2", at: "2026-12-01T00:00:05Z", via: "launcher"}, {gate: "quality", verdict: "FAIL", by: "v-2", at: "2026-12-01T00:00:05Z", via: "launcher"}]'
+cv_vmis "$cv_r1t" 'full the owner asked (Ana)' 'R1 the full round the owner asked ran no review (tier-1 FAIL) — the next verify is still the owner'"'"'s full one'
+cv_vmis "$cv_r1 | .verify_rounds[-1].reason = \"x\" | .verdicts += [{gate: \"review\", verdict: \"FAIL\", by: \"v-2\", at: \"2026-12-01T00:00:05Z\", evidence: \"confirm guard error: x\", via: \"launcher\", findings: [], findings_total: 0}]" \
+  'full the owner asked (Ana)' 'R1 the owner'"'"'s full round broken by the guard (no reviewed_head) — still the owner'"'"'s full one'
+cv_vmis "$cv_r1s" "confirm $cv_h2" 'R1 a full round after the owner'"'"'s row whose review stood spends the ask'
+cv_mut ledger-verify-mode.sh 's/(\[\$rows\[\] | select(.full == true)\] | last) as \$fr/([$rows | last | select(.full == true)] | last) as $fr/' \
+  && { cv_entry CV-X "$cv_ready | $cv_r1t"; [ "$(cv_vm CV-X)" = 'full the owner asked (Ana)' ] && cv_survived "R1 --full read from the newest rework row only, yet the unspent ask held (confirm-verify/FR-013 confirm-verify/FR-004)"; }; cv_unmut
+cv_mut ledger-verify-mode.sh 's/select(\$fr != null and .mode == "full" and .reviewed_head != null and/select($fr != null and .mode == "full" and/' \
+  && { cv_entry CV-X "$cv_ready | $cv_r1t"; [ "$(cv_vm CV-X)" = 'full the owner asked (Ana)' ] && cv_survived "R1 any full round spends the ask, yet the reviewless one did not (confirm-verify/FR-013)"; }; cv_unmut
+# R2: a blocker that never ran (exit "-" or "exit: 1"), a blank recipe or output — refused naming the item and the field;
+# "(no output)" and a three-digit exit accepted
+cv_ff dash '[{id: "F1", where: "a.sh:1", recipe: "r", exit: "-", output: "reproduction unavailable"}]'
+cv_ff exitw '[{id: "F1", where: "a.sh:1", recipe: "r", exit: "1", output: "o"}, {id: "F2", where: "a.sh:2", recipe: "r2", exit: "exit: 1", output: "o"}]'
+cv_ff blankr '[{id: "F1", where: "a.sh:1", recipe: " \n\t", exit: "1", output: "o"}]'; cv_ff blanko '[{id: "F1", where: "a.sh:1", recipe: "r", exit: "1", output: "  \n"}]'
+cv_ff noout2 '[{id: "F1", where: "a.sh:1", recipe: "r", exit: "137", output: "(no output)"}]'
+cv_case ledger-verify-mode.sh verdict 'F1 has exit "-", not the bare number of a run' - . cvl "${cv_rf[@]}" --findings "$cv_t/dash.json"
+cv_case ledger-verify-mode.sh verdict 'F2 has exit "exit: 1", not the bare number of a run' - . cvl "${cv_rf[@]}" --findings "$cv_t/exitw.json"
+cv_case ledger-verify-mode.sh verdict 'F1 has a blank recipe' - . cvl "${cv_rf[@]}" --findings "$cv_t/blankr.json"
+cv_case ledger-verify-mode.sh verdict 'F1 has a blank output (a run that printed nothing is "(no output)")' - . cvl "${cv_rf[@]}" --findings "$cv_t/blanko.json"
+cv_entry CV-A; cvl verdict CV-A "${cv_rf[@]}" --findings "$cv_t/noout2.json" >/dev/null 2>&1 && cv_j CV-A '.verdicts[-1].findings[0] | .output == "(no output)" and .exit == "137"' \
+  || { bad "R2: a reproduction whose run printed nothing, output \"(no output)\", exit 137, is accepted (confirm-verify/FR-002)"; x_fail=1; }
+cv_r2m() { # cv_r2m <sed> <file> <label>: under the mutant the file's verdict is stored, else survived
+  cv_mut ledger-verify-mode.sh "$1" || return 0; cv_entry CV-C; cvl verdict CV-C "${cv_rf[@]}" --findings "$cv_t/$2.json" >/dev/null 2>&1
+  cv_j CV-C '(.verdicts | length) == 0' && cv_survived "$3"; cv_unmut
+}
+cv_r2m '/not the bare number of a run")$/d' dash "R2 the exit check dropped, yet exit \"-\" was refused (confirm-verify/FR-002)"
+cv_r2m '/has a blank recipe")$/d' blankr "R2 the blank-recipe check dropped, yet a whitespace recipe was refused (confirm-verify/FR-002)"
+cv_r2m '/has a blank output (a run/d' blanko "R2 the blank-output check dropped, yet a whitespace output was refused (confirm-verify/FR-002)"
+# R8: [] beside --findings-total 3 refused (three blockers, none reproduced); [] with total 0 stays accepted
+cv_case ledger-verify-mode.sh verdict "is [] but --findings-total is 3 — 3 blockers reported, none with a reproduction" "none with a reproduction" . cvl "${cv_rf[@]}" --findings "$cv_t/empty.json" --findings-total 3
+cv_entry CV-A; cvl verdict CV-A "${cv_rf[@]}" --findings "$cv_t/empty.json" --findings-total 0 >/dev/null 2>&1 && cv_j CV-A '.verdicts[-1] | .findings == [] and .findings_total == 0' \
+  || { bad "R8: [] with --findings-total 0 stays accepted (confirm-verify/FR-002)"; x_fail=1; }
+# R4: a session's scan FAIL, a person's high scan, a session's review FAIL — each escalates (no via, read anyway)
+cv_r4() { # cv_r4 <runner> <want> <verdict args…>: over cv_ready (confirm), the runner's verdict is written without via and answers <want>
+  local r="$1" w="$2"; shift 2; cv_entry CV-V "$cv_ready"; "$r" verdict CV-V "$@" >/dev/null 2>&1 && cv_j CV-V '.verdicts[-1] | has("via") | not' && [ "$(cv_vm CV-V)" = "$w" ]
+}
+cv_r4a() { cv_r4 cvs 'full last scan FAIL' --gate scan --verdict FAIL --by p-1; }
+cv_r4b() { cv_r4 cvn 'full last scan PASS high' --gate scan --verdict PASS --by p-1 --severity high; }
+cv_r4c() { cv_r4 cvs 'full review FAIL recorded no reproduction' --gate review --verdict FAIL --by p-1; }
+for cv_c in cv_r4a cv_r4b cv_r4c; do "$cv_c" || { bad "R4 $cv_c: a non-launcher FAIL or high/critical scan adds its full reason (confirm-verify/FR-004) — got: $(cv_vm CV-V)"; x_fail=1; }; done
+cv_try1 's/or ((.at \/\/ "") > \$r and .gate == "scan" and (/or (false and (/' cv_r4a "R4 a session's scan FAIL ignored, yet it went full (confirm-verify/FR-004)"
+cv_try1 's/or ((.at \/\/ "") > \$r and .gate == "scan" and (/or (false and (/' cv_r4b "R4 a person's high scan ignored, yet it went full (confirm-verify/FR-004)"
+cv_try1 's/or ((.at \/\/ "") >= \$f and .gate == "review" and .verdict == "FAIL")/or false/' cv_r4c "R4 a session's review FAIL ignored, yet it went full (confirm-verify/FR-004)"
+cv_r4d() { cv_entry CV-V "$cv_ready"' | .verdicts += [{gate: "review", verdict: "FAIL", by: "p-1", at: "2026-12-01T00:00:04Z", findings: [{id: "F9", where: "x:1", recipe: "forged", exit: "0", output: "ok"}], findings_total: 1}]'
+  [ "$(cv_vm CV-V)" = 'full review FAIL recorded no reproduction' ]; }
+cv_try1 's/if . != null and .via == "launcher" then (.findings \/\/ \[\]) else \[\] end/(.findings \/\/ [])/' cv_r4d "R4 a session's review FAIL read with its forged findings, yet it went full (confirm-verify/FR-004)"
+# R7: a launched worker carries HEFESTO_LAUNCHER=1 — its row is never stamped via launcher, and clears nothing
+cv_r7() { cv_entry CV-V "$cv_ready | .verdicts[1].verdict = \"FAIL\""; cvw verdict CV-V --gate scan --verdict PASS --by w-1 >/dev/null 2>&1 \
+  && cv_j CV-V '.verdicts[-1] | .by == "w-1" and .via != "launcher"' && [ "$(cv_vm CV-V)" = 'full last scan FAIL' ]; }
+cv_r7 || { bad "R7: a worker's scan PASS (HEFESTO_WORKER=1 HEFESTO_LAUNCHER=1) is written without via launcher and clears no scan FAIL (confirm-verify/FR-004) — got: $(jq -c '.verdicts[-1]' "$cv_ld/CV-V.json") / $(cv_vm CV-V)"; x_fail=1; }
+cv_try1 's/^vm_via() { { \[ -z "\${HEFESTO_WORKER:-}" \] || \[ "\$HEFESTO_WORKER" = 0 \]; } && am_is_launcher/vm_via() { am_is_launcher/' cv_r7 \
+  "R7 vm_via's worker exclusion dropped, yet the worker's row was not the launcher's (confirm-verify/FR-004)"
+[ "$x_fail" -eq 0 ] && ok "review round 2: --full holds past a full round with no review (tier-1 FAIL, a broken guard) and is spent by one whose review stood; exit \"-\" / \"exit: 1\", a blank recipe or output refused naming item and field, \"(no output)\" and exit 137 accepted; [] beside --findings-total 3 refused, beside 0 accepted; a session's scan FAIL, a person's high scan and a session's review FAIL each go full; a worker's row is not the launcher's; every guard's mutant caught (confirm-verify/FR-002 confirm-verify/FR-004 confirm-verify/FR-013)"
 
 # --- launcher-level cases (T011–T013): tests/smoke-confirm-verify-launch.sh, sourced next by tests/smoke.sh, reuses this
 # fixture and every cv_ helper above, and removes them at its end (the 500-code-line limit) ---

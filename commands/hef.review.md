@@ -228,7 +228,8 @@ order, at most 12 — each `{id, where, recipe, exit, output}`: `id` the `F<n>`,
 recipe block's body (≤ 1200 chars), `exit` the bare number of the verifier's `exit: <n>` line (`"1"`, never
 `"exit: 1"`), and `output` review-repro.sh's **whole** output after that `exit:` line as the verifier quoted it — never an
 excerpt — in one normalised form: newlines as `⏎`, trailing whitespace trimmed, cut at 600 characters with `… (cut)`.
-An `UNREPRODUCED` blocker has no run: its `exit` and `output` are `""`, so the ledger refuses the verdict and a person
+A `REPRODUCED` blocker whose run printed nothing after its `exit:` line records `output: "(no output)"` — the ledger
+refuses a blank output, and an `exit` that is not the bare number of a run (confirm-verify FR-002). An `UNREPRODUCED` blocker has no run: its `exit` and `output` are `""`, so the ledger refuses the verdict and a person
 decides (confirm-verify D4). A next verify in confirm mode re-runs exactly these recipes, so copy them verbatim.
 On an `INCOMPLETE` verdict the round never completed: send `findings: []` and `findings_total: 0`, whatever the
 `BLOCKING` line counts — the next verify is then a full review, never a confirm round built on it (confirm-verify D4).

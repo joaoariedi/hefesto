@@ -33,30 +33,45 @@ def vm_findings_since_full: vm_last_full_at as $f
 # verify_ruled (VERIFY_RULED_JQ as a def) and VM_FINDINGS_JQ. `confirm <base>` is a candidate: the ancestor test, the diff
 # and the budgets run in the launcher, in the item's worktree. The base is the newest reviewed_head since the reopen —
 # recorded only when a round's own review verdict stood (D7) — never the rework row's head_sha. The scan and review rows
-# read are the launcher's alone (via "launcher"): a session's `verdict … PASS` cannot clear a full reason (F1).
+# read are the launcher's (via "launcher"): a session's `verdict … PASS` cannot clear a full reason (F1). Escalation only
+# (review round 2, R4): a session's scan FAIL or high|critical scan, or its review FAIL ($rvf: its findings never read —
+# a session cannot write them, so any there are forged), is read too — it can add a full reason, never clear one.
+# The --full clause (R1): the newest rework row marked full since the reopen holds until a full round after it whose review
+# stood (a reviewed_head) — a full round that ran no review (tier-1 FAIL, a broken guard) never spends the owner's ask.
 VM_RULE_JQ='rework_reopen_at as $r
 | [(.reworks // [])[] | select((.at // "") > $r)] as $rows
-| ([(.verdicts // [])[] | select((.at // "") > $r and .gate == "scan" and .via == "launcher")] | last) as $scan
+| ([(.verdicts // [])[] | select(((.at // "") > $r and .gate == "scan" and .via == "launcher")
+    or ((.at // "") > $r and .gate == "scan" and (.verdict == "FAIL" or ((.severity // "") | IN("high", "critical")))))] | last) as $scan
 | vm_last_full_at as $f
-| ([(.verdicts // [])[] | select((.at // "") >= $f and .gate == "review" and .via == "launcher")] | last) as $rv
+| ([(.verdicts // [])[] | select(((.at // "") >= $f and .gate == "review" and .via == "launcher")
+    or ((.at // "") >= $f and .gate == "review" and .verdict == "FAIL"))] | last) as $rv
+| ($rv | if . != null and .via == "launcher" then (.findings // []) else [] end) as $rvf
 | ([(.verify_rounds // [])[] | select((.at // "") > $r and .reviewed_head != null)] | last | .reviewed_head?) as $base
+| ([$rows[] | select(.full == true)] | last) as $fr
+| ([(.verify_rounds // [])[] | select($fr != null and .mode == "full" and .reviewed_head != null and (.at // "") > ($fr.at // ""))] | length) as $frdone
 | if $c == "full" then "full orchestrate.verify_mode is full"
   elif (.item_kind // "feature") != "feature" then "full item kind \(.item_kind)"
   elif ((.route // "fix") | IN("light", "full") | not) then "full route \(.route // "fix")"
   elif $scan != null and ($scan.verdict == "FAIL" or ($scan.severity | IN("high", "critical"))) then "full last scan \($scan.verdict)\(if $scan.severity then " " + $scan.severity else "" end)"
   elif (verify_ruled | length) > 0 then "full ruled findings"
   elif ($rows | length) == 0 or ($rows | last | .consumed != true) then "full first verify since the last reopen"
-  elif ($rows | last | .full) == true then "full the owner asked (\($rows | last | .full_by // "?"))"
+  elif $fr != null and $frdone == 0 then "full the owner asked (\($fr.full_by // "?"))"
   elif $base == null then "full no completed review since the last reopen"
   elif $rv == null then "full no review verdict since the last full round"
-  elif $rv.verdict == "FAIL" and (($rv.findings // []) | length) == 0 then "full review FAIL recorded no reproduction"
-  elif $rv.verdict == "FAIL" and ($rv.findings_total // 0) > (($rv.findings // []) | length) then "full blockers beyond the recorded reproductions"
+  elif $rv.verdict == "FAIL" and ($rvf | length) == 0 then "full review FAIL recorded no reproduction"
+  elif $rv.verdict == "FAIL" and ($rv.findings_total // 0) > ($rvf | length) then "full blockers beyond the recorded reproductions"
   else "confirm \($base)" end'
-# FR-002: the first item of a findings file lacking a non-empty string recipe, exit or output, named; nothing when all hold
-VM_ITEM_BAD_JQ='first(to_entries[] | .key as $k | .value as $i
+# FR-002: the first item of a findings file lacking a reproduction, named with its field; nothing when all hold. Review
+# round 2, R2: a recipe with a non-blank character, exit the bare number of a run (`-`, a blocker that never ran, is
+# none), an output with a non-blank character or exactly `(no output)` (a run that printed nothing)
+VM_ITEM_BAD_JQ='[to_entries[] | .key as $k | .value as $i
   | if ($i | type) != "object" then "item \($k + 1) is not an object"
-    else ["recipe", "exit", "output"][] as $f | select(($i[$f] | type) != "string" or $i[$f] == "")
-      | "\($i.id // "item \($k + 1)") has no non-empty \($f)" end) // empty'
+    else "\($i.id // "item \($k + 1)")" as $n
+      | (["recipe", "exit", "output"][] as $f | select(($i[$f] | type) != "string" or $i[$f] == "") | "\($n) has no non-empty \($f)")
+        , (select($i.recipe | tostring | test("\\S") | not) | "\($n) has a blank recipe")
+        , (select($i.exit | tostring | test("^[0-9]{1,3}$") | not) | "\($n) has exit \($i.exit | tojson), not the bare number of a run")
+        , (select($i.output | tostring | test("\\S") | not) | "\($n) has a blank output (a run that printed nothing is \"(no output)\")")
+    end] | first // empty'
 # the verdict row's additions (ledger.sh verdict): $f the slurped file ([] for none), $fp its path, $ft, $s, $via (vm_via)
 VM_VERDICT_EXTRA_JQ='(if $fp == "" then {} else {findings: $f[0], findings_total: (if $ft == "" then ($f[0] | length) else ($ft | tonumber) end)} end)
   + (if $s == "" then {} else {severity: $s} end) + (if $via == "" then {} else {via: $via} end)'
@@ -124,8 +139,11 @@ findings_file_ok() { # $1 id, $2 file, $3 total|"" — FR-002's file refusals, e
     || die "ledger verdict $1: --findings '$2' is not one JSON array (expected [{id, where, recipe, exit, output}, …])"
   [ "$n" -le "$VM_FINDINGS_ITEMS" ] || die "ledger verdict $1: --findings '$2' holds $n findings — at most 12 (--findings-total counts the rest)"
   bad=$(jq -r "$VM_ITEM_BAD_JQ" "$2") || die "ledger verdict $1: --findings '$2': cannot read its items"
-  [ -z "$bad" ] || die "ledger verdict $1: --findings '$2': $bad — each finding needs a non-empty string recipe, exit and output"
+  [ -z "$bad" ] || die "ledger verdict $1: --findings '$2': $bad — each finding needs a non-empty string recipe, exit (the bare number of its run) and output (\"(no output)\" when it printed nothing)"
   [ -z "$3" ] || { [[ "$3" =~ ^[0-9]+$ ]] && [ "$3" -ge "$n" ]; } || die "ledger verdict $1: --findings-total must be an integer ≥ the $n findings in the file (got '$3')"
+  # review round 2, R8: [] beside a positive total is blockers without one reproduction — refused like an item without
+  # one (FR-003: the launcher blocks on verdict); [] with no total or 0 is the launcher's synthesized blockerless FAIL
+  [ "$n" != 0 ] || [ -z "$3" ] || [ "$3" -eq 0 ] || die "ledger verdict $1: --findings '$2' is [] but --findings-total is $3 — $3 blockers reported, none with a reproduction (expected one {id, where, recipe, exit, output} per blocker)"
 }
 
 # --- record <id> --verify-mode … | --reviewed-head <sha> (FR-005, D7): the launcher's own records -----------------------

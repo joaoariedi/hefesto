@@ -33,6 +33,23 @@ am_vm_record_check() {
   if cmp -s "$REPO/hooks/ledger-automerge.sh" "$am_t/mut14/ledger-automerge.sh"; then bad "M14 did not apply to ledger-automerge.sh (confirm-verify/FR-014)"; x_fail=1
   elif [ "$(am_vmh "$am_t/mut14/ledger.sh" '[{"mode":"confirm"}]')" = confirm ]; then bad "mutation survived: M14 verified_mode not written, yet the head read confirm (confirm-verify/FR-014)"; x_fail=1; fi
   rm -rf "$am_t/mut14"; AM_LAUNCHER=1 am record HEF-1 --verified-head "$am_h1" >/dev/null 2>&1
+  am_vm_clear_check
+}
+
+# review round 2, R9 (b): a non-PASS verdict clears verified_mode with the head (am_vh_clear_jq) — on a copy of HEF-1
+am_vm_clear_case() { # am_vm_clear_case [ledger.sh] → 0 when a quality FAIL left HEF-1V with neither verified_head nor verified_mode
+  jq '.id = "HEF-1V" | .pr.verified_mode = "confirm" | .prs[-1].verified_mode = "confirm"' "$am_ld/HEF-1.json" > "$am_ld/HEF-1V.json"
+  (AM_LG="${1:-$REPO/hooks/ledger.sh}"; am verdict HEF-1V --gate quality --verdict FAIL --by q-1 >/dev/null 2>&1)
+  jq -e '(.verdicts[-1] | .gate == "quality" and .verdict == "FAIL") and (.pr | has("verified_head") or has("verified_mode") | not)
+    and (.prs[-1] | has("verified_mode") | not)' "$am_ld/HEF-1V.json" >/dev/null 2>&1
+}
+am_vm_clear_check() {
+  am_vm_clear_case || { bad "R9: a quality FAIL clears verified_mode with verified_head on .pr and .prs[-1] (confirm-verify/FR-014) — got: $(jq -c .pr "$am_ld/HEF-1V.json")"; x_fail=1; }
+  local f; rm -rf "$am_t/mutvc"; mkdir -p "$am_t/mutvc"; for f in "$REPO"/hooks/*; do ln -s "$f" "$am_t/mutvc/$(basename "$f")"; done
+  rm -f "$am_t/mutvc/ledger-automerge.sh"; sed '/^am_vh_clear_jq()/s/del(.verified_head, .verified_in, .verified_mode)/del(.verified_head, .verified_in)/' "$REPO/hooks/ledger-automerge.sh" > "$am_t/mutvc/ledger-automerge.sh"
+  if cmp -s "$REPO/hooks/ledger-automerge.sh" "$am_t/mutvc/ledger-automerge.sh"; then bad "R9 the am_vh_clear_jq mutant did not apply (confirm-verify/FR-014)"; x_fail=1
+  elif am_vm_clear_case "$am_t/mutvc/ledger.sh"; then bad "mutation survived: R9 am_vh_clear_jq keeps verified_mode, yet a quality FAIL cleared it (confirm-verify/FR-014)"; x_fail=1; fi
+  rm -rf "$am_t/mutvc"; rm -f "$am_ld/HEF-1V.json"
 }
 
 # the merged event says which verify passed the head — a pre-feature head (no verified_mode) is full, HEF-76's confirm

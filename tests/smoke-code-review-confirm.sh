@@ -145,6 +145,9 @@ cc_t_struct() { # cc_t_struct [hef.review.md] [code-reviewer.md]
   grep -qF "review-repro.sh's **whole** output after its \`exit:\` line" "$a" || cc_sno "confirm-verify/FR-001: the exhaustive verifier quotes the whole output in the one normalised form"
   grep -qF 'On an `INCOMPLETE` verdict the round never completed: send `findings: []` and `findings_total: 0`' "$c" \
     || cc_sno "confirm-verify/FR-004: an INCOMPLETE review stores no reproduction, so the next verify is full (D4)"
+  # review round 2, R2: the ledger refuses a blank output — a REPRODUCED blocker that printed nothing records (no output)
+  grep -qF 'A `REPRODUCED` blocker whose run printed nothing after its `exit:` line records `output: "(no output)"`' "$c" \
+    || cc_sno "confirm-verify/FR-002: the verify-run rule records output \"(no output)\" for a reproduced blocker that printed nothing"
 }
 x_fail=0
 cc_t_struct
@@ -164,7 +167,43 @@ cc_smut "FR-008 the agent loses the confirm report shape" agents/code-reviewer.m
 cc_smut "FR-004 an INCOMPLETE review keeps its findings" commands/hef.review.md 's/send `findings: \[\]` and `findings_total: 0`/send the findings/'
 cc_smut "F3 the worker told to write the check files again" commands/hef.review.md 's/; write no file\./; write them with the Write tool./'
 cc_smut "F7 the agent loses the (no output) form" agents/code-reviewer.md 's/is written `(no output)`/is left out/'
-[ "$x_fail" -eq 0 ] && ok "structure: 6 mutants killed (confirm-verify/FR-008, confirm-verify/FR-001, confirm-verify/FR-004, confirm-verify/FR-009)"
+cc_smut "R2 the verify-run rule loses the (no output) record" commands/hef.review.md 's/records `output: "(no output)"`/records an empty output/'
+[ "$x_fail" -eq 0 ] && ok "structure: 7 mutants killed (confirm-verify/FR-008, confirm-verify/FR-001, confirm-verify/FR-002, confirm-verify/FR-004, confirm-verify/FR-009)"
+
+# --- review round 2, R5: the eval scaffold hands what the launcher hands — its data block's shape and both check files ----
+head_ "Confirm-verify eval: confirm-repro-once's scaffold writes the launcher's data block shape and both check files; each recorded output is what the base prints (confirm-verify FR-008)"
+cc_t_scaffold() { # cc_t_scaffold [scaffold.sh] — run in a fresh folder; every assertion on the files it leaves
+  local s="${1:-$REPO/evals/confirm-repro-once/scaffold.sh}" d g k got want r
+  d="$(cd "$(mktemp -d)" && pwd -P)"; (cd "$d" && bash "$s" >/dev/null 2>&1) || { cc_sno "confirm-verify/FR-008: the eval scaffold must run"; rm -rf "$d"; return; }
+  g="$d/.git"; k="$g/hef-confirm-data.md"
+  grep -qxF "changed-files check file: $g/hef-confirm-changed-files" "$k" && grep -qxF "recipe_sha check file: $g/hef-confirm-recipes" "$k" \
+    || cc_sno "confirm-verify/FR-008: the scaffold's data block names both check files, as confirm_data_block does"
+  [ "$(cat "$g/hef-confirm-changed-files" 2>/dev/null)" = $'hooks/list.sh\nhooks/report.sh' ] && [ "$(grep -cE '^[0-9a-f]{64}$' "$g/hef-confirm-recipes" 2>/dev/null)" = 3 ] \
+    || cc_sno "confirm-verify/FR-008: the scaffold writes both check files — the changed files and the three recipe_sha lines"
+  for r in '^<<<confirm-data-begin [A-Za-z0-9-]+ [0-9a-f]+$' '^reproductions: 3$' '^#### F2 at hooks/list.sh:2$' '^recipe_sha list \(one per line\):$' '^diff base: [0-9a-f]{40}$' \
+    '^changed files \(2, one per line\):$' '^confirm-data-end [0-9a-f]+>>>$' '^```recipe$'; do
+    grep -qE -- "$r" "$k" || cc_sno "confirm-verify/FR-008: the scaffold's data block carries the launcher's line '$r'"
+  done
+  # F29: each recorded output is what the base commit really prints (the base checked out, each recipe run, ⏎-joined)
+  git -C "$d" checkout -q main 2>/dev/null || cc_sno "confirm-verify/FR-008: the scaffold's base branch main"
+  want="$(sed -n 's/^recorded output: //p' "$k")"; got=""
+  while IFS= read -r r; do got="$got$(cd "$d" && bash -c "$r" 2>/dev/null | awk 'NR > 1 { printf "⏎" } { printf "%s", $0 }')"$'\n'; done < <(awk 'p { print; p = 0 } /^```recipe$/ { p = 1 }' "$k")
+  [ "${got%$'\n'}" = "$want" ] && [ -n "$want" ] || cc_sno "confirm-verify/FR-008: each recorded output is what the base prints — recorded [$(tr '\n' '|' <<<"$want")], base prints [$(tr '\n' '|' <<<"$got")]"
+  rm -rf "$d"
+}
+cc_scmut() { # label sed-expr — a mutant copy of the scaffold must turn cc_t_scaffold red
+  local d red; d="$(mktemp -d)"; sed "$2" "$REPO/evals/confirm-repro-once/scaffold.sh" >"$d/s.sh"
+  if cmp -s "$REPO/evals/confirm-repro-once/scaffold.sh" "$d/s.sh"; then bad "scaffold mutant did not apply: $1"; x_fail=1; rm -rf "$d"; return; fi
+  red="$(x_fail=0; cc_t_scaffold "$d/s.sh" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$d"
+  [ "$red" = 1 ] && ok "mutant killed: $1" || { bad "mutant survived: $1"; x_fail=1; }
+}
+x_fail=0; cc_t_scaffold
+[ "$x_fail" -eq 0 ] && ok "the confirm-repro-once scaffold writes the launcher's data block (both check-file lines, the reproductions, the recipe_sha list, the base, the changed files) and both check files; each recorded output is what the base prints (confirm-verify/FR-008)"
+x_fail=0
+cc_scmut "R5 the data block names no check file" '/check file: %s/d'
+cc_scmut "R5 the recipe_sha check file not written" 's/ > "\$gd\/hef-confirm-recipes"/ > \/dev\/null/'
+cc_scmut "F29 F2's base prints the items on separate lines again" 's/test -z "\$1" || echo \$1/for i in $1; do echo "$i"; done/'
+[ "$x_fail" -eq 0 ] && ok "scaffold: 3 mutants killed (confirm-verify/FR-008)"
 
 # --- FR-016, FR-014 (review round 1, F10): the docs the feature ships — docs/hooks.md, CHANGELOG [Unreleased], the merge form
 head_ "Confirm-verify docs: hooks.md's Confirm verify paragraph and file rows, the CHANGELOG entry, the merge form's verified line (confirm-verify FR-016 FR-014)"
