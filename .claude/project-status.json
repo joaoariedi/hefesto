@@ -33,7 +33,9 @@
         "Bash(gh pr view *)",
         "Bash(bash tests/smoke.sh*)",
         "Bash(node --test*)",
-        "Bash(bash -n *)"
+        "Bash(bash -n *)",
+        "Bash(jq *)",
+        "Bash(bash tests/smoke-*.sh*)"
       ],
       "verify": [
         "Read",
