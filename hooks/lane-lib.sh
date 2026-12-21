@@ -50,7 +50,7 @@ is_launcher_sub() { # $1 subcommand, then its arguments
   local a
   case "${1:-}" in
     run|claim) return 0 ;;
-    rework) shift; for a in "$@"; do [ "$a" = --past-cap ] && return 1; done; return 0 ;;
+    rework) shift; for a in "$@"; do case "$a" in --past-cap|--full) return 1 ;; esac; done; return 0 ;;   # --full: a person's (confirm-verify FR-013)
   esac
   return 1
 }

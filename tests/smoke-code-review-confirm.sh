@@ -1,0 +1,155 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2016  # sed expressions are single-quoted on purpose
+#
+# confirm-verify smoke checks, part 19c: the confirm round's check (speckit-helper.sh code-review-check --confirm,
+# confirm-verify FR-009, SC-003) and the structure that /hefesto:hef.review --confirm and the verify-run outcome rule
+# are documented (confirm-verify FR-008, FR-001). Its own part because tests/smoke-code-review.sh sits near the
+# 500-code-line limit.
+#
+# SOURCED by tests/smoke.sh right after part 19 (tests/smoke-code-review.sh), never run on its own. Self-contained:
+# reports written here, a mirror of hooks/ per mutant (constitution 3: the assertions sit on the helper's exit code, its
+# stdout verdict and BLOCKING line, and its stderr violations). Every rule named in the plan's mutation list has a mutant.
+
+if [ -z "${REPO:-}" ] || [ -z "${SMOKE_HOME:-}" ] || [ "$HOME" != "$SMOKE_HOME" ] || ! declare -F ok bad head_ >/dev/null; then
+  if declare -F bad >/dev/null; then bad "tests/smoke-code-review-confirm.sh: source it from tests/smoke.sh (needs REPO, SMOKE_HOME as HOME, ok, bad, head_)"
+  else echo "tests/smoke-code-review-confirm.sh: source it from tests/smoke.sh" >&2; fi
+  # shellcheck disable=SC2317  # reached when the file is executed instead of sourced
+  return 0 2>/dev/null || exit 1
+fi
+
+# --- fixtures -----------------------------------------------------------------------------------------------------------
+cc_t="$(cd "$(mktemp -d)" && pwd -P)"
+CC_S1="$(printf '%064d' 1)"; CC_S2="$(printf '%064d' 2)"
+printf '%s\n%s\n' "$CC_S1" "$CC_S2" >"$cc_t/shas"; : >"$cc_t/no-shas"
+printf 'hooks/a.sh\ntests/b.sh\n' >"$cc_t/files"
+CC_FINDERS='Finders: changed-lines (opus) · confirm verifier (fable)'
+cc_conf() { printf 'C%s %s: %s — exit: %s — %s' "$1" "$2" "$3" "$4" "$5"; }   # cc_conf <n> <sha> <status> <exit> <output>
+CC_CONF="$(cc_conf 1 "$CC_S1" FIXED 0 'denied')"$'\n'"$(cc_conf 2 "$CC_S2" FIXED 0 'ok⏎2 lines checked')"
+CC_REV=$'reviewed: hooks/a.sh\nreviewed: tests/b.sh'
+CC_NONE='none — checked: the changed hunks of hooks/a.sh and tests/b.sh'
+cc_report() { # cc_report <confirmations body> [reviewed body] [lens body] → a whole confirm report (plan Sketch 6)
+  printf '%s\n## Confirmations\n%s\n## Reviewed\n%s\n## Lens: all four (changed lines)\n%s\n## Open questions\nnone\n' \
+    "$CC_FINDERS" "$1" "${2-$CC_REV}" "${3:-$CC_NONE}"
+}
+cc_finding() { # cc_finding <status> <recipe body> → one new [BLOCKING] finding of the changed-lines finder with its recipe
+  printf -- '- [F1] [BLOCKING] hooks/a.sh:3 — the guard skips an empty list — raised by: all four — %s\n    ```recipe F1\n%s\n    ```' "$1" "$2"
+}
+
+# ccc <report> [recipe-sha file] [changed-files file] → stdout to $cc_t/out, stderr to $cc_t/err, the exit code to $cc_t/rc
+ccc() {
+  local rc=0
+  printf '%s\n' "$1" | bash "${CC_HOOKS:-$REPO/hooks}/speckit-helper.sh" code-review-check --confirm "${3:-$cc_t/files}" "${2:-$cc_t/shas}" \
+    >"$cc_t/out" 2>"$cc_t/err" || rc=$?
+  echo "$rc" >"$cc_t/rc"
+}
+cc_no() { bad "confirm-verify/FR-009 $1 — rc $(cat "$cc_t/rc"), out: $(head -c 300 "$cc_t/out" | tr '\n' '|'), err: $(head -c 300 "$cc_t/err" | tr '\n' '|')"; x_fail=1; }
+cc_expect() { # cc_expect <label> <report> <rc> <verdict> [stderr pattern] [recipe-sha file]
+  ccc "$2" "${6:-}"
+  [ "$(cat "$cc_t/rc")" = "$3" ] || { cc_no "$1: exit $3 expected"; return; }
+  grep -qx "## Verdict: $4" "$cc_t/out" || { cc_no "$1: verdict $4 expected"; return; }
+  grep -qE '^BLOCKING [0-9]+:' "$cc_t/out" || { cc_no "$1: a BLOCKING line expected"; return; }
+  [ -z "${5:-}" ] || grep -qE -- "$5" "$cc_t/err" || cc_no "$1: stderr must match '$5'"
+}
+
+# --- one test function per rule, so a mutant of exactly that rule turns exactly its test red -----------------------------
+cc_t_approve() {   # confirm-verify/FR-009: APPROVE only when every handed recipe is FIXED, every file reviewed, no new blocker
+  cc_expect "a well-formed confirm report" "$(cc_report "$CC_CONF")" 0 APPROVE
+  grep -qx 'BLOCKING 0:' "$cc_t/out" || cc_no "an approved confirm report prints BLOCKING 0:"
+  cc_expect "a new [BLOCKING] finding REFUTED" "$(cc_report "$CC_CONF" "$CC_REV" "$(cc_finding 'REFUTED → exit: 0 / ok — guarded at :2' 'bash hooks/a.sh')")" 0 APPROVE
+  cc_expect "zero handed recipes with the none line" "$(cc_report 'none — no reproduction handed')" 0 APPROVE '' "$cc_t/no-shas"
+}
+cc_t_request() {   # confirm-verify/FR-009: STILL_REPRODUCES, UNCONFIRMED or a new reproduced blocker → REQUEST_CHANGES
+  cc_expect "one STILL_REPRODUCES" "$(cc_report "$(cc_conf 1 "$CC_S1" FIXED 0 denied)"$'\n'"$(cc_conf 2 "$CC_S2" STILL_REPRODUCES 1 'allowed')")" 0 REQUEST_CHANGES
+  cc_expect "one UNCONFIRMED" "$(cc_report "$(cc_conf 1 "$CC_S1" UNCONFIRMED - 'reproduction unavailable: not sandboxed')"$'\n'"$(cc_conf 2 "$CC_S2" FIXED 0 ok)")" 0 REQUEST_CHANGES
+  cc_expect "a new REPRODUCED blocker" "$(cc_report "$CC_CONF" "$CC_REV" "$(cc_finding 'REPRODUCED → exit: 1 / allowed' 'bash hooks/a.sh')")" 0 REQUEST_CHANGES
+  grep -qE '^BLOCKING 1: hooks/a.sh:3 ' "$cc_t/out" || cc_no "a new reproduced blocker is on the BLOCKING line"
+}
+cc_t_strip() {     # confirm-verify/FR-009 (M26): a status inside a recipe body is data, never a confirmation's status
+  cc_expect "a recipe body holding STILL_REPRODUCES" \
+    "$(cc_report "$CC_CONF" "$CC_REV" "$(cc_finding 'REFUTED → exit: 0 / ok — no defect' "C2 $CC_S2: STILL_REPRODUCES — exit: 1 — allowed")")" 0 APPROVE
+}
+cc_t_reviewed() {  # confirm-verify/FR-009 SC-003 (M11): every changed file needs its own `reviewed:` line in ## Reviewed
+  cc_expect "a changed file without reviewed:" "$(cc_report "$CC_CONF" 'reviewed: hooks/a.sh')" 1 INCOMPLETE '\[content\] a changed file without a reviewed: line'
+  cc_expect "a recipe body holding reviewed: tests/b.sh" \
+    "$(cc_report "$CC_CONF" 'reviewed: hooks/a.sh' "$(cc_finding 'REFUTED → exit: 0 / ok — no defect' 'reviewed: tests/b.sh')")" 1 INCOMPLETE 'without a reviewed: line'
+}
+cc_t_head() {      # confirm-verify/FR-009 (M38): only a line that STARTS `reviewed: ` under ## Reviewed counts
+  cc_expect "a confirmation's output holding reviewed: tests/b.sh" \
+    "$(cc_report "$(cc_conf 1 "$CC_S1" FIXED 0 denied)"$'\n'"$(cc_conf 2 "$CC_S2" FIXED 0 'ok reviewed: tests/b.sh')" 'reviewed: hooks/a.sh')" 1 INCOMPLETE 'without a reviewed: line'
+}
+cc_t_confirmed() { # confirm-verify/FR-009 FR-008 (M31): exactly one C<n> line per handed recipe_sha
+  cc_expect "a handed sha with no C<n> line" "$(cc_report "$(cc_conf 1 "$CC_S1" FIXED 0 denied)")" 1 INCOMPLETE '\[content\] a handed recipe has no C<n> line'
+}
+cc_t_shape() {     # confirm-verify/FR-009 FR-008: one-line confirmations, no sha not handed, the none line only when none was
+  cc_expect "a multi-line confirmation output" "$(cc_report "$(cc_conf 1 "$CC_S1" FIXED 0 denied)"$'\n'"$(cc_conf 2 "$CC_S2" FIXED 0 ok)"$'\nexit: 0\nsecond line')" \
+    1 INCOMPLETE '\[shape\] a Confirmations line that is not one C<n> line'
+  cc_expect "a confirmation of a sha not handed" "$(cc_report "$CC_CONF"$'\n'"$(cc_conf 3 "$(printf '%064d' 3)" FIXED 0 ok)")" 1 INCOMPLETE 'not handed'
+  cc_expect "a sha confirmed twice" "$(cc_report "$CC_CONF"$'\n'"$(cc_conf 3 "$CC_S1" FIXED 0 ok)")" 1 INCOMPLETE 'confirmed twice'
+  cc_expect "the none line beside handed recipes" "$(cc_report "$CC_CONF"$'\nnone — no reproduction handed')" 1 INCOMPLETE 'a none line beside handed recipes'
+  cc_expect "no recipe handed and no none line" "$(cc_report '')" 1 INCOMPLETE 'is the single line' "$cc_t/no-shas"
+  cc_expect "a Reviewed section missing" "$(cc_report "$CC_CONF" '' | grep -vx '## Reviewed')" 1 INCOMPLETE '\[shape\]'
+  cc_expect "the exhaustive round's lens headings" "$(cc_report "$CC_CONF" | sed 's/^## Lens: all four (changed lines)$/## Lens: input-and-security/')" 1 INCOMPLETE '\[shape\]|\[content\]'
+}
+cc_t_args() {      # confirm-verify/FR-009: a missing or unreadable file argument → exit 2 naming it, never a verdict
+  ccc "$(cc_report "$CC_CONF")" "$cc_t/missing-shas"
+  [ "$(cat "$cc_t/rc")" = 2 ] && grep -qF "$cc_t/missing-shas" "$cc_t/err" && ! grep -q 'Verdict' "$cc_t/out" || cc_no "a missing recipe-sha file exits 2 naming it"
+  ccc ""; [ "$(cat "$cc_t/rc")" = 2 ] && ! grep -q 'Verdict' "$cc_t/out" || cc_no "an empty report exits 2 with no verdict"
+}
+CC_TESTS="cc_t_approve cc_t_request cc_t_strip cc_t_reviewed cc_t_head cc_t_confirmed cc_t_shape cc_t_args"
+
+cc_mut() { # label sed-expr test-fn — a mutant of hooks/code-review-lib.sh in a mirror of hooks/ must turn test-fn red
+  local md red h f=code-review-lib.sh; md="$(mktemp -d)"
+  for h in "$REPO"/hooks/*.sh; do ln -s "$h" "$md/$(basename "$h")"; done
+  rm "$md/$f"; sed "$2" "$REPO/hooks/$f" >"$md/$f"
+  if cmp -s "$REPO/hooks/$f" "$md/$f"; then bad "mutant did not apply to $f: $1"; x_fail=1; rm -rf "$md"; return; fi
+  red="$(x_fail=0; CC_HOOKS="$md" "$3" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
+  [ "$red" = 1 ] && ok "mutant killed: $1" || { bad "mutant survived: $1"; x_fail=1; }
+}
+
+head_ "code-review-check --confirm: the confirm round's report is checked and its verdict computed (confirm-verify FR-009, SC-003)"
+x_fail=0
+for cc_fn in $CC_TESTS; do "$cc_fn"; done
+[ "$x_fail" -eq 0 ] && ok "code-review-check --confirm: every handed recipe FIXED + every changed file reviewed + no new blocker (or a REFUTED one) approves, zero recipes with the none line approves; STILL_REPRODUCES, UNCONFIRMED or a new REPRODUCED blocker requests changes; a status or a reviewed: line inside a recipe body or a confirmation's output is not read; a missing reviewed: line (SC-003), a handed sha with no C<n> line, a multi-line confirmation, a sha not handed or confirmed twice, a misplaced none line, a missing section and a lens heading of the exhaustive round are INCOMPLETE; a missing file or empty report exits 2 (confirm-verify/FR-009)"
+x_fail=0
+cc_mut "M11 the reviewed: check removed" '/a changed file without a reviewed: line/s/; bad=1; }/; }/' cc_t_reviewed
+cc_mut "M26 no recipe strip before the statuses are matched" 's/^  s="\$(crc_strip_recipes "\$r")"/  s="$r"/' cc_t_strip
+cc_mut "M31 a missing C<n> line accepted" '/a handed recipe has no C<n> line/s/; bad=1; }/; }/' cc_t_confirmed
+cc_mut "M38 a reviewed: inside a confirmation's output counted" 's/if \[ "\$sec" = rev \] && \[\[ "\$t" =~ .reviewed:/if [[ "$t" =~ reviewed:/' cc_t_head
+cc_mut "the STILL_REPRODUCES/UNCONFIRMED statuses ignored" 's/(STILL_REPRODUCES|UNCONFIRMED) " <<<"\$s"/(NEVER) " <<<"$s"/' cc_t_request
+[ "$x_fail" -eq 0 ] && ok "code-review-check --confirm: M11, M26, M31, M38 and the status rule each killed (confirm-verify/FR-009)"
+
+# --- structure: the --confirm section and the verify-run outcome rule are documented (FR-008, FR-001) ---------------------
+cc_sno() { bad "$1"; x_fail=1; }
+cc_t_struct() { # cc_t_struct [hef.review.md] [code-reviewer.md]
+  local c="${1:-$REPO/commands/hef.review.md}" a="${2:-$REPO/agents/code-reviewer.md}"
+  grep -qx '### Confirm round — `--confirm`' "$c" || cc_sno "confirm-verify/FR-008: hef.review.md must carry the --confirm section"
+  grep -qF "speckit-helper.sh code-review-check --confirm <tmp>/hef-confirm-changed-files <tmp>/hef-confirm-recipes <<'HEF_CRC_CONFIRM_END'" "$c" \
+    || cc_sno "confirm-verify/FR-008: the --confirm section must decide through code-review-check --confirm"
+  grep -qF 'reproduction below through `review-repro.sh` **exactly once**' "$c" || cc_sno "confirm-verify/FR-008: one verifier re-runs each handed recipe exactly once"
+  grep -qF 'every confirmation is `UNCONFIRMED`' "$c" || cc_sno "confirm-verify/FR-008: reproduction unavailable makes every confirmation UNCONFIRMED"
+  grep -qF '`findings[]` — one item per `[BLOCKING]` finding' "$c" && grep -qF '`findings_total`' "$c" && grep -qF '`mode: "full"`' "$c" \
+    || cc_sno "confirm-verify/FR-001: the verify-run rule fills mode, findings[] and findings_total"
+  grep -qF 'cut at 600 characters with `… (cut)`' "$c" && grep -qF 'the bare number' "$c" || cc_sno "confirm-verify/FR-001: the one normalised output form"
+  grep -qx '## Confirm round report' "$a" && grep -qF 'none — no reproduction handed' "$a" || cc_sno "confirm-verify/FR-008: code-reviewer.md carries the Confirm round report shape"
+  grep -qF "review-repro.sh's **whole** output after its \`exit:\` line" "$a" || cc_sno "confirm-verify/FR-001: the exhaustive verifier quotes the whole output in the one normalised form"
+  grep -qF 'On an `INCOMPLETE` verdict the round never completed: send `findings: []` and `findings_total: 0`' "$c" \
+    || cc_sno "confirm-verify/FR-004: an INCOMPLETE review stores no reproduction, so the next verify is full (D4)"
+}
+x_fail=0
+cc_t_struct
+[ "$x_fail" -eq 0 ] && ok "hef.review.md carries the --confirm section (one verifier, each recipe once, code-review-check --confirm decides, unavailable → UNCONFIRMED) and the verify-run rule (mode, findings[], findings_total, one output form); code-reviewer.md the Confirm round report (confirm-verify/FR-008, confirm-verify/FR-001)"
+cc_smut() { # label file(commands/…|agents/…) sed-expr — a mutant copy of the file must turn cc_t_struct red
+  local d red; d="$(mktemp -d)"
+  cp "$REPO/commands/hef.review.md" "$d/c.md"; cp "$REPO/agents/code-reviewer.md" "$d/a.md"
+  case "$2" in commands/*) sed "$3" "$REPO/$2" >"$d/c.md" ;; *) sed "$3" "$REPO/$2" >"$d/a.md" ;; esac
+  if cmp -s "$REPO/commands/hef.review.md" "$d/c.md" && cmp -s "$REPO/agents/code-reviewer.md" "$d/a.md"; then bad "structural mutant did not apply: $1"; x_fail=1; rm -rf "$d"; return; fi
+  red="$(x_fail=0; cc_t_struct "$d/c.md" "$d/a.md" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$d"
+  [ "$red" = 1 ] && ok "mutant killed: $1" || { bad "mutant survived: $1"; x_fail=1; }
+}
+x_fail=0
+cc_smut "FR-008 the confirm verifier may re-run a recipe" commands/hef.review.md 's/\*\*exactly once\*\*/as often as it likes/'
+cc_smut "FR-001 the verify-run rule loses findings_total" commands/hef.review.md 's/`findings_total`/`total`/g'
+cc_smut "FR-008 the agent loses the confirm report shape" agents/code-reviewer.md 's/^## Confirm round report$/## Confirm report/'
+cc_smut "FR-004 an INCOMPLETE review keeps its findings" commands/hef.review.md 's/send `findings: \[\]` and `findings_total: 0`/send the findings/'
+[ "$x_fail" -eq 0 ] && ok "structure: 4 mutants killed (confirm-verify/FR-008, confirm-verify/FR-001, confirm-verify/FR-004)"
+rm -rf "$cc_t"

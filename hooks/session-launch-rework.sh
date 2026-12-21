@@ -43,6 +43,7 @@ verify_rounds_check() { # FR-005: the verify launch refuses a bad orchestrate.ve
   # the rule of ledger-rework.sh verify_rounds_value, so the transcription's `rework` never dies on it after the verdicts
   local v; v="$(cfg '.orchestrate.verify_rounds | if . == null then "3" elif type == "number" then tostring else "bad: " + tojson end')"
   [[ "${v:-3}" =~ ^([0-9]|10)$ ]] || die "session-launch $ROLE $ID: orchestrate.verify_rounds must be an integer from 0 to 10 (default 3) — got '$v'"
+  verify_mode_check   # confirm-verify FR-006: orchestrate.verify_mode too, before anything runs (session-launch-confirm.sh)
 }
 
 # --- shared readers -----------------------------------------------------------------------------------------------
@@ -146,10 +147,9 @@ rework_transcribe_guard() { # rewrites SO before the implement transcription; se
 # One expression, read by the prompt (verify_ruling_block) and the transcription (verify_ruled), so they cannot disagree:
 # the union of ruling[] over every consumed rework row dated after the last reopen — a waiver holds for the life of the
 # PR, and a reopened item's follow-up starts with none. The entry is owned between --prepare and --finish, so a lane
-# reads the same state twice.
-# shellcheck disable=SC2016  # a jq program, single-quoted on purpose
-verify_ruled_jq="$REWORK_PAIRS_JQ"' rework_reopen_at as $r
-  | [(.reworks // [])[] | select(.consumed == true and (.at // "") > $r) | (.ruling // [])[]]'
+# reads the same state twice. The expression is VERIFY_RULED_JQ (rework-pairs.sh): ledger.sh verify-mode reads the same
+# text, so a ruling that forces a full verify (confirm-verify D12) is the ruling this prompt hands in.
+verify_ruled_jq="$REWORK_PAIRS_JQ $VERIFY_RULED_JQ"
 
 verify_ruling_block() { # → one delimited block of every ruling since the last reopen, or nothing (the prompt byte-identical)
   local rl; rl="$(jq -c "$verify_ruled_jq" <<<"$E")" || die "session-launch verify $ID: cannot read the entry's rework rulings"

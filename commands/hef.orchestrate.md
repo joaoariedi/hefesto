@@ -226,7 +226,11 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
    **The merge form** — every `human:merge` entry of this pass goes in ONE form, oldest first (by `blocked_on.since`):
    up to four PRs per question, four questions per form, so at most 16 PRs; more than 16 → the first 16 now, the rest
    next pass ("(then N more)" in the brief). A question holding two or more PRs is **multi-select**, one option per PR
-   (label `#<n> <title>`, description: the link, the full head SHA, the four verdicts); an unselected PR is Later. A
+   (label `#<n> <title>`, description: the link, the full head SHA, the four verdicts and the `verified:` line);
+   an unselected PR is Later. The `verified:` line says which verify passed the head, from `ledger.sh show <id>`:
+   `.pr.verified_mode` `confirm` → `verified: confirm (<n> reproductions re-run, <m> changed files reviewed)`, `<n>` and
+   `<m>` read from `.verify_rounds[-1].reason` (`rework since <base> — <n> reproductions, <m> changed files`);
+   `full`, or no `verified_mode` (a head verified before confirm-verify) → `verified: full review`. A
    question holding a single PR has that PR and **Later** (two options — a one-option question is rejected). Never one
    form per PR. Each selected PR → under `merge_by: person`, **I merged it** for it (a deploy pass records it); under
    `merge_by: lane`, the **Merge** of its drafted action (below). Approve only the PRs the person selected.

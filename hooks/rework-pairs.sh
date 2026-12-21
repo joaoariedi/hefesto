@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# shellcheck disable=SC2034,SC2016  # REWORK_PAIRS_JQ is read by its loaders; a jq program, single-quoted on purpose
+# shellcheck disable=SC2034,SC2016  # REWORK_PAIRS_JQ, VERIFY_RULED_JQ are read by their loaders; jq programs, single-quoted on purpose
 # rework-pairs.sh — the ONE rule "which answer of the person rules on which disputed finding" (verify-fix-loop, HEF-57
 # FR-010, FR-012; plan P14). SOURCED, never run: by ledger-rework.sh (`record --rework-consumed` stamps the pairs on
 # the row) and by session-launch-rework.sh (the rework prompt hands them in before anything is stamped). Two readers of
@@ -40,3 +40,10 @@ def rework_pairs: rework_open_key as $k
          | {answer: $a.path, answer_sha256: $a.sha256, question_path: $q.path, question_sha256: $q.sha256}]
     end;
 '
+
+# The person's rulings a verify is handed (verify-fix-loop FR-012, D10): the union of ruling[] over every consumed rework
+# row dated after the last reopen. An EXPRESSION, not a def — append it to "$REWORK_PAIRS_JQ". Three readers, one text
+# (confirm-verify, HEF-76 D12): session-launch-rework.sh's prompt block and its verify_ruled, and ledger.sh verify-mode,
+# where any ruling since the last reopen makes the next verify full.
+VERIFY_RULED_JQ='rework_reopen_at as $r
+  | [(.reworks // [])[] | select(.consumed == true and (.at // "") > $r) | (.ruling // [])[]]'

@@ -5,6 +5,9 @@
 #              its content one rule per function, and DECIDES the verdict from the statuses (FR-007). The verdict is
 #              computed, never written by an agent, so "a verdict that contradicts the statuses" cannot occur (plan
 #              round 2, change 13). Exit 0 decided, 1 INCOMPLETE (each violation on stderr), 2 empty input.
+#   crc_confirm_main (speckit-helper.sh code-review-check --confirm, HEF-76 confirm-verify FR-009) — the confirm round's
+#              report: one confirmation per handed recipe_sha, a `reviewed:` line per changed file, then one all-lens
+#              section checked on crc_check's helpers. Exit 0 decided, 1 INCOMPLETE, 2 empty input or a bad argument.
 #   crc_route  (speckit-helper.sh review-route, FR-021) — exhaustive round or the single reviewer, from the branch's
 #              ledger entry or its spec folder; it never answers `single` at exit 0 when it could not look (US7).
 #
@@ -121,6 +124,7 @@ crc_recipe_opens() { [[ "$1" =~ ^\`\`\`recipe\ (F[0-9]+)$ ]] && [ -n "$2" ] && [
 crc_heading_ok() {
   local n="${1#\#\# Lens: }"
   [ "$1" = "## Open questions" ] && return 0
+  [ -n "${CRC_EXTRA_HEADING:-}" ] && [ "$1" = "$CRC_EXTRA_HEADING" ] && return 0   # the confirm round's one lens (FR-009)
   [ "$n" != "$1" ] && [[ "$n" =~ ^[a-z-]+$ ]] && [[ " $CRC_LENSES " == *" $n "* ]]
 }
 
@@ -230,6 +234,150 @@ crc_check() {
   if [ "$bad" = 1 ]; then echo "## Verdict: INCOMPLETE"; else crc_verdict "$r"; fi
   crc_blocking_line "$r"
   return "$bad"
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# code-review-check --confirm (HEF-76 confirm-verify FR-009, plan Sketch 6). The report, in order: the `Finders:` line,
+# `## Confirmations` (one line per handed reproduction), `## Reviewed` (one `reviewed: <file>` per changed file), then
+# `## Lens: all four (changed lines)` and `## Open questions` in the exhaustive report's shape. The launcher re-checks
+# the confirmations and reviewed[] itself (FR-010); this is the worker's own decision.
+
+CRC_CONFIRM_LENS="all four (changed lines)"
+CRC_CONFIRM_FINDERS_RE='^Finders: changed-lines \([^()]+\) · confirm verifier \([^()]+\)$'
+# C1 <recipe_sha>: FIXED — exit: 0 — <the output on ONE line>; an UNCONFIRMED line may carry `exit: -`
+CRC_CONF_RE='^C[0-9]+ ([0-9a-f]{64}): (FIXED|STILL_REPRODUCES|UNCONFIRMED) — exit: ([0-9]+|-) — [^[:space:]]'
+
+# The head — every line before the first `## Lens: ` heading — as tagged rows `fin|hd|conf|rev|bad<TAB>text`. Only a
+# line that STARTS `reviewed: ` under `## Reviewed` is a rev row: a confirmation's output text naming `reviewed: x`
+# reviews nothing (M38). A code block or another heading in the head is a bad row — nothing hides there.
+crc_confirm_head() {
+  local line t sec=pre
+  while IFS= read -r line; do
+    [[ "$line" == "## Lens: "* ]] && break
+    t="$(crc_trim "$line")"; [ -n "$t" ] || continue
+    case "$line" in
+      "## Confirmations") sec=conf; printf 'hd\tconf\n'; continue ;;
+      "## Reviewed") sec=rev; printf 'hd\trev\n'; continue ;;
+    esac
+    if [[ "$t" == '```'* || "$line" == "## "* ]]; then printf 'bad\t%s\n' "$t"; continue; fi
+    if [ "$sec" = rev ] && [[ "$t" =~ ^reviewed:\ (.+)$ ]]; then printf 'rev\t%s\n' "${BASH_REMATCH[1]}"; fi
+    case "$sec" in
+      conf) printf 'conf\t%s\n' "$t" ;;
+      rev) [[ "$t" == "reviewed: "?* ]] || printf 'bad\t%s\n' "$t" ;;
+      *) if [[ "$t" == Finders:* ]]; then printf 'fin\t%s\n' "$t"; else printf 'bad\t%s\n' "$t"; fi ;;
+    esac
+  done <<<"$1"
+}
+
+# The lens part: from the first `## Lens: ` heading on (the head holds no code block, so no fence hides that line).
+crc_confirm_lens() {
+  local line on=0
+  while IFS= read -r line; do
+    [ "$on" = 1 ] || [[ "$line" != "## Lens: "* ]] || on=1
+    [ "$on" = 0 ] || printf '%s\n' "$line"
+  done <<<"$1"
+}
+
+# The head's frame: the one Finders: line, then `## Confirmations`, then `## Reviewed` — once each — and no other line.
+crc_confirm_shape_ok() {
+  local tag t frame="" bad=0
+  while IFS=$'\t' read -r tag t; do
+    case "$tag" in
+      fin) frame="$frame fin"; [[ "$t" =~ $CRC_CONFIRM_FINDERS_RE ]] || { crc_violation shape "malformed Finders: line" "$t"; bad=1; } ;;
+      hd) frame="$frame $t" ;;
+      bad) crc_violation shape "a line outside the confirm report's shape" "$t"; bad=1 ;;
+    esac
+  done <<<"$1"
+  [ "$frame" = " fin conf rev" ] \
+    || { crc_violation shape "the report opens Finders:, ## Confirmations, ## Reviewed — once each, in order" "${frame# }"; bad=1; }
+  return "$bad"
+}
+
+# The handed recipe_sha file → its shas, one per line; a line that is not 64 hex pairs nothing and is a violation.
+crc_handed_shas() {
+  local sha bad=0
+  while IFS= read -r sha || [ -n "$sha" ]; do
+    sha="$(crc_trim "$sha")"; [ -n "$sha" ] || continue
+    if [[ "$sha" =~ ^[0-9a-f]{64}$ ]]; then printf '%s\n' "$sha"
+    else crc_violation content "a handed recipe_sha is not 64 hex characters" "$sha"; bad=1; fi
+  done <"$1"
+  return "$bad"
+}
+
+# Zero handed recipes → `## Confirmations` is the single line `none — no reproduction handed`; otherwise no such line.
+crc_none_ok() { # $1 how many none lines, $2 the handed shas
+  if [ -z "$2" ]; then
+    [ "$1" = 1 ] && return 0
+    crc_violation content "no recipe handed: ## Confirmations is the single line" "none — no reproduction handed"; return 1
+  fi
+  [ "$1" = 0 ] || { crc_violation content "a none line beside handed recipes" "none — no reproduction handed"; return 1; }
+}
+
+# FR-009 (D6): exactly one C<n> line per handed recipe_sha and none for a sha not handed. A confirmation whose output
+# ran onto a second line leaves a line that is no C<n> line: refused as shape, never read as prose.
+crc_confirmations_ok() { # $1 head rows, $2 the recipe-sha file
+  local tag t s handed seen=" " nnone=0 bad=0
+  handed="$(crc_handed_shas "$2")" || bad=1
+  while IFS=$'\t' read -r tag t; do
+    [ "$tag" = conf ] || continue
+    if [ "$t" = "none — no reproduction handed" ]; then nnone=$((nnone + 1)); continue; fi
+    [[ "$t" =~ $CRC_CONF_RE ]] || { crc_violation shape "a Confirmations line that is not one C<n> line" "$t"; bad=1; continue; }
+    s="${BASH_REMATCH[1]}"
+    if ! grep -qxF -- "$s" <<<"$handed"; then crc_violation content "a confirmation of a recipe_sha that was not handed" "$t"; bad=1
+    elif [[ "$seen" == *" $s "* ]]; then crc_violation content "a recipe_sha confirmed twice" "$t"; bad=1
+    else seen="$seen$s "; fi
+  done <<<"$1"
+  crc_confirm_missing "$handed" "$seen" || bad=1
+  crc_none_ok "$nnone" "$handed" || bad=1
+  return "$bad"
+}
+
+crc_confirm_missing() { # $1 the handed shas, $2 the confirmed ones (" a b ") → a violation per handed sha not confirmed
+  local s bad=0
+  for s in $1; do
+    [[ "$2" == *" $s "* ]] || { crc_violation content "a handed recipe has no C<n> line" "$s"; bad=1; }
+  done
+  return "$bad"
+}
+
+# FR-009 (D7, SC-003): every line of the changed-files file has its own `reviewed: <file>` rev row (M11).
+crc_reviewed_ok() { # $1 head rows, $2 the changed-files file
+  local tag t f revs=$'\n' bad=0
+  while IFS=$'\t' read -r tag t; do [ "$tag" != rev ] || revs="$revs$t"$'\n'; done <<<"$1"
+  while IFS= read -r f || [ -n "$f" ]; do
+    f="$(crc_trim "$f")"; [ -n "$f" ] || continue
+    [[ "$revs" == *$'\n'"$f"$'\n'* ]] || { crc_violation content "a changed file without a reviewed: line" "$f"; bad=1; }
+  done <"$2"
+  return "$bad"
+}
+
+# $1 changed-files file, $2 recipe-sha file, the report on stdin → `## Verdict: …` + the BLOCKING line. A violation →
+# INCOMPLETE; any STILL_REPRODUCES/UNCONFIRMED → REQUEST_CHANGES; else the lens part decides as crc_verdict does.
+crc_confirm_check() {
+  local r s head lens bad=0 CRC_LENSES="" CRC_EXTRA_HEADING="## Lens: $CRC_CONFIRM_LENS"   # only the one lens heading
+  r="$(cat)"; [ -n "$(crc_trim "$r")" ] || { echo "code-review-check --confirm: empty report — nothing to check" >&2; return 2; }
+  s="$(crc_strip_recipes "$r")"   # a recipe body is data: never a confirmation's status (M26)
+  head="$(crc_confirm_head "$r")"; lens="$(crc_confirm_lens "$r")"
+  crc_confirm_shape_ok "$head" || bad=1
+  crc_confirmations_ok "$head" "$2" || bad=1
+  crc_reviewed_ok "$head" "$1" || bad=1
+  crc_lens_ok "$lens" "$CRC_CONFIRM_LENS" || bad=1
+  crc_lines_ok "$lens" || bad=1; crc_statuses_ok "$lens" || bad=1; crc_no_verdict "$r" || bad=1
+  if [ "$bad" = 1 ]; then echo "## Verdict: INCOMPLETE"
+  elif grep -qE "^[[:space:]]*C[0-9]+ [0-9a-f]{64}: (STILL_REPRODUCES|UNCONFIRMED) " <<<"$s"; then echo "## Verdict: REQUEST_CHANGES"
+  else crc_verdict "$lens"; fi
+  crc_blocking_line "$lens"
+  return "$bad"
+}
+
+crc_confirm_main() { # code-review-check --confirm <changed-files-file> <recipe-sha-file>, the report on stdin
+  local f
+  [ "$#" = 2 ] || { echo "code-review-check --confirm: needs <changed-files-file> <recipe-sha-file>, got $# argument(s)" >&2; return 2; }
+  for f in "$1" "$2"; do
+    [ -f "$f" ] && [ -r "$f" ] \
+      || { echo "code-review-check --confirm: '$f' is missing or unreadable — expected a file of one entry per line" >&2; return 2; }
+  done
+  crc_confirm_check "$1" "$2"
 }
 
 # ---------------------------------------------------------------------------------------------------------------------

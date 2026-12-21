@@ -59,6 +59,8 @@ usage() { echo "usage: session-launch.sh <plan|implement|verify|deploy> <id> [--
 [ -f "$HERE/session-launch-rework.sh" ] && . "$HERE/session-launch-rework.sh" || die "session-launch: $HERE/session-launch-rework.sh not found — the plugin install is incomplete (reinstall it)"   # the verify-fix arm (HEF-57)
 # shellcheck source=hooks/session-launch-tests.sh
 [ -f "$HERE/session-launch-tests.sh" ] && . "$HERE/session-launch-tests.sh" || die "session-launch: $HERE/session-launch-tests.sh not found — the plugin install is incomplete (reinstall it)"   # tier 1 (single-lane-driver FR-014)
+# shellcheck source=hooks/session-launch-confirm.sh
+[ -f "$HERE/session-launch-confirm.sh" ] && . "$HERE/session-launch-confirm.sh" || die "session-launch: $HERE/session-launch-confirm.sh not found — the plugin install is incomplete (reinstall it)"   # confirm-verify (HEF-76)
 # shellcheck source=hooks/host-limits.sh
 # hl_detacher, hl_run_detached, hl_memory_gate (run-survival, HEF-25); LAUNCH_CWD before any cd: the detached copy
 # starts where the caller did (lane mode checks the folder)
@@ -379,10 +381,10 @@ case "$ROLE" in
       *)       "$LEDGER" show "$ID"; die "session-launch plan $ID: the planner reported outcome 'failed' (exit $RC) — phase stays intake; ledger.sh next --stage plan will pick it up again and the planner resumes from what was recorded" ;;
     esac ;;
   verify)
-    FAIL=0
+    FAIL=0; confirm_transcribe_guard   # confirm-verify FR-010/FR-011: the recorded mode decides, before any verdict is written
     while read -r V; do
-      G="$(jq -r .gate <<<"$V")"; VD="$(jq -r .verdict <<<"$V")"; EV="$(jq -r '.evidence // ""' <<<"$V")"
-      "$LEDGER" verdict "$ID" --gate "$G" --verdict "$VD" --by "$NAME" --evidence "$EV" >/dev/null || exit 1
+      VD="$(jq -r .verdict <<<"$V")"
+      verify_verdict_write "$V" || exit 1   # review: --findings on a light/full-route FAIL, or the refusal path (FR-002, FR-003)
       [ "$VD" = FAIL ] && FAIL=1
     done < <(jq -c '.verdicts[]' <<<"$SO")
     # The kind's gate is REQUIRED (item-kinds FR-005): no PASS/FAIL verdict for it — absent, or SKIPPED —
@@ -396,15 +398,16 @@ case "$ROLE" in
     # B4 — an empty verdict list used to advance the item to pr). TESTS_ONLY (single-lane-driver FR-014): a tier-1 FAIL ran
     # no verifier, so neither required gate is synthesized — its tests FAIL alone goes through rework_route
     if [ -z "${TESTS_ONLY:-}" ] && ! jq -e '[.verdicts[]? | select(.gate == "review" and (.verdict == "PASS" or .verdict == "FAIL"))] | length > 0' <<<"$SO" >/dev/null; then
-      "$LEDGER" verdict "$ID" --gate review --verdict FAIL --by "$NAME" --evidence "no review verdict was reported" >/dev/null || exit 1
+      review_verdict_write FAIL "no review verdict was reported" synth || exit 1   # [] on a light/full route (confirm-verify D4)
       FAIL=1
     fi
     # HEF-30 FR-004: the head the gates saw, on the PR — only when THIS run passed every gate automerge reads. A SKIPPED
     # gate records `none` (clearing an earlier head), so a session's later PASS verdict over it is never merged (verify
     # gate 2026-11-13, F1: the head comes from the launcher's verify run, never from verdicts written beside it)
     VH=none; [ "$FAIL" = 0 ] && jq -e --arg k "$ITEM_KIND" '(reduce .verdicts[] as $v ({}; .[$v.gate] = $v.verdict)) as $last | ["verify", "review", "quality", "scan"] + (if $k == "incident" or $k == "vulnerability" then [$k] else [] end) | all(.[]; $last[.] == "PASS")' <<<"$SO" >/dev/null && VH="$(git -C "$WT" rev-parse HEAD 2>/dev/null)"; [ "$VH" = "${VH0:-}" ] || VH=none; verify_ruled && VH=none   # moved during the run; HEF-57 D10/FR-012: a ruled verify records none
-    HEFESTO_LAUNCHER=1 HEFESTO_VERIFIED_IN="$MODE" "$LEDGER" record "$ID" --verified-head "${VH:-none}" >/dev/null || exit 1   # run | finish
-    if [ "$FAIL" = 1 ]; then rework_route || exit 1   # HEF-57 FR-001: back to the builder, or the cap's one block (FR-013b: else verdict)
+    HEFESTO_LAUNCHER=1 HEFESTO_VERIFIED_IN="$MODE" "$LEDGER" record "$ID" --verified-head "${VH:-none}" >/dev/null || exit 1; verify_reviewed_head_record   # run | finish; confirm-verify D7
+    # confirm-verify FR-003: refused findings → a person decides, no rework; HEF-57 FR-001: a FAIL back to the builder, or the cap's one block (FR-013b: else verdict)
+    if [ "$FREFUSED" = 1 ]; then findings_refused_block || exit 1; elif [ "$FAIL" = 1 ]; then rework_route || exit 1
     # under resolved auto no merge wait — the deploy stage merges it; a ruled PASS always waits on a person (HEF-57 D10)
     else "$LEDGER" advance "$ID" pr >/dev/null || exit 1; { [ "$MBY" = auto ] && ! verify_ruled; } || "$LEDGER" block "$ID" --kind human:merge >/dev/null || exit 1; fi ;;
   deploy)
@@ -436,12 +439,12 @@ if [ "$MODE" = finish ]; then
     || die "session-launch $ROLE $ID --finish: the entry is not held by the lane $LANE for $ROLE (owner: $(jq -c '.owner' <<<"$E")) — run --prepare first"
   [ -f "$PF" ] && [ "$(jq -r '.lane // empty' "$PF")" = "$LANE" ] && [ "$(jq -r '.role // empty' "$PF")" = "$ROLE" ] \
     || die "session-launch $ROLE $ID --finish: no --prepare of $ROLE by $LANE is on record ($PF)"
-  [ -f "$OUTF" ] && [ "$(wc -c < "$OUTF" | tr -d ' ')" -le 32768 ] || die "session-launch $ROLE $ID --finish: --outcome-file must name a JSON file of at most 32 KB (got '$OUTF')"
+  [ -f "$OUTF" ] && [ "$(wc -c < "$OUTF" | tr -d ' ')" -le "$(vm_finish_cap)" ] || die "session-launch $ROLE $ID --finish: --outcome-file must name a JSON file of at most $(( $(vm_finish_cap) / 1024 )) KB (got '$OUTF')"   # 96 KB for verify (HEF-76)
   SO="$(jq -ce . "$OUTF" 2>/dev/null)" || die "session-launch $ROLE $ID --finish: $OUTF is not JSON"
   SCHEMA="$(jq -c '.schema' "$PF")"; PR_MODE="$(jq -r '.pr_mode // empty' "$PF")"; VH0="$(jq -r '.head // empty' "$PF")"
   BAD="$(schema_errors "$SCHEMA" "$SO")"; [ -z "$BAD" ] || die "session-launch $ROLE $ID --finish: the outcome does not fit the $ROLE schema — $BAD"
   RC=0; NAME="$LANE"; [ "$ROLE" = verify ] && NAME="$LANE:code-reviewer"   # FR-018: the lane's fresh-context reviewers
-  case "$ROLE" in verify|deploy) WT="$WORKTREE" ;; esac
+  case "$ROLE" in verify) WT="$WORKTREE"; verify_prepare_check ;; deploy) WT="$WORKTREE" ;; esac   # HEF-76: the recorded mode is the prepared one
   # HEF-27 FR-010: claim/run carry the launcher marker per call, never exported — the claude worker would inherit it
   [ "$FWD" = 1 ] || { HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 0 --usd 0 --session-id in-lane --note in-lane >/dev/null || exit 1
     transcribe; }
@@ -545,15 +548,14 @@ EOF
     [ -n "$WORKTREE" ] || die "session-launch verify $ID: no worktree recorded on the entry — run 'session-launch.sh implement $ID' first"
     [ -d "$WORKTREE" ] || die "session-launch verify $ID: recorded worktree missing: $WORKTREE"
     verify_rounds_check; tests_config_check   # HEF-57 FR-005: the transcription's rework reads it; a bad value dies here, before anything runs; single-lane-driver FR-015: orchestrate.tests too
-    CHAIN="/hefesto:hef.review (code mode), then /hefesto:hef.quality, then /hefesto:hef.scan"
+    verify_mode_compute; CHAIN="/hefesto:hef.review (code mode), then /hefesto:hef.quality, then /hefesto:hef.scan"   # confirm-verify FR-004: read-only, before the claim
     [ "$ROUTE" != fix ] && [ -n "$SPEC_DIR" ] && CHAIN="/hefesto:hef.verify (spec at $SPEC_DIR), then $CHAIN"
     [ -n "$KIND_GATE" ] && CHAIN="$CHAIN, then $KIND_GATE (report it as gate \"$ITEM_KIND\")"
     read -r -d '' PROMPT <<EOF || true
 Verify the change for board item $ID on branch ${BRANCH:-<unknown>} in this worktree (diff base: $INTEG). You are a separate reviewer: you have not seen how the change was made and must not look for its transcript. Read-only — do not edit, approve, merge, or push. Run in order: $CHAIN. Report one verdict per gate (PASS, FAIL, or SKIPPED with the reason) with the command output as evidence, and a summary ≤2000 chars.
 EOF
-    RB="$(verify_ruling_block)" || exit 1; [ -z "$RB" ] || PROMPT="$PROMPT"$'\n\n'"$RB"   # HEF-57 FR-012: only with a ruling since the last reopen
-    GATE_ENUM='"verify","review","quality","scan","mutate"'; [ -n "$KIND_GATE" ] && GATE_ENUM="$GATE_ENUM,\"$ITEM_KIND\""   # only the entry's OWN kind gate
-    SCHEMA='{"type":"object","required":["summary","verdicts"],"properties":{"summary":{"type":"string","maxLength":2000},"verdicts":{"type":"array","items":{"type":"object","required":["gate","verdict"],"properties":{"gate":{"enum":['"$GATE_ENUM"']},"verdict":{"enum":["PASS","FAIL","SKIPPED"]},"evidence":{"type":"string","maxLength":500}}}}}}' ;;
+    RB="$(verify_ruling_block)" || exit 1; [ -z "$RB" ] || PROMPT="$PROMPT"$'\n\n'"$RB"; confirm_chain_and_data   # HEF-57 FR-012: only with a ruling since the last reopen; HEF-76 FR-007
+    SCHEMA="$(verify_schema)" ;;   # only the entry's OWN kind gate; confirm-verify FR-001 (session-launch-confirm.sh)
   deploy)
     # stage-roles FR-007: one babysitter pass per launch; the ledger is written HERE from its result — a
     # worker's sandbox root is the worktree, so /hefesto:hef.babysit's own ledger calls fail inside it (it tolerates that).
@@ -613,7 +615,7 @@ if [ "$MODE" = prepare ]; then
   # HEF-27 FR-010: the launcher marker per call, never exported (the claude worker would inherit it)
   HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$LANE" --role "$ROLE" --mode interactive >/dev/null || { rm -f "${RFC_PIN:-}"; exit 1; }
   # the RFC pin, recorded after the claim here too (HEF-25 verify: the prepare path had lost it)
-  undo() { HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 1 --usd 0 --session-id in-lane --note "prepare failed" >/dev/null 2>&1; die "$1"; }; rfc_pin_record || undo "session-launch $ROLE $ID --prepare: cannot record the RFC pin"
+  undo() { HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 1 --usd 0 --session-id in-lane --note "prepare failed" >/dev/null 2>&1; die "$1"; }; rfc_pin_record || undo "session-launch $ROLE $ID --prepare: cannot record the RFC pin"; verify_mode_record || undo "session-launch $ROLE $ID --prepare: cannot record the verify mode"
   [ -z "$APP_NEW" ] || "$LEDGER" record "$ID" --spec-root "$APP_NEW" >/dev/null || undo "session-launch $ROLE $ID --prepare: cannot record the app"
   case "$ROLE:$PHASE" in
     implement:queued|implement:tasks) "$LEDGER" advance "$ID" implement >/dev/null || undo "session-launch implement $ID --prepare: advance failed" ;;
@@ -641,8 +643,8 @@ if [ "$MODE" = prepare ]; then
     printf '%s\n' "$PROMPT"
   } > "$LDP/$ID.prompt.md" || undo "session-launch $ROLE $ID --prepare: cannot write the prompt"
   # head: the worktree's commit when the lane starts, read back by --finish (VH0) — HEF-30 code review 2026-11-13
-  jq -n --arg role "$ROLE" --arg lane "$LANE" --argjson schema "$SCHEMA" --arg pr "${PR_MODE:-}" --arg h "$(git -C "$WT" rev-parse HEAD 2>/dev/null)" \
-    '{role: $role, lane: $lane, schema: $schema, pr_mode: $pr, head: $h, at: (now | todate)}' > "$LDP/$ID.prepare" || undo "session-launch $ROLE $ID --prepare: cannot write the record"
+  jq -n --arg role "$ROLE" --arg lane "$LANE" --argjson schema "$SCHEMA" --arg pr "${PR_MODE:-}" --arg h "$(git -C "$WT" rev-parse HEAD 2>/dev/null)" --argjson vm "$(vm_prepare_json)" \
+    '{role: $role, lane: $lane, schema: $schema, pr_mode: $pr, head: $h, at: (now | todate)} + $vm' > "$LDP/$ID.prepare" || undo "session-launch $ROLE $ID --prepare: cannot write the record"   # HEF-76: vmode vbase vcf_sha
   echo "worktree: $WT"
   [ -z "$APPDIR" ] || echo "app: $WT/$APPDIR"   # #172 FR-014: the lane works from this folder
   echo "prompt: $LDP/$ID.prompt.md"
@@ -711,7 +713,7 @@ MEMMSG="$(hl_memory_gate "$MIN_FREE" "$MEMINFO" "$PSI")" || { rm -f "${RFC_PIN:-
 # HEF-27 FR-010: claim/run carry the launcher marker per call, never exported — the claude worker launched below
 # would inherit an exported one, and its own session could then claim. A `busy:` refusal (the run cap) is exit 75, and so
 # is the per-repository stage limit (max_builders, one planner): both are "try again later" (single-lane-driver US3, FR-006).
-CLERR="$(HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$NAME" --role "$ROLE" --pid "$$" 2>&1 >/dev/null)" && { [ -z "$CLERR" ] || echo "$CLERR" >&2; rfc_pin_record; } || { rm -f "${RFC_PIN:-}"; echo "$CLERR" >&2; case "$CLERR" in *": busy: "*|*": the repository is busy with "*) exit 75 ;; esac; exit 1; }
+CLERR="$(HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$NAME" --role "$ROLE" --pid "$$" 2>&1 >/dev/null)" && { [ -z "$CLERR" ] || echo "$CLERR" >&2; rfc_pin_record && verify_mode_record; } || { rm -f "${RFC_PIN:-}"; echo "$CLERR" >&2; case "$CLERR" in *": busy: "*|*": the repository is busy with "*) exit 75 ;; esac; exit 1; }
 [ -z "$APP_NEW" ] || "$LEDGER" record "$ID" --spec-root "$APP_NEW" >/dev/null || exit 1   # #172: after the gate and the claim
 case "$ROLE:$PHASE" in
   implement:queued|implement:tasks) "$LEDGER" advance "$ID" implement >/dev/null || exit 1 ;;

@@ -55,9 +55,11 @@ verified_head_set() { # $1 the sha, or `none` (a verify run that did not pass ev
   # where the gates ran (code review 2026-11-13): `lane` for an interactive lane's --finish outcome, the session's own
   # report; else `worker`. Bound to the head, so a lane_mode flipped and flipped back never passes for a worker run —
   # automerge takes a lane-verified head only under a grant that pinned an interactive build lane.
-  local via=worker; [ "${HEFESTO_VERIFIED_IN:-}" != finish ] || via=lane
+  local via=worker vm; [ "${HEFESTO_VERIFIED_IN:-}" != finish ] || via=lane
+  # confirm-verify FR-014 (D10): which kind of verify passed the head — the round the launcher recorded; none → full
+  vm=$(jq -r '(.verify_rounds // [])[-1].mode // "full"' <<<"$E") || die "ledger record $ID: cannot read the verify mode"
   # shellcheck disable=SC2016  # a jq program
-  E=$(jq --arg v "$1" --arg w "$via" "$ENTRY_PRS"' as $l | if .pr == null then . else (if $v == "none" then .pr | del(.verified_head, .verified_in) else .pr + {verified_head: $v, verified_in: $w} end) as $p | .prs = ($l[0:-1] + [$p]) | .pr = $p end' <<<"$E") \
+  E=$(jq --arg v "$1" --arg w "$via" --arg m "$vm" "$ENTRY_PRS"' as $l | if .pr == null then . else (if $v == "none" then .pr | del(.verified_head, .verified_in, .verified_mode) else .pr + {verified_head: $v, verified_in: $w, verified_mode: $m} end) as $p | .prs = ($l[0:-1] + [$p]) | .pr = $p end' <<<"$E") \
     && [ -n "$E" ] || die "ledger record $ID: cannot set the verified head"
 }
 
@@ -199,7 +201,7 @@ automerge_preview() { # → {repos: {<name>: {path, origin, integration}}, perso
 }
 # a jq program that drops the verified head from the current PR (through .prs[-1], as verified_head_set writes it)
 # shellcheck disable=SC2016  # a jq program
-am_vh_clear_jq() { printf '%s' "$ENTRY_PRS"' as $l | if .pr == null then . else (.pr | del(.verified_head, .verified_in)) as $p | .prs = ($l[0:-1] + [$p]) | .pr = $p end'; }
+am_vh_clear_jq() { printf '%s' "$ENTRY_PRS"' as $l | if .pr == null then . else (.pr | del(.verified_head, .verified_in, .verified_mode)) as $p | .prs = ($l[0:-1] + [$p]) | .pr = $p end'; }
 am_sha() { jq -cS . <<<"$1" | hef_sha256; }
 
 # --- merge-by (FR-001, FR-003): validate, then honour auto only when the grant equals a fresh preview -------------------
@@ -298,8 +300,9 @@ am_record_merge() { # $1 entry, $2 the PR's merge commit, $3 event kind, $4 note
   via=$( (cd_entry_repo "$1" && { hef_fetch_origin >/dev/null 2>&1; merge_evidence "$1" "$2" recorded; }) ) || return 1
   read -r _ sha _ <<<"$via"
   # shellcheck disable=SC2016  # a jq program
-  jq --arg m "$sha" --arg k "$3" --arg n "$4" '.blocked_on = null | .pr.merge_sha = $m | del(.pr.merge_unverified)
-    | .events = ((.events // []) + [{kind: $k, at: (now | todate), by: "ledger", note: $n}])' <<<"$1" \
+  # confirm-verify FR-014: the auto-merge's merged event says which verify passed the head (a pre-feature head: full)
+  jq --arg m "$sha" --arg k "$3" --arg n "$4" '(.pr.verified_mode // "full") as $vm | .blocked_on = null | .pr.merge_sha = $m | del(.pr.merge_unverified)
+    | .events = ((.events // []) + [{kind: $k, at: (now | todate), by: "ledger", note: $n} + (if $k == "auto-merged" then {verified_mode: $vm} else {} end)])' <<<"$1" \
     | pr_stamp_merged commit "$sha" false | write_entry "$ID" || exit 1
   bash "$0" advance "$ID" merged >/dev/null || die "ledger automerge $ID: the merge is stamped, but advance to merged failed (see above)"
   echo "merged $ID $sha"
@@ -442,5 +445,5 @@ automerge_merge() { # $1 entry, after automerge_gate — the pinned checks, the 
   fact=$(gh_pr_fact "$AM_URL") || am_block ci "merged, but gh cannot read $AM_URL back — the merge is not recorded" 3
   read -r mst _ oid <<<"$fact"
   [ "$mst" = MERGED ] && [ "$oid" != - ] || am_block ci "gh pr merge returned, but $AM_URL is $mst" 3
-  am_record_merge "$1" "$oid" auto-merged "auto-merged PR #$AM_N into $int (${oid:0:12})" || am_block ci "$AM_URL is merged, but the merge evidence is missing (see above)" 3
+  am_record_merge "$1" "$oid" auto-merged "auto-merged PR #$AM_N into $int (${oid:0:12}); verified: $(jq -r '.pr.verified_mode // "full"' <<<"$1")" || am_block ci "$AM_URL is merged, but the merge evidence is missing (see above)" 3
 }

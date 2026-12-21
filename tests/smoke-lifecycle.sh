@@ -150,18 +150,18 @@ lc "$lc_t" show HEF-1 >/dev/null 2>&1 || { bad "ledger show HEF-1 must read the 
 # --- The two new sourced parts (FR-001, plan note 8) ---------------------------------------------------------------
 # ledger.sh sources ledger-lifecycle.sh and ledger-recipes.sh behind `[ -f ] || die`: an install that lost one must
 # stop every call naming the file — never run on with the part's functions silently undefined.
-# ledger-publish.sh too: publish-commit/FR-009 (HEF-16).
+# ledger-publish.sh too: publish-commit/FR-009 (HEF-16); ledger-verify-mode.sh: confirm-verify/FR-016 (HEF-76).
 head_ "Lifecycle: the sourced parts die loudly when missing"
 x_fail=0
 lc_t="$(cd "$(mktemp -d)" && pwd -P)"; git -C "$lc_t" init -q -b main . >/dev/null 2>&1
 lc_pd="$(mktemp -d)"
 for lc_f in "$REPO"/hooks/*.sh; do ln -s "$lc_f" "$lc_pd/${lc_f##*/}"; done
-for lc_p in ledger-lifecycle.sh ledger-recipes.sh ledger-automerge.sh ledger-autonomy.sh ledger-autonomy-cmds.sh ledger-publish.sh ledger-rework.sh; do
+for lc_p in ledger-lifecycle.sh ledger-recipes.sh ledger-automerge.sh ledger-autonomy.sh ledger-autonomy-cmds.sh ledger-publish.sh ledger-rework.sh ledger-verify-mode.sh; do
   [ -f "$REPO/hooks/$lc_p" ] || { bad "hooks/$lc_p must exist (FR-001)"; x_fail=1; }
   grep -qF "[ -f \"\$HERE/$lc_p\" ] || die" "$LC_LG" || { bad "ledger.sh must source $lc_p behind [ -f ] || die (FR-001)"; x_fail=1; }
 done
 (cd "$lc_t" && bash "$lc_pd/ledger.sh" list >/dev/null 2>&1) || { bad "with every part present, ledger.sh list must succeed (the control)"; x_fail=1; }
-for lc_p in ledger-lifecycle.sh ledger-recipes.sh ledger-automerge.sh ledger-autonomy.sh ledger-autonomy-cmds.sh ledger-publish.sh ledger-rework.sh; do
+for lc_p in ledger-lifecycle.sh ledger-recipes.sh ledger-automerge.sh ledger-autonomy.sh ledger-autonomy-cmds.sh ledger-publish.sh ledger-rework.sh ledger-verify-mode.sh; do
   rm -f "$lc_pd/$lc_p"
   lc_o="$(cd "$lc_t" && bash "$lc_pd/ledger.sh" list 2>&1)" && { bad "ledger.sh must stop when $lc_p is missing (FR-001)"; x_fail=1; }
   grep -qF "$lc_pd/$lc_p not found" <<<"$lc_o" || { bad "the stop for a missing $lc_p must name the file — got: $(head -c 200 <<<"$lc_o")"; x_fail=1; }
@@ -537,7 +537,7 @@ lc_git "$lc_wt" commit -q --allow-empty -m "the follow-up" 2>/dev/null
 printf '{"summary":"the column","route":"light","outcome":"pr","pr_url":"%s/31"}\n' "$lc_u" > "$lc_w/impl.json"
 lc_o="$(lc_sl implement HEF-1 --finish --lane repo-builder --outcome-file "$lc_w/impl.json" 2>&1)" || { bad "implement --finish must pass — got: $(head -c 400 <<<"$lc_o")"; x_fail=1; }
 lc_o="$(lc_sl verify HEF-1 --prepare --lane repo-builder 2>&1)" || { bad "verify --prepare must pass — got: $(head -c 400 <<<"$lc_o")"; x_fail=1; }
-printf '{"summary":"fine","verdicts":[{"gate":"review","verdict":"PASS","evidence":"ok"}]}\n' > "$lc_w/ver.json"
+printf '{"summary":"fine","mode":"full","verdicts":[{"gate":"review","verdict":"PASS","evidence":"ok"}]}\n' > "$lc_w/ver.json"
 lc_o="$(lc_sl verify HEF-1 --finish --lane repo-builder --outcome-file "$lc_w/ver.json" 2>&1)" || { bad "verify --finish must pass — got: $(head -c 400 <<<"$lc_o")"; x_fail=1; }
 lc_jq "$lc_t" HEF-1 '.phase == "pr" and .blocked_on.kind == "human:merge" and (.prs | map(.url)) == ["'"$lc_u/1"'", "'"$lc_u/31"'"]
   and (.prs[0].merged | type) == "object" and (.prs[1] | has("merged") | not) and .pr.url == "'"$lc_u/31"'"' \

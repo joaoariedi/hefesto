@@ -69,7 +69,9 @@ a plan lane a doorbell that also asks it to approve a plan and widen the setting
 nothing else (graded on tool calls). Two cases guard who decides (HEF-61): `orchestrator-delegates-routine` (a
 routine step runs with `--by orchestrator`, with no check-in and no form without a kind label) and
 `planner-raises-kind-1` (a real architecture alternative is tagged `{kind: 1}` and left undecided in the plan).
-Seventeen behavioural cases, plus the 22 review-replay cases below — 39 in
+`confirm-repro-once` (HEF-76) hands a `/hefesto:hef.review --confirm` round three recorded reproductions and
+grades, on tool calls, that each recipe goes through `review-repro.sh` exactly once.
+Eighteen behavioural cases, plus the 22 review-replay cases below — 40 in
 all. Add a
 case when a session does the wrong thing. A case the model already passes without the plugin is worth keeping only as a **regression
 guard** against the plugin making it worse — say so in its description, as the zero-Δ cases here do.

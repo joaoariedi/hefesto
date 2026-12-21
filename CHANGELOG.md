@@ -37,6 +37,27 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+### Added
+
+- **Confirm verify after a rework (HEF-76).** The first verify of an item is still the full exhaustive review; the
+  verify after a rework is now a **confirm** round. It re-runs every blocker reproduction recorded since the last full
+  round, expects each to stop reproducing, and reviews only the files changed since the last completed review
+  (`/hefesto:hef.review --confirm`, decided by `code-review-check --confirm`). The tier-1 suite, `/hefesto:hef.verify`,
+  `/hefesto:hef.quality` and `/hefesto:hef.scan` run as before. A full review still runs for an `incident` or
+  `vulnerability` item, a `fix`-route item, a ruling, a scan FAIL or high/critical finding, a person's
+  `ledger.sh rework <id> --full --by <name>`, or `orchestrate.verify_mode: full`. The launcher decides the mode, and the
+  launch line names the reason.
+- On a `light`/`full`-route item a review FAIL must record each blocker's reproduction (recipe, `exit:` line, output):
+  `ledger.sh verdict --findings`. A FAIL without one is refused and the entry blocks on `verdict`, naming the blockers.
+  The rework brief shows each recipe and its recorded output.
+- The launcher re-checks a confirm outcome itself and fails the review if:
+  - a reproduction has no confirmation;
+  - its output is unchanged;
+  - a changed file is missing from `reviewed[]`;
+  - the reported mode is not the launched one.
+- The merge form, `ledger.sh show` and the auto-merge `merged` event say which verify passed the head:
+  `verified: full review` or `verified: confirm (…)`.
+
 ## [11.0.0] - 2026-12-12
 
 **Merge checks now judge the pull request's own code, auto-merge is granted per repo, and a person can re-file an entry registered under the wrong repo.**

@@ -288,6 +288,20 @@ LG_TESTS="lg_t_admit lg_t_early lg_t_head lg_t_cand lg_t_count lg_t_abs lg_t_den
 for lg_fn in $LG_TESTS; do "$lg_fn"; done
 [ "$x_fail" -eq 0 ] && ok "lane-guard: code-review-check and review-repro.sh heredocs pass with gh, a custom excluded command, or gh + lane-build in the body; an extra or leading word, a relative path, an unquoted or early delimiter, a command after it, another helper, a sandbox-disabled retry, CLAUDE_CODE_SESSION_ID= and an excluded command naming the helper are denied; review-repro.sh's one single-quoted argument passes with the same words in it, and anything after or before it, a quote inside it, a double-quoted or unquoted recipe, a relative path, another helper and a sandbox-disabled retry are denied (exhaustive-review/FR-022, amendment A3)"
 x_fail=0
+lg_t_confirm() { # confirm-verify/FR-008: code-review-check --confirm with its two data files, exactly five words
+  local d="/tmp/x"
+  lg_want none "$(lg_hd "$LG_CRC --confirm $d/hef-confirm-changed-files $d/hef-confirm-recipes" "C1 x: FIXED — gh pr merge 7")"
+  lg_want deny "$(lg_hd "$LG_CRC --confirm $d/hef-confirm-changed-files" "gh pr merge 7")"
+  lg_want deny "$(lg_hd "$LG_CRC --confirm $d/hef-confirm-changed-files $d/hef-confirm-recipes x" "gh pr merge 7")"
+  lg_want deny "$(lg_hd "$LG_CRC --confirm x/hef-confirm-changed-files $d/hef-confirm-recipes" "gh pr merge 7")"
+  lg_want deny "$(lg_hd "$LG_CRC --confirm $d/other $d/hef-confirm-recipes" "gh pr merge 7")"
+  lg_want deny "$(lg_hd "$LG_CRC --confirm $d/hef-confirm-changed-files $d/other" "gh pr merge 7")"
+  lg_want deny "$(lg_hd "$LG_CRC --other $d/hef-confirm-changed-files $d/hef-confirm-recipes" "gh pr merge 7")"
+  lg_want deny "$(lg_hd "$LG_CRC --confirm $d/hef-confirm-changed-files $d/hef-confirm-recipes" "gh pr merge 7")" true
+}
+lg_t_confirm
+[ "$x_fail" -eq 0 ] && ok "lane-guard: code-review-check --confirm <abs>/hef-confirm-changed-files <abs>/hef-confirm-recipes passes with gh in the body; a missing or extra word, a relative or other file name, another flag and a sandbox-disabled retry are denied (confirm-verify/FR-008)"
+x_fail=0
 lg_mut() { # label sed-expr test-fn — a mutant of lane-guard.sh must turn test-fn red
   local md red; md="$(mktemp -d)"; ln -s "$REPO/hooks/lane-lib.sh" "$md/lane-lib.sh"; sed "$2" "$REPO/hooks/lane-guard.sh" >"$md/lane-guard.sh"
   if cmp -s "$REPO/hooks/lane-guard.sh" "$md/lane-guard.sh"; then bad "lane-guard mutant did not apply: $1"; x_fail=1; rm -rf "$md"; return; fi
@@ -301,6 +315,7 @@ lg_mut "FR-022 the absolute-path test dropped" '/an absolute path first: no word
 lg_mut "FR-022 a sandbox-disabled retry admitted" '/never with the sandbox off/d' lg_t_deny
 lg_mut "FR-022 heredoc_ok's one-delimiter-line count dropped" '/verify-HEF-58 scan, :139/s/\[ "\$n" = 1 \] || return 1/true/' lg_t_early_ledger
 lg_mut "FR-022 the byte allow-list dropped (a delimiter-candidate line)" 's/heredoc_bytes_ok "\$word" || return 1/true/' lg_t_cand
+lg_mut "confirm-verify/FR-008 the --confirm form's file-name checks dropped" 's|&& \[\[ "\${w\[4\]}" == /\*/hef-confirm-recipes \]\] ||' lg_t_confirm
 # The two rules overlap on the head line by design, so the locale rule is shown on its own: with the byte allow-list
 # off, LC_ALL=C alone still denies every head-line byte; with LC_ALL=C dropped too, U+2003 under UTF-8 gets through.
 if [ -n "$LG_U8" ]; then

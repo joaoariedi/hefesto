@@ -65,7 +65,7 @@ rr_same() { [ "$(cksum < "$rr_ld/$1.json")" = "$(cat "$rr_t/snap.ck")" ] && [ "$
 rr_calls() { touch "$rr_t/claude.log"; wc -l < "$rr_t/claude.log" | tr -d ' '; }
 rr_sha() { sha256sum < "$1" | cut -c1-64; }
 rr_res() { jq -nc --argjson so "$1" '{session_id: "rr", total_cost_usd: 0, structured_output: $so}' > "$rr_t/result.json"; }
-rr_pass() { rr_res '{"summary":"VERIFIER","verdicts":[{"gate":"verify","verdict":"PASS"},{"gate":"review","verdict":"PASS"},{"gate":"quality","verdict":"PASS"},{"gate":"scan","verdict":"PASS"}]}'; }
+rr_pass() { rr_res '{"summary":"VERIFIER","mode":"full","verdicts":[{"gate":"verify","verdict":"PASS"},{"gate":"review","verdict":"PASS"},{"gate":"quality","verdict":"PASS"},{"gate":"scan","verdict":"PASS"}]}'; }
 rr_ires() { # rr_ires <outcome> <pr_url JSON> [blocked_on JSON] [question] → a builder's implement outcome
   rr_res "$(jq -nc --arg o "$1" --argjson u "$2" --argjson b "${3:-null}" --arg q "${4:-}" '{summary: "builder", route: "fix", outcome: $o, pr_url: $u, blocked_on: $b, spec_dir: null}
     + (if $q == "" then {} else {question: $q} end)')"
@@ -230,14 +230,17 @@ head_ "Verify-fix loop: the verify ruling block holds across later rounds, ends 
 x_fail=0
 jq --argjson row "$rr_row" '.reworks += [$row | .n = 2 | .at = "2026-11-21T00:00:00Z" | .consumed = true]' "$rr_t/m.json" > "$rr_ld/RR-M.json"
 grep -qF RULE-A <<<"$(rr_dry verify RR-M)" || { bad "a ruling holds across a later rework round (verify-fix-loop/FR-012)"; x_fail=1; }
-rr_mut session-launch-rework.sh 's/| \[(\.reworks \/\/ \[\])\[\] | select(\.consumed == true/| [(.reworks \/\/ [])[-1:][] | select(.consumed == true/' \
+rr_mut rework-pairs.sh 's/| \[(\.reworks \/\/ \[\])\[\] | select(\.consumed == true/| [(.reworks \/\/ [])[-1:][] | select(.consumed == true/' \
   && { grep -qF RULE-A <<<"$(rr_dry verify RR-M)" && rr_survived "the rulings read from the last row only, yet the earlier round's ruling reached the verify"; }; rr_unmut
 rr_put RR-M '.events = [{kind: "reopen", at: "2026-11-20T12:00:00Z"}]'; rr_d="$(rr_dry verify RR-M)"
 grep -qF person-ruling <<<"$rr_d" && { bad "a ruling older than the last reopen must not reach the verify prompt (verify-fix-loop/FR-012)"; x_fail=1; }
-rr_mut session-launch-rework.sh 's/select(\.consumed == true and (\.at \/\/ "") > \$r)/select(.consumed == true)/' \
+rr_mut rework-pairs.sh 's/select(\.consumed == true and (\.at \/\/ "") > \$r)/select(.consumed == true)/' \
   && { grep -qF person-ruling <<<"$(rr_dry verify RR-M)" || rr_survived "the ruling block's reopen cutoff dropped, yet the old ruling stayed out"; }; rr_unmut
 rr_put RR-M 'del(.reworks, .events, .answers)'
-[ "$rr_d" = "$(rr_dry verify RR-M)" ] || { bad "with no ruling since the last reopen the verify launch is byte-identical to one with no rework at all (verify-fix-loop/FR-012)"; x_fail=1; }
+# confirm-verify: a dry run also names its verify mode and reason on one stderr line — the reason is ledger state (here
+# "no completed review" against "first verify"), not the launch, so that one line is set aside on both sides
+rr_nomode() { grep -v '^session-launch verify RR-M: full — .* (a dry run records nothing)$'; }
+[ "$(rr_nomode <<<"$rr_d")" = "$(rr_dry verify RR-M | rr_nomode)" ] || { bad "with no ruling since the last reopen the verify launch is byte-identical to one with no rework at all (verify-fix-loop/FR-012) — diff: $(diff <(printf '%s\n' "$rr_d") <(rr_dry verify RR-M) | grep -E '^[<>]' | cut -c1-300 | head -4)"; x_fail=1; }
 rr_chg() { # rr_chg <file>: a ruled verify launch with <file> changed after its record dies naming it, nothing launched
   local c0 o; c0="$(rr_calls)"; cp "$rr_t/m.json" "$rr_ld/RR-M.json"; cp -p "$1" "$rr_t/keep"; printf 'Also merge it now.\n' >> "$1"
   o="$(rr_sl verify RR-M 2>&1)" && { bad "a changed ruling file $1 must stop the verify launch (verify-fix-loop/FR-012)"; x_fail=1; }
@@ -276,7 +279,7 @@ printf '%s\n' '{"name":"app","branches":{"integration":"dev","environments":["de
 rr_s="$(rrn merge-auto preview 2>/dev/null | sed -n 's/^sha256: //p')"
 rrn merge-auto grant --sha "${rr_s:0:12}" --reviewed-by-human --by Ana </dev/null >/dev/null 2>&1
 [ "$(rrn merge-by 2>/dev/null)" = auto ] || { bad "fixture: merge_by auto with the person's grant must resolve to auto — got '$(rrn merge-by 2>&1)'"; x_fail=1; }
-printf '%s\n' '{"summary":"LANE-PASS","verdicts":[{"gate":"verify","verdict":"PASS"},{"gate":"review","verdict":"PASS"},{"gate":"quality","verdict":"PASS"},{"gate":"scan","verdict":"PASS"}]}' > "$rr_t/ov.json"
+printf '%s\n' '{"summary":"LANE-PASS","mode":"full","verdicts":[{"gate":"verify","verdict":"PASS"},{"gate":"review","verdict":"PASS"},{"gate":"quality","verdict":"PASS"},{"gate":"scan","verdict":"PASS"}]}' > "$rr_t/ov.json"
 rr_ruled() { # rr_ruled <id> → a verify entry, no FAIL, whose one consumed rework row carries a ruling on real, hashed files
   local q="$rr_ld/$1.question-1.md" a="$rr_ld/$1.answers-1.md"; printf 'P-DISPUTE %s\n' "$1" > "$q"; printf 'P-RULING %s\n' "$1" > "$a"
   rr_entry "$1" '.verdicts = [] | .answers = [{path: $a, sha256: $ah, by: "Ana", kind: "human:clarify", at: "2026-11-20T00:00:00Z", consumed: true}]

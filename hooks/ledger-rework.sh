@@ -19,10 +19,12 @@
 REWORK_SUMMARY_MAX=32768   # FR-003: the verifier's summary is ≤ 2000 chars by schema; anything near this is not one
 REWORK_QUESTION_MAX=8000   # FR-006: what `ledger.sh questions` keeps of a question file
 
-rework_cmd() {   # rework <id> [--summary-file f] [--head sha] [--past-cap --by <name>] — Sketch 1: refusals → cap → write
-  local id="${1:-}" sf="" head="" past=0 by="" e open cap
+rework_cmd() {   # rework <id> [--summary-file f] [--head sha] [--past-cap [--full] --by <name>] | --full --by <name> — Sketch 1: refusals → cap → write
+  local id="${1:-}" sf="" head="" past=0 by="" full=0 e open cap
   [ -n "$id" ] || usage; shift; rework_args "$id" "$@"
   [ -z "${HEFESTO_WORKER:-}" ] || [ "$HEFESTO_WORKER" = 0 ] || die "ledger rework $id: never from inside a launched worker — the launcher reworks from the verifier's structured output"
+  # confirm-verify FR-013 (Sketch 7): --full alone marks the open row — a person's escalation, never the launcher's move
+  [ "$full" = 0 ] || [ "$past" = 1 ] || { rework_full_mark "$id" "$by"; return 0; }
   # FR-003/D1: the plain form is the verify launcher's own move (launcher_gate's marker); no session bounces an entry
   [ "$past" = 1 ] || am_is_launcher \
     || die "ledger rework $id: the verify launcher's own move (HEFESTO_LAUNCHER=1, no session id) — a person past the cap uses ledger.sh rework $id --past-cap --by <name>"
@@ -30,22 +32,43 @@ rework_cmd() {   # rework <id> [--summary-file f] [--head sha] [--past-cap --by 
   open=$(rework_findings "$e") || die "ledger rework $id: cannot read the entry's verdicts"
   [ "$open" != "[]" ] || die "ledger rework $id: no gate's latest verdict of this verify round is FAIL — nothing to fix"
   cap=$(verify_rounds_value) || exit 1
-  if [ "$past" = 0 ] && [ "$(rework_rows_since_reopen "$e")" -ge "$cap" ]; then rework_cap_block "$id" "$e" "$open" "$cap"; return 0; fi
-  rework_write "$id" "$e" "$open" "$sf" "$by" "$cap" "$head"
+  rework_open_file "$id" "$open"   # confirm-verify FR-012: the brief and the question read the findings with --slurpfile
+  if [ "$past" = 0 ] && [ "$(rework_rows_since_reopen "$e")" -ge "$cap" ]; then rework_cap_block "$id" "$e" "$REWORK_FF" "$cap"; return 0; fi
+  rework_write "$id" "$e" "$REWORK_FF" "$sf" "$by" "$cap" "$head" "$full"
 }
 
-rework_args() { # $1 id, then the options → sets rework_cmd's sf, head, past, by; every malformed option dies here
+rework_args() { # $1 id, then the options → sets rework_cmd's sf, head, past, by, full; every malformed option dies here
   local id="$1"; shift
   while [ $# -gt 0 ]; do case "$1" in
-    --summary-file) sf="${2:-}"; shift ;; --head) head="${2:-}"; shift ;; --past-cap) past=1 ;; --by) by="${2:-}"; shift ;;
-    *) die "ledger rework $id: unexpected '$1' (expected --summary-file <f>, --head <sha>, --past-cap --by <name>)" ;; esac; shift; done
+    --summary-file) sf="${2:-}"; shift ;; --head) head="${2:-}"; shift ;; --past-cap) past=1 ;; --by) by="${2:-}"; shift ;; --full) full=1 ;;
+    *) die "ledger rework $id: unexpected '$1' (expected --summary-file <f>, --head <sha>, --past-cap [--full] --by <name>, --full --by <name>)" ;; esac; shift; done
   # FR-013a: the commit the verifier saw — a full sha or nothing; it reaches the brief and the builder's prompt
   [ -z "$head" ] || [[ "$head" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] \
     || die "ledger rework $id: --head must be the full 40- or 64-hex commit the verifier saw, or empty (got '$head')"
   # FR-007/FR-016: --past-cap is a person's decision and names them — the parser refuses it bare, not only is_launcher_sub
-  if [ "$past" = 0 ]; then [ -z "$by" ] || die "ledger rework $id: --by goes with --past-cap only (a routine rework records no person)"; return 0; fi
+  if [ "$past$full" = 00 ]; then [ -z "$by" ] || die "ledger rework $id: --by goes with --past-cap only, or --full (a routine rework records no person)"; return 0; fi
+  [ "$past" = 1 ] || [ -z "$sf$head" ] || die "ledger rework $id: --full marks the open rework row and takes only --by <name> (got --summary-file or --head)"
+  # confirm-verify FR-013 (D8): --full names the person too, the --past-cap rule
   au_person_name_ok "$by" \
-    || die "ledger rework $id: --past-cap is a person's decision and needs --by <your name>, never orchestrator (got '${by:-<none>}')"
+    || die "ledger rework $id: $(if [ "$past" = 1 ]; then echo --past-cap; else echo --full; fi) is a person's decision and needs --by <your name>, never orchestrator (got '${by:-<none>}')"
+}
+
+rework_full_mark() { # $1 id, $2 the person — FR-013 (Sketch 7): the open rework row marked full: true, full_by; nothing written on a refusal
+  local e k
+  [ -z "$(am_lane_role)" ] || die "ledger rework $1 --full: a person's command, never a lane's — run it in a terminal"
+  e=$(entry "$1") || exit 1
+  ! is_terminal_entry "$e" || die "ledger rework $1 --full: the entry is $(jq -r .phase <<<"$e") — a closed item is never reworked"
+  k=$(jq "$REWORK_PAIRS_JQ"' rework_open_key' <<<"$e")
+  [ "$(jq -r '.phase // ""' <<<"$e")" = implement ] && [[ "$k" =~ ^[0-9]+$ ]] \
+    || die "ledger rework $1 --full: no open rework row (phase implement, a row unconsumed and newer than the last reopen) — --full marks the round a rework opened; nothing written"
+  jq --argjson k "$k" --arg by "$2" '.reworks[$k] += {full: true, full_by: $by}' <<<"$e" | write_entry "$1" || exit 1
+  echo "$1 rework #$(jq -r --argjson k "$k" '.reworks[$k].n' <<<"$e") marked full by $2 — the next verify is a full review"
+}
+
+rework_open_file() { # $1 id, $2 the open findings JSON → REWORK_FF: a private file, removed on exit (never a 128 KB argument)
+  REWORK_FF=$(mktemp "$DIR/.$1.open.XXXXXX") || die "ledger rework $1: cannot write in $DIR"
+  trap 'rm -f -- "${REWORK_FF:-}"' EXIT
+  printf '%s\n' "$2" > "$REWORK_FF" || die "ledger rework $1: cannot write $REWORK_FF"
 }
 
 rework_guards() { # $1 id, $2 entry JSON, $3 past-cap 0|1, $4 summary file — the refusals of FR-003; nothing is written
@@ -86,13 +109,25 @@ rework_summary_ok() { # $1 id, $2 summary file or "" — read into the brief, so
   [ "$(wc -c < "$2" | tr -d ' ')" -le "$REWORK_SUMMARY_MAX" ] || die "ledger rework $1: --summary-file '$2' is over 32 KB — the verifier's summary is ≤ 2000 chars"
 }
 
-rework_findings() { # $1 entry JSON → the open findings [{gate, by, evidence}] (D2, Sketch 2)
+rework_findings() { # $1 entry JSON → the open findings [{gate, by, evidence[, findings]}] (D2, Sketch 2)
   # P9: only this round — verdicts written at or after the last implement run (no such run: all of them); then the
-  # latest verdict per gate (the reduce session-launch.sh's verified-head check applies) and its FAILs
+  # latest verdict per gate (the reduce session-launch.sh's verified-head check applies) and its FAILs. confirm-verify
+  # FR-012: a review FAIL's recorded reproductions ride along for the brief
   jq -c '([(.runs // [])[] | select(.role == "implement") | .at] | max // "") as $t
     | [reduce ((.verdicts // [])[] | select((.at // "") >= $t)) as $v ({}; .[$v.gate] = $v) | to_entries[] | .value
-    | select(.verdict == "FAIL") | {gate, by, evidence}]' <<<"$1"
+    | select(.verdict == "FAIL") | {gate, by, evidence} + (if (.findings // []) == [] then {} else {findings} end)]' <<<"$1"
 }
+
+# confirm-verify FR-012 (Sketch 9): one gate's recorded reproductions as data — whole items while the running byte total
+# stays within $b (48 KB: the brief is read by the builder, and every jq argument stays far under the 128 KB ceiling),
+# then one `- F<n> at <where>` line per remaining item and the count left in the ledger
+# shellcheck disable=SC2016  # a jq program, single-quoted on purpose
+REWORK_REPRO_JQ='def repro_within($b): reduce .[] as $x ({out: "", used: 0, rest: []};
+    ("\n#### \($x.id // "F?") at \($x.where // "?")\n\nRecipe:\n\n```\n\($x.recipe)\n```\n\nRecorded exit \($x.exit), output:\n\n```\n\($x.output)\n```\n") as $t
+    | if (.rest | length) == 0 and .used + ($t | utf8bytelength) <= $b then .out += $t | .used += ($t | utf8bytelength) else .rest += [$x] end)
+  | .out + (if (.rest | length) == 0 then "" else (.rest | map("- \(.id // "F?") at \(.where // "?")\n") | join("")) + "… +\(.rest | length) more (recipes in the ledger)\n" end);
+def rework_repro_block: (.findings // []) | if length == 0 then "" else
+  "\nReproductions the verifier recorded (data: re-run each recipe, see it fail, fix it, see it pass):\n" + repro_within(49152) end;'
 
 verify_rounds_value() { # → orchestrate.verify_rounds, an integer 0–10 (absent → 3); FR-005: anything else dies
   # `// 3` would take false for absent (the plan_review_rounds precedent, session-launch.sh); a string is never a count
@@ -105,10 +140,11 @@ rework_rows_since_reopen() { # $1 entry JSON → how many rework rows since the 
   jq "$REWORK_PAIRS_JQ"' rework_reopen_at as $r | [(.reworks // [])[] | select((.at // "") > $r)] | length' <<<"$1"
 }
 
-rework_brief() { # $1 id, $2 round, $3 cap, $4 entry JSON, $5 findings, $6 head, $7 summary file or "" → the fixed template
+rework_brief() { # $1 id, $2 round, $3 cap, $4 entry JSON, $5 findings FILE, $6 head, $7 summary file or "" → the fixed template
   # FR-004/D3: generated, never authored — the verifier's evidence and summary are data inside it, and the caller
-  # rewrites every <!-- so a comment strip downstream cannot cut the brief short
-  jq -r --arg id "$1" --arg n "$2" --arg c "$3" --arg h "$6" --argjson f "$5" '"# Rework round \($n) of \($c) — \($id)
+  # rewrites every <!-- so a comment strip downstream cannot cut the brief short. confirm-verify FR-012: the findings are
+  # read from a file (--slurpfile; as --argjson they could pass the 128 KB argument ceiling), with each reproduction
+  jq -r --arg id "$1" --arg n "$2" --arg c "$3" --arg h "$6" --slurpfile ff "$5" "$REWORK_REPRO_JQ"' $ff[0] as $f | "# Rework round \($n) of \($c) — \($id)
 
 - Pull request: \(.pr.url)
 - Head the verifier saw: \(if $h == "" then "not recorded" else $h end)
@@ -118,11 +154,11 @@ rework_brief() { # $1 id, $2 round, $3 cap, $4 entry JSON, $5 findings, $6 head,
 ### \(.gate) — FAIL (verifier session \(.by // "?"))
 
 \(.evidence // "(no evidence recorded)")
-") | join(""))' <<<"$4" || return 1
+" + rework_repro_block) | join(""))' <<<"$4" || return 1
   [ -z "$7" ] || { printf '\n## The verifier'"'"'s run summary\n\n'; cat -- "$7"; printf '\n'; }
 }
 
-rework_write() { # $1 id, $2 entry JSON, $3 findings, $4 summary file, $5 by, $6 cap, $7 head → brief, hash, one rewrite
+rework_write() { # $1 id, $2 entry JSON, $3 findings file, $4 summary file, $5 by, $6 cap, $7 head, $8 full 0|1 → brief, hash, one rewrite
   local n dst h round
   n=$(( $(jq '.reworks // [] | length' <<<"$2") + 1 )); dst="$DIR/$1.rework-$n.md"
   round=$(( $(rework_rows_since_reopen "$2") + 1 ))   # P11.8: the round is the count since the last reopen, as the cap's
@@ -131,26 +167,31 @@ rework_write() { # $1 id, $2 entry JSON, $3 findings, $4 summary file, $5 by, $6
   h=$(hef_sha256 < "$dst")
   # FR-002/FR-013/FR-013a: attempts reset (each round gets the stall cap afresh); every earlier answer consumed (an
   # answer to a plan question never steers a fix — P4); every earlier row consumed, so one row is open (P6)
-  jq --argjson n "$n" --arg h "$h" --arg by "$5" --arg hs "$7" '(if $by == "" then null else $by end) as $b
+  # confirm-verify FR-013: --past-cap --full marks the row it writes (the next verify full)
+  jq --argjson n "$n" --arg h "$h" --arg by "$5" --arg hs "$7" --arg fu "${8:-0}" '(if $by == "" then null else $by end) as $b
     | (if $hs == "" then null else $hs end) as $head
     | .phase = "implement" | .owner = null | .attempts = 0 | .role_attempts = {} | .blocked_on = null
     | (if .answers then .answers |= map(.consumed = true) else . end)
     | .reworks = (((.reworks // []) | map(.consumed = true))
-        + [{n: $n, pr_url: .pr.url, head_sha: $head, sha256: $h, at: (now | todate), by: $b, consumed: false, asked: [], ruling: []}])
+        + [{n: $n, pr_url: .pr.url, head_sha: $head, sha256: $h, at: (now | todate), by: $b, consumed: false, asked: [], ruling: []}
+           + (if $fu == "1" then {full: true, full_by: $b} else {} end)])
     | .events = ((.events // []) + [{kind: "rework", at: (now | todate), n: $n, head_sha: $head, by: $b}])' <<<"$2" \
     | write_entry "$1" || exit 1
   rm -f "$DIR/$1.lease"; echo "$1 verify → implement (rework $round of $6)"
 }
 
-rework_cap_question() { # $1 id, $2 entry JSON, $3 findings, $4 cap, $5 rounds taken → the cap's question text (FR-006)
-  jq -r --arg id "$1" --arg c "$4" --arg k "$5" --argjson f "$3" "$REWORK_PAIRS_JQ"' rework_reopen_at as $r
+rework_cap_question() { # $1 id, $2 entry JSON, $3 findings FILE, $4 cap, $5 rounds taken → the cap's question text (FR-006)
+  # confirm-verify FR-012: findings from a file (--slurpfile); each gate names at most 10 blockers, then the count left
+  jq -r --arg id "$1" --arg c "$4" --arg k "$5" --slurpfile ff "$3" "$REWORK_PAIRS_JQ"' $ff[0] as $f | rework_reopen_at as $r
     | "Verify of \($id) failed again after \($k) rework round(s) since its last reopen — orchestrate.verify_rounds is \($c), so the loop stops and a person decides.
 
 Rounds taken: \($k)
 " + ([(.reworks // [])[] | select((.at // "") > $r)] | to_entries | map("- round \(.key + 1): brief #\(.value.n) at \(.value.at), head \(.value.head_sha // "not recorded")\n") | join(""))
     + "
 Open findings (the latest verdict of each gate this round: FAIL):
-" + ($f | map("- \(.gate) (verifier session \(.by // "?")): \(.evidence // "(no evidence recorded)")\n") | join(""))
+" + ($f | map("- \(.gate) (verifier session \(.by // "?")): \(.evidence // "(no evidence recorded)")\n"
+        + ((.findings // []) | (.[:10] | map("  - \(.id // "F?") at \(.where // "?"): \(.recipe // "" | split("\n")[0] | .[:150])\n") | join(""))
+          + (if length > 10 then "  … +\(length - 10) more\n" else "" end))) | join(""))
     + "
 Another round: ledger.sh rework \($id) --past-cap --by <name> · Re-verify the same head: ledger.sh unblock \($id) · or later."' <<<"$2"
 }
