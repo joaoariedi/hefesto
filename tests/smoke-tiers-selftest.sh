@@ -215,7 +215,7 @@ tiers_selftest() { # the behaviour cases against the real library, each its own 
   for c in "c_behaviour:the behaviour tier prints behaviour and runs no block (suite-tiers/FR-001 suite-tiers/FR-019)" \
     "c_mutants:--mutants runs every block, behaviour ok counted not printed; caught and skipped counted (suite-tiers/FR-002 suite-tiers/FR-014)" \
     "c_all:--all prints both tiers with the same mutant counters as --mutants (suite-tiers/FR-003)" \
-    "c_for:--mutants --for selects by whole path, ./ normalised, a substring selects nothing (suite-tiers/FR-008)" \
+    "c_for:--mutants --for selects by whole path, ./ normalised, a substring selects nothing (suite-tiers/FR-008 suite-tiers/FR-007)" \
     "c_refuse:conflicting or incomplete flags exit 2 and create nothing (suite-tiers/FR-009)" \
     "c_badref:an unresolvable --changed base exits 2 naming the ref and the fix (suite-tiers/FR-011)" \
     "c_redfx:a failed fixture's blocks are reported not run, never caught or survived (suite-tiers/FR-005 suite-tiers/FR-006)" \
@@ -227,7 +227,7 @@ tiers_selftest() { # the behaviour cases against the real library, each its own 
     "c_twice:a block registered twice is a FAIL (suite-tiers/FR-012)" \
     "c_unreached:a listed block a full run never registers is a FAIL (suite-tiers/FR-012)" \
     "c_unlisted:a registration the list does not hold is a FAIL (suite-tiers/FR-012)" \
-    "c_notarget:a block declaring a target that does not exist is a FAIL in every tier (suite-tiers/FR-013)" \
+    "c_notarget:a block declaring a target that does not exist is a FAIL in every tier (suite-tiers/FR-013 suite-tiers/FR-007)" \
     "c_helper:a mutant helper called outside a block is a FAIL (suite-tiers/FR-004)" \
     "c_nonlit:a non-literal registration is a FAIL and --list refuses it (suite-tiers/FR-013 suite-tiers/FR-012)" \
     "c_list:--list prints target, call site, fixture, label per block, skips comments, runs nothing (suite-tiers/FR-012)" \
