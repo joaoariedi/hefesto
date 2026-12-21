@@ -1271,7 +1271,7 @@ single-lane driver end to end) took 7.2 min, and the 15 slowest together 49%.
 
 ## HEF-86 — a person's answer to a builder's question never reaches the builder
 
-Owner decision 2026-12-21 (kind: bug). Found on HEF-85: its builder stopped at a `human:clarify` question, the person
+Owner decision 2026-12-21 (kind: bug; next after HEF-85, before HEF-62). Found on HEF-85: its builder stopped at a `human:clarify` question, the person
 answered it with `ledger.sh answer --reviewed-by-human`, and the next build run asked the same question again for
 $0.95 and stopped. The answer was recorded and the block cleared, but the answer stayed unconsumed: the launcher
 passes recorded answers and notes into the prompt of a `plan` run only (`hooks/session-launch.sh`, the `ANSBLK`
