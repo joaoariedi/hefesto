@@ -155,6 +155,10 @@ cc_t_struct() { # cc_t_struct [hef.review.md] [code-reviewer.md]
   # review round 2, R2: the ledger refuses a blank output — a REPRODUCED blocker that printed nothing records (no output)
   grep -qF 'A `REPRODUCED` blocker whose run printed nothing after its `exit:` line records `output: "(no output)"`' "$c" \
     || cc_sno "confirm-verify/FR-002: the verify-run rule records output \"(no output)\" for a reproduced blocker that printed nothing"
+  # rework round 1: a recipe is capped at 1200 and copied verbatim — a longer one is never cut, it goes to a person (D4)
+  grep -qF 'and stays within 1200 characters (a verify run records it whole, never cut)' "$c" \
+    && grep -qF 'A recipe longer than 1200 characters is never cut' "$c" && grep -qF '`UNREPRODUCED` one, `recipe` its first line' "$c" \
+    || cc_sno "confirm-verify/FR-001: a recipe over 1200 characters is never cut — finders keep within it, a longer one is recorded UNREPRODUCED (D3 D4)"
 }
 x_fail=0
 cc_t_struct
@@ -175,7 +179,9 @@ cc_smut "FR-004 an INCOMPLETE review keeps its findings" commands/hef.review.md 
 cc_smut "F3 the worker told to write the check files again" commands/hef.review.md 's/; write no file\./; write them with the Write tool./'
 cc_smut "F7 the agent loses the (no output) form" agents/code-reviewer.md 's/is written `(no output)`/is left out/'
 cc_smut "R2 the verify-run rule loses the (no output) record" commands/hef.review.md 's/records `output: "(no output)"`/records an empty output/'
-[ "$x_fail" -eq 0 ] && ok "structure: 7 mutants killed (confirm-verify/FR-008, confirm-verify/FR-001, confirm-verify/FR-002, confirm-verify/FR-004, confirm-verify/FR-009)"
+cc_smut "rework 1 a recipe over 1200 characters cut to fit" commands/hef.review.md 's/A recipe longer than 1200 characters is never cut/A recipe longer than 1200 characters is cut to 1200/'
+cc_smut "rework 1 the finders not told the 1200 cap" commands/hef.review.md 's/, and stays within 1200 characters (a verify run records it whole, never cut)//'
+[ "$x_fail" -eq 0 ] && ok "structure: 9 mutants killed (confirm-verify/FR-008, confirm-verify/FR-001, confirm-verify/FR-002, confirm-verify/FR-004, confirm-verify/FR-009)"
 
 # --- review round 2, R5: the eval scaffold hands what the launcher hands — its data block's shape and both check files ----
 head_ "Confirm-verify eval: confirm-repro-once's scaffold writes the launcher's data block shape and both check files; each recorded output is what the base prints (confirm-verify FR-008)"

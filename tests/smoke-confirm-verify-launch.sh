@@ -74,6 +74,20 @@ cv_j "$cv_s" --arg a "$cv_a" --arg b "$cv_b" '.phase == "pr" and .blocked_on.kin
   and (.verify_rounds | length) == 2 and (.verify_rounds[1] | .mode == "confirm" and .base == $a and .reviewed_head == $b)' \
   || { bad "SC-001: a clean confirm outcome → pr with verified_mode confirm, the round's base A and reviewed head B (confirm-verify/FR-005 confirm-verify/FR-014 SC-001) — got: $(jq -c '{phase, blocked_on, pr, verify_rounds}' "$cv_ld/$cv_s.json" | head -c 500)"; x_fail=1; }
 grep -qF 'Report mode "full"' "$cv_t/claude.log" && grep -qF 'exhaustive round' "$cv_t/claude.log" || { bad "the full launch carries FR-001's instruction (confirm-verify/FR-001 confirm-verify/FR-015)"; x_fail=1; }
+# rework round 1: FR-015 — the full chain itself, exactly as before this feature: verify (with a spec), review, quality, scan
+cv_c_chain() { # $1 a spec_dir filter or "." → the full dry run's chain sentence, word for word
+  local c='/hefesto:hef.review (code mode), then /hefesto:hef.quality, then /hefesto:hef.scan'
+  cv_id CV-F; cv_wt "$CV_ID" >/dev/null; cv_entry "$CV_ID" ".verdicts = [] | $1"
+  [ "$1" = . ] || c="/hefesto:hef.verify (spec at $cv_w/.claude/worktrees/$CV_ID/specs/x), then $c"
+  cv_o="$(cv_sl verify "$CV_ID" --dry-run 2>&1)"
+  grep -qF "Run in order: $c. Report one verdict per gate (PASS, FAIL, or SKIPPED with the reason) with the command output as evidence, and a summary ≤2000 chars." <<<"$cv_o"
+}
+cv_c_chain_s() { cv_c_chain '.spec_dir = "specs/x"'; }
+for cv_c in 'cv_c_chain .' cv_c_chain_s; do $cv_c || { bad "FR-015: the full verify's chain is today's, word for word ($cv_c) (confirm-verify/FR-015) — got: $(grep -F 'Run in order' <<<"$cv_o" | head -c 400)"; x_fail=1; }; done
+cv_try session-launch.sh 's/CHAIN="\/hefesto:hef.review (code mode), then \/hefesto:hef.quality, then \/hefesto:hef.scan"/CHAIN="\/hefesto:hef.review (code mode)"/' \
+  "FR-015 quality and scan cut from the full chain, yet the chain read as today's (confirm-verify/FR-015)" cv_c_chain .
+cv_try session-launch.sh 's/CHAIN="\/hefesto:hef.review (code mode), then \/hefesto:hef.quality, then \/hefesto:hef.scan"/CHAIN="\/hefesto:hef.review (code mode)"/' \
+  "FR-015 quality and scan cut from the full chain, yet the spec chain read as today's (confirm-verify/FR-015)" cv_c_chain_s
 [ "$x_fail" -eq 0 ] && ok "SC-001 through the real launcher: the first verify is full (recorded after the claim with its reviewed head; the review FAIL's reproduction stored), the rework's verify is a confirm round whose prompt holds /hefesto:hef.review --confirm, the data block (id, where, recipe_sha, recorded output, base, changed files) and no exhaustive-round instruction; a clean confirm outcome reaches pr with verified_mode confirm (confirm-verify/FR-001 confirm-verify/FR-005 confirm-verify/FR-007 confirm-verify/FR-014)"
 
 # --- SC-002, FR-010, FR-011: the guard — still reproducing, identical output, missing, mode mismatch, reviewed[] -------
@@ -279,9 +293,10 @@ cv_c_33 || { bad "F4: 33 reproductions since the last full round launch full nam
 cv_c_many 8 && grep -qF "verify $CV_ID: confirm — rework since $cv_a — 32 reproductions" <<<"$cv_o" || { bad "F4: 32 reproductions still confirm (confirm-verify/FR-007) — got: $(grep -F "verify $CV_ID" <<<"$cv_o" | head -c 300)"; x_fail=1; }
 cv_try session-launch-confirm.sh '/more than \$VM_REPROS_MAX reproductions/d' "F4 the 32-reproduction budget dropped, yet 33 went full (confirm-verify/FR-007)" cv_c_33
 cv_c_bfull() { # F5: full reviewed at A (F1) → a full round whose review did not stand (no reviewed_head) FAILs with "nine" → the
-  # next verify still carries F1 (the broken round never resets the window)
+  # next verify still carries F1 (the broken round never resets the window). Rework round 1: a guard error — a mode
+  # mismatch stores no findings since (cv_c_mm), so it no longer makes this fixture
   cv_id CV-W; cv_cfx "$CV_ID" "$(cv_fs 1)" '.verify_rounds += [{mode: "full", reason: "the owner asked (Ana)", at: "2026-12-02T00:00:04Z", base: null}]
-    | .verdicts += [{gate: "review", verdict: "FAIL", by: "v-2", at: "2026-12-02T00:00:05Z", evidence: "confirm: launched full, reported confirm", via: "launcher",
+    | .verdicts += [{gate: "review", verdict: "FAIL", by: "v-2", at: "2026-12-02T00:00:05Z", evidence: "confirm guard error: cannot re-read the entry", via: "launcher",
         findings: [{id: "F1", where: "n.sh:1", recipe: "bash t.sh nine", exit: "1", output: "N"}], findings_total: 1}] | .reworks += [{n: 2, at: "2026-12-02T00:00:06Z", consumed: true}]'
   cv_o="$(cv_sl verify "$CV_ID" --dry-run 2>&1)"
   grep -qF "verify $CV_ID: confirm — rework since $cv_a — 2 reproductions" <<<"$cv_o" && grep -qxF 'bash t.sh 1' <<<"$cv_o" && grep -qxF 'bash t.sh nine' <<<"$cv_o"
@@ -431,6 +446,57 @@ cv_c_g7 || { bad "G7: BLOCKING 3 with two findings and no findings_total stores 
 cv_try session-launch-confirm.sh 's/(\$e | capture(/(empty | capture(/' "G7 the evidence's BLOCKING <n> ignored, yet the total was 3 (confirm-verify/FR-004)" cv_c_g7
 [ "$x_fail" -eq 0 ] && ok "review round 3 through the launcher: a replace ref in the worktree leaves the changed-file list; a FIXED exit \"-\" is UNCONFIRMED; an empty, whitespace, 01 or 'Exit: 1' respelling of the recorded run is identical output; the refusal names every item the ledger refuses; a scan PASS high is stored and makes the next verify full; one recipe confirmed twice fails; BLOCKING 3 beside two findings stores total 3 and the next verify is full; each mutant caught (confirm-verify/FR-003 confirm-verify/FR-004 confirm-verify/FR-007 confirm-verify/FR-010)"
 
+# --- rework round 1: a mismatched full round keeps the full review owed; a gitlink under diff.ignoreSubmodules; the
+# "cannot read / compute" full arms ----------------------------------------------------------------------------------------
+head_ "Confirm-verify: rework round 1 — a mode mismatch stores no blocker, a changed gitlink is listed, each unreadable-worktree arm is full (confirm-verify FR-004 FR-007 FR-011 D4 D7)"
+x_fail=0; cv_cfg '{}'
+cv_c_mm() { # a scan FAIL forces full; the worker reports confirm with a finding → review FAIL [] total 0; after the rework, full again
+  cv_id CV-MM; cv_cfx "$CV_ID" "$(cv_fs 1)" '.verdicts += [{gate: "scan", verdict: "FAIL", by: "v-1", at: "2026-12-02T00:00:02Z", evidence: "S", via: "launcher"}]'
+  [ "$(cv_vm "$CV_ID")" = 'full last scan FAIL' ] || return 1
+  cv_fso '.mode = "confirm" | .verdicts[1] = {gate: "review", verdict: "FAIL", evidence: "BLOCKING 1: F1"} | .findings = $f | .findings_total = 1' --argjson f "$(cv_fs 1)"
+  cv_sl verify "$CV_ID" >/dev/null 2>&1
+  cv_rvj "$CV_ID" '.verdict == "FAIL" and (.evidence | contains("launched full, reported confirm")) and .findings == [] and .findings_total == 0' \
+    && cv_j "$CV_ID" '.phase == "implement" and (.verify_rounds[-1] | .mode == "full" and (has("reviewed_head") | not))' || return 1
+  cv_add "$CV_ID" src/more.sh >/dev/null; cv_ires; cv_sl implement "$CV_ID" >/dev/null 2>&1
+  [ "$(cv_vm "$CV_ID")" = 'full review FAIL recorded no reproduction' ]
+}
+cv_c_mm || { bad "a full round (scan FAIL) whose worker reported confirm with a finding stores review FAIL [] total 0, and the next verify is 'full review FAIL recorded no reproduction' (confirm-verify/FR-011 confirm-verify/FR-004 D4) — got: $(cv_rv "$CV_ID" | head -c 300) / $(cv_vm "$CV_ID")"; x_fail=1; }
+cv_try session-launch-confirm.sh '/if grep -qF .*"launched .* synth; return 0; fi$/d' "rework 1 a mismatch kept the worker's findings, yet the next verify was full (confirm-verify/FR-011 D4)" cv_c_mm
+cv_c_sub() { # a gitlink committed past the reviewed head, diff.ignoreSubmodules all in the repository's config → still listed
+  local p rc=0; cv_id CV-SM; cv_cfx "$CV_ID" "$(cv_fs 1)"; p="$cv_w/.claude/worktrees/$CV_ID"
+  cv_g "$p" update-index --add --cacheinfo "160000,$cv_a,sub" && cv_g "$p" commit -q -m sub >/dev/null 2>&1 || return 1
+  git -C "$p" config diff.ignoreSubmodules all
+  cv_o="$(cv_sl verify "$CV_ID" --dry-run 2>&1)"
+  grep -qF "verify $CV_ID: confirm — rework since $cv_a — 1 reproductions, 2 changed files" <<<"$cv_o" && grep -qxF sub <<<"$cv_o" || rc=1
+  git -C "$p" config --unset diff.ignoreSubmodules; return "$rc"
+}
+cv_c_sub || { bad "a changed gitlink under diff.ignoreSubmodules all is in the confirm round's changed files: 2 changed files, sub listed (confirm-verify/FR-007 D7) — got: $(grep -F "verify $CV_ID" <<<"$cv_o" | head -c 300)"; x_fail=1; }
+cv_try session-launch-confirm.sh 's/ --ignore-submodules=none//' "rework 1 the diff honours diff.ignoreSubmodules, yet the gitlink was listed (confirm-verify/FR-007 D7)" cv_c_sub
+cv_c_arm() { # $1 the git call to fail (" <words> " in its arguments) or "" , $2 lane mode, $3 the worktree → verify_mode_compute's mode line,
+  # the launcher's confirm functions sourced alone over a ledger that answers "confirm <A>"
+  ( HERE="${CV_HK:-$REPO/hooks}"; die() { echo "DIE $*"; exit 1; }
+    # shellcheck source=hooks/session-launch-confirm.sh
+    . "$HERE/session-launch-confirm.sh"
+    cv_fl() { echo "confirm $cv_a"; }; vm_repros() { return 1; }   # no ledger here: the harness stops at the reproductions
+    git() { if [ -n "$CV_GFAIL" ]; then case " $* " in *" $CV_GFAIL "*) return 128 ;; esac; fi; command git "$@"; }
+    # shellcheck disable=SC2034  # the sourced launcher functions read them
+    CV_GFAIL="$1" LEDGER=cv_fl ID=CV-ARM E='{}' LANE_MODE="$2" WORKTREE="$3"; verify_mode_compute; echo "$VMODE — $VREASON" )
+}
+cv_id CV-AR; cv_cfx "$CV_ID" "$(cv_fs 1)"; cv_ap="$cv_w/.claude/worktrees/$CV_ID"; ln -sfn "$cv_ap" "$cv_t/wt-link"
+cv_arm_cases=("|1|$cv_t/wt-link|full — the worktree's git pointer is not usable|the worktree.s git pointer is not usable"
+  "rev-parse HEAD|0|$cv_ap|full — cannot read HEAD in $cv_ap|cannot read HEAD in"
+  "--absolute-git-dir|0|$cv_ap|full — cannot read the git dir of $cv_ap|cannot read the git dir of"
+  "diff|0|$cv_ap|full — cannot compute the diff $cv_a..$cv_b|cannot compute the diff")
+cv_arm_ok() { local f l w x; IFS='|' read -r f l w x _ <<<"$1"; [ "$(cv_c_arm "$f" "$l" "$w")" = "$x" ]; }
+[ "$(cv_c_arm "" 0 "$cv_ap")" = "DIE session-launch verify CV-ARM: cannot read the recorded reproductions (verdicts[].findings)" ] \
+  || { bad "the arm harness passes every git step with no git call failing, up to the reproductions it has no ledger for (confirm-verify/FR-004) — got: $(cv_c_arm "" 0 "$cv_ap")"; x_fail=1; }
+for cv_k in "${cv_arm_cases[@]}"; do
+  cv_arm_ok "$cv_k" || { bad "a failing '${cv_k%%|*}' in the item's worktree makes the round full naming it (confirm-verify/FR-004 SC-006) — got: $(IFS='|' read -r f l w _ <<<"$cv_k"; cv_c_arm "$f" "$l" "$w")"; x_fail=1; }
+  cv_try session-launch-confirm.sh "/${cv_k##*|}/s/|| { vm_full \"[^\"]*\"; return 0; }/|| true/" "rework 1 the '${cv_k##*|}' arm turned off, yet the round was full naming it (confirm-verify/FR-004 SC-006)" cv_arm_ok "$cv_k"
+done
+rm -f "$cv_t/wt-link"
+[ "$x_fail" -eq 0 ] && ok "rework round 1: a full round whose worker reported confirm stores review FAIL [] (total 0) and the next verify is full again; a gitlink under diff.ignoreSubmodules all is listed; an unusable worktree pointer (lane), an unreadable HEAD or git dir and an uncomputable diff each make the round full naming it; each mutant caught (confirm-verify/FR-004 confirm-verify/FR-007 confirm-verify/FR-011)"
+
 # --- cleanup: part 18c's fixture and this part's, their ledgers, run folders, the lane records ---------------------------
 rm -f "$HOME"/.cache/hefesto/sessions/sid-cv-*-0001.json
 rm -rf -- "${XDG_CACHE_HOME:-$HOME/.cache}/hefesto/runs/$(printf '%s' "$cv_ld" | cksum | cut -d' ' -f1)" "${cv_ld:?}" "${cv_xld:?}" "${cv_t:?}"
@@ -439,4 +505,5 @@ unset -f cv cvl cvn cvw cvs cv_lane cvlb cvlo cv_sl cv_vm cv_mut cv_mkmut cv_mut
   cv_c_rev cv_c_err cv_c_broken cv_c_refused cv_c_busy cv_c_anc cv_c_ext cv_c_t1 cv_c_t1b cv_lp cv_lf cv_c_lclean cv_c_lmis cv_fbig cv_bud \
   cv_fx cv_f1s cv_f1r cv_f1n cv_try1 cv_gd cv_c_files cv_fo cv_c_many cv_c_33 cv_c_bfull cv_c_long cv_c_151 cv_c_cut cv_c_121 \
   cv_r2m cv_r4 cv_r4a cv_r4b cv_r4c cv_r4d cv_r7 cv_wrap cv_c_r3 cv_c_r6a cv_c_r6n cv_c_r6s cv_c_r6b cv_c_r8 cv_c_r9 \
-  cv_c_g1 cv_c_g2 cv_c_g3 cv_c_g3e cv_c_g3w cv_c_g3z cv_c_g3x cv_c_g4 cv_c_g5 cv_c_g6 cv_c_g6f cv_c_g7
+  cv_c_g1 cv_c_g2 cv_c_g3 cv_c_g3e cv_c_g3w cv_c_g3z cv_c_g3x cv_c_g4 cv_c_g5 cv_c_g6 cv_c_g6f cv_c_g7 \
+  cv_c_chain cv_c_chain_s cv_c_mm cv_c_sub cv_c_arm cv_arm_ok

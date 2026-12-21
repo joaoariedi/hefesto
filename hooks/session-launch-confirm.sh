@@ -58,7 +58,9 @@ verify_mode_compute() { # Sketch 4: VMODE VREASON VBASE VCF VREPROS; writes noth
   h="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WORKTREE" rev-parse HEAD 2>/dev/null)" || { vm_full "cannot read HEAD in $WORKTREE"; return 0; }
   GIT_NO_REPLACE_OBJECTS=1 git -C "$WORKTREE" merge-base --is-ancestor "$VBASE" "$h" 2>/dev/null || { vm_full "the last reviewed head ($VBASE) is not an ancestor of $h"; return 0; }
   VGD="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WORKTREE" rev-parse --absolute-git-dir 2>/dev/null)" && [ -d "$VGD" ] || { vm_full "cannot read the git dir of $WORKTREE"; return 0; }
-  VCF="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WORKTREE" -c core.quotePath=false diff --name-only "$VBASE..$h" 2>/dev/null)" || { vm_full "cannot compute the diff $VBASE..$h"; return 0; }
+  # rework round 1: --ignore-submodules=none — the worktree's diff.ignoreSubmodules (or a submodule.<n>.ignore) would drop a
+  # changed gitlink from the list, and that path would never be reviewed
+  VCF="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WORKTREE" -c core.quotePath=false diff --ignore-submodules=none --name-only "$VBASE..$h" 2>/dev/null)" || { vm_full "cannot compute the diff $VBASE..$h"; return 0; }
   [ "$(vm_count "$VCF")" -le "$VM_FILES_BUDGET" ] || { vm_full "more than $VM_FILES_BUDGET changed files since $VBASE"; return 0; }
   jq -Rse --argjson m "$VM_PATH_MAX" 'split("\n") | all(length <= $m)' <<<"$VCF" >/dev/null || { vm_full "a changed path is longer than $VM_PATH_MAX characters"; return 0; }
   VREPROS="$(vm_repros "$E")" || die "session-launch verify $ID: cannot read the recorded reproductions (verdicts[].findings)"
@@ -242,6 +244,9 @@ vm_guard_run() { # $1 the temp folder, $2 the ledger folder → VGUARD; a findin
   jq -e 'type == "array" and all(.[]; type == "string")' <<<"$bad" >/dev/null 2>&1 || { vm_guard_fail "the findings are not a list"; return; }
   [ "$bad" != "[]" ] || { VGUARD=clean; return 0; }
   VGUARD=blockers; ! grep -qE '"(launched |INCOMPLETE)' <<<"$bad" || VGUARD=broken
+  # rework round 1: a mode mismatch is a synthesized FAIL carrying no blocker (D4) — kept findings would let the next
+  # verify confirm on them, and the full review that a scan FAIL or extra blockers forced would never stand
+  if grep -qF '"launched ' <<<"$bad"; then confirm_fail_review "confirm: $(jq -r 'join("; ")' <<<"$bad")" "" synth; return 0; fi
   confirm_fail_review "confirm: $(jq -r 'join("; ")' <<<"$bad")" "$1/open.json"
 }
 
@@ -271,11 +276,14 @@ confirm_check_json() { # $1 SO file, $2 reproductions file, $3 changed-files fil
        open: [$f[] | .x]}' "$1"
 }
 
-confirm_fail_review() { # $1 the evidence, [$2 the open reproductions' file] → SO: gate review FAIL ($1 cut at 500), findings =
-  # the open recorded ones, then the worker's new ones, de-duplicated by recipe (first kept), the first 12 (Approach 7)
-  local of="${2:-}" so
+confirm_fail_review() { # $1 the evidence, [$2 the open reproductions' file[, $3 synth]] → SO: gate review FAIL ($1 cut at 500),
+  # findings = the open recorded ones, then the worker's new ones, de-duplicated by recipe (first kept), the first 12
+  # (Approach 7); synth → none at all, findings_total 0 (D4: the next round falls to "review FAIL recorded no reproduction")
+  local of="${2:-}" so sy=false
+  [ -z "${3:-}" ] || sy=true
   { [ -n "$of" ] && [ -s "$of" ] && jq -e 'type == "array"' "$of" >/dev/null 2>&1; } || of=/dev/null
-  so="$(jq -c --arg w "$1" --slurpfile o "$of" '((($o[0] // []) | map(del(.recipe_sha))) + ((.findings // []) | if type == "array" then . else [] end)) as $in
+  so="$(jq -c --arg w "$1" --slurpfile o "$of" --argjson sy "$sy" '(if $sy then .findings = [] | .findings_total = 0 else . end)
+    | ((($o[0] // []) | map(del(.recipe_sha))) + ((.findings // []) | if type == "array" then . else [] end)) as $in
     | (reduce $in[] as $x ([]; if any(.[]; .recipe == $x.recipe) then . else . + [$x] end)) as $all
     | (((.findings_total // 0) | if type == "number" then . else 0 end) - ((.findings // []) | length) | if . > 0 then . else 0 end) as $extra
     | .verdicts = ([(.verdicts // [])[] | select(.gate != "review")] + [{gate: "review", verdict: "FAIL", evidence: $w[0:500]}])

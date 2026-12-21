@@ -164,7 +164,7 @@ plus the pre-flight output:
 > `pr-files` output; when git is unavailable, `.git/hef-review.diff` holds the change). Report every candidate defect
 > in your lens that you can back with a `file:line` and a recipe — the verifier filters, you do not. Recipes run via
 > `<abs hooks>/review-repro.sh '<recipe>'` in a scratch copy of the worktree, cwd-relative — so a recipe never
-> contains a single quote. Nothing found →
+> contains a single quote, and stays within 1200 characters (a verify run records it whole, never cut). Nothing found →
 > `none — checked: <what>`. No verdict, no status. Do not edit files. Focus, if given: **$ARGUMENTS**.
 
 **2. Silent finder.** A finder that returned nothing usable (an error, empty, no lens section) is re-spawned **once**
@@ -231,6 +231,9 @@ excerpt — in one normalised form: newlines as `⏎`, trailing whitespace trimm
 A `REPRODUCED` blocker whose run printed nothing after its `exit:` line records `output: "(no output)"` — the ledger
 refuses a blank output, and an `exit` that is not the bare number of a run (confirm-verify FR-002). An `UNREPRODUCED` blocker has no run: its `exit` and `output` are `""`, so the ledger refuses the verdict and a person
 decides (confirm-verify D4). A next verify in confirm mode re-runs exactly these recipes, so copy them verbatim.
+A recipe longer than 1200 characters is never cut — a cut recipe re-runs as another command: record that blocker as an
+`UNREPRODUCED` one, `recipe` its first line (≤ 150 chars) followed by ` … (over 1200 characters, not recorded)`, `exit`
+and `output` `""`, so the ledger refuses the verdict and a person decides (confirm-verify D4).
 On an `INCOMPLETE` verdict the round never completed: send `findings: []` and `findings_total: 0`, whatever the
 `BLOCKING` line counts — the next verify is then a full review, never a confirm round built on it (confirm-verify D4).
 
