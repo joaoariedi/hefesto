@@ -76,8 +76,9 @@ behind the flag.
 - **Given** a feature branch that changed some repository files
 - **When** the builder, the verify stage or the orchestrator runs `tests/smoke.sh --changed` (base: `origin/main`, or
   `--changed <ref>`)
-- **Then** the behaviour tier runs, and the mutation checks whose target — or whose registering test file — is among
-  the files changed since the merge-base with the base (so a branch that weakens a test re-runs that file's mutants)
+- **Then** the behaviour tier runs, and the mutation checks whose target is among the files changed since the
+  merge-base with the base, or whose call site lies in a changed section of its test file (so a branch that weakens a
+  test re-runs that section's mutants)
 - **Edge:** a branch that changes no mutated file → behaviour tier only, with a line saying no mutation check targets
   the change
 - **Error:** the base ref cannot be resolved → exit 2 naming the ref and the fix (`git fetch origin main`, or pass a
@@ -112,12 +113,12 @@ behind the flag.
 | FR-004 | Every mutation check of the pre-split suite is kept and moved behind the tier: none dropped, none merged away; a mutation folded into a behaviour line's text today becomes its own registered mutation check, and the behaviour line keeps its `ok` | P1 | US1, US2 |
 | FR-005 | Each mutation check is registered with exactly one fixture and runs only when that fixture's behaviour assertions passed earlier in the same run | P1 | US3 |
 | FR-006 | A mutation check whose fixture failed is reported once as "not run" naming the fixture — never as survived or caught — and the run exits non-zero | P1 | US3 |
-| FR-007 | Each mutation check declares its target path(s) (repository-relative) at registration; the declaration is what selection reads, not a parse of the `sed` line | P1 | US4 |
+| FR-007 | Each mutation check declares exactly one target path (repository-relative) at registration — a mutant that edits several files declares the one whose guard it tests, and the inventory records the others; the declaration is what selection reads, not a parse of the `sed` line | P1 | US4 |
 | FR-008 | `--mutants --for <path>…` runs exactly the mutation checks whose declared target equals one of the paths (after normalising a leading `./`), by whole-path equality | P1 | US4 |
 | FR-009 | `--for` with no path, `--for` without `--mutants`, `--changed` with `--for`, two tier flags at once (`--mutants`, `--all`, `--changed`, `--list`), or an unknown flag → usage message, exit 2, nothing runs | P1 | US4 |
-| FR-010 | `--changed [<ref>]` runs the behaviour tier and then the mutation checks whose declared target is among the changed files, or whose fixture section (its `head_` to the next) in the registering test file holds a changed hunk — changes counted since `git merge-base <ref> HEAD` (default `origin/main`), uncommitted and untracked changes included | P1 | US5 |
+| FR-010 | `--changed [<ref>]` runs the behaviour tier and then the mutation checks whose declared target is among the changed files, or whose call site (registering file:line) lies in a changed section of that file (a section runs from a `head_` call line to the next one in the same file, read from the source; a deletion-only hunk hits the section containing its line) — changes counted since `git merge-base <ref> HEAD` (default `origin/main`), uncommitted and untracked changes included | P1 | US5 |
 | FR-011 | An unresolvable `--changed` base exits 2 naming the ref and the fix; it never runs as if nothing changed | P1 | US5 |
-| FR-012 | `tests/smoke.sh --list` prints one line per registered mutation check (target, registering file:line, fixture when given, label) from the registrations' call sites, without running any fixture or mutant; a full `--mutants`/`--all` run FAILs when the number it registered differs from that list | P2 | US2, US4 |
+| FR-012 | `tests/smoke.sh --list` prints one line per registered mutation check (target, registering file:line, fixture when given, label) from the registrations' call sites, without running any fixture or mutant; a full `--mutants`/`--all` run FAILs, naming the call site, when the call sites it registered differ from that list as sets (a listed site not registered, a registered site not listed, a site registered twice); comment lines are not registrations | P2 | US2, US4 |
 | FR-013 | A mutation check that registers without a target, or with a target that does not exist in the tree, is a `FAIL` of the suite (in every tier) | P1 | US4 |
 | FR-014 | The end-of-run summary reports per tier: behaviour ok/fail, mutation caught/survived/not-applied/not-run/skipped (skipped = a precondition the platform lacks, printed with the reason; only caught and skipped are green) | P2 | US1, US2, US3 |
 | FR-015 | `.github/workflows/smoke.yml` runs four parallel jobs on `pull_request` and `push` to main: Linux behaviour (`smoke`, plus `node --test`), Linux mutation, macOS behaviour (`smoke-macos`), macOS mutation; the weekly `live` job keeps running tier 2 | P1 | US6 |
@@ -131,13 +132,13 @@ behind the flag.
 | ID | Criterion | Validation Method |
 |----|-----------|-------------------|
 | SC-001 | Behaviour tier wall time < 50% of `--all` wall time on the same machine, same tree | `time tests/smoke.sh` vs `time tests/smoke.sh --all`, back to back, recorded in the PR |
-| SC-002 | The behaviour tier's `ok` line count equals the pre-split suite's `ok` line count minus the pre-split lines that report only mutants | Baseline inventory taken on the pre-split tree (first task) vs a post-split run's count |
+| SC-002 | The behaviour tier's `ok` line count equals the pre-split suite's `ok` line count minus the pre-split lines that report only mutants, plus the new behaviour `ok` lines this change adds (each enumerated in the inventory) | Baseline inventory taken on the pre-split tree (first task) vs a post-split run's count |
 | SC-003 | `--mutants` runs the same number of mutation checks as the pre-split `--all` applied | The inventory's mutant count == `tests/smoke.sh --list` line count == the `--mutants` run's caught + skipped count, on Linux and on macOS |
 | SC-004 | `--mutants --for hooks/pr-watch.sh` runs only checks whose target is `hooks/pr-watch.sh` | Every result line of the run names `[hooks/pr-watch.sh]`, and their number equals the `--list` lines whose target is `hooks/pr-watch.sh` |
 | SC-005 | A mutation check whose fixture fails is reported "not run", not survived | A tier-machinery self-test with a deliberately failing fixture |
 | SC-006 | CI on a PR shows the Linux and macOS behaviour and mutation tiers as four separate jobs, all green | The PR's checks list; required-check setting is the owner's step (see Clarifications) |
 | SC-007 | Each rule in FR-018 has a mutant reported caught | The tier-machinery self-test's caught lines, one per rule |
-| SC-008 | `--all` on the post-split tree passes with zero survivors and zero not-run | Full run on Linux and macOS CI |
+| SC-008 | `--all` on the post-split tree passes with zero survivors and zero not-run | `--all` equals `--mutants` plus printing (a self-test case asserts equal mutant counters); one `--all` run on Linux recorded in the PR, and the macOS behaviour and mutation jobs green on the PR |
 
 ## Clarifications
 
@@ -156,5 +157,9 @@ behind the flag.
   rollout, not a file change this branch makes.
 - **Decided — not-run is red:** a fixture failure already fails the run; its mutation checks add "not run" lines so
   the cause is the one FAIL a reader sees first.
+- **Decided by the owner at the plan-review cap (2026-12-21, answered on a form):** apply round 3's six changes to
+  plan.md and spec.md as written in plan-review.md, with no further review round; then close plan review and write
+  tasks.md. Applied: static call-site section selection for `--changed` (FR-010), set-based registry check (FR-012),
+  one target per block (FR-007), SC-002 counts the enumerated new behaviour lines, SC-008's validation named.
 
 _No open [NEEDS CLARIFICATION] markers._

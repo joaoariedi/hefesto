@@ -36,3 +36,5 @@ decision: no
 4. Map SC-005..008 in step 8. For SC-008, state that `--all` equals `--mutants` plus printing, add the equal-counters self-test case, and name the run (for example one `--all` run per platform recorded in the PR).
 5. Restrict the list, judge and helper scans to non-comment lines, with a scratch case: a comment naming `mut_begin`, and a block whose only `bad` is in a comment.
 6. Smaller items, one line each in the plan: the multi-target form, or "one target per block" (FR-007); SC-002 expectation = pre-split − pure-mutant lines + enumerated new lines; a mechanical per-file cross-check column in `inventory.md`; D11 run under each of a file's targets; how "Tier 1/2" and "behaviour/mutation tier" are named together in the header and `docs/contributing.md`, with the stale constitution Testing line listed as an owner follow-up; the CI compute cost beside D5; the fork-free and no-read-loop constraints on the per-call check and the scans.
+
+## Segment — person answer — 2026-12-21 — cap 3
