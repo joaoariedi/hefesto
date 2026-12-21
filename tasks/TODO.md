@@ -1268,3 +1268,30 @@ single-lane driver end to end) took 7.2 min, and the 15 slowest together 49%.
 - A mutation check whose behaviour fixture failed is reported as not run, not as a survivor.
 - CI on a PR shows the two tiers as separate required jobs.
 - Each rule has a mutant that is caught.
+
+## HEF-86 — a person's answer to a builder's question never reaches the builder
+
+Owner decision 2026-12-21 (kind: bug). Found on HEF-85: its builder stopped at a `human:clarify` question, the person
+answered it with `ledger.sh answer --reviewed-by-human`, and the next build run asked the same question again for
+$0.95 and stopped. The answer was recorded and the block cleared, but the answer stayed unconsumed: the launcher
+passes recorded answers and notes into the prompt of a `plan` run only (`hooks/session-launch.sh`, the `ANSBLK`
+block). An `implement` run never sees them, while `ledger.sh answer` still says "the planner resumes with the answers
+on its next pass" for a block raised by a builder. The orchestrator worked around it on HEF-85 by writing the answer
+into the spec as an owner amendment and asking the person to sign a second answer.
+
+**Change:**
+- The launcher passes an entry's unconsumed answers and notes to an `implement` run too, with the same
+  person-text-as-data wrapping the plan run uses, and marks them consumed when the run ends with an outcome that read
+  them (the same rule as the plan run).
+- The builder's prompt says what to do with an answer: record it in the spec's Clarifications (an owner amendment
+  when it changes a requirement or a success criterion), then continue from the task that stopped.
+- `ledger.sh answer` names the role that will read the answer (the builder for a block a build raised), instead of
+  always "the planner".
+- A delegated (orchestrator) answer reaches the builder under the same rules that already bound it for the planner.
+
+**Done when:**
+- A build run blocked on `human:clarify`, then answered, gets the answer in its next prompt, and the answer is marked
+  consumed after that run.
+- A build run started with no pending answer has no answers block in its prompt.
+- `ledger.sh answer` on a block raised by a build run says the builder resumes with it.
+- Each rule has a mutant that is caught.
