@@ -5,7 +5,7 @@
 <!-- Tests cite requirements as suite-tiers/FR-NNN (spec is req-coverage: scoped). -->
 
 ## Phase 1: Setup
-- [ ] T001 [FR-004] [FR-007] Write the pre-split inventory before any test edit (plan step 1, D3/D11/D12/D13, round 3
+- [x] T001 [FR-004] [FR-007] Write the pre-split inventory before any test edit (plan step 1, D3/D11/D12/D13, round 3
   change 6): per mutant file:line, target, other files edited, fixture title, label, state touched, judged-in-subshell
   and wholly-in-subshell flags; per file the counts and the mechanical cross-check column (non-comment candidate lines
   = inventoried rows + excluded lines, each with its reason); the total; the pure-mutant `ok` lines; the aggregate
@@ -13,7 +13,7 @@
   count. `.specify/specs/suite-tiers/inventory.md`
 
 ## Phase 2: Foundational
-- [ ] T002 [FR-018] [FR-019] Write the tier self-test red, test-first (plan step 2): scratch parts in a child bash
+- [x] T002 [FR-018] [FR-019] Write the tier self-test red, test-first (plan step 2): scratch parts in a child bash
   under every flag and refusal — two-target passing fixture in both forms, subshell verdict, block wholly in a
   subshell, failing fixture (SC-005), behaviour-only section, `mut_skip`, `--fixture`, missing `mut_end`, no judge,
   comment naming `mut_begin`, judge only in a comment, ungated `ok "mutant caught: …"`, sham mutant, scratch git
@@ -22,7 +22,7 @@
   equal mutant counters under `--all` and `--mutants` (SC-008), FR-019 cases (cnf FAIL, `$SMOKE_TMP` removed, exit
   code, `SMOKE_LIVE=1` reaching stubbed tier 2 under `--mutants`). Each case cites its `suite-tiers/FR-NNN`.
   `tests/smoke-tiers-selftest.sh`
-- [ ] T003 [FR-001] [FR-002] [FR-003] [FR-005] [FR-006] [FR-008] [FR-009] [FR-010] [FR-011] [FR-012] [FR-013] [FR-014]
+- [x] T003 [FR-001] [FR-002] [FR-003] [FR-005] [FR-006] [FR-008] [FR-009] [FR-010] [FR-011] [FR-012] [FR-013] [FR-014]
   Implement the tier library until T002 is green (Sketches 1–5, 7): `tiers_parse` + refusals (exit 2), tier-aware
   `ok`/`bad`/`head_` (no `FX_KEY`), `mut_run`/`mut_begin`/`mut_end`/`mut_skip`/`mut_not_applied` with `MUT_SITE`
   (D9a), verdicts/counters/registrations through files (D13), open-block FAIL (D14), static `--list` (D3a: comment
@@ -30,7 +30,7 @@
   set-based `tiers_registry_check` (D3), `tiers_judge_check` (D15), stray-result check with `case` only (D16),
   `tiers_helper_check` + `MUT_HELPERS`, `tiers_wired` (D18), `tiers_ci_check`, per-tier summary line,
   `SMOKE_TIMES=1`. Bash 3.2, bash/git/sed/grep only, < 500 code lines. `tests/smoke-tiers.sh`
-- [ ] T004 [FR-018] [FR-019] Wire the library (plan step 3, D17, D18): `tests/smoke.sh` sources it and parses args
+- [x] T004 [FR-018] [FR-019] Wire the library (plan step 3, D17, D18): `tests/smoke.sh` sources it and parses args
   before `SMOKE_TMP` (`:27`), its `ok`/`bad`/`head_` (`:48-50`) come from the library, the checks and tier summary run
   before the totals `printf` (`:7193`, kept); after `cnf_selftest` (`:7178`): `head_ "tier machinery self-test"`, then
   `tiers_selftest`, then every `mut_run tests/smoke-tiers.sh …` library mutant (one per rule of plan step 2,
@@ -38,47 +38,47 @@
   `smoke-tiers*.sh` and its own mutants (`cnf_mut` ×3, two `sed` on `smoke.sh`, the bash ≥ 4 one via `mut_skip`) are
   gated at their call sites. Suite passes `--all` with only these blocks registered. `tests/smoke.sh`,
   `tests/smoke-cnf.sh`
-- [ ] T005 [FR-009] [FR-011] [FR-012] Run the refusals and `--list` through the real `tests/smoke.sh` entry (D18):
+- [x] T005 [FR-009] [FR-011] [FR-012] Run the refusals and `--list` through the real `tests/smoke.sh` entry (D18):
   exit 2, the message, no `hefesto-smoke.*` directory created; behaviour-tier checks citing `suite-tiers/FR-009`,
   `suite-tiers/FR-011`, `suite-tiers/FR-012`. `tests/smoke-tiers-selftest.sh`
 
 ## Phase 3: User Stories (by priority)
 ### P1 — Must Have
-- [ ] T006 [P] [US1] [US2] [FR-004] [FR-005] Gate every mutant of the heaviest parts first (plan step 4, D1, D3, D11,
+- [x] T006 [P] [US1] [US2] [FR-004] [FR-005] Gate every mutant of the heaviest parts first (plan step 4, D1, D3, D11,
   D12): restores inside blocks, aggregates split, "did not apply" → `mut_not_applied`; per file `--list` count ==
   inventory count; each file run under behaviour, `--mutants`, and `--mutants --for` each of its targets.
   `tests/smoke-lane-driver.sh` owns: tests/smoke-lane-driver.sh, tests/smoke-lane-driver-ledger.sh,
   tests/smoke-lane-driver-security.sh, tests/smoke-run-survival.sh
-- [ ] T007 [P] [US1] [US2] [FR-004] [FR-005] Gate every mutant in the `tests/smoke.sh` core (Sketch 6 shapes, D11
+- [x] T007 [P] [US1] [US2] [FR-004] [FR-005] Gate every mutant in the `tests/smoke.sh` core (Sketch 6 shapes, D11
   restores at `:3224-3247`, folded lines like `:1388` split), same per-file checks as T006. `tests/smoke.sh`
   owns: tests/smoke.sh
-- [ ] T008 [US1] [FR-001] Measure before the bulk (plan step 4): project SC-001 from `SMOKE_TIMES=1` section times;
+- [~] T008 [US1] [FR-001] Measure before the bulk (plan step 4): project SC-001 from `SMOKE_TIMES=1` section times;
   if ≥ 50%, apply the `mut_fixture` fallback before T009–T012 (keeping the behaviour `ok` count), else proceed; if it
   still misses, stop and report the numbers as a blocker. Measure `--changed` on a scratch branch adding one source
   line to `tests/smoke.sh`: only that section's mutants selected; record the time. Results in
   `.specify/specs/suite-tiers/inventory.md`
-- [ ] T009 [P] [US1] [US2] [FR-004] Gate every mutant (as T006) in the autonomy/automerge parts.
+- [x] T009 [P] [US1] [US2] [FR-004] Gate every mutant (as T006) in the autonomy/automerge parts.
   `tests/smoke-autonomy.sh` owns: tests/smoke-autonomy.sh, tests/smoke-autonomy-r3.sh,
   tests/smoke-autonomy-review.sh, tests/smoke-autonomy-security.sh, tests/smoke-autonomy-security2.sh,
   tests/smoke-automerge-repos.sh
-- [ ] T010 [P] [US1] [US2] [FR-004] Gate every mutant (as T006) in the review/checkwt/forge/forward parts, including
+- [x] T010 [P] [US1] [US2] [FR-004] Gate every mutant (as T006) in the review/checkwt/forge/forward parts, including
   the `fw_live` sham as a registered block (D12) and the `--fixture` blocks of `smoke-forward-routing.sh` (D2).
   `tests/smoke-forward.sh` owns: tests/smoke-code-review.sh, tests/smoke-code-review-security.sh,
   tests/smoke-checkwt-lane.sh, tests/smoke-checkwt-security.sh, tests/smoke-forge.sh, tests/smoke-forward.sh,
   tests/smoke-forward-fixes.sh, tests/smoke-forward-routing.sh
-- [ ] T011 [P] [US1] [US2] [FR-004] Gate every mutant (as T006) in the board/lane/lifecycle/plan-review parts.
+- [x] T011 [P] [US1] [US2] [FR-004] Gate every mutant (as T006) in the board/lane/lifecycle/plan-review parts.
   `tests/smoke-github-board.sh` owns: tests/smoke-github-board.sh, tests/smoke-item-kind.sh,
   tests/smoke-lane-cache.sh, tests/smoke-lane-questions.sh, tests/smoke-lifecycle.sh, tests/smoke-lifecycle-ops.sh,
   tests/smoke-merge-gates.sh, tests/smoke-plan-review.sh
-- [ ] T012 [P] [US1] [US2] [FR-004] Gate every mutant (as T006) in the publish/refile/rework/signatures/spec-roots
+- [x] T012 [P] [US1] [US2] [FR-004] Gate every mutant (as T006) in the publish/refile/rework/signatures/spec-roots
   parts. `tests/smoke-rework.sh` owns: tests/smoke-publish-commit.sh, tests/smoke-repo-refile.sh,
   tests/smoke-rework.sh, tests/smoke-rework-ruling.sh, tests/smoke-signatures.sh, tests/smoke-spec-roots.sh
-- [ ] T013 [US1] [FR-004] Sweep any part the inventory lists that T006–T012 did not own (inventory's per-file rows
+- [x] T013 [US1] [FR-004] Sweep any part the inventory lists that T006–T012 did not own (inventory's per-file rows
   are the checklist); every inventory row gated. `tests/smoke-*.sh`
-- [ ] T014 [US6] [FR-015] Split CI into four jobs (Sketch 7, D8): `smoke` (behaviour + `node --test`),
+- [x] T014 [US6] [FR-015] Split CI into four jobs (Sketch 7, D8): `smoke` (behaviour + `node --test`),
   `smoke-mutants`, `smoke-macos`, `smoke-macos-mutants`; `live` unchanged; existing comments stay with their jobs;
   `tiers_ci_check` green and its library mutant caught. `.github/workflows/smoke.yml`
-- [ ] T015 [US5] [FR-016] One command per actor (D6, D7): root `CLAUDE.md` and `AGENTS.md:24` name
+- [x] T015 [US5] [FR-016] One command per actor (D6, D7): root `CLAUDE.md` and `AGENTS.md:24` name
   `bash tests/smoke.sh --changed` for builder, verify, orchestrator and `--all` before a release;
   `commands/hef.release.md:46` and `hooks/release.sh:72`'s `next:` hint name `tests/smoke.sh --all`;
   `.claude/CLAUDE.md` untouched. Behaviour-tier docs assertions in `tests/smoke.sh` (docs style of `:3283`, release
@@ -87,14 +87,14 @@
   tests/smoke.sh
 
 ### P2 — Should Have
-- [ ] T016 [US7] [FR-017] Document the tiers (header note naming Tier 1/2 with behaviour/mutation tier), `--changed`
+- [x] T016 [US7] [FR-017] Document the tiers (header note naming Tier 1/2 with behaviour/mutation tier), `--changed`
   (target + call-site section, library-sourcing limitation), `--list`, the registration forms and one-target rule,
   the five results, which command each actor runs, the four CI jobs, the `--for` behaviour-pass cost; update
   `docs/architecture.md:22`. Docs assertions with deletion mutants citing `suite-tiers/FR-017`.
   `docs/contributing.md` owns: docs/contributing.md, docs/architecture.md, tests/smoke.sh
 
 ## Phase 4: Polish
-- [ ] T017 [US2] [FR-003] [FR-004] Migration gate (plan step 6): `--list` total == inventory total + D17 blocks;
+- [x] T017 [US2] [FR-003] [FR-004] Migration gate (plan step 6): `--list` total == inventory total + D17 blocks;
   record it in the PR. `.specify/specs/suite-tiers/inventory.md`
 - [ ] T018 [US1] [US2] [US4] [FR-001] [FR-003] [FR-008] Measure and map SC-001..SC-008 (plan step 8): back-to-back
   timings; SC-002 with the enumerated new behaviour lines; SC-003 on Linux and from the macOS mutation job;

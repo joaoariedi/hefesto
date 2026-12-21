@@ -1,0 +1,258 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2016  # part bodies and sed scripts are single-quoted on purpose
+#
+# suite-tiers (HEF-85) — the tier library proven on scratch suites. Each scratch repository holds a minimal
+# tests/smoke.sh driver wired like the real one and a few parts; it runs in a child bash under a flag, and a case
+# asserts its output lines, counters, exit code and that its temp folder is gone. tiers_selftest runs every case
+# against the real library (behaviour checks); tiers_selftest_mut runs one case against a mutated copy of the library,
+# which must turn it red — tests/smoke.sh registers one such block per rule, right after tiers_selftest (D17).
+# This file holds literal mut_begin/mut_run text inside the scratch parts, so the library's static scans skip it.
+#
+# SOURCED by tests/smoke.sh (needs ok, bad, REPO, SMOKE_TMP, mut_helper).
+
+ST="" ST_LIB="" st_out="" st_rc=0 st_tmp=""
+
+st_driver() { # the scratch tests/smoke.sh: the real wiring order, the real command-not-found scan, a stubbed tier 2
+  cat <<'EOF'
+#!/usr/bin/env bash
+set -uo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$TIERS_LIB"
+tiers_parse "$@"
+if [ "$SMOKE_TIER" = list ]; then tiers_list_main; exit $?; fi
+SMOKE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/hefesto-smoke.XXXXXXXX")" || exit 1
+trap 'chmod -R u+w "$SMOKE_TMP" 2>/dev/null; rm -rf -- "$SMOKE_TMP"' EXIT
+tiers_init
+PASS=0 FAIL=0
+. "$ST_CNF"; cnf_start "$SMOKE_TMP/stderr.log"
+for st_p in "$REPO"/tests/smoke-*.sh; do . "$st_p"; done
+if [ "${SMOKE_LIVE:-0}" = 1 ]; then : > "$ST_LIVE_MARK"; fi
+cnf_finish
+tiers_finish
+printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
+[ "$FAIL" -eq 0 ]
+EOF
+}
+
+st_part() { # <id> → the text of one scratch part (line numbers of part a are asserted by c_changed and c_list)
+  case "$1" in
+    a) cat <<'EOF'
+st_h() { [ "$1" = ok ] || bad "the helper judged a survivor"; }
+mut_helper st_h
+head_ "fixture one"
+ok "behaviour one"
+mut_run tgt/a.sh "run form" st_h ok
+if mut_begin tgt/b.sh "begin form"; then
+  [ 1 = 1 ] || bad "never"
+  mut_end; fi
+( if mut_begin tgt/b.sh "wholly in a subshell"; then [ 1 = 1 ] || bad "never"; mut_end; fi )
+if mut_begin tgt/a.sh "platform skip"; then mut_skip "needs a platform feature"; [ 1 = 1 ] || bad "never"; mut_end; fi
+# mut_begin tgt/a.sh "a comment is not a registration"
+head_ "behaviour only"
+ok "behaviour two"
+EOF
+    ;;
+    b) printf '%s\n' 'if mut_begin --fixture "fixture one" tgt/c.sh "fixture override"; then [ 1 = 1 ] || bad "never"; mut_end; fi' ;;
+    c) cat <<'EOF'
+st_hc() { [ "$1" = ok ] || bad "the helper judged a survivor"; }
+mut_helper st_hc
+head_ "fixture two"
+bad "fixture two is red"
+mut_run tgt/a.sh "behind a red fixture" st_hc ok
+head_ "later section"
+if mut_begin --fixture "fixture two" tgt/b.sh "override behind red"; then [ 1 = 1 ] || bad "never"; mut_end; fi
+EOF
+    ;;
+    d) printf '%s\n' 'head_ "sham"' 'if mut_begin tgt/a.sh "sham no-op mutant"; then' \
+         '  ( [ 1 = 2 ] || bad "the check reported the sham as a survivor" )' '  mut_end; fi' ;;
+    e) printf '%s\n' 'head_ "no apply"' \
+         'if mut_begin tgt/a.sh "no apply"; then mut_not_applied "sed matched nothing"; [ 1 = 1 ] || bad "x"; mut_end; fi' \
+         'if mut_begin tgt/b.sh "legacy text"; then bad "#1 mutant did not apply: old helper"; mut_end; fi' ;;
+    f) printf '%s\n' 'head_ "open"' 'if mut_begin tgt/a.sh "forgets mut_end"; then [ 1 = 1 ] || bad "x"; fi' 'head_ "next"' ;;
+    g) printf '%s\n' 'head_ "no judge"' 'if mut_begin tgt/a.sh "judges nothing"; then' '  : nothing' '  mut_end; fi' \
+         'if mut_begin tgt/a.sh "judge only in a comment"; then' '  # [ 1 = 1 ] || bad "x"' '  mut_end; fi' ;;
+    h) printf '%s\n' 'head_ "stray"' 'ok "#9 mutant caught: ungated"' ;;
+    i) printf '%s\n' 'st_hi() { [ "$1" = ok ] || bad "x"; }' 'mut_helper st_hi' 'head_ "twice"' \
+         'for st_i in 1 2; do mut_run tgt/a.sh "in a loop" st_hi ok; done' ;;
+    j) printf '%s\n' 'st_hj() { [ "$1" = ok ] || bad "x"; }' 'mut_helper st_hj' 'head_ "unreached"' \
+         'if false; then mut_run tgt/a.sh "never reached" st_hj ok; fi' ;;
+    k) printf '%s\n' 'head_ "no target"' 'if mut_begin tgt/missing.sh "missing target"; then [ 1 = 1 ] || bad "x"; mut_end; fi' ;;
+    l) printf '%s\n' 'st_hl() { [ "$1" = ok ] || bad "x"; }' 'mut_helper st_hl' 'head_ "helper outside"' 'st_hl ok' ;;
+    m) printf '%s\n' 'head_ "non-literal"' 'st_t=tgt/a.sh' 'if mut_begin "$st_t" "a variable target"; then [ 1 = 1 ] || bad "x"; mut_end; fi' ;;
+    n) printf '%s\n' 'head_ "an undefined command"' 'hef_undefined_tiers_xyz' ;;
+    o) printf '%s\n' 'st_ho() { [ "$1" = ok ] || bad "x"; }' 'mut_helper st_ho' 'head_ "unlisted"' \
+         "eval 'mut_run tgt/a.sh \"hidden from the list\" st_ho ok'" ;;
+  esac
+}
+
+st_repo() { # <name> <part id>… → a scratch repository $ST/<name> with the driver, the parts and three targets
+  local d="$ST/$1" p; shift
+  rm -rf "$d"; mkdir -p "$d/tests" "$d/tgt"
+  st_driver > "$d/tests/smoke.sh"
+  for p in a b c; do printf 'echo %s\n' "$p" > "$d/tgt/$p.sh"; done
+  for p in "$@"; do st_part "$p" > "$d/tests/smoke-$p.sh"; done
+}
+st_run() { # <name> [flag…] → st_out (stdout+stderr), st_rc, st_tmp (the run's TMPDIR, must end empty)
+  local d="$ST/$1"; shift
+  st_tmp="$ST/tmp.$RANDOM$RANDOM"; mkdir -p "$st_tmp"; rm -f "$st_tmp.live"
+  st_rc=0
+  st_out="$(cd "$d" && TMPDIR="$st_tmp" TIERS_LIB="$ST_LIB" ST_CNF="$REPO/tests/smoke-cnf.sh" ST_LIVE_MARK="$st_tmp.live" \
+    SMOKE_LIVE="${ST_LIVE:-0}" LC_ALL=C "$BASH" tests/smoke.sh "$@" 2>&1)" || st_rc=$?
+}
+st_has() { grep -qF -- "$1" <<<"$st_out"; }
+st_results() { grep -cE 'mutant (caught|survived|did not apply|not run|skipped):' <<<"$st_out"; }
+st_clean() { [ -z "$(ls -A "$st_tmp" 2>/dev/null)" ]; }   # the run removed its SMOKE_TMP (FR-019)
+st_red() { # <name> <text> [flag…] → 0 when the run exits 1, names the text, and cleaned up
+  local n="$1" t="$2"; shift 2
+  st_run "$n" "$@"; [ "$st_rc" = 1 ] && st_has "$t" && st_clean
+}
+
+# --- the cases: each returns 0 when the library behaves as the rule says -----------------------------------------
+c_behaviour() { # suite-tiers/FR-001: no flag → behaviour printed, no block run
+  st_run pass; [ "$st_rc" = 0 ] && st_has "behaviour one" && ! st_has "mutant " && st_clean
+}
+c_mutants() { # suite-tiers/FR-002: --mutants → every block, behaviour ok silent, counted
+  st_run pass --mutants
+  [ "$st_rc" = 0 ] && ! st_has "behaviour one" && [ "$(grep -c 'mutant caught:' <<<"$st_out")" = 4 ] \
+    && st_has "mutant skipped: platform skip [tgt/a.sh] — needs a platform feature" \
+    && st_has "mutants: 4 caught, 0 survived, 0 not applied, 0 not run, 1 skipped (registered 5 of 5 listed)"
+}
+c_all() { # suite-tiers/FR-003, SC-008: --all → behaviour printed, the same mutant counters as --mutants
+  local m a
+  st_run pass --mutants; m="$(grep -o 'mutants: [^(]*' <<<"$st_out")"
+  st_run pass --all; a="$(grep -o 'mutants: [^(]*' <<<"$st_out")"
+  [ "$st_rc" = 0 ] && st_has "behaviour one" && [ -n "$m" ] && [ "$m" = "$a" ]
+}
+c_for() { # suite-tiers/FR-008: whole-path selection, ./ normalised, a substring selects nothing
+  st_run pass --mutants --for tgt/b.sh
+  [ "$st_rc" = 0 ] && [ "$(st_results)" = 2 ] && [ "$(grep -c 'mutant caught:.*\[tgt/b.sh\]' <<<"$st_out")" = 2 ] || return 1
+  st_run pass --mutants --for ./tgt/b.sh; [ "$st_rc" = 0 ] && [ "$(st_results)" = 2 ] || return 1
+  st_run pass --mutants --for b.sh tgt/b.sh.bak
+  [ "$st_rc" = 0 ] && [ "$(st_results)" = 0 ] && st_has "no mutation check targets"
+}
+c_refuse() { # suite-tiers/FR-009: every conflicting or incomplete command line → exit 2, nothing created
+  local a
+  for a in "--for tgt/a.sh" "--mutants --for" "--changed --for tgt/a.sh" "--mutants --all" "--list --mutants" "--all --changed" "--bogus"; do
+    # shellcheck disable=SC2086  # the flags are split on purpose
+    st_run pass $a; [ "$st_rc" = 2 ] && st_has "usage:" && st_clean || return 1
+  done
+}
+c_badref() { # suite-tiers/FR-011: an unresolvable --changed base → exit 2 naming it and the fix, nothing run
+  st_run pass --changed no-such-ref-xyz
+  [ "$st_rc" = 2 ] && st_has "no-such-ref-xyz" && st_has "git fetch origin main" && ! st_has "behaviour one" && st_clean
+}
+c_redfx() { # suite-tiers/FR-005, FR-006, SC-005: a failed fixture's blocks are "not run", never caught nor survived
+  st_run redfx --mutants
+  [ "$st_rc" = 1 ] && [ "$(grep -c 'mutant not run:' <<<"$st_out")" = 2 ] && st_has 'fixture "fixture two" failed' \
+    && ! st_has "mutant caught" && ! st_has "mutant survived" && st_has "FAIL" && st_clean
+}
+c_sham() { st_red sham "mutant survived: sham no-op mutant" --mutants; }          # D12, D13: a judged no-op survives
+c_noapply() { st_red noapply "mutant did not apply: no apply" --mutants && st_has "mutant did not apply: legacy text"; }
+c_open() { st_red open "was still open" --mutants; }                              # D14
+c_nojudge() { st_red nojudge "has no judge" && [ "$(grep -c 'has no judge' <<<"$st_out")" = 2 ]; }   # D15, D3a
+c_stray() { st_red stray "outside a registered mutation block (suite-tiers D16)"; }   # D16, behaviour tier
+c_twice() { st_red twice "registered twice" --mutants; }                          # D3
+c_unreached() { st_red unreached "listed but this run never registered" --mutants; }   # D3
+c_unlisted() { st_red unlisted "is not listed" --mutants; }                       # D3
+c_notarget() { st_red notarget "declares no existing target 'tgt/missing.sh'"; }   # suite-tiers/FR-013, behaviour tier
+c_helper() { st_red helper "mutant helper is called outside a registered mutation block"; }
+c_nonlit() { # suite-tiers/FR-013, D3: a variable target is no literal registration — a FAIL, and --list refuses
+  st_red nonlit "not registered literally" || return 1
+  st_run nonlit --list; [ "$st_rc" = 1 ]
+}
+c_list() { # suite-tiers/FR-012: --list is static — one line per block, comments skipped, nothing run or created
+  local t; t="$(printf '\t')"
+  st_run pass --list
+  [ "$st_rc" = 0 ] && [ "$(grep -c . <<<"$st_out")" = 5 ] && st_has "tgt/a.sh${t}tests/smoke-a.sh:5${t}${t}run form" \
+    && st_has "tgt/c.sh${t}tests/smoke-b.sh:1${t}fixture one${t}fixture override" && ! st_has "a comment is not" \
+    && ! st_has "behaviour one" && st_clean
+}
+st_git() { git -C "$ST/chg" -c user.name=st -c user.email=st@example.invalid -c core.hooksPath=/dev/null -c commit.gpgsign=false "$@"; }
+st_edit() { sed "$2" "$ST/chg/$1" > "$ST/chg/.e" && mv "$ST/chg/.e" "$ST/chg/$1"; }   # <file> <sed>
+st_changed() { # <file> <sed> <expected result count> [text] → one --changed run on a scratch branch, then reset
+  st_edit "$1" "$2"; st_run chg --changed HEAD; st_git checkout -q -- .
+  [ "$st_rc" = 0 ] && st_has "behaviour only" && [ "$(st_results)" = "$3" ] && { [ -z "${4:-}" ] || st_has "$4"; }
+}
+c_changed() { # suite-tiers/FR-010: target or changed call-site section, statically; deletion-only hunks; --fixture
+  st_repo chg a b; st_git init -q && st_git add -A && st_git commit -qm init || return 1
+  st_changed tests/smoke-a.sh '7s/1 = 1/2 = 2/' 4 || return 1           # a hunk inside fixture one's section
+  ! st_has "fixture override" || return 1
+  st_changed tests/smoke-a.sh '13s/two/2/' 0 "no mutation check targets" || return 1   # the behaviour-only section
+  st_changed tests/smoke-a.sh '4d' 4 || return 1                         # deletion-only: +3,0 hits the section of 3
+  st_changed tests/smoke-b.sh '$a\
+# one more line' 1 "fixture override" || return 1                       # another file than the executing head_
+  st_changed tgt/b.sh 's/b/B/' 2 "[tgt/b.sh]"                            # by target
+}
+c_cnf() { # suite-tiers/FR-019: the undefined-command FAIL, the cleanup and the exit code hold in every tier
+  local f
+  for f in "" --mutants --all; do
+    # shellcheck disable=SC2086
+    st_red cnf "a test called an undefined command" $f || return 1
+  done
+  ST_LIVE=1 st_run pass --mutants; [ "$st_rc" = 0 ] && [ -e "$st_tmp.live" ]   # tier 2 still reached
+}
+
+c_real_entry() { # suite-tiers/FR-009, FR-011, FR-012 through the real tests/smoke.sh: refusals exit 2, --list reads the
+  # real registrations; neither creates a hefesto-smoke.* folder (D18)
+  local d="$ST/real.$RANDOM" a rc out t; t="$(printf '\t')"; mkdir -p "$d"
+  for a in "--mutants --all" "--for tests/smoke-tiers.sh" "--changed no-such-ref-xyz" "--bogus"; do
+    rc=0
+    # shellcheck disable=SC2086  # the flags are split on purpose
+    out="$(TMPDIR="$d" LC_ALL=C "$BASH" "$REPO/tests/smoke.sh" $a 2>&1)" || rc=$?
+    [ "$rc" = 2 ] && grep -qF 'usage:' <<<"$out" && [ -z "$(ls -A "$d")" ] || { st_rc=$rc st_out="$a: $out"; return 1; }
+  done
+  rc=0; out="$(TMPDIR="$d" LC_ALL=C "$BASH" "$REPO/tests/smoke.sh" --list 2>&1)" || rc=$?
+  st_rc=$rc st_out="--list: $(tail -c 300 <<<"$out")"
+  [ "$rc" = 0 ] && grep -qF "tests/smoke-tiers.sh${t}tests/smoke.sh:" <<<"$out" && [ -z "$(ls -A "$d")" ]
+}
+
+tiers_selftest() { # the behaviour cases against the real library, each its own ok line
+  ST="$SMOKE_TMP/tiers-selftest"; ST_LIB="$REPO/tests/smoke-tiers.sh"; mkdir -p "$ST"
+  st_repo pass a b; st_repo redfx c; st_repo sham d; st_repo noapply e; st_repo open f; st_repo nojudge g
+  st_repo stray h; st_repo twice i; st_repo unreached j; st_repo notarget k; st_repo helper l; st_repo nonlit m
+  st_repo cnf a n; st_repo unlisted o
+  local c
+  for c in "c_behaviour:the behaviour tier prints behaviour and runs no block (suite-tiers/FR-001 suite-tiers/FR-019)" \
+    "c_mutants:--mutants runs every block, behaviour ok counted not printed; caught and skipped counted (suite-tiers/FR-002 suite-tiers/FR-014)" \
+    "c_all:--all prints both tiers with the same mutant counters as --mutants (suite-tiers/FR-003)" \
+    "c_for:--mutants --for selects by whole path, ./ normalised, a substring selects nothing (suite-tiers/FR-008)" \
+    "c_refuse:conflicting or incomplete flags exit 2 and create nothing (suite-tiers/FR-009)" \
+    "c_badref:an unresolvable --changed base exits 2 naming the ref and the fix (suite-tiers/FR-011)" \
+    "c_redfx:a failed fixture's blocks are reported not run, never caught or survived (suite-tiers/FR-005 suite-tiers/FR-006)" \
+    "c_sham:a judged no-op mutant and a verdict raised in a subshell read survived (suite-tiers/FR-002)" \
+    "c_noapply:mut_not_applied, and a helper's legacy not-applied verdict text, read not applied (suite-tiers/FR-014)" \
+    "c_open:a block left open is a FAIL (suite-tiers/FR-005)" \
+    "c_nojudge:a block with no judge, or one judged only in a comment, is a FAIL in the behaviour tier (suite-tiers/FR-012)" \
+    "c_stray:a mutant result printed outside a block is a FAIL in the behaviour tier (suite-tiers/FR-001)" \
+    "c_twice:a block registered twice is a FAIL (suite-tiers/FR-012)" \
+    "c_unreached:a listed block a full run never registers is a FAIL (suite-tiers/FR-012)" \
+    "c_unlisted:a registration the list does not hold is a FAIL (suite-tiers/FR-012)" \
+    "c_notarget:a block declaring a target that does not exist is a FAIL in every tier (suite-tiers/FR-013)" \
+    "c_helper:a mutant helper called outside a block is a FAIL (suite-tiers/FR-004)" \
+    "c_nonlit:a non-literal registration is a FAIL and --list refuses it (suite-tiers/FR-013 suite-tiers/FR-012)" \
+    "c_list:--list prints target, call site, fixture, label per block, skips comments, runs nothing (suite-tiers/FR-012)" \
+    "c_changed:--changed selects by target and by changed call-site section, deletion-only hunks and --fixture included (suite-tiers/FR-010)" \
+    "c_cnf:the undefined-command FAIL, the cleanup and tier 2 hold under every tier (suite-tiers/FR-019)" \
+    "c_real_entry:the real tests/smoke.sh refuses with exit 2 and lists its registrations, creating no temp folder (suite-tiers/FR-009 suite-tiers/FR-011 suite-tiers/FR-012)"; do
+    if "${c%%:*}"; then ok "tier self-test: ${c#*:}"; else bad "tier self-test: ${c#*:} — ${c%%:*} failed (rc=$st_rc): $(tail -c 300 <<<"$st_out")"; fi
+  done
+}
+tiers_selftest_mut() { # <sed> <case> → the case run against a mutated copy of the library must fail
+  sed "$1" "$REPO/tests/smoke-tiers.sh" > "$ST/lib.mut"
+  if cmp -s "$ST/lib.mut" "$REPO/tests/smoke-tiers.sh"; then mut_not_applied "sed matched nothing: $1"; return 0; fi
+  ST_LIB="$ST/lib.mut" "$2" && bad "the case $2 still passed against the mutated library: $1"
+  ST_LIB="$REPO/tests/smoke-tiers.sh"; return 0
+}
+tiers_wired_mut() { # <sed> → a mutated copy of tests/smoke.sh must fail tiers_wired
+  sed "$1" "$REPO/tests/smoke.sh" > "$ST/smoke.mut"
+  if cmp -s "$ST/smoke.mut" "$REPO/tests/smoke.sh"; then mut_not_applied "sed matched nothing: $1"; return 0; fi
+  tiers_wired "$ST/smoke.mut" && bad "tiers_wired still passed with the wiring broken: $1"
+  return 0
+}
+tiers_ci_mut() { # <sed> → a mutated copy of the CI workflow must fail tiers_ci_check
+  sed "$1" "$REPO/.github/workflows/smoke.yml" > "$ST/smoke.yml.mut"
+  if cmp -s "$ST/smoke.yml.mut" "$REPO/.github/workflows/smoke.yml"; then mut_not_applied "sed matched nothing: $1"; return 0; fi
+  tiers_ci_check "$ST/smoke.yml.mut" && bad "tiers_ci_check still passed with the CI shape broken: $1"
+  return 0
+}
+mut_helper tiers_selftest_mut tiers_wired_mut tiers_ci_mut

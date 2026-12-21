@@ -152,27 +152,28 @@ for rs_fn in rs_t_git rs_t_guard rs_t_refuse rs_t_cap rs_t_arg rs_t_rotmp rs_t_s
 x_fail=0
 rs_mut() { # label sed-expr test-fn — a mutant of review-repro.sh must turn test-fn red
   local md red; md="$(mktemp -d)"; ln -s "$REPO/hooks/lane-lib.sh" "$md/lane-lib.sh"; sed "$2" "$REPO/hooks/review-repro.sh" >"$md/review-repro.sh"
-  if cmp -s "$REPO/hooks/review-repro.sh" "$md/review-repro.sh"; then bad "review-repro mutant did not apply: $1"; x_fail=1; rm -rf "$md"; return; fi
-  red="$(x_fail=0; RS_HOOKS="$md" "$3" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"; rs_restore
-  [ "$red" = 1 ] && ok "mutant killed: $1" || { bad "mutant survived: $1"; x_fail=1; }
+  if cmp -s "$REPO/hooks/review-repro.sh" "$md/review-repro.sh"; then bad "review-repro mutant did not apply: $1"; rm -rf "$md"; return; fi
+  # suite-tiers D13: inside a block a bad in this subshell would be the mutant's verdict — the test-fn's red is x_fail
+  red="$(x_fail=0; bad() { :; }; RS_HOOKS="$md" "$3" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"; rs_restore
+  [ "$red" = 1 ] && ok "mutant killed: $1" || bad "mutant survived: $1"
 }
-rs_mut "FR-006 the sandbox probe dropped" 's/if ( : >"\$PROBE" ) 2>\/dev\/null; then/if false; then/' rs_t_refuse
-rs_mut "FR-006 the cache existence check dropped" 's/^\[ -d "\$CACHE" \] ||/true ||/' rs_t_refuse
-rs_mut "FR-006 the worktree guard dropped" 's/^exit 3$/exit 0/' rs_t_guard
-rs_mut "FR-006 the copy keeps no repository of its own" 's/git init -q \. \&\&/false \&\&/' rs_t_git
-rs_mut "FR-006 the scratch copy is not removed" "s/^trap .*EXIT\$/:/" rs_t_git
-rs_mut "FR-006 A3 the argument is ignored (stdin read instead)" "s/^  1) printf '%s\\\\n' \"\$1\" >/  1) cat >/" rs_t_arg
-rs_mut "FR-006 A3 extra arguments accepted" 's/^  \*) refuse "\$# arguments/  *) printf "%s\\n" "$1" >"$SCRATCH\/.hef-recipe.sh"; : "/' rs_t_arg
-rs_mut "FR-006 A4 no fallback under the cache" 's/^  for d in "\${TMPDIR:-\/tmp}" .*; do$/  for d in "${TMPDIR:-\/tmp}"; do/' rs_t_rotmp
-rs_mut "FR-006 A4 the recipe keeps the read-only temp folder" 's/mkdir "\$SCRATCH\/tmp" && export TMPDIR="\$SCRATCH\/tmp"/:/' rs_t_rotmp
-rs_mut "FR-006 A4 the refusal stops naming the cache" 's/ nor any folder under \$CACHE is writable here/ is writable/' rs_t_rotmp
-rs_mut "FR-006 the before snapshot kept in a file the recipe can reach" \
+mut_helper rs_mut
+mut_run hooks/review-repro.sh "FR-006 the sandbox probe dropped" rs_mut "FR-006 the sandbox probe dropped" 's/if ( : >"\$PROBE" ) 2>\/dev\/null; then/if false; then/' rs_t_refuse
+mut_run hooks/review-repro.sh "FR-006 the cache existence check dropped" rs_mut "FR-006 the cache existence check dropped" 's/^\[ -d "\$CACHE" \] ||/true ||/' rs_t_refuse
+mut_run hooks/review-repro.sh "FR-006 the worktree guard dropped" rs_mut "FR-006 the worktree guard dropped" 's/^exit 3$/exit 0/' rs_t_guard
+mut_run hooks/review-repro.sh "FR-006 the copy keeps no repository of its own" rs_mut "FR-006 the copy keeps no repository of its own" 's/git init -q \. \&\&/false \&\&/' rs_t_git
+mut_run hooks/review-repro.sh "FR-006 the scratch copy is not removed" rs_mut "FR-006 the scratch copy is not removed" "s/^trap .*EXIT\$/:/" rs_t_git
+mut_run hooks/review-repro.sh "FR-006 A3 the argument is ignored (stdin read instead)" rs_mut "FR-006 A3 the argument is ignored (stdin read instead)" "s/^  1) printf '%s\\\\n' \"\$1\" >/  1) cat >/" rs_t_arg
+mut_run hooks/review-repro.sh "FR-006 A3 extra arguments accepted" rs_mut "FR-006 A3 extra arguments accepted" 's/^  \*) refuse "\$# arguments/  *) printf "%s\\n" "$1" >"$SCRATCH\/.hef-recipe.sh"; : "/' rs_t_arg
+mut_run hooks/review-repro.sh "FR-006 A4 no fallback under the cache" rs_mut "FR-006 A4 no fallback under the cache" 's/^  for d in "\${TMPDIR:-\/tmp}" .*; do$/  for d in "${TMPDIR:-\/tmp}"; do/' rs_t_rotmp
+mut_run hooks/review-repro.sh "FR-006 A4 the recipe keeps the read-only temp folder" rs_mut "FR-006 A4 the recipe keeps the read-only temp folder" 's/mkdir "\$SCRATCH\/tmp" && export TMPDIR="\$SCRATCH\/tmp"/:/' rs_t_rotmp
+mut_run hooks/review-repro.sh "FR-006 A4 the refusal stops naming the cache" rs_mut "FR-006 A4 the refusal stops naming the cache" 's/ nor any folder under \$CACHE is writable here/ is writable/' rs_t_rotmp
+mut_run hooks/review-repro.sh "FR-006 the before snapshot kept in a file the recipe can reach" rs_mut "FR-006 the before snapshot kept in a file the recipe can reach" \
   's/^BEFORE="\$(rr_listing)"$/rr_listing >"$SCRATCH\/before"/;s/rr_changes "\$BEFORE" "\$AFTER"/rr_changes "$(cat "$SCRATCH\/before")" "$AFTER"/' rs_t_snapshot
-rs_mut "FR-006 rework 6 the shown output written to a file the recipe can plant" \
+mut_run hooks/review-repro.sh "FR-006 rework 6 the shown output written to a file the recipe can plant" rs_mut "FR-006 rework 6 the shown output written to a file the recipe can plant" \
   's/text="\$(head -n 60 "\$2" | head -c 8192; echo \.)"/head -n 60 "$2" | head -c 8192 >"$SCRATCH\/shown"; text="$(cat "$SCRATCH\/shown"; echo .)"/' rs_t_wtgit
-rs_mut "FR-006 rework 6 the git state left out of the listing" 's/; rr_gitstate; }/; }/' rs_t_wtgit
-rs_mut "HEF-60 item 7 OLDPWD left set" 's/ \&\& unset OLDPWD//' rs_t_oldpwd
-[ "$x_fail" -eq 0 ] && ok "review-repro.sh: 14 mutants killed (exhaustive-review/FR-006 merge-forward-fixes/FR-010)"
+mut_run hooks/review-repro.sh "FR-006 rework 6 the git state left out of the listing" rs_mut "FR-006 rework 6 the git state left out of the listing" 's/; rr_gitstate; }/; }/' rs_t_wtgit
+mut_run hooks/review-repro.sh "HEF-60 item 7 OLDPWD left set" rs_mut "HEF-60 item 7 OLDPWD left set" 's/ \&\& unset OLDPWD//' rs_t_oldpwd
 chmod -R u+w "$rs_t" 2>/dev/null
 
 # --- lane-guard.sh: the review round's heredoc exception (FR-022) ---------------------------------------------------------
@@ -290,17 +291,19 @@ for lg_fn in $LG_TESTS; do "$lg_fn"; done
 x_fail=0
 lg_mut() { # label sed-expr test-fn — a mutant of lane-guard.sh must turn test-fn red
   local md red; md="$(mktemp -d)"; ln -s "$REPO/hooks/lane-lib.sh" "$md/lane-lib.sh"; sed "$2" "$REPO/hooks/lane-guard.sh" >"$md/lane-guard.sh"
-  if cmp -s "$REPO/hooks/lane-guard.sh" "$md/lane-guard.sh"; then bad "lane-guard mutant did not apply: $1"; x_fail=1; rm -rf "$md"; return; fi
-  red="$(x_fail=0; LG_HOOK="$md/lane-guard.sh" "$3" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
-  [ "$red" = 1 ] && ok "mutant killed: $1" || { bad "mutant survived: $1"; x_fail=1; }
+  if cmp -s "$REPO/hooks/lane-guard.sh" "$md/lane-guard.sh"; then bad "lane-guard mutant did not apply: $1"; rm -rf "$md"; return; fi
+  # suite-tiers D13: inside a block a bad in this subshell would be the mutant's verdict — the test-fn's red is x_fail
+  red="$(x_fail=0; bad() { :; }; LG_HOOK="$md/lane-guard.sh" "$3" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
+  [ "$red" = 1 ] && ok "mutant killed: $1" || bad "mutant survived: $1"
 }
-lg_mut "FR-022 the early exit dropped (the body is read again)" 's/^review_heredoc_ok && exit 0$/true/' lg_t_admit
-lg_mut "FR-022 the one-delimiter-line count dropped" 's/\[ "\$n" = 1 \] || return 1/true/' lg_t_early
-lg_mut "FR-022 a glob over the whole head instead of the word count" 's/case "\${#w\[@\]}:\${w\[0\]}" in/case "1:${w[*]}" in/' lg_t_count
-lg_mut "FR-022 the absolute-path test dropped" '/an absolute path first: no word/d' lg_t_abs
-lg_mut "FR-022 a sandbox-disabled retry admitted" '/never with the sandbox off/d' lg_t_deny
-lg_mut "FR-022 heredoc_ok's one-delimiter-line count dropped" '/verify-HEF-58 scan, :139/s/\[ "\$n" = 1 \] || return 1/true/' lg_t_early_ledger
-lg_mut "FR-022 the byte allow-list dropped (a delimiter-candidate line)" 's/heredoc_bytes_ok "\$word" || return 1/true/' lg_t_cand
+mut_helper lg_mut
+mut_run hooks/lane-guard.sh "FR-022 the early exit dropped (the body is read again)" lg_mut "FR-022 the early exit dropped (the body is read again)" 's/^review_heredoc_ok && exit 0$/true/' lg_t_admit
+mut_run hooks/lane-guard.sh "FR-022 the one-delimiter-line count dropped" lg_mut "FR-022 the one-delimiter-line count dropped" 's/\[ "\$n" = 1 \] || return 1/true/' lg_t_early
+mut_run hooks/lane-guard.sh "FR-022 a glob over the whole head instead of the word count" lg_mut "FR-022 a glob over the whole head instead of the word count" 's/case "\${#w\[@\]}:\${w\[0\]}" in/case "1:${w[*]}" in/' lg_t_count
+mut_run hooks/lane-guard.sh "FR-022 the absolute-path test dropped" lg_mut "FR-022 the absolute-path test dropped" '/an absolute path first: no word/d' lg_t_abs
+mut_run hooks/lane-guard.sh "FR-022 a sandbox-disabled retry admitted" lg_mut "FR-022 a sandbox-disabled retry admitted" '/never with the sandbox off/d' lg_t_deny
+mut_run hooks/lane-guard.sh "FR-022 heredoc_ok's one-delimiter-line count dropped" lg_mut "FR-022 heredoc_ok's one-delimiter-line count dropped" '/verify-HEF-58 scan, :139/s/\[ "\$n" = 1 \] || return 1/true/' lg_t_early_ledger
+mut_run hooks/lane-guard.sh "FR-022 the byte allow-list dropped (a delimiter-candidate line)" lg_mut "FR-022 the byte allow-list dropped (a delimiter-candidate line)" 's/heredoc_bytes_ok "\$word" || return 1/true/' lg_t_cand
 # The two rules overlap on the head line by design, so the locale rule is shown on its own: with the byte allow-list
 # off, LC_ALL=C alone still denies every head-line byte; with LC_ALL=C dropped too, U+2003 under UTF-8 gets through.
 if [ -n "$LG_U8" ]; then
@@ -310,21 +313,25 @@ if [ -n "$LG_U8" ]; then
     && ok "lane-guard: with the byte allow-list off, LC_ALL=C alone denies every head-line byte under $LG_U8" \
     || { bad "lane-guard: with the byte allow-list off, a head-line byte got through under $LG_U8 — LC_ALL=C does not hold"; x_fail=1; }
   rm -rf "$lg_md"
-  # The mutant differs from the guard only where the locale classes U+2003 as [[:blank:]] (glibc); macOS bash 3.2's
-  # UTF-8 locale does not, so there dropping LC_ALL=C is an equivalent mutant (CI smoke-macos, PR #226, 2026-11-28).
-  if LC_ALL="$LG_U8" bash -c 's="$(printf "\342\200\203")"; [[ "$s" == [[:blank:]] ]]' 2>/dev/null; then
-    lg_mut "FR-022 LC_ALL=C dropped (with the byte allow-list off)" \
-      's/heredoc_bytes_ok "\$word" || return 1/true/;s/local LC_ALL=C /local /' lg_t_head
-  else ok "lane-guard: $LG_U8 here does not class U+2003 as blank, so dropping LC_ALL=C is an equivalent mutant — not run"; fi
 else
   ok "lane-guard: no UTF-8 locale on this host (en_US.UTF-8, C.UTF-8) — the LC_ALL=C-only check is skipped; the byte cases ran"
 fi
-[ "$x_fail" -eq 0 ] && ok "lane-guard: every mutant of the heredoc exception killed (exhaustive-review/FR-022, verify-HEF-58 round 5)"
+# suite-tiers: registered on every host; the platform precondition is checked inside the block (mut_skip, D10)
+if mut_begin hooks/lane-guard.sh "FR-022 LC_ALL=C dropped (with the byte allow-list off)"; then
+  # The mutant differs from the guard only where the locale classes U+2003 as [[:blank:]] (glibc); macOS bash 3.2's
+  # UTF-8 locale does not, so there dropping LC_ALL=C is an equivalent mutant (CI smoke-macos, PR #226, 2026-11-28).
+  if [ -z "$LG_U8" ]; then mut_skip "no UTF-8 locale on this host (en_US.UTF-8, C.UTF-8)"
+  elif ! LC_ALL="$LG_U8" bash -c 's="$(printf "\342\200\203")"; [[ "$s" == [[:blank:]] ]]' 2>/dev/null; then
+    mut_skip "$LG_U8 here does not class U+2003 as blank, so dropping LC_ALL=C is an equivalent mutant"
+  else lg_mut "FR-022 LC_ALL=C dropped (with the byte allow-list off)" \
+      's/heredoc_bytes_ok "\$word" || return 1/true/;s/local LC_ALL=C /local /' lg_t_head
+  fi
+  mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "lane-guard: the heredoc exception's checks above held (exhaustive-review/FR-022, verify-HEF-58 round 5)"
 x_fail=0
 lg_q="'"
-lg_mut "FR-022 A3 the argument form's early exit dropped" 's/^review_arg_ok && exit 0$/true/' lg_t_arg_admit
-lg_mut "FR-022 A3 the end anchor dropped" 's/\*\\\$"$/*"/' lg_t_arg_tail
-lg_mut "FR-022 A3 the start anchor dropped" 's/local re="^\//local re="\//' lg_t_arg_head
-lg_mut "FR-022 A3 a quote allowed inside the argument" "s/${lg_q}[[]^${lg_q}[]][*]${lg_q}/${lg_q}.*${lg_q}/" lg_t_arg_quote
-lg_mut "FR-022 A3 a sandbox-disabled retry admitted" '/^review_arg_ok() {$/,/^}$/{/never with the sandbox off/d;}' lg_t_arg_deny
-[ "$x_fail" -eq 0 ] && ok "lane-guard: 5 mutants of the argument exception killed (exhaustive-review/FR-022, amendment A3)"
+mut_run hooks/lane-guard.sh "FR-022 A3 the argument form's early exit dropped" lg_mut "FR-022 A3 the argument form's early exit dropped" 's/^review_arg_ok && exit 0$/true/' lg_t_arg_admit
+mut_run hooks/lane-guard.sh "FR-022 A3 the end anchor dropped" lg_mut "FR-022 A3 the end anchor dropped" 's/\*\\\$"$/*"/' lg_t_arg_tail
+mut_run hooks/lane-guard.sh "FR-022 A3 the start anchor dropped" lg_mut "FR-022 A3 the start anchor dropped" 's/local re="^\//local re="\//' lg_t_arg_head
+mut_run hooks/lane-guard.sh "FR-022 A3 a quote allowed inside the argument" lg_mut "FR-022 A3 a quote allowed inside the argument" "s/${lg_q}[[]^${lg_q}[]][*]${lg_q}/${lg_q}.*${lg_q}/" lg_t_arg_quote
+mut_run hooks/lane-guard.sh "FR-022 A3 a sandbox-disabled retry admitted" lg_mut "FR-022 A3 a sandbox-disabled retry admitted" '/^review_arg_ok() {$/,/^}$/{/never with the sandbox off/d;}' lg_t_arg_deny

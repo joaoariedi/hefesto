@@ -60,15 +60,15 @@ ld_own() { # ld_own <dir> <id> [interactive] → owned by a launched implement c
 ld_mkmut() { rm -rf "$ld_t/mut"; mkdir -p "$ld_t/mut"; local f; for f in "$REPO"/hooks/*; do ln -s "$f" "$ld_t/mut/$(basename "$f")"; done; LD_LG="$ld_t/mut/ledger.sh"; }
 ld_mut_add() { # ld_mut_add <hook file> <sed script>: one more file of the scratch copy mutated (0), or bad + 1
   rm -f "$ld_t/mut/$1"; sed "$2" "$REPO/hooks/$1" > "$ld_t/mut/$1"; chmod +x "$ld_t/mut/$1"
-  cmp -s "$REPO/hooks/$1" "$ld_t/mut/$1" && { bad "single-lane-driver mutation did not apply to $1: $2"; x_fail=1; return 1; }; return 0
+  cmp -s "$REPO/hooks/$1" "$ld_t/mut/$1" && { bad "single-lane-driver mutation did not apply to $1: $2"; return 1; }; return 0
 }
 ld_mut() { ld_mkmut; ld_mut_add "$@"; }   # ld_mut <hook file> <sed script> → LD_LG runs the mutant
 ld_unmut() { unset LD_LG; }
-ld_survived() { bad "mutation survived: $1 (single-lane-driver/FR-003 single-lane-driver/FR-004a single-lane-driver/FR-008 single-lane-driver/FR-009 single-lane-driver/FR-015)"; x_fail=1; }
-ld_caught=0; ld_catch() { ld_caught=$((ld_caught + 1)); }   # counts a mutation that went red
+ld_survived() { bad "mutation survived: $1 (single-lane-driver/FR-003 single-lane-driver/FR-004a single-lane-driver/FR-008 single-lane-driver/FR-009 single-lane-driver/FR-015)"; }
+mut_helper ld_survived   # suite-tiers: judges a mutant; called only inside registered blocks
 
 # --- FR-003: ledger.sh reap — a 6-minute lease reaped, a 1-minute lease and a lane's claim not; worker refused ------------
-x_fail=0; ld_caught=0
+x_fail=0
 ld_reap_fx() { # three owned entries in the reap ledger: LD-R1 (lease 6 min old), LD-R2 (lease 1 min old), LD-R3 (interactive)
   rm -f "${ld_rd:?}"/*; local i; for i in LD-R1 LD-R2 LD-R3; do ld_put "$ld_rd" "$i" '.phase = "implement"'; done
   ld_own "$ld_rd" LD-R1; ld_own "$ld_rd" LD-R2; ld_own "$ld_rd" LD-R3 interactive
@@ -93,13 +93,21 @@ if ld_mut ledger.sh "$ld_fail_w"; then
   { [ "$ld_rc" -eq 1 ] && [ "$ld_o" = "reaped LD-R2" ] && grep -qF 'ledger reap: could not release LD-R1 — the entry write failed' "$ld_t/err" \
     && ld_j "$ld_rd" LD-R1 '.owner != null' && [ -e "$ld_rd/LD-R1.lease" ] && ld_j "$ld_rd" LD-R2 '.owner == null'; } \
     || { bad "reap whose release write fails: exit 1 naming LD-R1, LD-R1 still owned with its lease, LD-R2 released and printed (single-lane-driver/FR-003 SC-015) — rc $ld_rc, got: $ld_o / $(head -c 300 "$ld_t/err")"; x_fail=1; }
+else x_fail=1; fi; ld_unmut
+# suite-tiers: the mutant re-applies the fault injection itself, so it runs whether or not the behaviour check above did
+if mut_begin hooks/ledger-lanes.sh "reap: the failed-write check dropped"; then
   ld_reap_fx; touch -t "$(ld_ago 360)" "$ld_rd/LD-R2.lease"
-  ld_mut_add ledger-lanes.sh '/ledger reap: could not release/s/|| die/|| true/' && { ld_run "$ld_t/r" reap >/dev/null 2>&1 && ld_catch || ld_survived "the failed-write check dropped, yet reap exited non-zero"; }
-fi; ld_unmut
-ld_reap_fx; ld_mut ledger-lanes.sh '/ledger reap: never from inside a launched worker/s/|| die/|| true/' \
-  && { ld_wk "$ld_t/r" reap >/dev/null 2>&1 && ld_catch || ld_survived "reap's worker refusal dropped, yet a worker's reap was refused"; }; ld_unmut
-ld_reap_fx; ld_mut ledger-lanes.sh 's/^  for i in \$REAPED_IDS; do echo "reaped \$i"; done$/  :/' \
-  && { [ "$(ld_run "$ld_t/r" reap 2>/dev/null)" = "reaped LD-R1" ] && ld_survived "the reaped list never printed, yet reap printed it" || ld_catch; }; ld_unmut
+  ld_mut ledger.sh "$ld_fail_w" && ld_mut_add ledger-lanes.sh '/ledger reap: could not release/s/|| die/|| true/' \
+    && { ld_run "$ld_t/r" reap >/dev/null 2>&1 || ld_survived "the failed-write check dropped, yet reap exited non-zero"; }
+  ld_unmut; mut_end; fi
+if mut_begin hooks/ledger-lanes.sh "reap: the worker refusal dropped"; then
+  ld_reap_fx; ld_mut ledger-lanes.sh '/ledger reap: never from inside a launched worker/s/|| die/|| true/' \
+    && { ld_wk "$ld_t/r" reap >/dev/null 2>&1 || ld_survived "reap's worker refusal dropped, yet a worker's reap was refused"; }; ld_unmut
+  mut_end; fi
+if mut_begin hooks/ledger-lanes.sh "reap: the reaped list never printed"; then
+  ld_reap_fx; ld_mut ledger-lanes.sh 's/^  for i in \$REAPED_IDS; do echo "reaped \$i"; done$/  :/' \
+    && { [ "$(ld_run "$ld_t/r" reap 2>/dev/null)" = "reaped LD-R1" ] && ld_survived "the reaped list never printed, yet reap printed it"; }; ld_unmut
+  mut_end; fi
 # code review B2: a 6-minute lease whose launcher is alive (a host suspend: the heartbeat renews it on its next tick) is
 # not reaped; once that launcher is gone, it is. FakeLauncher: a script named session-launch.sh that only sleeps.
 printf 'sleep 30\n' > "$ld_t/session-launch.sh"
@@ -110,21 +118,25 @@ ld_live; ld_o="$(ld_run "$ld_t/r" reap 2>"$ld_t/err")"; ld_rc=$?
 kill "$ld_lp" 2>/dev/null; wait "$ld_lp" 2>/dev/null
 [ "$(ld_run "$ld_t/r" reap 2>/dev/null)" = "reaped LD-R1" ] && ld_j "$ld_rd" LD-R1 '.owner == null and .runs[-1].kind == "reaped"' \
   || { bad "reap: once the launcher is gone, the same 6-minute lease is reaped (single-lane-driver/FR-003)"; x_fail=1; }
-ld_live; ld_mut ledger-lanes.sh '/^    launcher_alive "\$f" && continue/d' \
-  && { [ "$(ld_run "$ld_t/r" reap 2>/dev/null)" = "reaped LD-R1" ] && ld_catch || ld_survived "the live-launcher skip dropped, yet the live run's claim was kept"; }; ld_unmut
-kill "$ld_lp" 2>/dev/null; wait "$ld_lp" 2>/dev/null
+if mut_begin hooks/ledger-lanes.sh "reap: the live-launcher skip dropped"; then
+  ld_live; ld_mut ledger-lanes.sh '/^    launcher_alive "\$f" && continue/d' \
+    && { [ "$(ld_run "$ld_t/r" reap 2>/dev/null)" = "reaped LD-R1" ] || ld_survived "the live-launcher skip dropped, yet the live run's claim was kept"; }; ld_unmut
+  kill "$ld_lp" 2>/dev/null; wait "$ld_lp" 2>/dev/null
+  mut_end; fi
 # review round 2 S2: a live launcher of ANOTHER item (session-launch.sh implement LD-R12 — a reused pid) keeps nothing
 ld_live LD-R12; [ "$(ld_run "$ld_t/r" reap 2>/dev/null)" = "reaped LD-R1" ] && ld_j "$ld_rd" LD-R1 '.owner == null' \
   || { bad "reap: a stale lease whose owner.pid is a live session-launch.sh for a DIFFERENT id (implement LD-R12) is reaped (single-lane-driver/FR-003)"; x_fail=1; }
 kill "$ld_lp" 2>/dev/null; wait "$ld_lp" 2>/dev/null
-ld_live LD-R12; ld_mut ledger-lanes.sh 's/^  case " \$c " in \*"\/session-launch.sh \$r \$id "\*|\*" session-launch.sh \$r \$id "\*)/  case "$c" in *session-launch.sh*)/' \
-  && { [ "$(ld_run "$ld_t/r" reap 2>/dev/null)" = "reaped LD-R1" ] && ld_survived "launcher_alive matching any session-launch.sh, yet another item's launcher did not keep the claim" || ld_catch; }; ld_unmut
-kill "$ld_lp" 2>/dev/null; wait "$ld_lp" 2>/dev/null
-[ "$x_fail" -eq 0 ] && ok "ledger.sh reap prints 'reaped <id>' for a 6-minute lease only (a 1-minute lease and a lane's claim kept), exit 0 with nothing to reap, refused inside a worker and with an argument, exit 1 naming the entry when its release write fails (the rest released); a stale lease whose launcher is alive kept, then reaped once it is gone, and reaped when the live launcher is another item's; $ld_caught mutations caught (single-lane-driver/FR-003)"
+if mut_begin hooks/ledger-lanes.sh "reap: launcher_alive matching any session-launch.sh"; then
+  ld_live LD-R12; ld_mut ledger-lanes.sh 's/^  case " \$c " in \*"\/session-launch.sh \$r \$id "\*|\*" session-launch.sh \$r \$id "\*)/  case "$c" in *session-launch.sh*)/' \
+    && { [ "$(ld_run "$ld_t/r" reap 2>/dev/null)" = "reaped LD-R1" ] && ld_survived "launcher_alive matching any session-launch.sh, yet another item's launcher did not keep the claim"; }; ld_unmut
+  kill "$ld_lp" 2>/dev/null; wait "$ld_lp" 2>/dev/null
+  mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "ledger.sh reap prints 'reaped <id>' for a 6-minute lease only (a 1-minute lease and a lane's claim kept), exit 0 with nothing to reap, refused inside a worker and with an argument, exit 1 naming the entry when its release write fails (the rest released); a stale lease whose launcher is alive kept, then reaped once it is gone, and reaped when the live launcher is another item's (single-lane-driver/FR-003)"
 
 # --- FR-004a: next --skip, exit 3 on every "nothing" path, 1 on an error, 2 on a bad --skip id ------------------------------
 head_ "Single-lane driver: ledger.sh next --skip never returns a listed id; nothing → exit 3, an error → 1 (single-lane-driver FR-004a)"
-x_fail=0; ld_caught=0
+x_fail=0
 ld_rc() { "$@" >"$ld_t/out" 2>"$ld_t/err"; echo $?; }   # ld_rc <command…> → its exit code; stdout/stderr kept in files
 ld_next_ok() { # ld_next_ok <label> <expected rc> <expected stdout> <runner> <dir> <next args…>
   local l="$1" rc="$2" out="$3" r; shift 3; r="$(ld_rc "$@")"
@@ -148,8 +160,10 @@ for ld_v in $'LD-N1\nLD-N2' $'LD-N1\nx;y' $'LD-N1\tLD-N2'; do
   grep -qF 'ledger next: --skip takes one line, <id>[,<id>…] with no newline or other control character' "$ld_t/err" \
     || { bad "a --skip value with a control character is refused naming the shape (single-lane-driver/FR-004a) — got: $(head -c 200 "$ld_t/err")"; x_fail=1; }
 done
-ld_mut ledger.sh 's/^  \[\[ "\$1" != \*\[\[:cntrl:\]\]\* \]\] || {.*}; IFS=, read/  IFS=, read/' \
-  && { [ "$(ld_rc ld_run "$ld_w" next --stage build --skip $'LD-N1\nLD-N2')" = 2 ] && ld_survived "the control-character refusal dropped, yet the newline --skip exited 2" || ld_catch; }; ld_unmut
+if mut_begin hooks/ledger.sh "next: the control-character refusal dropped"; then
+  ld_mut ledger.sh 's/^  \[\[ "\$1" != \*\[\[:cntrl:\]\]\* \]\] || {.*}; IFS=, read/  IFS=, read/' \
+    && { [ "$(ld_rc ld_run "$ld_w" next --stage build --skip $'LD-N1\nLD-N2')" = 2 ] && ld_survived "the control-character refusal dropped, yet the newline --skip exited 2"; }; ld_unmut
+  mut_end; fi
 printf '{' > "$ld_ld/LD-NX.json"; ld_next_ok "with an invalid entry" 1 "" ld_run "$ld_w" next; rm -f "$ld_ld/LD-NX.json"
 # the external board: no candidate, every candidate's repo busy (3); an entry that records no repo (1)
 ld_put "$ld_kd" LD-X1 '.repo = "app" | .blocked_on = {kind: "stall", since: "2026-11-01T00:00:00Z", question_path: null}'
@@ -160,17 +174,26 @@ grep -qF "every candidate's repo is busy" "$ld_t/err" || { bad "the busy path st
 ld_set "$ld_kd" LD-X3 '.owner = null'; ld_next_ok "external --skip LD-X2" 0 LD-X3 ld_run "$ld_t/app" next --skip LD-X2
 ld_put "$ld_kd" LD-X4; ld_next_ok "on an external board with an entry that records no repo" 1 "" ld_run "$ld_t/app" next; rm -f "$ld_kd/LD-X4.json"
 # mutations: 3 mapped as 1 (empty ledger, nothing dispatchable, external busy); --skip ignored
-if ld_mut ledger.sh 's/>&2; exit 3/>\&2; exit 1/g'; then
-  [ "$(ld_rc ld_run "$ld_t/e" next)" = 3 ] && ld_survived "next's 3 mapped as 1, yet the empty ledger exited 3" || ld_catch
-  [ "$(ld_rc ld_run "$ld_w" next --skip LD-N1,LD-N2,LD-N12)" = 3 ] && ld_survived "next's 3 mapped as 1, yet nothing dispatchable exited 3" || ld_catch
-  ld_own "$ld_kd" LD-X3; [ "$(ld_rc ld_run "$ld_t/app" next)" = 3 ] && ld_survived "next's 3 mapped as 1, yet every repo busy exited 3" || ld_catch
-fi; ld_unmut
-ld_mut ledger.sh '/SKIPJ: ids checked/d' && { [ "$(ld_run "$ld_w" next --skip LD-N1 2>/dev/null)" = LD-N2 ] && ld_survived "--skip ignored, yet LD-N1 was skipped" || ld_catch; }; ld_unmut
-[ "$x_fail" -eq 0 ] && ok "next --skip never returns a listed id (exact ids, '' skips nothing, every candidate skipped → 3), a bad id → 2 naming it, a newline or tab in the value → 2 naming the one-line shape; exit 3 on an empty ledger, nothing dispatchable, an external board with no candidate or every repo busy; 1 on an invalid entry and an entry with no repo; $ld_caught mutations caught (single-lane-driver/FR-004a)"
+if mut_begin hooks/ledger.sh "next: exit 3 mapped as 1 on an empty ledger"; then
+  ld_mut ledger.sh 's/>&2; exit 3/>\&2; exit 1/g' \
+    && { [ "$(ld_rc ld_run "$ld_t/e" next)" = 3 ] && ld_survived "next's 3 mapped as 1, yet the empty ledger exited 3"; }; ld_unmut
+  mut_end; fi
+if mut_begin hooks/ledger.sh "next: exit 3 mapped as 1 with nothing dispatchable"; then
+  ld_mut ledger.sh 's/>&2; exit 3/>\&2; exit 1/g' \
+    && { [ "$(ld_rc ld_run "$ld_w" next --skip LD-N1,LD-N2,LD-N12)" = 3 ] && ld_survived "next's 3 mapped as 1, yet nothing dispatchable exited 3"; }; ld_unmut
+  mut_end; fi
+if mut_begin hooks/ledger.sh "next: exit 3 mapped as 1 with every repo busy"; then
+  ld_mut ledger.sh 's/>&2; exit 3/>\&2; exit 1/g' \
+    && { ld_own "$ld_kd" LD-X3; [ "$(ld_rc ld_run "$ld_t/app" next)" = 3 ] && ld_survived "next's 3 mapped as 1, yet every repo busy exited 3"; }; ld_unmut
+  mut_end; fi
+if mut_begin hooks/ledger.sh "next: --skip ignored"; then
+  ld_mut ledger.sh '/SKIPJ: ids checked/d' && { [ "$(ld_run "$ld_w" next --skip LD-N1 2>/dev/null)" = LD-N2 ] && ld_survived "--skip ignored, yet LD-N1 was skipped"; }; ld_unmut
+  mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "next --skip never returns a listed id (exact ids, '' skips nothing, every candidate skipped → 3), a bad id → 2 naming it, a newline or tab in the value → 2 naming the one-line shape; exit 3 on an empty ledger, nothing dispatchable, an external board with no candidate or every repo busy; 1 on an invalid entry and an entry with no repo (single-lane-driver/FR-004a)"
 
 # --- FR-008: plan and verify claims count in .role_attempts; the 4th is a stall, never over a person's block ---------------
 head_ "Single-lane driver: the 4th plan claim and the 4th verify claim record a stall; implement keeps its own count (single-lane-driver FR-008)"
-x_fail=0; ld_caught=0
+x_fail=0
 ld_claims() { # ld_claims <id> <role> [claim args…] → three claims (each counted, the owner cleared after), the 4th's output/rc
   local i id="$1" r="$2"; shift 2
   for i in 1 2 3; do
@@ -199,21 +222,25 @@ ld_verdict4 LD-A6
 { [ "$ld_rc" -ne 0 ] && grep -qF "ledger claim LD-A6: verify attempt 4 exceeds 3 — it stays blocked on verdict (an existing block is never overwritten by a stall)" <<<"$ld_o" \
   && ld_j "$ld_ld" LD-A6 '.blocked_on.kind == "verdict" and .owner == null'; } \
   || { bad "the 4th verify claim over a verdict block exits non-zero, the block stays verdict, the message names it (single-lane-driver/FR-008) — rc $ld_rc, got: $(head -c 300 <<<"$ld_o") / $(jq -c .blocked_on "$ld_ld/LD-A6.json")"; x_fail=1; }
-ld_mut ledger.sh "s/      jq 'if .blocked_on != null then . else .blocked_on = {kind: \"stall\"/      jq 'if ((.blocked_on.kind \/\/ \"\") | startswith(\"human:\")) then . else .blocked_on = {kind: \"stall\"/" \
-  && { ld_verdict4 LD-A7; ld_j "$ld_ld" LD-A7 '.blocked_on.kind == "verdict"' && ld_survived "the stall over any non-human block restored, yet the verdict block was kept" || ld_catch; }; ld_unmut
+if mut_begin hooks/ledger.sh "claim: the stall over any non-human block restored"; then
+  ld_mut ledger.sh "s/      jq 'if .blocked_on != null then . else .blocked_on = {kind: \"stall\"/      jq 'if ((.blocked_on.kind \/\/ \"\") | startswith(\"human:\")) then . else .blocked_on = {kind: \"stall\"/" \
+    && { ld_verdict4 LD-A7; ld_j "$ld_ld" LD-A7 '.blocked_on.kind == "verdict"' && ld_survived "the stall over any non-human block restored, yet the verdict block was kept"; }; ld_unmut
+  mut_end; fi
 ld_put "$ld_ld" LD-A4 '.phase = "implement"'
 ld_ln "$ld_w" claim LD-A4 --session s-1 --role implement --pid "$$" >/dev/null 2>&1 && ld_j "$ld_ld" LD-A4 '.attempts == 1 and (has("role_attempts") | not)' \
   || { bad "an implement claim counts .attempts and never touches .role_attempts (single-lane-driver/FR-008) — got: $(jq -c '{attempts, role_attempts}' "$ld_ld/LD-A4.json")"; x_fail=1; }
 ld_set "$ld_ld" LD-A4 '.owner = null'
-ld_put "$ld_ld" LD-A5 '.phase = "intake" | .role_attempts = {plan: 3}'
-ld_mut ledger.sh 's/^    RA=0; case "\$ROLE" in plan|verify) RA=.*$/    RA=0/' \
-  && { ld_ln "$ld_w" claim LD-A5 --session s-4 --role plan --pid "$$" >/dev/null 2>&1 && ld_catch || ld_survived "no role count, yet the 4th plan claim was refused"; }; ld_unmut
-ld_set "$ld_ld" LD-A5 '.owner = null'
-[ "$x_fail" -eq 0 ] && ok "claim counts plan and verify claims in .role_attempts (a lane's interactive claim too); the 4th of either exits non-zero recording blocked_on stall with no reason, a human:merge block is kept with the 'never overwritten' message, and so is a verdict block (SC-009); implement claims never touch .role_attempts; $ld_caught mutations caught (single-lane-driver/FR-008)"
+if mut_begin hooks/ledger.sh "claim: no role count"; then
+  ld_put "$ld_ld" LD-A5 '.phase = "intake" | .role_attempts = {plan: 3}'
+  ld_mut ledger.sh 's/^    RA=0; case "\$ROLE" in plan|verify) RA=.*$/    RA=0/' \
+    && { ld_ln "$ld_w" claim LD-A5 --session s-4 --role plan --pid "$$" >/dev/null 2>&1 || ld_survived "no role count, yet the 4th plan claim was refused"; }; ld_unmut
+  ld_set "$ld_ld" LD-A5 '.owner = null'
+  mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "claim counts plan and verify claims in .role_attempts (a lane's interactive claim too); the 4th of either exits non-zero recording blocked_on stall with no reason, a human:merge block is kept with the 'never overwritten' message, and so is a verdict block (SC-009); implement claims never touch .role_attempts (single-lane-driver/FR-008)"
 
 # --- FR-009: every .attempts reset clears .role_attempts — one fixture per site, plus the static line check ----------------
 head_ "Single-lane driver: unblock, intake clear, answer, revise, the plan approval, rework, forward and reopen each clear .role_attempts (single-lane-driver FR-009)"
-x_fail=0; ld_caught=0
+x_fail=0
 ld_ra='.attempts = 2 | .role_attempts = {plan: 2, verify: 3}'
 ld_blk() { printf '.blocked_on = {kind: "%s", since: "2026-11-01T00:00:00Z", question_path: null}' "$1"; }
 ld_pr='.pr = {url: "https://github.com/acme/app/pull/5", number: 5} | .prs = [{url: "https://github.com/acme/app/pull/5", number: 5}]'
@@ -243,22 +270,31 @@ ld_reset_lines() { # ld_reset_lines <hooks dir> → nothing when each ledger fil
   [ "$n" -eq 8 ] || echo "expected 8 reset lines across the four ledger files, found $n"
 }
 ld_o="$(ld_reset_lines "$REPO/hooks")"; [ -z "$ld_o" ] || { bad "every line resetting .attempts must clear .role_attempts (single-lane-driver/FR-009): $ld_o"; x_fail=1; }
-ld_mut ledger-rework.sh 's/ | \.role_attempts = {}//' && { [ -n "$(ld_reset_lines "$ld_t/mut")" ] && ld_catch || ld_survived "a reset site without role_attempts = {}, yet the static check stayed green"; }; ld_unmut
-ld_put "$ld_ld" LD-S1 "$ld_ra | .phase = \"implement\" | $(ld_blk stall)"
-ld_mut ledger.sh 's/; RESET="\$RESET | \.role_attempts = {}"//' && { ld_run "$ld_w" unblock LD-S1 >/dev/null 2>&1; ld_j "$ld_ld" LD-S1 '.role_attempts == {}' && ld_survived "unblock's role reset dropped, yet .role_attempts was cleared" || ld_catch
-  [ -n "$(ld_reset_lines "$ld_t/mut")" ] && ld_catch || ld_survived "unblock's role reset dropped, yet the static check stayed green"; }; ld_unmut
-[ "$x_fail" -eq 0 ] && ok "the eight .attempts resets (a person's unblock, the intake clear, answer, revise, the plan approval, rework, forward, reopen) each clear .role_attempts; the static check pairs every attempts = 0 line with role_attempts = {}; $ld_caught mutations caught (single-lane-driver/FR-009)"
+if mut_begin hooks/ledger-rework.sh "reset: a site without role_attempts = {} (static check)"; then
+  ld_mut ledger-rework.sh 's/ | \.role_attempts = {}//' && { [ -n "$(ld_reset_lines "$ld_t/mut")" ] || ld_survived "a reset site without role_attempts = {}, yet the static check stayed green"; }; ld_unmut
+  mut_end; fi
+if mut_begin hooks/ledger.sh "reset: unblock's role reset dropped (behaviour)"; then
+  ld_put "$ld_ld" LD-S1 "$ld_ra | .phase = \"implement\" | $(ld_blk stall)"
+  ld_mut ledger.sh 's/; RESET="\$RESET | \.role_attempts = {}"//' && { ld_run "$ld_w" unblock LD-S1 >/dev/null 2>&1; ld_j "$ld_ld" LD-S1 '.role_attempts == {}' && ld_survived "unblock's role reset dropped, yet .role_attempts was cleared"; }; ld_unmut
+  mut_end; fi
+if mut_begin hooks/ledger.sh "reset: unblock's role reset dropped (static check)"; then
+  ld_mut ledger.sh 's/; RESET="\$RESET | \.role_attempts = {}"//' && { [ -n "$(ld_reset_lines "$ld_t/mut")" ] || ld_survived "unblock's role reset dropped, yet the static check stayed green"; }; ld_unmut
+  mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "the eight .attempts resets (a person's unblock, the intake clear, answer, revise, the plan approval, rework, forward, reopen) each clear .role_attempts; the static check pairs every attempts = 0 line with role_attempts = {} (single-lane-driver/FR-009)"
 
 # --- FR-015: tests is a verdict gate ---------------------------------------------------------------------------------------
 head_ "Single-lane driver: ledger.sh verdict --gate tests is accepted (single-lane-driver FR-015)"
-x_fail=0; ld_caught=0
+x_fail=0
 ld_put "$ld_ld" LD-V1 '.phase = "verify"'
 ld_o="$(ld_run "$ld_w" verdict LD-V1 --gate tests --verdict FAIL --by verify-LD-V1 --evidence 'suite red' 2>&1)" && ld_j "$ld_ld" LD-V1 '.verdicts[-1] | .gate == "tests" and .verdict == "FAIL" and .evidence == "suite red"' \
   || { bad "verdict --gate tests must be recorded (single-lane-driver/FR-015) — got: $(head -c 300 <<<"$ld_o")"; x_fail=1; }
-ld_mut ledger.sh 's/ incident vulnerability tests"/ incident vulnerability"/' && { ld_run "$ld_w" verdict LD-V1 --gate tests --verdict PASS --by v >/dev/null 2>&1 && ld_survived "tests dropped from GATES, yet the verdict was recorded" || ld_catch; }; ld_unmut
-[ "$x_fail" -eq 0 ] && ok "ledger.sh verdict --gate tests --verdict FAIL is recorded with its evidence; $ld_caught mutation caught (single-lane-driver/FR-015)"
+if mut_begin hooks/ledger.sh "verdict: tests dropped from GATES"; then
+  ld_mut ledger.sh 's/ incident vulnerability tests"/ incident vulnerability"/' && { ld_run "$ld_w" verdict LD-V1 --gate tests --verdict PASS --by v >/dev/null 2>&1 && ld_survived "tests dropped from GATES, yet the verdict was recorded"; }; ld_unmut
+  mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "ledger.sh verdict --gate tests --verdict FAIL is recorded with its evidence (single-lane-driver/FR-015)"
 
 # --- cleanup: the fixture repos and their ledgers -----------------------------------------------------------------------------
 rm -rf -- "${ld_ld:?}" "${ld_rd:?}" "${ld_kd:?}" "$(sld "$ld_t/e")" "${ld_t:?}"
-unset -f ld_g ld_repo ld_run ld_ln ld_wk ld_put ld_set ld_j ld_ago ld_own ld_mkmut ld_mut_add ld_mut ld_unmut ld_survived ld_catch ld_reap_fx ld_live \
+# ld_survived stays defined: a mut_helper is checked at the end of the run (suite-tiers D15)
+unset -f ld_g ld_repo ld_run ld_ln ld_wk ld_put ld_set ld_j ld_ago ld_own ld_mkmut ld_mut_add ld_mut ld_unmut ld_reap_fx ld_live \
   ld_rc ld_next_ok ld_claims ld_stalled ld_verdict4 ld_blk ld_reset ld_reset_lines

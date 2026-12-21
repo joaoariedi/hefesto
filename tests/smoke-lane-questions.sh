@@ -24,10 +24,13 @@ lq_sl() { local t="$1"; shift; (cd "$t" && unset XDG_CACHE_HOME && lq_env bash "
 lq_hmut() { # label file sed-expr test-fn — a mutant of hooks/<file>, run from a folder of links to every hook, must turn test-fn red
   local md h red; md="$(mktemp -d "$lq_t/mut.XXXXXX")"; for h in "$REPO"/hooks/*.sh; do ln -s "$h" "$md/$(basename "$h")"; done
   rm "$md/$2"; sed "$3" "$REPO/hooks/$2" > "$md/$2"
-  if cmp -s "$REPO/hooks/$2" "$md/$2"; then bad "mutant did not apply to $2: $1"; x_fail=1; rm -rf "$md"; return; fi
-  red="$(x_fail=0; LQ_HOOKS="$md" "$4" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
-  [ "$red" = 1 ] || { bad "mutant survived: $1"; x_fail=1; }
+  if cmp -s "$REPO/hooks/$2" "$md/$2"; then bad "mutant did not apply to $2: $1"; rm -rf "$md"; return; fi
+  # the block closed inside the subshell (MUT_OPEN/TIERS_D empty): test-fn's own bad calls are its red, never this
+  # block's verdict (suite-tiers D13)
+  red="$(mut_close_here; x_fail=0; LQ_HOOKS="$md" "$4" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
+  [ "$red" = 1 ] || bad "mutant survived: $1"
 }
+mut_helper lq_hmut
 lq_finish() { # board id outcome-json → $lq_rc and $lq_o of the builder lane's implement --finish after its --prepare
   local f="$lq_t/oc-$2-$RANDOM.json"; printf '%s\n' "$3" > "$f"
   lq_o="$(lq_sl "$1" implement "$2" --prepare --lane repo-builder)" || { lq_rc=99; return 0; }
@@ -81,9 +84,8 @@ lq_case_ci() { # a block that is not a person's (ci) carries no question file
   return 0
 }
 lq_case_clarify; lq_case_intake; lq_case_ci
-lq_hmut "the question file only on a merge-forward or rework run again (#184)" session-launch-forward.sh \
-  's/^  case "\$1" in human:\*) ;; \*) return 0 ;; esac$/  [ -n "${FWR:-}${RWR:-}" ] \&\& [ "$1" = human:clarify ] || return 0/' lq_case_clarify
-lq_hmut "the question file on every kind, ci too (#184)" session-launch-forward.sh \
-  's/^  case "\$1" in human:\*) ;; \*) return 0 ;; esac$/  :/' lq_case_ci
-[ "$x_fail" -eq 0 ] && ok "lane questions: a blocked implement finish on human:clarify or human:intake writes <id>.question-<n>.md, sets question_path, and ledger.sh questions prints it, exit 0; a ci block writes none; 2 mutations caught (#184)"
+# one line per registration, so the call site mut_run records is the line --list reads (D9a)
+mut_run hooks/session-launch-forward.sh "the question file only on a merge-forward or rework run again (#184)" lq_hmut "the question file only on a merge-forward or rework run again (#184)" session-launch-forward.sh 's/^  case "\$1" in human:\*) ;; \*) return 0 ;; esac$/  [ -n "${FWR:-}${RWR:-}" ] \&\& [ "$1" = human:clarify ] || return 0/' lq_case_clarify
+mut_run hooks/session-launch-forward.sh "the question file on every kind, ci too (#184)" lq_hmut "the question file on every kind, ci too (#184)" session-launch-forward.sh 's/^  case "\$1" in human:\*) ;; \*) return 0 ;; esac$/  :/' lq_case_ci
+[ "$x_fail" -eq 0 ] && ok "lane questions: a blocked implement finish on human:clarify or human:intake writes <id>.question-<n>.md, sets question_path, and ledger.sh questions prints it, exit 0; a ci block writes none (#184)"
 rm -rf -- "${lq_t:?}"

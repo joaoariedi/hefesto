@@ -27,10 +27,11 @@ lc_wrap() { # [hook dir] → runs the wrapper on the canary with HOME=$lc_h; $lc
 lc_mut() { # label sed-expr test-fn — a mutant of lane-build.sh must make the test fail
   local md red; md="$(mktemp -d)"; for h in "$REPO"/hooks/*.sh; do ln -s "$h" "$md/$(basename "$h")"; done
   rm "$md/lane-build.sh"; sed "$2" "$REPO/hooks/lane-build.sh" > "$md/lane-build.sh"
-  if cmp -s "$REPO/hooks/lane-build.sh" "$md/lane-build.sh"; then bad "mutant did not apply: $1"; x_fail=1; rm -rf "$md"; return; fi
+  if cmp -s "$REPO/hooks/lane-build.sh" "$md/lane-build.sh"; then bad "mutant did not apply: $1"; rm -rf "$md"; return; fi
   red="$(x_fail=0; LC_DIR="$md" "$3" >/dev/null 2>&1; echo "$x_fail")"
-  [ "$red" = 1 ] || { bad "mutant survived: $1"; x_fail=1; }; rm -rf "$md"
+  [ "$red" = 1 ] || bad "mutant survived: $1"; rm -rf "$md"
 }
+mut_helper lc_mut
 
 # --- FR-001 / FR-002 / NR-002: the wrapper ------------------------------------------------------------------------
 head_ "lane-build.sh: the caches point into the lane cache, and only inside the sandbox (FR-001, FR-002, NR-002)"
@@ -56,12 +57,12 @@ t_noprobe() { rmdir "$lc_pr" 2>/dev/null || { chmod 755 "$lc_pr"; rmdir "$lc_pr"
 t_noprobe || bad "a missing probe folder is refused, never read as sandboxed (FR-002, NR-002) — rc=$lc_rc err=$lc_err"
 t_ro() { chmod 555 "$lc_lc"; lc_wrap "${LC_DIR:-}"; chmod 700 "$lc_lc"; { [ "$lc_rc" = 2 ] && [ ! -f "$lc_t/canary.env" ] && grep -qF 'not writable' <<<"$lc_err"; } || { x_fail=1; return 1; }; }
 t_ro || bad "a lane cache that is not writable in this sandbox is refused with the fix (FR-002) — rc=$lc_rc err=$lc_err"
-lc_mut "the probe check dropped (NR-002)" 's/^if ( : > "\$PROBE\/.w.\$\$" ) 2>\/dev\/null; then/if false; then/' t_unsb
-lc_mut "the env check dropped (FR-002)" 's/^  \*) refuse "no lane cache/  *) : "no lane cache/' t_noenv
-lc_mut "the exact shape loosened (FR-002)" 's/\[0-9a-f\]{32}\$/.*$/' t_shape
-lc_mut "the probe folder check dropped (NR-002)" 's/^\[ -d "\$PROBE" \] || refuse/true || refuse/' t_noprobe
-lc_mut "the cache writability check dropped (FR-002)" 's/^( : > "\$LC\/.w.\$\$" ) 2>\/dev\/null \&\& rm -f "\$LC\/.w.\$\$" || refuse/true || refuse/' t_ro
-[ "$x_fail" -eq 0 ] && ok "lane-build.sh: inside the sandbox every cache variable points into the lane cache, arguments and exit status unchanged; outside it, with no env, a .. path, no probe folder or an unwritable cache it refuses and runs nothing; 5 mutations caught (FR-001, FR-002, NR-001, NR-002)"
+mut_run hooks/lane-build.sh "the probe check dropped (NR-002)" lc_mut "the probe check dropped (NR-002)" 's/^if ( : > "\$PROBE\/.w.\$\$" ) 2>\/dev\/null; then/if false; then/' t_unsb
+mut_run hooks/lane-build.sh "the env check dropped (FR-002)" lc_mut "the env check dropped (FR-002)" 's/^  \*) refuse "no lane cache/  *) : "no lane cache/' t_noenv
+mut_run hooks/lane-build.sh "the exact shape loosened (FR-002)" lc_mut "the exact shape loosened (FR-002)" 's/\[0-9a-f\]{32}\$/.*$/' t_shape
+mut_run hooks/lane-build.sh "the probe folder check dropped (NR-002)" lc_mut "the probe folder check dropped (NR-002)" 's/^\[ -d "\$PROBE" \] || refuse/true || refuse/' t_noprobe
+mut_run hooks/lane-build.sh "the cache writability check dropped (FR-002)" lc_mut "the cache writability check dropped (FR-002)" 's/^( : > "\$LC\/.w.\$\$" ) 2>\/dev\/null \&\& rm -f "\$LC\/.w.\$\$" || refuse/true || refuse/' t_ro
+[ "$x_fail" -eq 0 ] && ok "lane-build.sh: inside the sandbox every cache variable points into the lane cache, arguments and exit status unchanged; outside it, with no env, a .. path, no probe folder or an unwritable cache it refuses and runs nothing (FR-001, FR-002, NR-001, NR-002)"
 
 
 # --- FR-003 / FR-004 / FR-006 / NR-001 / NR-003 / NR-004: setup ------------------------------------------------------
@@ -114,13 +115,14 @@ lc_su --remove >/dev/null
 lc_smut() { # label sed-expr test-fn — the mutant sits in the real hooks folder (setup refuses a clone in a temp folder)
   local m="$REPO/hooks/.smoke-mut-lc-setup.sh" red
   sed "$2" "$REPO/hooks/hefesto-setup.sh" > "$m"
-  if cmp -s "$REPO/hooks/hefesto-setup.sh" "$m"; then bad "setup mutant did not apply: $1"; x_fail=1; rm -f "$m"; return; fi
+  if cmp -s "$REPO/hooks/hefesto-setup.sh" "$m"; then bad "setup mutant did not apply: $1"; rm -f "$m"; return; fi
   red="$(x_fail=0; LC_SU="$m" lc_su --lanes >/dev/null; "$3" >/dev/null 2>&1; echo "$x_fail")"
-  [ "$red" = 1 ] || { bad "setup mutant survived: $1"; x_fail=1; }; LC_SU="$m" lc_su --remove >/dev/null; rm -f "$m"
+  [ "$red" = 1 ] || bad "setup mutant survived: $1"; LC_SU="$m" lc_su --remove >/dev/null; rm -f "$m"
 }
-lc_smut "a GOCACHE in the settings env (NR-003)" 's/HEFESTO_LANE_CACHE: \$lc}/HEFESTO_LANE_CACHE: $lc, GOCACHE: ($lc + "\/go-build")}/' t_novar
-lc_smut "an allow rule for the wrapper (NR-004)" 's|"Bash(\$h/run-follow.sh:\*)")|"Bash($h/run-follow.sh:*)" "Bash($h/lane-build.sh:*)")|' t_noallow
-[ "$x_fail" -eq 0 ] && ok "setup --lanes: the lane cache (0700) and the probe folder, the cache in allowWrite and its path in env, idempotent; no cache variable (on the JSON and on a process) and no allow rule for the wrapper; --allow-command and --unsandboxed-command refuse the wrapper and the cache; --check reports an unwritable probe; --remove undoes it and names the cache; 2 mutations caught (FR-003, FR-004, FR-006, NR-001, NR-003, NR-004)"
+mut_helper lc_smut
+mut_run hooks/hefesto-setup.sh "a GOCACHE in the settings env (NR-003)" lc_smut "a GOCACHE in the settings env (NR-003)" 's/HEFESTO_LANE_CACHE: \$lc}/HEFESTO_LANE_CACHE: $lc, GOCACHE: ($lc + "\/go-build")}/' t_novar
+mut_run hooks/hefesto-setup.sh "an allow rule for the wrapper (NR-004)" lc_smut "an allow rule for the wrapper (NR-004)" 's|"Bash(\$h/run-follow.sh:\*)")|"Bash($h/run-follow.sh:*)" "Bash($h/lane-build.sh:*)")|' t_noallow
+[ "$x_fail" -eq 0 ] && ok "setup --lanes: the lane cache (0700) and the probe folder, the cache in allowWrite and its path in env, idempotent; no cache variable (on the JSON and on a process) and no allow rule for the wrapper; --allow-command and --unsandboxed-command refuse the wrapper and the cache; --check reports an unwritable probe; --remove undoes it and names the cache (FR-003, FR-004, FR-006, NR-001, NR-003, NR-004)"
 
 
 # --- FR-005 / NR-001: lane-guard — a command leaving the sandbox never reaches the wrapper or the cache ---------------
@@ -155,15 +157,16 @@ lc_d="$(lc_gd "$REPO/hooks/lane-build.sh make check")"
 lc_gmut() { # label sed test-fn
   local md red; md="$(mktemp -d)"; for h in "$REPO"/hooks/*.sh; do ln -s "$h" "$md/$(basename "$h")"; done
   rm "$md/lane-guard.sh"; sed "$2" "$REPO/hooks/lane-guard.sh" > "$md/lane-guard.sh"
-  if cmp -s "$REPO/hooks/lane-guard.sh" "$md/lane-guard.sh"; then bad "lane-guard mutant did not apply: $1"; x_fail=1; rm -rf "$md"; return; fi
+  if cmp -s "$REPO/hooks/lane-guard.sh" "$md/lane-guard.sh"; then bad "lane-guard mutant did not apply: $1"; rm -rf "$md"; return; fi
   red="$(x_fail=0; "$3" "$md/lane-guard.sh" >/dev/null 2>&1; echo "$x_fail")"
-  [ "$red" = 1 ] || { bad "lane-guard mutant survived: $1"; x_fail=1; }; rm -rf "$md"
+  [ "$red" = 1 ] || bad "lane-guard mutant survived: $1"; rm -rf "$md"
 }
-lc_gmut "the exclusion branch dropped (FR-005)" 's/{ \[ -n "\$EXCL_HIT" \] || \[ "\$DDS" = true \]; }/[ "$DDS" = true ]/' t_g1
-lc_gmut "the sandbox-disabled branch dropped (FR-005)" 's/{ \[ -n "\$EXCL_HIT" \] || \[ "\$DDS" = true \]; }/[ -n "$EXCL_HIT" ]/' t_g2
-lc_gmut "the cache substring dropped (FR-005)" 's/ || "\$LCMD" == \*lane-cache\*//' t_g3
-lc_gmut "the case folding dropped (FR-005)" 's/^LCMD="\$(printf .%s. "\$CMD" | tr .\[:upper:\]. .\[:lower:\].)"/LCMD="$CMD"/' t_g4
-[ "$x_fail" -eq 0 ] && ok "lane-guard: an excluded command (approved action or not), a sandbox-disabled retry, and a relative spelling of the cache are denied when they name lane-build.sh or the lane cache; a sandboxed wrapper call is left alone; names matched in any case; 4 mutations caught (FR-005, NR-001)"
+mut_helper lc_gmut
+mut_run hooks/lane-guard.sh "the exclusion branch dropped (FR-005)" lc_gmut "the exclusion branch dropped (FR-005)" 's/{ \[ -n "\$EXCL_HIT" \] || \[ "\$DDS" = true \]; }/[ "$DDS" = true ]/' t_g1
+mut_run hooks/lane-guard.sh "the sandbox-disabled branch dropped (FR-005)" lc_gmut "the sandbox-disabled branch dropped (FR-005)" 's/{ \[ -n "\$EXCL_HIT" \] || \[ "\$DDS" = true \]; }/[ -n "$EXCL_HIT" ]/' t_g2
+mut_run hooks/lane-guard.sh "the cache substring dropped (FR-005)" lc_gmut "the cache substring dropped (FR-005)" 's/ || "\$LCMD" == \*lane-cache\*//' t_g3
+mut_run hooks/lane-guard.sh "the case folding dropped (FR-005)" lc_gmut "the case folding dropped (FR-005)" 's/^LCMD="\$(printf .%s. "\$CMD" | tr .\[:upper:\]. .\[:lower:\].)"/LCMD="$CMD"/' t_g4
+[ "$x_fail" -eq 0 ] && ok "lane-guard: an excluded command (approved action or not), a sandbox-disabled retry, and a relative spelling of the cache are denied when they name lane-build.sh or the lane cache; a sandboxed wrapper call is left alone; names matched in any case (FR-005, NR-001)"
 
 
 # --- FR-007: the lanes are told ---------------------------------------------------------------------------------------

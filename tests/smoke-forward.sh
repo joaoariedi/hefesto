@@ -84,7 +84,8 @@ fw_mut() { # fw_mut <hook file> <sed script> → FW_LG runs a hooks copy with th
   cmp -s "$REPO/hooks/$1" "$fw_t/mut/$1" && { bad "merge-forward mutation did not apply to $1: $2"; x_fail=1; return 1; }
   FW_LG="$fw_t/mut/ledger.sh"
 }
-fw_survived() { bad "mutation survived: $1 (merge-forward/FR-017)"; x_fail=1; }
+fw_survived() { bad "mutation survived: $1 (merge-forward/FR-017)"; }
+mut_helper fw_survived
 
 # --- T003: the move (merge-forward/FR-002, FR-004), the verdict flip and the build stage picking it up --------------
 head_ "Merge forward: ledger.sh forward moves a behind/conflicting pr entry to implement with a hashed brief (merge-forward FR-002 FR-003 FR-004)"
@@ -237,55 +238,59 @@ fw_mut_moves() { # fw_mut_moves <label> <id> <forward args…>: under the mutant
   local l="$1" id="$2"; shift 2
   fw forward "$id" "$@" >/dev/null 2>&1; fw_same "$id" && fw_survived "$l"
 }
+mut_helper fw_mut_moves
+# suite-tiers: each mutant is a registered block; its fixture lines stay where they were, outside it (D1). FW_LG is
+# unset inside each block (D11) — a skipped block must leave nothing set for the statements after it.
 # the phase guard
 fw_entry HEF-6 none '.phase = "verify"'; fw_gh BEHIND feat6 "$fw_h6"; rm -f "$fw_ld/actions/HEF-6-A1.json"; fw_snap HEF-6
-fw_mut ledger-lifecycle.sh 's/\[ "\$ph" = pr \] ||/true ||/' && fw_mut_moves "the phase guard dropped, yet a verify entry was refused" HEF-6 --verdict behind
+# (one line per block: this file sits at the 500-code-line limit)
+if mut_begin hooks/ledger-lifecycle.sh "the phase guard dropped"; then fw_mut ledger-lifecycle.sh 's/\[ "\$ph" = pr \] ||/true ||/' && fw_mut_moves "the phase guard dropped, yet a verify entry was refused" HEF-6 --verdict behind; unset FW_LG; mut_end; fi
 # the live-verdict check
 fw_entry HEF-6; fw_gh CLEAN feat6 "$fw_h6"; fw_snap HEF-6
-fw_mut ledger-lifecycle.sh 's/case "\$live" in conflict|behind) ;;/case "$live" in *) ;;/' && fw_mut_moves "any live verdict accepted, yet a CLEAN PR stayed on human:merge" HEF-6 --verdict conflict
+if mut_begin hooks/ledger-lifecycle.sh "any live verdict accepted"; then fw_mut ledger-lifecycle.sh 's/case "\$live" in conflict|behind) ;;/case "$live" in *) ;;/' && fw_mut_moves "any live verdict accepted, yet a CLEAN PR stayed on human:merge" HEF-6 --verdict conflict; unset FW_LG; mut_end; fi
 # the D12 block kinds
 fw_entry HEF-6 human:intake; fw_gh BEHIND feat6 "$fw_h6"; fw_snap HEF-6
-fw_mut ledger-lifecycle.sh 's/case "\$bk" in ""|human:merge|conflict) ;;/case "$bk" in *) ;;/' && fw_mut_moves "the D12 block-kind refusal dropped, yet a human:intake entry was refused" HEF-6 --verdict behind
+if mut_begin hooks/ledger-lifecycle.sh "the D12 block-kind refusal dropped"; then fw_mut ledger-lifecycle.sh 's/case "\$bk" in ""|human:merge|conflict) ;;/case "$bk" in *) ;;/' && fw_mut_moves "the D12 block-kind refusal dropped, yet a human:intake entry was refused" HEF-6 --verdict behind; unset FW_LG; mut_end; fi
 # the merge-action refusal
 fw_entry HEF-6; jq -n '{aid: "HEF-6-A1", entry: "HEF-6", status: "approved", scope: {kind: "merge"}}' > "$fw_ld/actions/HEF-6-A1.json"; fw_snap HEF-6
-fw_mut ledger-lifecycle.sh 's/^  forward_merge_action_refuse "\$1"$/  true/' && fw_mut_moves "the merge-action refusal dropped, yet an approved merge action blocked the forward" HEF-6 --verdict behind
+if mut_begin hooks/ledger-lifecycle.sh "the merge-action refusal dropped"; then fw_mut ledger-lifecycle.sh 's/^  forward_merge_action_refuse "\$1"$/  true/' && fw_mut_moves "the merge-action refusal dropped, yet an approved merge action blocked the forward" HEF-6 --verdict behind; unset FW_LG; mut_end; fi
 rm -f "$fw_ld/actions/HEF-6-A1.json"
 # the headless-owner refusal
 fw_entry HEF-6 human:merge '.owner = {session_name: "deploy-HEF-6", role: "deploy", started: "2026-11-01T00:00:00Z", pid: 4242}'; fw_snap HEF-6
-fw_mut ledger-lifecycle.sh "s/'.owner.pid \/\/ empty'/'.owner.pidX \/\/ empty'/" && fw_mut_moves "the pid guard dropped, yet a headless-held entry was refused" HEF-6 --verdict behind
+if mut_begin hooks/ledger-lifecycle.sh "the pid guard dropped"; then fw_mut ledger-lifecycle.sh "s/'.owner.pid \/\/ empty'/'.owner.pidX \/\/ empty'/" && fw_mut_moves "the pid guard dropped, yet a headless-held entry was refused" HEF-6 --verdict behind; unset FW_LG; mut_end; fi
 # the worker refusal
 fw_entry HEF-6; fw_snap HEF-6
-if fw_mut ledger-lifecycle.sh '/never from inside a launched worker — the launcher forwards/s/|| die/|| true/'; then
+if mut_begin hooks/ledger-lifecycle.sh "the worker refusal dropped"; then if fw_mut ledger-lifecycle.sh '/never from inside a launched worker — the launcher forwards/s/|| die/|| true/'; then
   (cd "$fw_w" && HEFESTO_WORKER=1 HEFESTO_GH_BIN="$fw_t/bin/gh" bash "$FW_LG" forward HEF-6 --verdict behind) >/dev/null 2>&1
   fw_same HEF-6 && fw_survived "the worker refusal dropped, yet HEFESTO_WORKER=1 was refused"
-fi
+fi; unset FW_LG; mut_end; fi
 # the ref-name check: one mutant per forward_refs_why arm, in part 17c (HEF-60)
 # the worktree test, its branch comparison, and the launch path (not .worktree)
 fw_entry HEF-7; fw_gh BEHIND feat7; fw_snap HEF-7
-fw_mut ledger-lifecycle.sh 's/forward_worktree_ok "\$wt" "\$hb" ||/true ||/' && { fw forward HEF-7 --verdict behind >/dev/null 2>&1; fw_j HEF-7 '.phase == "implement"' || fw_survived "the worktree test dropped, yet an entry with no worktree did not move"; }
+if mut_begin hooks/ledger-lifecycle.sh "the worktree test dropped"; then fw_mut ledger-lifecycle.sh 's/forward_worktree_ok "\$wt" "\$hb" ||/true ||/' && { fw forward HEF-7 --verdict behind >/dev/null 2>&1; fw_j HEF-7 '.phase == "implement"' || fw_survived "the worktree test dropped, yet an entry with no worktree did not move"; }; unset FW_LG; mut_end; fi
 fw_entry HEF-8; fw_gh BEHIND feat8 "$fw_h8"
-fw_mut ledger-lifecycle.sh '/^forward_worktree_ok()/,/^}/s/^  \[ "\$(git -C "\$1" rev-parse --abbrev-ref HEAD.*$/  true/' && { fw forward HEF-8 --verdict behind >/dev/null 2>&1; fw_j HEF-8 '.phase == "implement"' || fw_survived "the branch comparison dropped, yet a worktree on another branch did not move"; }
+if mut_begin hooks/ledger-lifecycle.sh "the branch comparison dropped"; then fw_mut ledger-lifecycle.sh '/^forward_worktree_ok()/,/^}/s/^  \[ "\$(git -C "\$1" rev-parse --abbrev-ref HEAD.*$/  true/' && { fw forward HEF-8 --verdict behind >/dev/null 2>&1; fw_j HEF-8 '.phase == "implement"' || fw_survived "the branch comparison dropped, yet a worktree on another branch did not move"; }; unset FW_LG; mut_end; fi
 fw_entry HEF-10 human:merge; jq --arg p "$fw_t/elsewhere10" '.worktree = $p' "$fw_ld/HEF-10.json" > "$fw_t/e10" && mv "$fw_t/e10" "$fw_ld/HEF-10.json"; fw_gh BEHIND feat10 "$fw_h10"
-fw_mut ledger-lifecycle.sh 's|wt="\$(entry_repo_top "\$e")/.claude/worktrees/\$id"|wt="$(jq -r .worktree <<<"$e")"|' && { fw forward HEF-10 --verdict behind >/dev/null 2>&1; fw_j HEF-10 '.phase == "implement"' || fw_survived "the test reads .worktree instead of the launch path, yet the handed-off entry did not move"; }
+if mut_begin hooks/ledger-lifecycle.sh "the test reads .worktree (launch path)"; then fw_mut ledger-lifecycle.sh 's|wt="\$(entry_repo_top "\$e")/.claude/worktrees/\$id"|wt="$(jq -r .worktree <<<"$e")"|' && { fw forward HEF-10 --verdict behind >/dev/null 2>&1; fw_j HEF-10 '.phase == "implement"' || fw_survived "the test reads .worktree instead of the launch path, yet the handed-off entry did not move"; }; unset FW_LG; mut_end; fi
 # forward consuming old answers
 fw_entry HEF-4 none '.answers = [{path: "/x/a1.md", sha256: "aa", by: "Ana", kind: "human:clarify", at: "2026-11-01T00:00:00Z"}] | del(.forwards)'; fw_gh BEHIND feat4 "$fw_h4"
-fw_mut ledger-lifecycle.sh 's/| (if .answers then .answers |= map(.consumed = true) else . end)$/| ./' && { fw forward HEF-4 --verdict behind >/dev/null 2>&1; fw_j HEF-4 'all(.answers[]; .consumed == true)' && fw_survived "the answers consumption dropped, yet the answers were consumed"; }
+if mut_begin hooks/ledger-lifecycle.sh "the answers consumption dropped"; then fw_mut ledger-lifecycle.sh 's/| (if .answers then .answers |= map(.consumed = true) else . end)$/| ./' && { fw forward HEF-4 --verdict behind >/dev/null 2>&1; fw_j HEF-4 'all(.answers[]; .consumed == true)' && fw_survived "the answers consumption dropped, yet the answers were consumed"; }; unset FW_LG; mut_end; fi
 # the cap, and --past-cap's person-only gate (lane-lib.sh is_person_sub)
 fw_entry HEF-12 human:merge "$(fw_rows "$fw_url" 3)"; fw_gh DIRTY feat12 "$fw_h12"
-fw_mut ledger-lifecycle.sh 's/if \[ "\$past" = 0 \] && forward_cap_reached "\$e" "\$st"; then/if false; then/' && { fw forward HEF-12 --verdict conflict >/dev/null 2>&1; fw_j HEF-12 '.phase == "implement"' || fw_survived "the cap dropped, yet a 4th forward was blocked"; }
+if mut_begin hooks/ledger-lifecycle.sh "the cap dropped"; then fw_mut ledger-lifecycle.sh 's/if \[ "\$past" = 0 \] && forward_cap_reached "\$e" "\$st"; then/if false; then/' && { fw forward HEF-12 --verdict conflict >/dev/null 2>&1; fw_j HEF-12 '.phase == "implement"' || fw_survived "the cap dropped, yet a 4th forward was blocked"; }; unset FW_LG; mut_end; fi
 fw_entry HEF-14 conflict "$(fw_rows "$fw_url" 3)"; fw_gh DIRTY feat14 "$fw_h14"; fw_snap HEF-14
-fw_mut lane-lib.sh 's/^    forward|rework) shift; for a in/    rework) shift; for a in/' && { fw_lane sid-fw-deployer-0001 forward HEF-14 --verdict conflict --past-cap --by p >/dev/null 2>&1; fw_same HEF-14 && fw_survived "the forward case dropped from is_person_sub, yet --past-cap from the deployer lane was refused"; }
+if mut_begin hooks/lane-lib.sh "the forward case dropped from is_person_sub"; then fw_mut lane-lib.sh 's/^    forward|rework) shift; for a in/    rework) shift; for a in/' && { fw_lane sid-fw-deployer-0001 forward HEF-14 --verdict conflict --past-cap --by p >/dev/null 2>&1; fw_same HEF-14 && fw_survived "the forward case dropped from is_person_sub, yet --past-cap from the deployer lane was refused"; }; unset FW_LG; mut_end; fi
 # questions_item admitting a conflict block that has a question_path (ledger-lanes.sh): HEF-12 blocked at the cap again
 unset FW_LG; fw_entry HEF-12 human:merge "$(fw_rows "$fw_url" 3)"; fw_gh DIRTY feat12 "$fw_h12"; fw_o="$(fw forward HEF-12 --verdict conflict 2>&1)"
 grep -qF 'cap 3 reached' <<<"$(fw questions HEF-12 2>&1)" || { bad "control: the real questions_item must serve HEF-12's cap reason before the mutation — forward said: $fw_o; questions said: $(fw questions HEF-12 2>&1 | head -c 300)"; x_fail=1; }
-fw_mut ledger-lanes.sh 's/{ \[ "\$k" = conflict \] || \[ "\$k" = verdict \]; }/[ "$k" = verdict ]/' && { grep -qF 'cap 3 reached' <<<"$(fw questions HEF-12 2>&1)" && fw_survived "the conflict admission dropped from questions_item, yet the cap reason was still served"; }
+if mut_begin hooks/ledger-lanes.sh "the conflict admission dropped from questions_item"; then fw_mut ledger-lanes.sh 's/{ \[ "\$k" = conflict \] || \[ "\$k" = verdict \]; }/[ "$k" = verdict ]/' && { grep -qF 'cap 3 reached' <<<"$(fw questions HEF-12 2>&1)" && fw_survived "the conflict admission dropped from questions_item, yet the cap reason was still served"; }; unset FW_LG; mut_end; fi
 # record --forward-consumed (ledger.sh): the flag gone, and an empty array written where there were none
 fw_entry HEF-17 none "$(fw_rows "$fw_url" 1) | .forwards[0].consumed = false"
-fw_mut ledger.sh 's/      --forward-consumed)/      --forward-consumed-gone)/' && { fw record HEF-17 --forward-consumed >/dev/null 2>&1; fw_j HEF-17 '.forwards[0].consumed == true' && fw_survived "the --forward-consumed flag removed, yet the row was consumed"; }
+if mut_begin hooks/ledger.sh "the --forward-consumed flag removed"; then fw_mut ledger.sh 's/      --forward-consumed)/      --forward-consumed-gone)/' && { fw record HEF-17 --forward-consumed >/dev/null 2>&1; fw_j HEF-17 '.forwards[0].consumed == true' && fw_survived "the --forward-consumed flag removed, yet the row was consumed"; }; unset FW_LG; mut_end; fi
 fw_entry HEF-16
-fw_mut ledger.sh 's/if .forwards then .forwards |= map(.consumed = true) else . end/.forwards = ((.forwards \/\/ []) | map(.consumed = true))/' && { fw record HEF-16 --forward-consumed >/dev/null 2>&1; fw_j HEF-16 'has("forwards") | not' && fw_survived "an empty .forwards written on an entry with none, yet none appeared"; }
+if mut_begin hooks/ledger.sh "an empty forwards array written where there were none"; then fw_mut ledger.sh 's/if .forwards then .forwards |= map(.consumed = true) else . end/.forwards = ((.forwards \/\/ []) | map(.consumed = true))/' && { fw record HEF-16 --forward-consumed >/dev/null 2>&1; fw_j HEF-16 'has("forwards") | not' && fw_survived "an empty .forwards written on an entry with none, yet none appeared"; }; unset FW_LG; mut_end; fi
 unset FW_LG
-[ "$x_fail" -eq 0 ] && ok "mutations caught: the phase guard, the live-verdict check, the D12 kinds, the merge-action refusal, the headless-owner and worker refusals, the worktree test / its branch / the launch path, the answers consumption, the cap, --past-cap's person-only gate, questions_item's conflict admission, record --forward-consumed (merge-forward/FR-017 SC-004)"
+[ "$x_fail" -eq 0 ] && ok "control: the real questions_item serves HEF-12's cap reason (merge-forward/FR-017 SC-004)"
 
 # --- helpers for the launcher cases (T007–T012) ------------------------------------------------------------------------
 fw_res() { jq -nc --argjson so "$1" '{session_id: "fw", total_cost_usd: 0, structured_output: $so}' > "$fw_t/result.json"; }   # the fake claude's result
@@ -324,10 +329,10 @@ fw_o="$(fw_sl deploy HEF-22 2>&1)" || { bad "a refused forward must not fail the
 grep -qF "forward refused: ledger forward HEF-22: $fw_url is 'mergeable' now" <<<"$fw_o" || { bad "the refusal must be on stderr as 'forward refused: …' (D14) — got: $(tail -c 300 <<<"$fw_o")"; x_fail=1; }
 fw_j HEF-22 '.phase == "pr" and .blocked_on.kind == "human:merge" and (.forwards // []) == []' || { bad "a refused forward leaves the entry in pr on its gate (D14) — got: $(jq -c '{phase, blocked_on}' "$fw_ld/HEF-22.json")"; x_fail=1; }
 # mutation: a refusal exits the run (forward_route's `|| exit 1` restored)
-if fw_mut_sl session-launch-forward.sh '/^forward_route()/,/^}/s/^  else printf/  else exit 1; printf/'; then
+if mut_begin hooks/session-launch-forward.sh "forward_route exits on a refusal"; then if fw_mut_sl session-launch-forward.sh '/^forward_route()/,/^}/s/^  else printf/  else exit 1; printf/'; then
   fw_o="$(fw_sl deploy HEF-22 2>&1)" && grep -qF 'forward refused' <<<"$fw_o" && fw_survived "forward_route exits on a refusal, yet the deploy run exited 0 saying so"
-fi; fw_unmut
-[ "$x_fail" -eq 0 ] && ok "deploy conflict/behind forwards the entry (phase implement, one row, the move printed); the babysit schema lists behind; a refused forward (PR CLEAN now) is 'forward refused: …' on stderr, exit 0, the entry on its gate; the exit-on-refusal mutation is caught (merge-forward/FR-006 SC-001 D14)"
+fi; fw_unmut; mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "deploy conflict/behind forwards the entry (phase implement, one row, the move printed); the babysit schema lists behind; a refused forward (PR CLEAN now) is 'forward refused: …' on stderr, exit 0, the entry on its gate (merge-forward/FR-006 SC-001 D14)"
 
 # --- T007: a lane's forwarded deploy --finish (merge-forward/FR-006, D13) --------------------------------------------
 head_ "Merge forward: the lane babysit forwards, then deploy --finish admits it — no run, no transcription (merge-forward FR-006 D13)"
@@ -359,15 +364,15 @@ grep -qF 'is not held by the lane repo-deployer' <<<"$fw_o" || { bad "the older-
 # mutations: transcribe on the forwarded path (a second forward, refused); a run recorded (the builder's claim released);
 # forwarded_since_prepare dropped from the owner check
 fw_d13 HEF-26 feat26
-fw_mut_sl session-launch.sh 's/^    transcribe; }$/    transcribe; }; [ "$FWD" = 0 ] || transcribe/' \
-  && { fw_o="$(fw_fin HEF-26 2>&1)"; grep -qF 'forward refused' <<<"$fw_o" || fw_survived "the forwarded --finish transcribes, yet no second forward was refused"; }; fw_unmut
+if mut_begin hooks/session-launch.sh "the forwarded --finish transcribes"; then fw_mut_sl session-launch.sh 's/^    transcribe; }$/    transcribe; }; [ "$FWD" = 0 ] || transcribe/' \
+  && { fw_o="$(fw_fin HEF-26 2>&1)"; grep -qF 'forward refused' <<<"$fw_o" || fw_survived "the forwarded --finish transcribes, yet no second forward was refused"; }; fw_unmut; mut_end; fi
 # the run-recorded mutant (the builder's claim released) lives in part 17c, on a fixture whose claim is asserted (HEF-60)
 fw_d13 HEF-28 feat28
-fw_mut_sl session-launch.sh 's/ || { \[ "\$ROLE" = deploy \] && forwarded_since_prepare "\$E" "\$PF" && FWD=1; }//' \
-  && { fw_fin HEF-28 >/dev/null 2>&1 && fw_survived "forwarded_since_prepare dropped from the owner check, yet --finish of a forwarded entry passed"; }; fw_unmut
+if mut_begin hooks/session-launch.sh "forwarded_since_prepare dropped from the owner check"; then fw_mut_sl session-launch.sh 's/ || { \[ "\$ROLE" = deploy \] && forwarded_since_prepare "\$E" "\$PF" && FWD=1; }//' \
+  && { fw_fin HEF-28 >/dev/null 2>&1 && fw_survived "forwarded_since_prepare dropped from the owner check, yet --finish of a forwarded entry passed"; }; fw_unmut; mut_end; fi
 printf '{"name":"app"}\n' > "$fw_w/.claude/project-status.json"
 fw_put HEF-24 '.owner = null'   # the builder's claim holds the repository's one implement slot
-[ "$x_fail" -eq 0 ] && ok "a lane's --prepare → step-4 forward → --finish exits 0 with phase implement, one row, files cleaned, the finished line, no second forward; a builder's claim in between survives with no run; a row older than the prepare is refused; mutations caught: transcribe, forwarded_since_prepare dropped (merge-forward/FR-006 D13)"
+[ "$x_fail" -eq 0 ] && ok "a lane's --prepare → step-4 forward → --finish exits 0 with phase implement, one row, files cleaned, the finished line, no second forward; a builder's claim in between survives with no run; a row older than the prepare is refused (merge-forward/FR-006 D13)"
 
 # --- T008: the lane merge's state step and action stop --block conflict forward (merge-forward/FR-007, D14) ----------
 head_ "Merge forward: a lane merge that finds conflict/behind sends the entry back to the build stage (merge-forward FR-007 D14)"
@@ -410,12 +415,14 @@ fw_take HEF-33 feat33 && { fw_gh DIRTY feat33 "$fw_hh"; fw_o="$(fw action step H
     || { bad "merge_state_step on a DIRTY PR must forward and say so (merge-forward/FR-007) — got: $(tail -c 300 <<<"$fw_o")"; x_fail=1; }; }
 grep -qF 'goes back to the build stage' <<<"$(jq -r '.scope.steps[0]' "$fw_ld/actions/HEF-33-A1.json")" || { bad "the merge recipe's state step says a conflict goes back to the build stage (merge-forward/FR-007)"; x_fail=1; }
 # mutations: each subshell dropped — the forward's die then ends the verb
-fw_take HEF-34 feat34 && fw_mut ledger-recipes.sh 's/fw=\$( (forward_cmd \(.*\)) 2>&1 ); then/forward_cmd \1; then/' \
-  && { fw_o="$(fw_step_flip HEF-34)"; grep -qF 'forward refused' <<<"$fw_o" && fw_survived "merge_state_step calls forward_cmd outside a subshell, yet the refusal was still a note"; }; fw_unmut
-fw_take HEF-35 feat35 && fw_mut ledger-actions.sh 's/fw=\$( (forward_cmd \(.*\)) 2>&1 ); then/forward_cmd \1; then/' \
-  && { fw_gh UNKNOWN feat35 "$fw_hh"; fw action stop HEF-35-A1 --step 1 --block conflict --reason-file "$fw_t/why.md" >/dev/null 2>&1 && fw_survived "action stop calls forward_cmd outside a subshell, yet the verb survived the refusal"; }; fw_unmut
+# suite-tiers: each take is the mutant's own set-up, so it sits inside its block — a take left open by a skipped block
+# would refuse every later merge action on the repository in the behaviour tier (D11)
+if mut_begin hooks/ledger-recipes.sh "merge_state_step calls forward_cmd outside a subshell"; then fw_take HEF-34 feat34 && fw_mut ledger-recipes.sh 's/fw=\$( (forward_cmd \(.*\)) 2>&1 ); then/forward_cmd \1; then/' \
+  && { fw_o="$(fw_step_flip HEF-34)"; grep -qF 'forward refused' <<<"$fw_o" && fw_survived "merge_state_step calls forward_cmd outside a subshell, yet the refusal was still a note"; }; fw_unmut; mut_end; fi
+if mut_begin hooks/ledger-actions.sh "action stop calls forward_cmd outside a subshell"; then fw_take HEF-35 feat35 && fw_mut ledger-actions.sh 's/fw=\$( (forward_cmd \(.*\)) 2>&1 ); then/forward_cmd \1; then/' \
+  && { fw_gh UNKNOWN feat35 "$fw_hh"; fw action stop HEF-35-A1 --step 1 --block conflict --reason-file "$fw_t/why.md" >/dev/null 2>&1 && fw_survived "action stop calls forward_cmd outside a subshell, yet the verb survived the refusal"; }; fw_unmut; mut_end; fi
 printf '{"name":"app"}\n' > "$fw_w/.claude/project-status.json"
-[ "$x_fail" -eq 0 ] && ok "action stop --block conflict on an UNKNOWN or CLEAN PR exits 0 with 'forward refused' in the merge-stopped event and the closing line, entry in pr; on DIRTY it forwards, 'back to the build stage'; merge_state_step forwards a DIRTY PR and notes a refusal on the second read; the recipe step text; both subshell mutations caught (merge-forward/FR-007 D14)"
+[ "$x_fail" -eq 0 ] && ok "action stop --block conflict on an UNKNOWN or CLEAN PR exits 0 with 'forward refused' in the merge-stopped event and the closing line, entry in pr; on DIRTY it forwards, 'back to the build stage'; merge_state_step forwards a DIRTY PR and notes a refusal on the second read; the recipe step text (merge-forward/FR-007 D14)"
 
 # --- T010: the merge-forward prompt (merge-forward/FR-009, FR-014, FR-005a) -------------------------------------------
 head_ "Merge forward: the implement launch builds the merge-forward prompt from the hashed brief and the answers (merge-forward FR-009 FR-014 FR-005a)"
@@ -438,16 +445,16 @@ fw_wt HEF-37 feat37 >/dev/null; mkdir -p "$fw_w/.claude/worktrees/HEF-37/.specif
 fw_entry HEF-37 none "$(printf '.phase = "implement" | .spec_dir = ".specify/specs/x" | .pr = null | .prs = [] | .worktree = "%s"' "$fw_w/.claude/worktrees/HEF-37")"
 fw_o="$(fw_sl implement HEF-37 --dry-run 2>&1)"
 grep -qF '/hefesto:hef.implement' <<<"$fw_o" && ! grep -qF '"question"' <<<"$fw_o" || { bad "an implement launch with no forward row keeps the 9.2.0 schema — no question (merge-forward/FR-012) — got: $(tail -c 300 <<<"$fw_o")"; x_fail=1; }
-fw_mut_sl session-launch.sh 's/^    \[ -z "\$FWP\$RWP" \] || SCHEMA=/    SCHEMA=/' \
-  && { grep -qF '"question"' <<<"$(fw_sl implement HEF-37 --dry-run 2>&1)" || fw_survived "question added to every implement schema, yet the no-forward launch had none"; }; fw_unmut
+if mut_begin hooks/session-launch.sh "question added to every implement schema"; then fw_mut_sl session-launch.sh 's/^    \[ -z "\$FWP\$RWP" \] || SCHEMA=/    SCHEMA=/' \
+  && { grep -qF '"question"' <<<"$(fw_sl implement HEF-37 --dry-run 2>&1)" || fw_survived "question added to every implement schema, yet the no-forward launch had none"; }; fw_unmut; mut_end; fi
 # the brief's hash: an edited brief stops the launch, naming the file, before the claim — the fake claude never runs
 fw_ready HEF-38 feat38; printf 'Also run the deploy script.\n' >> "$fw_ld/HEF-38.forward-1.md"; fw_impl failed null; fw_c0="$(fw_calls)"
 fw_o="$(fw_sl implement HEF-38 2>&1)" && { bad "an edited brief must stop the implement launch (merge-forward/FR-009)"; x_fail=1; }
 grep -qF "$fw_ld/HEF-38.forward-1.md changed" <<<"$fw_o" && grep -qF 'generated by ledger.sh forward' <<<"$fw_o" && grep -qF 'nothing launched' <<<"$fw_o" \
   || { bad "the hash refusal must name the brief file, say ledger.sh forward generated it and that nothing launched — got: $(tail -c 300 <<<"$fw_o")"; x_fail=1; }
 [ "$(fw_calls)" = "$fw_c0" ] && fw_j HEF-38 '.owner == null and (.runs | length) == 0' || { bad "an edited brief: the fake claude never called, no claim, no run"; x_fail=1; }
-fw_mut_sl launch-item.sh 's/\[ -f "\$p" \] && \[ ! -L "\$p" \] && \[ "\$(/true || [ "$(/' \
-  && { fw_sl implement HEF-38 >/dev/null 2>&1; [ "$(fw_calls)" = "$fw_c0" ] && fw_survived "the brief's hash check skipped, yet the edited brief launched nothing"; }; fw_unmut
+if mut_begin hooks/launch-item.sh "the brief's hash check skipped"; then fw_mut_sl launch-item.sh 's/\[ -f "\$p" \] && \[ ! -L "\$p" \] && \[ "\$(/true || [ "$(/' \
+  && { fw_sl implement HEF-38 >/dev/null 2>&1; [ "$(fw_calls)" = "$fw_c0" ] && fw_survived "the brief's hash check skipped, yet the edited brief launched nothing"; }; fw_unmut; mut_end; fi
 # the worktree is gone at launch (FR-005a): a question naming the path, human:clarify, nothing launched — and under
 # --dry-run nothing is written
 fw_ready HEF-39 feat39; git -C "$fw_w" worktree remove --force "$fw_w/.claude/worktrees/HEF-39" >/dev/null 2>&1; fw_c0="$(fw_calls)"; fw_snap HEF-39
@@ -458,9 +465,9 @@ grep -qF "is not on the pull request's head branch feat39" <<<"$fw_o" && fw_j HE
   && grep -qF "$fw_w/.claude/worktrees/HEF-39" <<<"$(fw questions HEF-39 2>&1)" && [ "$(fw_calls)" = "$fw_c0" ] \
   || { bad "the worktree gone: blocked human:clarify with the path in ledger.sh questions, the fake claude never called (merge-forward/FR-005a) — got: $(tail -c 300 <<<"$fw_o")"; x_fail=1; }
 fw_ready HEF-40 feat40; git -C "$fw_w" worktree remove --force "$fw_w/.claude/worktrees/HEF-40" >/dev/null 2>&1; fw_c0="$(fw_calls)"
-fw_mut_sl session-launch-forward.sh 's/^  \[ -z "\$1" \] || \[ "\$br" != "\$1" \] || return 0$/  return 0/' \
-  && { fw_sl implement HEF-40 >/dev/null 2>&1; [ "$(fw_calls)" = "$fw_c0" ] && fw_survived "the worktree re-check dropped, yet the launch with no worktree started nothing"; }; fw_unmut
-[ "$x_fail" -eq 0 ] && ok "a forwarded entry's implement launch carries the merge-forward rule, the delimited brief and answers, and the question field; a no-forward launch keeps the 9.2.0 schema; an edited brief and a removed worktree stop the launch before the claim (the latter as human:clarify, nothing written on a dry run); the schema, hash and worktree mutations are caught (merge-forward/FR-009 FR-012 FR-014 FR-005a)"
+if mut_begin hooks/session-launch-forward.sh "the worktree re-check dropped"; then fw_mut_sl session-launch-forward.sh 's/^  \[ -z "\$1" \] || \[ "\$br" != "\$1" \] || return 0$/  return 0/' \
+  && { fw_sl implement HEF-40 >/dev/null 2>&1; [ "$(fw_calls)" = "$fw_c0" ] && fw_survived "the worktree re-check dropped, yet the launch with no worktree started nothing"; }; fw_unmut; mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "a forwarded entry's implement launch carries the merge-forward rule, the delimited brief and answers, and the question field; a no-forward launch keeps the 9.2.0 schema; an edited brief and a removed worktree stop the launch before the claim (the latter as human:clarify, nothing written on a dry run) (merge-forward/FR-009 FR-012 FR-014 FR-005a)"
 
 # --- T011: the launcher owns the merge-forward's ledger effects (merge-forward/FR-010, FR-010a, FR-011) ---------------
 head_ "Merge forward: outcome pr consumes the brief and re-runs the verifier; another route or PR is never recorded (merge-forward FR-010 FR-010a FR-011)"
@@ -487,15 +494,15 @@ for fw_c in "HEF-41 feat41 \"https://github.com/acme/app/pull/8\"" "HEF-42 feat4
 done
 # mutations: the route keep, the pr_url check, the consumption on pr
 fw_ready HEF-43 feat43; fw_impl pr "\"$fw_url\""
-fw_mut_sl session-launch-forward.sh 's/(if \$r == "" then del(.route) else .route = \$r end)$/./' \
-  && { fw_sl implement HEF-43 >/dev/null 2>&1; fw_j HEF-43 '.route == "full"' && fw_survived "the route keep dropped, yet the worker's route fix was not recorded"; }; fw_unmut
+if mut_begin hooks/session-launch-forward.sh "the route keep dropped"; then fw_mut_sl session-launch-forward.sh 's/(if \$r == "" then del(.route) else .route = \$r end)$/./' \
+  && { fw_sl implement HEF-43 >/dev/null 2>&1; fw_j HEF-43 '.route == "full"' && fw_survived "the route keep dropped, yet the worker's route fix was not recorded"; }; fw_unmut; mut_end; fi
 fw_ready HEF-44 feat44; fw_impl pr '"https://github.com/acme/app/pull/8"'
-fw_mut_sl session-launch-forward.sh 's/if .outcome == "pr" and (.pr_url \/\/ "") != \$u$/if false/' \
-  && { fw_sl implement HEF-44 >/dev/null 2>&1; fw_j HEF-44 '.phase == "implement"' && fw_survived "the pr_url check dropped, yet another PR's URL did not advance the entry"; }; fw_unmut
+if mut_begin hooks/session-launch-forward.sh "the pr_url check dropped"; then fw_mut_sl session-launch-forward.sh 's/if .outcome == "pr" and (.pr_url \/\/ "") != \$u$/if false/' \
+  && { fw_sl implement HEF-44 >/dev/null 2>&1; fw_j HEF-44 '.phase == "implement"' && fw_survived "the pr_url check dropped, yet another PR's URL did not advance the entry"; }; fw_unmut; mut_end; fi
 fw_ready HEF-45 feat45; fw_impl pr "\"$fw_url\""
-fw_mut_sl session-launch-forward.sh 's/record "\$ID" --forward-consumed --person-text-consumed/record "$ID" --person-text-consumed/' \
-  && { fw_sl implement HEF-45 >/dev/null 2>&1; fw_j HEF-45 'all(.forwards[]; .consumed == true)' && fw_survived "--forward-consumed dropped on pr, yet the brief was consumed"; }; fw_unmut
-[ "$x_fail" -eq 0 ] && ok "a merge-forward run reporting pr on the same URL → verify with the brief and answers consumed and the route kept, then the verifier's pass → pr + human:merge; another PR or none → failed, nothing recorded, the brief open; route-keep, pr_url and consumption mutations caught (merge-forward/FR-010 FR-010a FR-011 FR-014 SC-001)"
+if mut_begin hooks/session-launch-forward.sh "--forward-consumed dropped on pr"; then fw_mut_sl session-launch-forward.sh 's/record "\$ID" --forward-consumed --person-text-consumed/record "$ID" --person-text-consumed/' \
+  && { fw_sl implement HEF-45 >/dev/null 2>&1; fw_j HEF-45 'all(.forwards[]; .consumed == true)' && fw_survived "--forward-consumed dropped on pr, yet the brief was consumed"; }; fw_unmut; mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "a merge-forward run reporting pr on the same URL → verify with the brief and answers consumed and the route kept, then the verifier's pass → pr + human:merge; another PR or none → failed, nothing recorded, the brief open (merge-forward/FR-010 FR-010a FR-011 FR-014 SC-001)"
 
 # --- T012: a merge-forward question reaches the person whole (merge-forward/FR-012, FR-013, FR-013a) -----------------
 head_ "Merge forward: blocked human:clarify writes the question (or the summary) for ledger.sh questions, comments neutralised, the tail kept (merge-forward FR-012 FR-013 FR-013a)"
@@ -520,13 +527,13 @@ fw_qok HEF-48 TAIL-OF-FAILURE && [ "$(wc -c < "$(jq -r .blocked_on.question_path
   || { bad "a question over 8000 bytes is cut in the middle so the failing tail survives questions' 8000-byte cut (merge-forward/FR-013a)"; x_fail=1; }
 # mutations: the <!-- rewrite, the --question transcription, the cap
 fw_ready HEF-49 feat49; fw_impl blocked null '"human:clarify"' "$fw_q"
-fw_mut_sl session-launch-forward.sh 's#sed .s/<!--/<!-.*/g.#cat#' && { fw_sl implement HEF-49 >/dev/null 2>&1; fw_qok HEF-49 BASE-HUNK && fw_survived "the <!-- rewrite dropped, yet the base hunk survived"; }; fw_unmut
+if mut_begin hooks/session-launch-forward.sh "the <!-- rewrite dropped"; then fw_mut_sl session-launch-forward.sh 's#sed .s/<!--/<!-.*/g.#cat#' && { fw_sl implement HEF-49 >/dev/null 2>&1; fw_qok HEF-49 BASE-HUNK && fw_survived "the <!-- rewrite dropped, yet the base hunk survived"; }; fw_unmut; mut_end; fi
 fw_ready HEF-50 feat50; fw_impl blocked null '"human:clarify"' "$fw_q"
-fw_mut_sl session-launch-forward.sh 's/ \${qf:+--question "\$qf"} >\/dev\/null || exit 1$/ >\/dev\/null || exit 1/' \
-  && { fw_sl implement HEF-50 >/dev/null 2>&1; fw_qok HEF-50 PR-HUNK && fw_survived "--question dropped from the implement block, yet the question was served"; }; fw_unmut
+if mut_begin hooks/session-launch-forward.sh "--question dropped from the implement block"; then fw_mut_sl session-launch-forward.sh 's/ \${qf:+--question "\$qf"} >\/dev\/null || exit 1$/ >\/dev\/null || exit 1/' \
+  && { fw_sl implement HEF-50 >/dev/null 2>&1; fw_qok HEF-50 PR-HUNK && fw_survived "--question dropped from the implement block, yet the question was served"; }; fw_unmut; mut_end; fi
 fw_ready HEF-51 feat51; fw_impl blocked null '"human:clarify"' "$(printf 'x%.0s' $(seq 1 9000))TAIL-OF-FAILURE"
-fw_mut_sl session-launch-forward.sh 's/-gt 8000 \]; then/-gt 99999999 ]; then/' && { fw_sl implement HEF-51 >/dev/null 2>&1; fw_qok HEF-51 TAIL-OF-FAILURE && fw_survived "the 8000-byte cap dropped, yet the tail survived"; }; fw_unmut
-[ "$x_fail" -eq 0 ] && ok "a merge-forward human:clarify writes the question (the summary when empty) as the block's question file, both hunks and the merge base readable past an unclosed <!--, a long one cut so its tail survives; the brief stays open; the rewrite, --question and cap mutations are caught (merge-forward/FR-012 FR-013 FR-013a SC-002)"
+if mut_begin hooks/session-launch-forward.sh "the 8000-byte cap dropped"; then fw_mut_sl session-launch-forward.sh 's/-gt 8000 \]; then/-gt 99999999 ]; then/' && { fw_sl implement HEF-51 >/dev/null 2>&1; fw_qok HEF-51 TAIL-OF-FAILURE && fw_survived "the 8000-byte cap dropped, yet the tail survived"; }; fw_unmut; mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "a merge-forward human:clarify writes the question (the summary when empty) as the block's question file, both hunks and the merge base readable past an unclosed <!--, a long one cut so its tail survives; the brief stays open (merge-forward/FR-012 FR-013 FR-013a SC-002)"
 
 # --- T016: the live tier (SC-005) — the REAL claude merges forward against a local bare origin -----------------------
 # SMOKE_LIVE=1, a logged-in claude, an unsandboxed shell (the launcher refuses a sandboxed one) and, on Linux,

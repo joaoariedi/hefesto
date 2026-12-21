@@ -352,11 +352,18 @@ wc_ss() { printf '{"cwd":"%s","source":"startup"}' "$wc_t/wt" | HEFESTO_LEDGER_D
 wc_sb() { (cd "$wc_t/wt" && HEFESTO_LEDGER_DIR="$wc_t/led" bash "$1/status-board.sh" --detect 2>/dev/null | jq -r 'select(.kind == "config") | .path'); }
 grep -qF '→ deploy pane' <<<"$(wc_ss "$REPO/hooks")" || { bad "#162: the session start in a worktree must name the main checkout's pane for verdict (deploy) — got: $(wc_ss "$REPO/hooks")"; x_fail=1; }
 [ "$(wc_sb "$REPO/hooks")" = "$wc_t/.claude/project-status.json" ] || { bad "#162: status-board in a worktree must read the main checkout's config — got: $(wc_sb "$REPO/hooks")"; x_fail=1; }
-rm "$wc_md/session-start-context.sh"; sed 's/BCFG="$(jq -r .\.config \/\/ empty. <<<"$BCTX" 2>\/dev\/null)"; \[ -z "$BCFG" \] || PCFG="$BCFG"/:/' "$REPO/hooks/session-start-context.sh" > "$wc_md/session-start-context.sh"
-cmp -s "$REPO/hooks/session-start-context.sh" "$wc_md/session-start-context.sh" && { bad "#162 session-start mutation did not apply"; x_fail=1; }
-grep -qF '→ deploy pane' <<<"$(wc_ss "$wc_md")" && { bad "#162 mutation survived: the worktree's own config read again, yet the main checkout's pane was named"; x_fail=1; }
-rm "$wc_md/status-board.sh"; sed '/^\[ -n "$CONFIG" \] || \[ -z "$BCTX" \] ||/d' "$REPO/hooks/status-board.sh" > "$wc_md/status-board.sh"
-cmp -s "$REPO/hooks/status-board.sh" "$wc_md/status-board.sh" && { bad "#162 status-board mutation did not apply"; x_fail=1; }
-[ "$(wc_sb "$wc_md")" = "$wc_t/.claude/project-status.json" ] && { bad "#162 mutation survived: status-board's in-repo config line removed, yet the main checkout's config was read"; x_fail=1; }
+if mut_begin hooks/session-start-context.sh "#162 the worktree's own config read again (pane map)"; then
+  rm "$wc_md/session-start-context.sh"; sed 's/BCFG="$(jq -r .\.config \/\/ empty. <<<"$BCTX" 2>\/dev\/null)"; \[ -z "$BCFG" \] || PCFG="$BCFG"/:/' "$REPO/hooks/session-start-context.sh" > "$wc_md/session-start-context.sh"
+  if cmp -s "$REPO/hooks/session-start-context.sh" "$wc_md/session-start-context.sh"; then bad "#162 session-start mutation did not apply"
+  else grep -qF '→ deploy pane' <<<"$(wc_ss "$wc_md")" && bad "#162 mutation survived: the worktree's own config read again, yet the main checkout's pane was named"; fi
+  # suite-tiers D11: the shared mirror gets its link back, so the next block sees only its own mutant
+  rm -f "$wc_md/session-start-context.sh"; ln -s "$REPO/hooks/session-start-context.sh" "$wc_md/session-start-context.sh"
+  mut_end; fi
+if mut_begin hooks/status-board.sh "#162 status-board's in-repo config line removed"; then
+  rm "$wc_md/status-board.sh"; sed '/^\[ -n "$CONFIG" \] || \[ -z "$BCTX" \] ||/d' "$REPO/hooks/status-board.sh" > "$wc_md/status-board.sh"
+  if cmp -s "$REPO/hooks/status-board.sh" "$wc_md/status-board.sh"; then bad "#162 status-board mutation did not apply"
+  else [ "$(wc_sb "$wc_md")" = "$wc_t/.claude/project-status.json" ] && bad "#162 mutation survived: status-board's in-repo config line removed, yet the main checkout's config was read"; fi
+  rm -f "$wc_md/status-board.sh"; ln -s "$REPO/hooks/status-board.sh" "$wc_md/status-board.sh"
+  mut_end; fi
 rm -rf -- "${wc_t:?}" "${wc_md:?}"
-[ "$x_fail" -eq 0 ] && ok "the session start's pane map and status-board read the main checkout's config from a linked worktree; 2 mutations caught (#162)"
+[ "$x_fail" -eq 0 ] && ok "the session start's pane map and status-board read the main checkout's config from a linked worktree (#162)"

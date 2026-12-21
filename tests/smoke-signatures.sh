@@ -49,7 +49,8 @@ sg_su() { # $1 project, $2 profile folder, then setup's options → setup run th
 # A setup mutant sits beside the real script, as tests/smoke.sh's l3_su_mut does (from a temp folder the script trusts
 # no root, and the mutation would pass vacuously).
 SG_SUM_FILE="$REPO/hooks/.smoke-mut-sig.sh"
-sg_su_mut() { sed "$1" "$SG_SU" > "$SG_SUM_FILE"; cmp -s "$SG_SU" "$SG_SUM_FILE" && { bad "signature-dialogs setup mutation did not apply: $1"; sg_fail=1; }; SG_SUM="$SG_SUM_FILE"; }
+# It writes into the real hooks/ folder: every block that calls it ends with sg_su_restore, on every path (D11).
+sg_su_mut() { sed "$1" "$SG_SU" > "$SG_SUM_FILE"; cmp -s "$SG_SU" "$SG_SUM_FILE" && mut_not_applied "signature-dialogs setup: the sed matched nothing: $1"; SG_SUM="$SG_SUM_FILE"; }
 sg_su_restore() { rm -f -- "${SG_SUM_FILE:?}"; SG_SUM=""; }
 # The classification, read from setup itself — the single source the writer, --check and these checks share (FR-006).
 # shellcheck disable=SC2034  # filled by the eval below, read by the checks further down
@@ -128,15 +129,23 @@ jq -e '[.. | strings | select(test("/hooks/(ledger|pr-watch|session-launch|statu
 printf '[1,2]\n' > "$SG_F"; sg_su "$sg_p" "$sg_cfg" --lanes >/dev/null 2>&1 && { bad "US3: a settings file that is not a JSON object must be refused"; sg_fail=1; }
 [ "$(cat "$SG_F")" = "[1,2]" ] || { bad "US3: a refused setup must write nothing"; sg_fail=1; }
 # mutants (Principle 3): the clone back in its // spelling; the bash spelling back → SC-001 red
-for sg_m in "s|printf '%s/hooks' \"\$1\"|printf '%s//hooks' \"\$1\"|" \
-            "s|printf 'Bash(%s/ledger.sh %s:\\*)\\\\n' \"\$1\" \"\$s\"|printf 'Bash(%s/ledger.sh %s:*)\\\\nBash(bash %s/ledger.sh %s:*)\\\\n' \"\$1\" \"\$s\" \"\$1\" \"\$s\"|"; do
+# (the loop over the two seds, unrolled: one registered block each)
+if mut_begin hooks/hefesto-setup.sh "SC-001 the clone back in its // spelling"; then
+  sg_m="s|printf '%s/hooks' \"\$1\"|printf '%s//hooks' \"\$1\"|"
   sg_fixture; sg_su_mut "$sg_m"; sg_su "$sg_p" "$sg_cfg" --lanes >/dev/null 2>&1
-  [ -n "$(sg_reduced)" ] || { bad "mutation survived (SC-001): $sg_m — the reduced shape still held"; sg_fail=1; }; sg_su_restore
-done
+  [ -n "$(sg_reduced)" ] || bad "mutation survived (SC-001): $sg_m — the reduced shape still held"
+  sg_su_restore; mut_end; fi
+if mut_begin hooks/hefesto-setup.sh "SC-001 the bash spelling back"; then
+  sg_m="s|printf 'Bash(%s/ledger.sh %s:\\*)\\\\n' \"\$1\" \"\$s\"|printf 'Bash(%s/ledger.sh %s:*)\\\\nBash(bash %s/ledger.sh %s:*)\\\\n' \"\$1\" \"\$s\" \"\$1\" \"\$s\"|"
+  sg_fixture; sg_su_mut "$sg_m"; sg_su "$sg_p" "$sg_cfg" --lanes >/dev/null 2>&1
+  [ -n "$(sg_reduced)" ] || bad "mutation survived (SC-001): $sg_m — the reduced shape still held"
+  sg_su_restore; mut_end; fi
 # verify-fix-loop/FR-016: rework is the verify launcher's own move — an allow rule for it would let a lane bounce an
 # entry between stages, so rework added to LEDGER_ALLOW must turn the launcher-only check red
-sg_fixture; sg_su_mut 's/^  merge-by    # read-only (HEF-30)$/  merge-by rework    # read-only (HEF-30)/'; sg_su "$sg_p" "$sg_cfg" --lanes >/dev/null 2>&1
-grep -qF 'launcher-only claim/run/rework' <<<"$(sg_reduced)" || { bad "mutation survived (verify-fix-loop/FR-016): rework in LEDGER_ALLOW, yet no allow rule for the launcher-only rework was flagged"; sg_fail=1; }; sg_su_restore
+if mut_begin hooks/hefesto-setup.sh "rework added to LEDGER_ALLOW"; then
+  sg_fixture; sg_su_mut 's/^  merge-by    # read-only (HEF-30)$/  merge-by rework    # read-only (HEF-30)/'; sg_su "$sg_p" "$sg_cfg" --lanes >/dev/null 2>&1
+  grep -qF 'launcher-only claim/run/rework' <<<"$(sg_reduced)" || bad "mutation survived (verify-fix-loop/FR-016): rework in LEDGER_ALLOW, yet no allow rule for the launcher-only rework was flagged"
+  sg_su_restore; mut_end; fi
 
 # --- SC-004 / FR-006: every ledger.sh subcommand is classified exactly once, every classified entry exists ------------
 # signature-dialogs/FR-006
@@ -180,15 +189,23 @@ sg_r="$(sg_class_diff "$REPO/hooks/ledger.sh")"
   || { bad "SC-004 (FR-006): $sg_r"; sg_fail=1; }
 # mutants: a new arm, a new pre-case dispatch, a list entry removed → each red
 sg_lm="$sg_base/ledger-mut.sh"
-sed 's/^  dir) echo "\$DIR" ;;$/  dir) echo "$DIR" ;;\n  zap) echo z ;;/' "$REPO/hooks/ledger.sh" > "$sg_lm"
-[ -n "$(sg_class_diff "$sg_lm")" ] || { bad "mutation survived (SC-004): a new case arm 'zap' went unclassified"; sg_fail=1; }
-sed 's/^\[ "\$SUB" = branches \]/[ "$SUB" = zop ] \&\& exit 0\n[ "$SUB" = branches ]/' "$REPO/hooks/ledger.sh" > "$sg_lm"
-grep -qF '"$SUB" = zop' "$sg_lm" || { bad "SC-004 mutation did not apply (pre-case dispatch)"; sg_fail=1; }
-[ -n "$(sg_class_diff "$sg_lm")" ] || { bad "mutation survived (SC-004): a new pre-case dispatch 'zop' went unclassified"; sg_fail=1; }
-[ -n "$( LEDGER_ALLOW=("${LEDGER_ALLOW[@]/verdict}"); sg_class_diff "$REPO/hooks/ledger.sh")" ] || { bad "mutation survived (SC-004): verdict removed from LEDGER_ALLOW"; sg_fail=1; }
+if mut_begin hooks/ledger.sh "SC-004 a new case arm zap unclassified"; then
+  sed 's/^  dir) echo "\$DIR" ;;$/  dir) echo "$DIR" ;;\n  zap) echo z ;;/' "$REPO/hooks/ledger.sh" > "$sg_lm"
+  [ -n "$(sg_class_diff "$sg_lm")" ] || bad "mutation survived (SC-004): a new case arm 'zap' went unclassified"
+  mut_end; fi
+if mut_begin hooks/ledger.sh "SC-004 a new pre-case dispatch zop"; then
+  sed 's/^\[ "\$SUB" = branches \]/[ "$SUB" = zop ] \&\& exit 0\n[ "$SUB" = branches ]/' "$REPO/hooks/ledger.sh" > "$sg_lm"
+  if ! grep -qF '"$SUB" = zop' "$sg_lm"; then mut_not_applied "SC-004: the sed matched nothing (pre-case dispatch)"
+  else [ -n "$(sg_class_diff "$sg_lm")" ] || bad "mutation survived (SC-004): a new pre-case dispatch 'zop' went unclassified"; fi
+  mut_end; fi
+if mut_begin hooks/hefesto-setup.sh "SC-004 verdict removed from LEDGER_ALLOW"; then
+  [ -n "$( LEDGER_ALLOW=("${LEDGER_ALLOW[@]/verdict}"); sg_class_diff "$REPO/hooks/ledger.sh")" ] || bad "mutation survived (SC-004): verdict removed from LEDGER_ALLOW"
+  mut_end; fi
 # verify-fix-loop/FR-016: a flagged signature whose base is in neither LEDGER_ALLOW nor LEDGER_LAUNCHER is still red
-grep -qF "the flagged signature 'zap --past-cap' names no allowed or launcher subcommand" <<<"$( LEDGER_SIGN_FLAG+=("zap --past-cap"); sg_class_diff "$REPO/hooks/ledger.sh")" \
-  || { bad "mutation survived (SC-004, verify-fix-loop/FR-016): the signature 'zap --past-cap' names a subcommand in neither list, yet it passed"; sg_fail=1; }
+if mut_begin hooks/hefesto-setup.sh "flagged signature zap --past-cap in neither list"; then
+  grep -qF "the flagged signature 'zap --past-cap' names no allowed or launcher subcommand" <<<"$( LEDGER_SIGN_FLAG+=("zap --past-cap"); sg_class_diff "$REPO/hooks/ledger.sh")" \
+    || bad "mutation survived (SC-004, verify-fix-loop/FR-016): the signature 'zap --past-cap' names a subcommand in neither list, yet it passed"
+  mut_end; fi
 
 # --- SC-006 / FR-007: every signature setup asks for is also refused from a lane (is_person_sub) ---------------------
 # signature-dialogs/FR-007
@@ -204,9 +221,11 @@ sg_r="$(sg_person "$REPO/hooks/lane-lib.sh")"
   || { bad "SC-006 (FR-007): is_person_sub does not cover: $sg_r"; sg_fail=1; }
 # HEF-61: record --rfc is no signature ask any more (it takes a decider form), so the mutant drops --body-from-board, which
 # still is; record --rfc stays in is_person_sub for the lane gate (part 21s refuses it from a stage lane)
-sed 's/|--body-from-board|/|/' "$REPO/hooks/lane-lib.sh" > "$sg_base/lane-lib-mut.sh"
-grep -qF -- '--body-file|--rfc) return 0' "$sg_base/lane-lib-mut.sh" || { bad "SC-006 mutation did not apply (--body-from-board)"; sg_fail=1; }
-grep -qx 'record --body-from-board' <<<"$(sg_person "$sg_base/lane-lib-mut.sh")" || { bad "mutation survived (SC-006): --body-from-board dropped from is_person_sub, yet record --body-from-board was still covered"; sg_fail=1; }
+if mut_begin hooks/lane-lib.sh "SC-006 --body-from-board dropped from is_person_sub"; then
+  sed 's/|--body-from-board|/|/' "$REPO/hooks/lane-lib.sh" > "$sg_base/lane-lib-mut.sh"
+  if ! grep -qF -- '--body-file|--rfc) return 0' "$sg_base/lane-lib-mut.sh"; then mut_not_applied "SC-006: the sed matched nothing (--body-from-board)"
+  else grep -qx 'record --body-from-board' <<<"$(sg_person "$sg_base/lane-lib-mut.sh")" || bad "mutation survived (SC-006): --body-from-board dropped from is_person_sub, yet record --body-from-board was still covered"; fi
+  mut_end; fi
 
 # --- SC-003 / FR-001 / FR-003: the documented rule grammar over a table of command lines ------------------------------
 # signature-dialogs/FR-001 signature-dialogs/FR-002 signature-dialogs/FR-003
@@ -289,8 +308,11 @@ EOF
 sg_r="$(sg_table "$sg_base/reduced.json")"
 [ -z "$sg_r" ] && ok "SC-003 (FR-001, FR-003): every signature form asks with its flag anywhere after the id; the mechanics allow; claim/run match no rule; the signed kind change asks (item-kind-downgrade/FR-009)" \
   || { bad "SC-003 (FR-001, FR-003): $sg_r"; sg_fail=1; }
-jq --arg r "Bash($REPO/hooks/ledger.sh record * --body-file*)" '.permissions.ask -= [$r]' "$sg_base/reduced.json" > "$sg_base/grammar-mut.json"
-grep -qF 'body-file' <<<"$(sg_table "$sg_base/grammar-mut.json")" || { bad "mutation survived (SC-003): the record * --body-file* ask dropped, yet the table held"; sg_fail=1; }
+# the mutant is a generated settings fixture, not a repository file: the guard it tests is this file's sg_table
+if mut_begin tests/smoke-signatures.sh "SC-003 the record body-file ask dropped"; then
+  jq --arg r "Bash($REPO/hooks/ledger.sh record * --body-file*)" '.permissions.ask -= [$r]' "$sg_base/reduced.json" > "$sg_base/grammar-mut.json"
+  grep -qF 'body-file' <<<"$(sg_table "$sg_base/grammar-mut.json")" || bad "mutation survived (SC-003): the record * --body-file* ask dropped, yet the table held"
+  mut_end; fi
 
 # SC-003 live (SMOKE_LIVE=1; tasks T014): the same table against Claude Code's own matcher. The rules are written by
 # setup for a stub root beside the repo (trusted) whose ledger.sh and pr-watch.sh only print their arguments, so a
@@ -352,12 +374,22 @@ jq --arg r "Bash($REPO//hooks/ledger.sh fold:*)" '.permissions.ask -= [$r]' "$sg
 sg_o="$(sg_chk "$sg_p2" "$sg_cfg2" "$REPO/")" && { bad "FR-005: --check must fail when a signature ask is missing under this root's spelling"; sg_fail=1; }
 grep -qF 'ledger.sh fold' <<<"$sg_o" || { bad "FR-005: --check must name the missing signature ask: $sg_o"; sg_fail=1; }
 # mutants: hooks_of always single-slash; the clone added before the installed roots; gauge_root = ${roots[0]} → red
-for sg_m in "s|printf '%s//hooks' \"\$1\"|printf '%s/hooks' \"\$1\"|" \
-            '/^add_root "\$CLONE" clone$/d; /^for cfg in "\${CLAUDE_CONFIG_DIR:-}"/i add_root "$CLONE" clone' \
-            "s|^gauge_root() {.*|gauge_root() { printf '%s' \"\${roots[0]}\"; }|"; do
+# (the loop over the three seds, unrolled: one registered block each; $SG_F2 is put back by the cp below them)
+if mut_begin hooks/hefesto-setup.sh "FR-005 hooks_of always single-slash"; then
+  sg_m="s|printf '%s//hooks' \"\$1\"|printf '%s/hooks' \"\$1\"|"
   printf '{}\n' > "$SG_F2"; sg_su_mut "$sg_m"; sg_su "$sg_p2" "$sg_cfg2" >/dev/null 2>&1
-  [ -n "$(sg_kind_ok)" ] || { bad "mutation survived (FR-005): $sg_m"; sg_fail=1; }; sg_su_restore
-done
+  [ -n "$(sg_kind_ok)" ] || bad "mutation survived (FR-005): $sg_m"
+  sg_su_restore; mut_end; fi
+if mut_begin hooks/hefesto-setup.sh "FR-005 the clone added before the installed roots"; then
+  sg_m='/^add_root "\$CLONE" clone$/d; /^for cfg in "\${CLAUDE_CONFIG_DIR:-}"/i add_root "$CLONE" clone'
+  printf '{}\n' > "$SG_F2"; sg_su_mut "$sg_m"; sg_su "$sg_p2" "$sg_cfg2" >/dev/null 2>&1
+  [ -n "$(sg_kind_ok)" ] || bad "mutation survived (FR-005): $sg_m"
+  sg_su_restore; mut_end; fi
+if mut_begin hooks/hefesto-setup.sh "FR-005 gauge_root is roots[0]"; then
+  sg_m="s|^gauge_root() {.*|gauge_root() { printf '%s' \"\${roots[0]}\"; }|"
+  printf '{}\n' > "$SG_F2"; sg_su_mut "$sg_m"; sg_su "$sg_p2" "$sg_cfg2" >/dev/null 2>&1
+  [ -n "$(sg_kind_ok)" ] || bad "mutation survived (FR-005): $sg_m"
+  sg_su_restore; mut_end; fi
 
 # --- SC-002 / FR-005 / US4: a mechanics ask rule, in any applying settings file, is the defect --check names ---------
 # signature-dialogs/FR-005
@@ -403,12 +435,14 @@ sg_r="$(sg_repo_ask)"; sg_o="$(sg_chk "$sg_p5" "$sg_cfg5" "$REPO/")"
 { [ -z "$sg_r" ] && [ "$(tail -1 <<<"$sg_o")" = "setup: ok" ] && ! grep -qF 'outside the signature set' <<<"$sg_o"; } \
   && ok "SC-005: setup asks for record * --repo* under the new root, not under an older one, and --check reports no ask defect (ledger-repo-refile/FR-010)" \
   || { bad "SC-005 (ledger-repo-refile/FR-010): ${sg_r:-} — --check said: $(tail -2 <<<"$sg_o")"; sg_fail=1; }
-printf '{}\n' > "$sg_p5/.claude/settings.local.json"; sg_su_mut 's/ "record --repo"//'; sg_su "$sg_p5" "$sg_cfg5" >/dev/null 2>&1
-grep -qF 'no record * --repo* ask' <<<"$(sg_repo_ask)" || { bad "mutation survived (ledger-repo-refile/FR-010): record --repo dropped from LEDGER_SIGN_FLAG, yet record * --repo* still asked"; sg_fail=1; }
-sg_su_restore
-sg_su_mut 's|done < <(ask_defects "\$sf")|done < <(:)|'
-sg_defect "$SG_F2" "Bash($REPO//hooks/ledger.sh claim:*)" && { bad "mutation survived (SC-002): the defect pass removed, yet --check named the mechanics ask"; sg_fail=1; }
-sg_su_restore
+if mut_begin hooks/hefesto-setup.sh "record --repo dropped from LEDGER_SIGN_FLAG"; then
+  printf '{}\n' > "$sg_p5/.claude/settings.local.json"; sg_su_mut 's/ "record --repo"//'; sg_su "$sg_p5" "$sg_cfg5" >/dev/null 2>&1
+  grep -qF 'no record * --repo* ask' <<<"$(sg_repo_ask)" || bad "mutation survived (ledger-repo-refile/FR-010): record --repo dropped from LEDGER_SIGN_FLAG, yet record * --repo* still asked"
+  sg_su_restore; mut_end; fi
+if mut_begin hooks/hefesto-setup.sh "SC-002 the defect pass removed"; then
+  sg_su_mut 's|done < <(ask_defects "\$sf")|done < <(:)|'
+  sg_defect "$SG_F2" "Bash($REPO//hooks/ledger.sh claim:*)" && bad "mutation survived (SC-002): the defect pass removed, yet --check named the mechanics ask"
+  sg_su_restore; mut_end; fi
 
 # --- SC-007 / FR-010: claim and run are the launcher's, in every project — with or without lanes ----------------------
 # signature-dialogs/FR-010 signature-dialogs/FR-008 (the launcher's own claim and run pass)
@@ -451,11 +485,15 @@ sg_handoff_refused && ok "FR-010: a lane session's handoff is refused up front n
   || { bad "FR-010: a lane session's handoff must be refused naming --finish, with nothing written"; sg_fail=1; }
 # mutants on a mirror of the hooks: the launcher_gate call removed; the handoff arm's lanes refusal removed → each red
 sg_md="$sg_base/hooks"; mkdir -p "$sg_md"; for sg_f in "$REPO"/hooks/*.sh; do ln -s "$sg_f" "$sg_md/$(basename "$sg_f")"; done
-sg_lg_mut() { rm -f "$sg_md/ledger.sh"; sed "$1" "$REPO/hooks/ledger.sh" > "$sg_md/ledger.sh"; cmp -s "$REPO/hooks/ledger.sh" "$sg_md/ledger.sh" && { bad "FR-010 mutation did not apply: $1"; sg_fail=1; }; SG_LG="$sg_md/ledger.sh"; }
-sg_lg_mut 's/^launcher_gate "\$@"$/:/'   # HEF-57: the call site passes the arguments (P11.6)
-[ -n "$(sg_launcher_gate_ok)" ] || { bad "mutation survived (SC-007): the launcher_gate call removed, yet claim/run were still refused"; sg_fail=1; }
-sg_lg_mut 's/^    in_lanes_session \&\& die "ledger handoff/    false \&\& die "ledger handoff/'
-sg_handoff_refused && { bad "mutation survived (FR-010): the handoff lanes refusal removed, yet the lane's handoff was refused"; sg_fail=1; }
+sg_lg_mut() { rm -f "$sg_md/ledger.sh"; sed "$1" "$REPO/hooks/ledger.sh" > "$sg_md/ledger.sh"; cmp -s "$REPO/hooks/ledger.sh" "$sg_md/ledger.sh" && mut_not_applied "FR-010: the sed matched nothing: $1"; SG_LG="$sg_md/ledger.sh"; }
+if mut_begin hooks/ledger.sh "SC-007 the launcher_gate call removed"; then
+  sg_lg_mut 's/^launcher_gate "\$@"$/:/'   # HEF-57: the call site passes the arguments (P11.6)
+  [ -n "$(sg_launcher_gate_ok)" ] || bad "mutation survived (SC-007): the launcher_gate call removed, yet claim/run were still refused"
+  SG_LG=""; mut_end; fi
+if mut_begin hooks/ledger.sh "FR-010 the handoff lanes refusal removed"; then
+  sg_lg_mut 's/^    in_lanes_session \&\& die "ledger handoff/    false \&\& die "ledger handoff/'
+  sg_handoff_refused && bad "mutation survived (FR-010): the handoff lanes refusal removed, yet the lane's handoff was refused"
+  SG_LG=""; mut_end; fi
 SG_LG=""
 
 # --- FR-007 (amended 2026-11-09): a signature flag spelled other than plain is denied by the lane guard -----------------
@@ -502,15 +540,18 @@ sg_gd_want orchestrator "$SG_PW status 7 --note \"pr-watch.sh reply\"" none
 # path that does not exist makes gd say "none" — a mutation "caught" without running (code review B2). So the mutant
 # must first prove it runs: a deny from a rule it keeps (the person-only rule, a builder's answer).
 # shellcheck disable=SC2034  # LG_GD is read by tests/smoke.sh's gd
-{
+if mut_begin hooks/lane-guard.sh "FR-007 the signature-spelling check removed"; then
   rm -f "$sg_md/lane-guard.sh"; sed 's/^sign_spelling_check$/:/' "$REPO/hooks/lane-guard.sh" > "$sg_md/lane-guard.sh"
-  cmp -s "$REPO/hooks/lane-guard.sh" "$sg_md/lane-guard.sh" && { bad "FR-007 mutation did not apply"; sg_fail=1; }
   LG_GD="$sg_md/lane-guard.sh"
-  [ "$(gd builder "$LGL answer LT-2 --reviewed-by-human --by Ana")" = deny ] || { bad "FR-007 mutant does not run (the person-only rule it keeps did not deny) — the mutation check would be vacuous"; sg_fail=1; }
-  [ "$(gd orchestrator "$LGL record LT-2 \"--body-from-board\"")" = deny ] && { bad "mutation survived (FR-007): the signature-spelling check removed, yet the quoted --body-from-board was denied"; sg_fail=1; }
-  [ "$(gd orchestrator "$SG_PW reply"$'\t'"7 --body-file b.md")" = deny ] && { bad "mutation survived (FR-007): the signature-spelling check removed, yet the tab after pr-watch.sh reply was denied"; sg_fail=1; }
+  if cmp -s "$REPO/hooks/lane-guard.sh" "$sg_md/lane-guard.sh"; then mut_not_applied "FR-007: the sed matched nothing"
+  elif [ "$(gd builder "$LGL answer LT-2 --reviewed-by-human --by Ana")" != deny ]; then
+    mut_not_applied "FR-007 mutant does not run (the person-only rule it keeps did not deny) — the mutation check would be vacuous"
+  else
+    [ "$(gd orchestrator "$LGL record LT-2 \"--body-from-board\"")" = deny ] && bad "mutation survived (FR-007): the signature-spelling check removed, yet the quoted --body-from-board was denied"
+    [ "$(gd orchestrator "$SG_PW reply"$'\t'"7 --body-file b.md")" = deny ] && bad "mutation survived (FR-007): the signature-spelling check removed, yet the tab after pr-watch.sh reply was denied"
+  fi
   rm -f "$sg_md/lane-guard.sh"; ln -s "$REPO/hooks/lane-guard.sh" "$sg_md/lane-guard.sh"; LG_GD=""
-}
+  mut_end; fi
 
 # --- FR-009 / US5: the docs say one spelling, the signature set, launcher-only claim/run, the --check defect -----------
 # signature-dialogs/FR-009
@@ -525,9 +566,11 @@ sg_docs() { # $1 the repo root to read → the doc statements missing
 sg_r="$(sg_docs "$REPO")"
 [ -z "$sg_r" ] && ok "FR-009: install.md, hooks.md, SETUP.md, README.md, the case study and the setup header say one spelling, the signature set, launcher-only claim/run and the --check defect" \
   || { bad "FR-009: $(tr '\n' ';' <<<"$sg_r")"; sg_fail=1; }
-mkdir -p "$sg_base/docmut/docs" "$sg_base/docmut/hooks"; cp "$REPO"/docs/{install,hooks,case-study-sdlc}.md "$sg_base/docmut/docs/"; cp "$REPO/SETUP.md" "$REPO/README.md" "$sg_base/docmut/"; cp "$SG_SU" "$sg_base/docmut/hooks/"
-printf '      "Bash(<installPath>/hooks/speckit-helper.sh:*)"\n' >> "$sg_base/docmut/SETUP.md"
-[ -n "$(sg_docs "$sg_base/docmut")" ] || { bad "mutation survived (FR-009): the single-slash installed rule back in SETUP.md"; sg_fail=1; }
+if mut_begin SETUP.md "FR-009 the single-slash installed rule back in SETUP.md"; then
+  mkdir -p "$sg_base/docmut/docs" "$sg_base/docmut/hooks"; cp "$REPO"/docs/{install,hooks,case-study-sdlc}.md "$sg_base/docmut/docs/"; cp "$REPO/SETUP.md" "$REPO/README.md" "$sg_base/docmut/"; cp "$SG_SU" "$sg_base/docmut/hooks/"
+  printf '      "Bash(<installPath>/hooks/speckit-helper.sh:*)"\n' >> "$sg_base/docmut/SETUP.md"
+  [ -n "$(sg_docs "$sg_base/docmut")" ] || bad "mutation survived (FR-009): the single-slash installed rule back in SETUP.md"
+  mut_end; fi
 
 rm -rf -- "${sg_base:?}" "${SG_SUM_FILE:?}"
 [ "$sg_fail" -eq 0 ] && ok "signature dialogs: every check of part 12 held (HEF-27)"

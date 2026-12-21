@@ -117,12 +117,14 @@ gb_no() { # label text-the-refusal-names args… — must exit non-zero, naming 
 gb_mut() { # label sed-expr file test-fn… — the mutant copy of a hook must make the test fail
   local l="$1" e="$2" f="$3" md; shift 3; md="$(mktemp -d)"
   for h in "$REPO"/hooks/*.sh; do ln -s "$h" "$md/$(basename "$h")"; done; rm "$md/$f"; sed "$e" "$REPO/hooks/$f" > "$md/$f"
-  if cmp -s "$REPO/hooks/$f" "$md/$f"; then bad "mutant did not apply: $l"; x_fail=1; rm -rf "$md"; return; fi
-  # in a subshell: the test's own bad() calls must turn it red without counting as the suite's failures
-  local red; red="$(x_fail=0; GB_SB="$md/status-board.sh" GB_LG="$md/ledger.sh" "$@" >/dev/null 2>&1; echo "$x_fail")"
-  [ "$red" = 1 ] || { bad "mutant survived: $l"; x_fail=1; }
+  if cmp -s "$REPO/hooks/$f" "$md/$f"; then bad "mutant did not apply: $l"; rm -rf "$md"; return; fi
+  # in a subshell: the test's own bad() calls must turn it red without counting as the suite's failures — and, with
+  # the block closed there (MUT_OPEN/TIERS_D empty), without landing in the block's verdict file (suite-tiers D13)
+  local red; red="$(mut_close_here; x_fail=0; GB_SB="$md/status-board.sh" GB_LG="$md/ledger.sh" "$@" >/dev/null 2>&1; echo "$x_fail")"
+  [ "$red" = 1 ] || bad "mutant survived: $l"
   rm -rf "$md"
 }
+mut_helper gb_mut
 
 # --- FR-002 / FR-009 / NR-001 / NR-005: one issue, read once, refused on every wrong answer -------------------------
 head_ "GitHub Project board: ids are <prefix>-<issue number>, read fail closed (FR-002, FR-009, NR-001, NR-005)"
@@ -134,10 +136,10 @@ printf '{"errors":[{"message":"boom"}],"data":{"repository":null}}' > "$gb_fx/is
 gb_no "GraphQL errors with partial data (gh exit 1) refuse (NR-001)" "gh api graphql failed" --item-raw BC-41
 rm -f "$gb_fx/issue-41.fail"
 t_fr002() { gb_no "a missing issue refuses" "no issue #77" --item-raw BC-77; }
-gb_mut "the issue-null check dropped (NR-001)" 's/ || die "status-board \$1: no issue #\$GQ_NUM in \$GQ_REPO"//' board-github.sh t_fr002
+mut_run hooks/board-github.sh "the issue-null check dropped (NR-001)" gb_mut "the issue-null check dropped (NR-001)" 's/ || die "status-board \$1: no issue #\$GQ_NUM in \$GQ_REPO"//' board-github.sh t_fr002
 t_fr002b() { gb_no "another Project's issue refuses" "not on Project #7" --item-raw BC-47; }
-gb_mut "the Project membership check dropped (FR-002)" 's/|| die "status-board \$1: issue \$GQ_REPO#\$GQ_NUM is not on Project/|| true "/' board-github.sh t_fr002b
-[ "$x_fail" -eq 0 ] && ok "github board ids: another prefix, a missing issue, another Project's issue and a GraphQL error are each refused with nothing on stdout; 2 mutations caught (FR-002, FR-009, NR-001, NR-005)"
+mut_run hooks/board-github.sh "the Project membership check dropped (FR-002)" gb_mut "the Project membership check dropped (FR-002)" 's/|| die "status-board \$1: issue \$GQ_REPO#\$GQ_NUM is not on Project/|| true "/' board-github.sh t_fr002b
+[ "$x_fail" -eq 0 ] && ok "github board ids: another prefix, a missing issue, another Project's issue and a GraphQL error are each refused with nothing on stdout (FR-002, FR-009, NR-001, NR-005)"
 
 # --- FR-001: --list <column>, paged, one repo, fail closed on the column map ---------------------------------------
 head_ "GitHub Project board: --list walks every page and refuses a column the Project does not have (FR-001)"
@@ -153,10 +155,10 @@ gb_cfg
 gb_no "a failed second page refuses — never a short list (NR-001)" "gh api graphql failed" --list todo
 rm -f "$gb_fx/items-C1.fail"
 t_fr001() { gb_cfg '| .columns.doing = "In progress"'; gb_no "misspelled column" "Todo, In Progress" --list doing; gb_cfg; }
-gb_mut "the option check skipped (FR-001)" 's/^  \[ -n "\$opt" \] || die "status-board --list/  true || die "status-board --list/' board-github.sh t_fr001
+mut_run hooks/board-github.sh "the option check skipped (FR-001)" gb_mut "the option check skipped (FR-001)" 's/^  \[ -n "\$opt" \] || die "status-board --list/  true || die "status-board --list/' board-github.sh t_fr001
 t_fr001b() { gb_ok "both pages" $'BC-41\nBC-42\nBC-43' --list todo; }
-gb_mut "the page walk stops after one page (FR-001)" 's/\[ "\$more" = true \] || break/break/' board-github.sh t_fr001b
-[ "$x_fail" -eq 0 ] && ok "--list on a github board: every page, Issues of the configured repo only, a missing column or option refused naming what exists, a failed page refused; 2 mutations caught (FR-001)"
+mut_run hooks/board-github.sh "the page walk stops after one page (FR-001)" gb_mut "the page walk stops after one page (FR-001)" 's/\[ "\$more" = true \] || break/break/' board-github.sh t_fr001b
+[ "$x_fail" -eq 0 ] && ok "--list on a github board: every page, Issues of the configured repo only, a missing column or option refused naming what exists, a failed page refused (FR-001)"
 
 # --- FR-003 / FR-004 / FR-005 / NR-002: the item as untrusted data --------------------------------------------------
 head_ "GitHub Project board: an issue reads like a tasks item — raw for the hash, delimited for a model (FR-003..FR-005, NR-002)"
@@ -179,8 +181,8 @@ gb_ok "--item-url (FR-006)" "https://github.com/acme/app/issues/41" --item-url B
 gb_no "--item-repo refuses: a github-project board is in-repo only (FR-002)" "in-repo" --item-repo BC-41
 gb_no "--mark refuses on a github-project board" "ledger.sh publish" --mark BC-41 -
 t_fr003() { local c; c="$(gb --item BC-41 2>&1)"; grep -qF 'rm -rf' <<<"$c" && { bad "comment leaked"; x_fail=1; }; }
-gb_mut "--item without the comment strip (NR-002)" 's/printf .%s\\n. "\$(strip_comments)"/cat/' status-board.sh t_fr003
-[ "$x_fail" -eq 0 ] && ok "a github issue reads as '## <id> — <title>' + body: raw for the hash, comment-stripped and nonce-delimited for a model, kind from labels, the RFC by the tasks rules, url, and --item-repo/--mark refused; 1 mutation caught (FR-003, FR-004, FR-005, NR-002)"
+mut_run hooks/status-board.sh "--item without the comment strip (NR-002)" gb_mut "--item without the comment strip (NR-002)" 's/printf .%s\\n. "\$(strip_comments)"/cat/' status-board.sh t_fr003
+[ "$x_fail" -eq 0 ] && ok "a github issue reads as '## <id> — <title>' + body: raw for the hash, comment-stripped and nonce-delimited for a model, kind from labels, the RFC by the tasks rules, url, and --item-repo/--mark refused (FR-003, FR-004, FR-005, NR-002)"
 
 # --- FR-007 / NR-003: author trust ----------------------------------------------------------------------------------
 head_ "GitHub Project board: --item-trust (FR-007, NR-003)"
@@ -198,10 +200,10 @@ gb_cfg '| .orchestrate.trusted_associations = ["OWNER","NONE"]'
 gb_tr "NONE can never be configured as trusted (FR-007)" BC-41 1 "NONE"
 gb_cfg
 t_fr007() { gb_tr "NONE untrusted" BC-44 3 "untrusted"; }
-gb_mut "the author association check skipped (NR-003)" 's/^  ghb_assoc_ok "\$a" || {/  true || {/' board-github.sh t_fr007
+mut_run hooks/board-github.sh "the author association check skipped (NR-003)" gb_mut "the author association check skipped (NR-003)" 's/^  ghb_assoc_ok "\$a" || {/  true || {/' board-github.sh t_fr007
 t_fr007b() { gb_tr "outside editor untrusted" BC-45 3 "last edited by"; }
-gb_mut "the editor check skipped (FR-007)" 's/^  \[ -n "\$ed" \] && \[ "\$ed" != "\$au" \] || { echo trusted/  { echo trusted/' board-github.sh t_fr007b
-[ "$x_fail" -eq 0 ] && ok "--item-trust: the author's association in the trusted set, an editor other than the author a collaborator (404 → untrusted, other errors refuse), NONE never configurable; 2 mutations caught (FR-007, NR-003)"
+mut_run hooks/board-github.sh "the editor check skipped (FR-007)" gb_mut "the editor check skipped (FR-007)" 's/^  \[ -n "\$ed" \] && \[ "\$ed" != "\$au" \] || { echo trusted/  { echo trusted/' board-github.sh t_fr007b
+[ "$x_fail" -eq 0 ] && ok "--item-trust: the author's association in the trusted set, an editor other than the author a collaborator (404 → untrusted, other errors refuse), NONE never configurable (FR-007, NR-003)"
 
 # --- FR-003: one delimiter for both sources ---------------------------------------------------------------------------
 head_ "status-board --as-untrusted: a body cannot end the block early (FR-003, NR-002)"
@@ -231,7 +233,7 @@ t_fr008t() { # on a throwaway copy: a surviving mutant really writes the forged 
   (cd "$c" && bash "${GB_SB:-$gb_sb}" --add "Fix the cart again" --body-file "$gb_t/forge.md") >/dev/null 2>&1 && x_fail=1
   rm -rf "$c"
 }
-gb_mut "the tasks heading check dropped (FR-008)" 's/|| ! grep -qE "\$ITEM_HEADING" "\$BODY_FILE"/|| true/' status-board.sh t_fr008t
+mut_run hooks/status-board.sh "the tasks heading check dropped (FR-008)" gb_mut "the tasks heading check dropped (FR-008)" 's/|| ! grep -qE "\$ITEM_HEADING" "\$BODY_FILE"/|| true/' status-board.sh t_fr008t
 : > "$gb_log"
 gb_ok "github --add --rfc prints the new issue's id (FR-008)" BC-50 --add "Export invoices" --rfc
 { grep -qF 'issue create -R acme/app --title Export invoices --body-file' "$gb_log" && grep -qE '^issue edit 50 -R acme/app --body-file ' "$gb_log" \
@@ -253,7 +255,7 @@ gtk --add "Second item" --rfc >/dev/null 2>&1
 gb_ids="$(gtk --list todo 2>&1)"; [ "$gb_ids" = $'TK-1\nTK-2' ] || { bad "tasks --list todo prints the column's ids (FR-001) — got: $gb_ids"; x_fail=1; }
 [ "$gb_ids" = "$(gtk --detailed 2>/dev/null | grep -oE 'TK-[0-9]+' | sort -u)" ] || { bad "tasks --list todo equals the ids --detailed shows (FR-001, SC-003)"; x_fail=1; }
 gtk --list review >/dev/null 2>&1 && { bad "tasks --list review must refuse: a tasks board has no review column (FR-001)"; x_fail=1; }
-[ "$x_fail" -eq 0 ] && ok "--add: --rfc and --body-file exclusive, a forged heading refused on tasks, the description appended; on github one create, the rfc: edit only to that issue, item-add and Status Todo, a later failure names the issue, a misconfigured board refuses before writing; 1 mutation caught (FR-008)"
+[ "$x_fail" -eq 0 ] && ok "--add: --rfc and --body-file exclusive, a forged heading refused on tasks, the description appended; on github one create, the rfc: edit only to that issue, item-add and Status Todo, a later failure names the issue, a misconfigured board refuses before writing (FR-008)"
 
 # --- FR-010: --set-status moves the card, then one comment ------------------------------------------------------------
 head_ "status-board --set-status: Status, then one comment; a missing option or scope refuses (FR-010, NR-004)"
@@ -284,8 +286,8 @@ t_nr004() {
   grep -qF 'api graphql' "$gb_log" || { bad "the read modes made no gh call at all — the fixture is broken"; x_fail=1; }
 }
 t_nr004
-gb_mut "a read mode that comments (NR-004)" 's/^ghb_url() { gh_issue_q "\$1"; /ghb_url() { gh_issue_q "$1"; "$GH" issue comment x --body y >\/dev\/null; /' board-github.sh t_nr004
-[ "$x_fail" -eq 0 ] && ok "after every read mode (--list, --item, --item-raw, --item-kind, --item-rfc, --item-url, --item-trust, --detect, --check) the gh log holds no create, edit, comment, item-add or item-edit; 1 mutation caught (NR-004)"
+mut_run hooks/board-github.sh "a read mode that comments (NR-004)" gb_mut "a read mode that comments (NR-004)" 's/^ghb_url() { gh_issue_q "\$1"; /ghb_url() { gh_issue_q "$1"; "$GH" issue comment x --body y >\/dev\/null; /' board-github.sh t_nr004
+[ "$x_fail" -eq 0 ] && ok "after every read mode (--list, --item, --item-raw, --item-kind, --item-rfc, --item-url, --item-trust, --detect, --check) the gh log holds no create, edit, comment, item-add or item-edit (NR-004)"
 
 # --- FR-006 / FR-007 / NR-003: registration, born blocked -----------------------------------------------------------
 head_ "ledger.sh register on a github board: the kind and url recorded; an untrusted author's entry is born blocked (FR-006, FR-007, NR-003)"
@@ -305,13 +307,13 @@ t_fr007r() {
     || { bad "an untrusted author's entry is born blocked human:intake with the reason as its question (FR-007, NR-003)"; x_fail=1; }
 }
 t_fr007r
-gb_mut "init's born-blocked clause dropped (FR-007)" 's/blocked_on: (if \$qp == "" then null else {kind: "human:intake"/blocked_on: (if true then null else {kind: "human:intake"/' ledger.sh t_fr007r
+mut_run hooks/ledger.sh "init's born-blocked clause dropped (FR-007)" gb_mut "init's born-blocked clause dropped (FR-007)" 's/blocked_on: (if \$qp == "" then null else {kind: "human:intake"/blocked_on: (if true then null else {kind: "human:intake"/' ledger.sh t_fr007r
 t_fr007r   # again with the real code: the mutant left BC-44 unblocked, and the publish case below needs it born blocked
 gb_lg register BC-48 --ref todo#BC-48 >/dev/null 2>&1 && { bad "a trust read that fails must refuse the registration (FR-009)"; x_fail=1; }
 [ -f "$gb_ld/BC-48.json" ] && { bad "a refused registration must leave no entry (FR-007)"; x_fail=1; }
 chmod a-w "$gb_ld"; gb_lg register BC-45 --ref todo#BC-45 >/dev/null 2>&1; chmod u+w "$gb_ld"
 [ -f "$gb_ld/BC-45.json" ] && { bad "an untrusted author on a ledger that cannot be written leaves no entry (FR-007)"; x_fail=1; }
-[ "$x_fail" -eq 0 ] && ok "register on a github board: kind github-project, the issue url, the item kind and the --item-raw hash; an untrusted author's entry born blocked human:intake with the reason; a failed trust read or an unwritable ledger leaves no entry; 1 mutation caught (FR-006, FR-007, NR-003)"
+[ "$x_fail" -eq 0 ] && ok "register on a github board: kind github-project, the issue url, the item kind and the --item-raw hash; an untrusted author's entry born blocked human:intake with the reason; a failed trust read or an unwritable ledger leaves no entry (FR-006, FR-007, NR-003)"
 
 # --- FR-010: publish moves the card; intake waits; tasks-repo unchanged ----------------------------------------------
 head_ "ledger.sh publish on a github board: the state key, one move and one comment, nothing for an intake block (FR-010)"
@@ -374,10 +376,15 @@ t_nr004s() { # every status-board allow pattern from setup, checked against a --
   done < <(grep -oE 'Bash\(\$h/status-board\.sh[^)]*\)' "$f")
 }
 t_nr004s
-gb_md="$(mktemp -d)"; sed 's|"Bash($h/status-board.sh --init)"|"Bash($h/status-board.sh --init)" "Bash($h/status-board.sh --set-status:*)"|' "$REPO/hooks/hefesto-setup.sh" > "$gb_md/s.sh"
-gb_red="$(x_fail=0; t_nr004s "$gb_md/s.sh" >/dev/null 2>&1; echo "$x_fail")"; [ "$gb_red" = 1 ] || { bad "mutant survived: an allow rule for --set-status added to setup"; x_fail=1; }
-cmp -s "$REPO/hooks/hefesto-setup.sh" "$gb_md/s.sh" && { bad "the allow-set mutant did not apply"; x_fail=1; }; rm -rf "$gb_md"
-[ "$x_fail" -eq 0 ] && ok "no allow rule in hefesto-setup.sh admits status-board.sh --set-status (its one caller is ledger.sh publish); 1 mutation caught (NR-004)"
+if mut_begin hooks/hefesto-setup.sh "an allow rule for --set-status added to setup (NR-004)"; then
+  gb_md="$(mktemp -d)"; sed 's|"Bash($h/status-board.sh --init)"|"Bash($h/status-board.sh --init)" "Bash($h/status-board.sh --set-status:*)"|' "$REPO/hooks/hefesto-setup.sh" > "$gb_md/s.sh"
+  if cmp -s "$REPO/hooks/hefesto-setup.sh" "$gb_md/s.sh"; then bad "the allow-set mutant did not apply"
+  else
+    # the block closed inside the subshell: t_nr004s's own bad calls are its red, not this block's verdict (D13)
+    gb_red="$(mut_close_here; x_fail=0; t_nr004s "$gb_md/s.sh" >/dev/null 2>&1; echo "$x_fail")"; [ "$gb_red" = 1 ] || bad "mutant survived: an allow rule for --set-status added to setup"
+  fi
+  rm -rf "$gb_md"; mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "no allow rule in hefesto-setup.sh admits status-board.sh --set-status (its one caller is ledger.sh publish) (NR-004)"
 # exhaustive-review/FR-022 (HEF-58): the lanes' allow set runs the review round's recipe helper without a dialog in a
 # --strict lane — beside speckit-helper.sh:*, which already covers code-review-check
 gb_allow="$(grep -oE 'Bash\(\$h/[a-z-]+\.sh:\*\)' "$REPO/hooks/hefesto-setup.sh")"
@@ -393,7 +400,7 @@ gb_ok "--list matches the repo case-insensitively (FR-001, NR-001)" $'BC-41\nBC-
 echo 51 > "$gb_fx/next"
 gb_ok "--add accepts the issue URL GitHub prints in its own case (FR-008)" BC-51 --add "Export receipts" --rfc
 t_case() { gb_cfg '| .repo = "Acme/App"'; gb_ok "case" $'BC-41\nBC-42\nBC-43' --list todo; gb_cfg; }
-gb_mut "the case-insensitive repo match dropped (NR-001)" 's/(.content.repository.nameWithOwner | ascii_downcase) == ($r | ascii_downcase)/.content.repository.nameWithOwner == $r/' board-github.sh t_case
+mut_run hooks/board-github.sh "the case-insensitive repo match dropped (NR-001)" gb_mut "the case-insensitive repo match dropped (NR-001)" 's/(.content.repository.nameWithOwner | ascii_downcase) == ($r | ascii_downcase)/.content.repository.nameWithOwner == $r/' board-github.sh t_case
 gb_cfg; : > "$gb_fx/create.badurl"; echo 52 > "$gb_fx/next"
 gb_no "an issue created but answered with another repo's URL is named intact, not stranded silently (FR-008)" "https://github.com/acme/other/issues/52 exists but is not on the board" --add "Export credit notes" --rfc
 rm -f "$gb_fx/create.badurl"
@@ -413,7 +420,7 @@ gb_no "an answer that is no URL is shown filtered and named as such, never as a 
 grep -qF 'exists but is not on the board' "$gb_t/err" && { bad "a non-URL answer must not be called an issue that exists (review round 2): $(cat "$gb_t/err")"; x_fail=1; }
 rm -f "$gb_fx/create.text"
 t_check() { gb_cfg '| .columns.doing = "In progress"'; gb --check >/dev/null 2>&1 && x_fail=1; gb_cfg; }
-gb_mut "--check without the column map check (FR-011)" 's/^  \[ "\$MODE" = check \] || return 0$/  return 0/' board-github.sh t_check
+mut_run hooks/board-github.sh "--check without the column map check (FR-011)" gb_mut "--check without the column map check (FR-011)" 's/^  \[ "\$MODE" = check \] || return 0$/  return 0/' board-github.sh t_check
 gb_cfg '| del(.repo) | del(.id_prefix)'; gb_o="$(gb --check 2>&1)"
 grep -qF '[warn]' <<<"$gb_o" && grep -qF 'repo' <<<"$gb_o" || { bad "--check on a status-only github board warns it cannot serve the lanes (FR-012): $gb_o"; x_fail=1; }
 gb_cfg; : > "$gb_t/out"
@@ -422,7 +429,7 @@ gb --item BC-77 > "$gb_t/out" 2>/dev/null && { bad "--item on a missing issue mu
 gb_no "a zero-padded id is not a second name for an issue (FR-002)" "not an item of this board" --item-raw BC-041
 gb_issue 53 "Deleted author" 'x' NONE ""
 gb_tr "a deleted author is named as deleted (FR-007)" BC-53 3 "author (deleted) is NONE"
-[ "$x_fail" -eq 0 ] && ok "a repo named in another case lists and adds; an issue answered with an unexpected URL is named; --check refuses a column the Project lacks and passes a good map; a failed --item prints nothing; BC-041 is not issue 41; a deleted author is named; 2 mutations caught (code review 2026-11-04)"
+[ "$x_fail" -eq 0 ] && ok "a repo named in another case lists and adds; an issue answered with an unexpected URL is named; --check refuses a column the Project lacks and passes a good map; a failed --item prints nothing; BC-041 is not issue 41; a deleted author is named (code review 2026-11-04)"
 
 # --- FR-008 / FR-011: the command text ---------------------------------------------------------------------------------
 head_ "The orchestrator and /hefesto:hef.ship text: a GitHub Project is a lane board (FR-008, FR-011)"

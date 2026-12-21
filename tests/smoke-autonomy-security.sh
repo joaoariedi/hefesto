@@ -359,104 +359,120 @@ au_guard deployer "$(printf 'journalctl -u api -n 200\nid')" noallow   # try_gra
 # helpers (part 21's au_mut: a portable `sed prog file > copy`, refused when it did not apply), turns a named row red ---
 # autonomy-policy/FR-005 autonomy-policy/FR-006 autonomy-policy/FR-011
 head_ "Autonomy security: Phase B mutations — the charset, the * refusal, per-verb options, the test grammar, ssh and curl hosts, the whole-command match, secret reads, read_paths, excluded and the ssh exception's host check, whole-token branches (HEF-61, SC-007)"
-au_fail=0; au_mc=0; AU_LG=""
+au_fail=0; AU_LG=""
 au_mrow() { AU_LG=""; au_n=$((au_n + 1)); au_draft "OP-$((200 + au_n))" --to deployer --commands "$1" && AU_MA="$AU_AID"; }   # → AU_MA, AU_S
-au_bmut() { # au_bmut <sed program> <command> <what> — the real ledger refuses the command's scope; the mutant must let it through
-  au_mrow "$2" || return 0
-  [ -z "$(au_passes "autonomy classify approve $AU_MA")" ] || { bad "control: the real ledger must refuse the scope '$2' (autonomy-policy/FR-005)"; au_fail=1; }
+# suite-tiers: a row is the control (au_bctl, a behaviour check, outside any block) then its mutant (au_bmut, inside a
+# registered block) — the behaviour tier keeps every control and skips every mutant (D11)
+au_bctl() { # au_bctl <command> — drafts the command's scope (→ AU_MA, AU_BCMD); the real ledger must refuse it
+  AU_MA="" AU_BCMD=""; au_mrow "$1" || return 0; AU_BCMD="$1"
+  [ -z "$(au_passes "autonomy classify approve $AU_MA")" ] || { bad "control: the real ledger must refuse the scope '$1' (autonomy-policy/FR-005)"; au_fail=1; }
+}
+au_bmut() { # au_bmut <sed program> <command> <what> — on the scope au_bctl drafted for <command>, the mutant must let it through
+  [ -n "$AU_MA" ] && [ "$AU_BCMD" = "$2" ] || { mut_not_applied "no scope drafted by au_bctl for '$2'"; return 0; }
   au_mut ledger-autonomy-cmds.sh "$1"
   au_kill "$(au_passes "autonomy classify approve $AU_MA")" "$3"
   AU_LG=""
 }
+mut_helper au_bmut
 au_gdec() { # au_gdec <lane> '<command>' → lane-guard.sh's permissionDecision (or none)
   jq -nc --arg c "$2" --arg s "sid-au-$1-0001" --arg d "$AU_W" '{tool_name: "Bash", tool_input: {command: $c}, session_id: $s, cwd: $d}' \
     | bash "$REPO/hooks/lane-guard.sh" 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision // "none"' 2>/dev/null
 }
-au_bmut '/^au_words_plain()/,/^}/s/^    if \[\[ "\$w" =~ \$AU_WORD_RE \]\]; then :$/    if true; then :/' 'cat /var/log/app/"x.log"' "the charset removed, yet a quoted path under read_paths was still refused (FR-005)"
-au_bmut "s/^AU_WORD_RE='\^\[A-Za-z0-9_/AU_WORD_RE='^[*A-Za-z0-9_/" 'journalctl -u *' "a * admitted by the charset, yet journalctl -u * was still refused (FR-011)"
+au_bctl 'cat /var/log/app/"x.log"'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the charset removed" au_bmut '/^au_words_plain()/,/^}/s/^    if \[\[ "\$w" =~ \$AU_WORD_RE \]\]; then :$/    if true; then :/' 'cat /var/log/app/"x.log"' "the charset removed, yet a quoted path under read_paths was still refused (FR-005)"
+au_bctl 'journalctl -u *'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: a * admitted by the charset" au_bmut "s/^AU_WORD_RE='\^\[A-Za-z0-9_/AU_WORD_RE='^[*A-Za-z0-9_/" 'journalctl -u *' "a * admitted by the charset, yet journalctl -u * was still refused (FR-011)"
 # the * refusal at run time: under the mutant, the orchestrator's approval of 'journalctl -u *' lets an extra option run
 au_mrow 'journalctl -u *'; au_a9="$AU_MA"; au_s9="$AU_S"
-au_mut ledger-autonomy-cmds.sh "s/^AU_WORD_RE='\^\[A-Za-z0-9_/AU_WORD_RE='^[*A-Za-z0-9_/"
-if au_lg approve "$au_a9" --sha "$au_s9" --to deployer --title readlogs --by orchestrator >/dev/null 2>&1; then
-  AU_LG=""; au_take "$au_a9" deployer
-  au_kill "$([ "$(au_gdec deployer 'journalctl -u api --vacuum-size=1')" = allow ] && echo caught)" "the * admitted, yet 'journalctl -u api --vacuum-size=1' still fell through to the ask under the approved 'journalctl -u *' (FR-011)"
-else au_kill "" "the * admitted, yet the mutant still refused to approve 'journalctl -u *' (FR-011)"; fi
-AU_LG=""; rm -f "$AU_ST/$au_a9.json"   # the mutant's approval: never left for a later row to run under
-au_bmut '/^au_walk()/,/^}/s/^    case "\$spec" in \*" \$w "\*) continue ;; esac/    case "$spec" in *) continue ;; esac/' 'journalctl --vacuum-size=1' "per-verb options removed, yet journalctl --vacuum-size=1 was still refused (FR-005)"
-au_bmut 's/"yarn test") \[ \$# -eq 2 \]; return ;;/"yarn test") return 0 ;;/' 'make test deploy-prod' "the make grammar removed, yet make test deploy-prod was still refused (FR-006)"
+if mut_begin hooks/ledger-autonomy-cmds.sh "a * admitted: the run-time grant via lane-guard"; then
+  au_mut ledger-autonomy-cmds.sh "s/^AU_WORD_RE='\^\[A-Za-z0-9_/AU_WORD_RE='^[*A-Za-z0-9_/"
+  if au_lg approve "$au_a9" --sha "$au_s9" --to deployer --title readlogs --by orchestrator >/dev/null 2>&1; then
+    AU_LG=""; au_take "$au_a9" deployer
+    au_kill "$([ "$(au_gdec deployer 'journalctl -u api --vacuum-size=1')" = allow ] && echo caught)" "the * admitted, yet 'journalctl -u api --vacuum-size=1' still fell through to the ask under the approved 'journalctl -u *' (FR-011)"
+  else au_kill "" "the * admitted, yet the mutant still refused to approve 'journalctl -u *' (FR-011)"; fi
+  AU_LG=""; rm -f "$AU_ST/$au_a9.json"   # the mutant's approval: never left for a later row to run under
+  mut_end; fi
+au_bctl 'journalctl --vacuum-size=1'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: per-verb options removed" au_bmut '/^au_walk()/,/^}/s/^    case "\$spec" in \*" \$w "\*) continue ;; esac/    case "$spec" in *) continue ;; esac/' 'journalctl --vacuum-size=1' "per-verb options removed, yet journalctl --vacuum-size=1 was still refused (FR-005)"
+au_bctl 'make test deploy-prod'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the make grammar removed" au_bmut 's/"yarn test") \[ \$# -eq 2 \]; return ;;/"yarn test") return 0 ;;/' 'make test deploy-prod' "the make grammar removed, yet make test deploy-prod was still refused (FR-006)"
 # verify review F6: each option value type and the no-argument rule
-au_bmut 's/^    N) \[\[ "\$2" =~ \^\[0-9\]+\$ \]\] ;;$/    N) true ;;/' 'journalctl -n abc' "the digits type removed, yet journalctl -n abc was still refused (FR-005)"
-au_bmut 's/^    \*) \[ -n "\$2" \] && case "|\$1|" in .*$/    *) true ;;/' 'journalctl -o cat' "the one-of type removed, yet journalctl -o cat was still refused (FR-005)"
-au_bmut 's/^    v) \[ -n "\$2" \] && case "\$2" in .*$/    v) true ;;/' 'journalctl -u --vacuum-size=1' "the value type removed, yet an option as -u's value was still refused (FR-005)"
-au_bmut 's/^    none) \[ "\${#AU_POS\[@\]}" -eq 0 \] ;;$/    none) true ;;/' 'journalctl api' "the no-argument rule removed, yet journalctl api was still refused (FR-005)"
-au_bmut 's/^    "go test") shift 2; au_walk .*$/    "go test") return 0 ;;/' 'go test -count=x ./...' "the go test grammar removed, yet go test -count=x was still refused (FR-006)"
-au_bmut 's/^  \[ "\${1:-}" = pytest \] || return 1; shift; au_walk .*$/  [ "${1:-}" = pytest ]; return/' 'pytest -p evil tests/' "the pytest grammar removed, yet pytest -p evil was still refused (FR-006)"
-au_bmut 's/ && \[ "\${#AU_POS\[@\]}" -eq 1 \] && au_value_ok p "\${AU_POS\[0\]}"; return ;;/; return ;;/' 'ansible-playbook --check site.yml other.yml' "the one-playbook rule removed, yet two playbooks were still refused (FR-006)"
-au_bmut '/^au_ssh_host_ok()/,/^}/s/"\${h##\*@}"/"${h%%@*}"/' 'ssh app1@evil df -h' "ssh's host taken before the @, yet ssh app1@evil was still refused (FR-005)"
-au_bmut '/^au_url_ok()/,/^}/s/^  au_in "\${BASH_REMATCH\[1\]}" hosts "\$2"$/  true/' 'curl -I http://evil.example/' "curl's host check removed, yet an ungranted URL host was still refused (FR-005)"
-au_bmut 's/exact_ok and \. == \$c)/exact_ok and ($c | endswith(.)))/' 'ssh app1 make deploy-dev' "the granted match no longer whole (a suffix), yet make deploy-dev behind ssh was still refused (FR-005, A5.1)"
-au_bmut 's/exact_ok and \. == \$c)/exact_ok and ($c | startswith(.)))/' 'make deploy-dev extra' "the granted match no longer whole (a prefix), yet make deploy-dev extra was still refused (FR-005, A5.1)"
-au_bmut 's/au_secret_resource "\$a" && return 1/false \&\& return 1/' 'kubectl get secrets' "the secret-resource refusal removed, yet kubectl get secrets was still refused (FR-005)"
-au_bmut "/^au_secret_resource()/,/^}/s/tr '\[:upper:\]' '\[:lower:\]' | //" 'kubectl get Secrets' "the secret match made case-sensitive, yet kubectl get Secrets was still refused (FR-005)"
-au_bmut 's/^    format) au_has --format "\$@" ;;/    format) true ;;/' 'docker inspect api' "docker inspect's required --format removed, yet an unrestricted docker inspect was still refused (FR-005)"
-au_bmut '/^au_cat_path_ok()/,/^}/s/^  case "\$f" in \.env\*|\*\.key|\*\.pem|id_\*|credentials\*|secrets\*) return 1 ;; esac$/  :/' 'cat /var/log/app/id_rsa' "the secret file names removed, yet cat of an id_rsa under read_paths was still refused (FR-005)"
-au_bmut 's|\[ "\${p#"\$pre"/}" != "\$p" \]|[ "${p#"$pre"}" != "$p" ]|' 'cat /var/log/appx/y' "the read_paths prefix no longer whole-component, yet /var/log/appx was still refused (FR-005)"
-au_bmut 's#^  case "\$p/" in \*//\*|\*/\./\*|\*/\.\./\*) return 1 ;; esac#  :#' 'cat /var/log/app/../../etc/passwd' "the . .. // component refusal removed, yet a .. path was still refused (FR-005)"
+au_bctl 'journalctl -n abc'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the digits type removed" au_bmut 's/^    N) \[\[ "\$2" =~ \^\[0-9\]+\$ \]\] ;;$/    N) true ;;/' 'journalctl -n abc' "the digits type removed, yet journalctl -n abc was still refused (FR-005)"
+au_bctl 'journalctl -o cat'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the one-of type removed" au_bmut 's/^    \*) \[ -n "\$2" \] && case "|\$1|" in .*$/    *) true ;;/' 'journalctl -o cat' "the one-of type removed, yet journalctl -o cat was still refused (FR-005)"
+au_bctl 'journalctl -u --vacuum-size=1'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the value type removed" au_bmut 's/^    v) \[ -n "\$2" \] && case "\$2" in .*$/    v) true ;;/' 'journalctl -u --vacuum-size=1' "the value type removed, yet an option as -u's value was still refused (FR-005)"
+au_bctl 'journalctl api'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the no-argument rule removed" au_bmut 's/^    none) \[ "\${#AU_POS\[@\]}" -eq 0 \] ;;$/    none) true ;;/' 'journalctl api' "the no-argument rule removed, yet journalctl api was still refused (FR-005)"
+au_bctl 'go test -count=x ./...'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the go test grammar removed" au_bmut 's/^    "go test") shift 2; au_walk .*$/    "go test") return 0 ;;/' 'go test -count=x ./...' "the go test grammar removed, yet go test -count=x was still refused (FR-006)"
+au_bctl 'pytest -p evil tests/'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the pytest grammar removed" au_bmut 's/^  \[ "\${1:-}" = pytest \] || return 1; shift; au_walk .*$/  [ "${1:-}" = pytest ]; return/' 'pytest -p evil tests/' "the pytest grammar removed, yet pytest -p evil was still refused (FR-006)"
+au_bctl 'ansible-playbook --check site.yml other.yml'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the one-playbook rule removed" au_bmut 's/ && \[ "\${#AU_POS\[@\]}" -eq 1 \] && au_value_ok p "\${AU_POS\[0\]}"; return ;;/; return ;;/' 'ansible-playbook --check site.yml other.yml' "the one-playbook rule removed, yet two playbooks were still refused (FR-006)"
+au_bctl 'ssh app1@evil df -h'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: ssh's host taken before the @" au_bmut '/^au_ssh_host_ok()/,/^}/s/"\${h##\*@}"/"${h%%@*}"/' 'ssh app1@evil df -h' "ssh's host taken before the @, yet ssh app1@evil was still refused (FR-005)"
+au_bctl 'curl -I http://evil.example/'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: curl's host check removed" au_bmut '/^au_url_ok()/,/^}/s/^  au_in "\${BASH_REMATCH\[1\]}" hosts "\$2"$/  true/' 'curl -I http://evil.example/' "curl's host check removed, yet an ungranted URL host was still refused (FR-005)"
+au_bctl 'ssh app1 make deploy-dev'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the granted match as a suffix" au_bmut 's/exact_ok and \. == \$c)/exact_ok and ($c | endswith(.)))/' 'ssh app1 make deploy-dev' "the granted match no longer whole (a suffix), yet make deploy-dev behind ssh was still refused (FR-005, A5.1)"
+au_bctl 'make deploy-dev extra'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the granted match as a prefix" au_bmut 's/exact_ok and \. == \$c)/exact_ok and ($c | startswith(.)))/' 'make deploy-dev extra' "the granted match no longer whole (a prefix), yet make deploy-dev extra was still refused (FR-005, A5.1)"
+au_bctl 'kubectl get secrets'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the secret-resource refusal removed" au_bmut 's/au_secret_resource "\$a" && return 1/false \&\& return 1/' 'kubectl get secrets' "the secret-resource refusal removed, yet kubectl get secrets was still refused (FR-005)"
+au_bctl 'kubectl get Secrets'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the secret match case-sensitive" au_bmut "/^au_secret_resource()/,/^}/s/tr '\[:upper:\]' '\[:lower:\]' | //" 'kubectl get Secrets' "the secret match made case-sensitive, yet kubectl get Secrets was still refused (FR-005)"
+au_bctl 'docker inspect api'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: docker inspect's --format removed" au_bmut 's/^    format) au_has --format "\$@" ;;/    format) true ;;/' 'docker inspect api' "docker inspect's required --format removed, yet an unrestricted docker inspect was still refused (FR-005)"
+au_bctl 'cat /var/log/app/id_rsa'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the secret file names removed" au_bmut '/^au_cat_path_ok()/,/^}/s/^  case "\$f" in \.env\*|\*\.key|\*\.pem|id_\*|credentials\*|secrets\*) return 1 ;; esac$/  :/' 'cat /var/log/app/id_rsa' "the secret file names removed, yet cat of an id_rsa under read_paths was still refused (FR-005)"
+au_bctl 'cat /var/log/appx/y'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the read_paths prefix not whole-component" au_bmut 's|\[ "\${p#"\$pre"/}" != "\$p" \]|[ "${p#"$pre"}" != "$p" ]|' 'cat /var/log/appx/y' "the read_paths prefix no longer whole-component, yet /var/log/appx was still refused (FR-005)"
+au_bctl 'cat /var/log/app/../../etc/passwd'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the . .. // refusal removed" au_bmut 's#^  case "\$p/" in \*//\*|\*/\./\*|\*/\.\./\*) return 1 ;; esac#  :#' 'cat /var/log/app/../../etc/passwd' "the . .. // component refusal removed, yet a .. path was still refused (FR-005)"
 au_mrow 'make deploy-dev refs/heads/stg'   # not a push: a push with a : refspec is outside the push grammar (kind 3) by itself
 [ -z "$(au_unnamed "autonomy classify approve $AU_MA" 'kind 3')" ] || { bad "control: refs/heads/stg names the environment stg — kind 3 (autonomy-policy/FR-005)"; au_fail=1; }
-au_mut ledger-autonomy-cmds.sh '/^au_token_guarded()/,/^}/s/IFS=\/ read -r -a parts/IFS= read -r -a parts/'
-au_kill "$(au_unnamed "autonomy classify approve $AU_MA" 'kind 3')" "the /-separated parts no longer matched, yet refs/heads/stg still named a guarded branch (kind 3) (FR-005)"
-AU_LG=""
+if mut_begin hooks/ledger-autonomy-cmds.sh "the /-separated parts not matched"; then
+  au_mut ledger-autonomy-cmds.sh '/^au_token_guarded()/,/^}/s/IFS=\/ read -r -a parts/IFS= read -r -a parts/'
+  au_kill "$(au_unnamed "autonomy classify approve $AU_MA" 'kind 3')" "the /-separated parts no longer matched, yet refs/heads/stg still named a guarded branch (kind 3) (FR-005)"
+  AU_LG=""; mut_end; fi
 au_mrow 'make deploy-dev'
 [ -n "$(au_passes "autonomy classify approve $AU_MA")" ] || { bad "control: make deploy-dev is a granted reversible pattern — delegable (autonomy-policy/FR-005)"; au_fail=1; }
-au_mut ledger-autonomy-cmds.sh '/^au_token_guarded()/,/^}/s/\[ "\$part" = "\$n" \] && return 0/[ "${part%"$n"}" != "$part" ] \&\& return 0/'
-au_kill "$(au_passes "autonomy classify approve $AU_MA" >/dev/null || echo caught)" "branches matched as a suffix, not a whole token, yet make deploy-dev was still delegable (FR-005)"
-AU_LG=""
+if mut_begin hooks/ledger-autonomy-cmds.sh "branches matched as a suffix"; then
+  au_mut ledger-autonomy-cmds.sh '/^au_token_guarded()/,/^}/s/\[ "\$part" = "\$n" \] && return 0/[ "${part%"$n"}" != "$part" ] \&\& return 0/'
+  au_kill "$(au_passes "autonomy classify approve $AU_MA" >/dev/null || echo caught)" "branches matched as a suffix, not a whole token, yet make deploy-dev was still delegable (FR-005)"
+  AU_LG=""; mut_end; fi
 # excluded, and the host check in its ssh exception — with ssh and docker excluded from the repo's sandbox
 printf '{"sandbox": {"excludedCommands": ["ssh *", "docker *"]}}\n' > "$AU_W/.claude/settings.json"; au_grant
-au_bmut 's/^  { au_in "\${w\[0\]}" excluded "\$2" || .*$/  false/' 'docker ps' "the excluded check removed, yet docker ps (excluded) was still refused (FR-005)"
-au_bmut '/^au_ssh_host_ok()/,/^}/s/^  au_in "\${h##\*@}" hosts "\$2"$/  true/' 'ssh app2 df -h' "the ssh exception's host check removed, yet ssh to an ungranted host was still refused (FR-005)"
+au_bctl 'docker ps'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the excluded check removed" au_bmut 's/^  { au_in "\${w\[0\]}" excluded "\$2" || .*$/  false/' 'docker ps' "the excluded check removed, yet docker ps (excluded) was still refused (FR-005)"
+au_bctl 'ssh app2 df -h'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: the ssh exception's host check removed" au_bmut '/^au_ssh_host_ok()/,/^}/s/^  au_in "\${h##\*@}" hosts "\$2"$/  true/' 'ssh app2 df -h' "the ssh exception's host check removed, yet ssh to an ungranted host was still refused (FR-005)"
 # shellcheck disable=SC2034  # AU_LG is read by part 21's au_lg (sourced): empty means the real ledger again
 rm -f "$AU_W/.claude/settings.json"; AU_LG=""; au_grant; rm -rf -- "${au_md:?}"
-[ "$au_fail" -eq 0 ] && ok "Phase B: $au_mc mutations caught — the charset, a * in it (also at run time), per-verb options, the make grammar, the digits, one-of and value types, the no-argument rule, the go test, pytest and one-playbook grammars, ssh's host after the @, curl's host, the anchored reversible match, the secret resource and its case-insensitivity, docker inspect's --format, secret file names, the whole-component read_paths prefix, . .. //, /-parts and whole-token branches, excluded and the ssh exception's host check (autonomy-policy/FR-005 FR-006 FR-011, SC-007)"
+[ "$au_fail" -eq 0 ] && ok "Phase B controls: the real ledger refuses every mutated row's scope (the charset, a *, per-verb options, the make grammar, the digits, one-of and value types, the no-argument rule, the go test, pytest and one-playbook grammars, ssh's host after the @, curl's host, the anchored reversible match, the secret resource and its case-insensitivity, docker inspect's --format, secret file names, the whole-component read_paths prefix, . .. //, excluded and the ssh exception's host check); refs/heads/stg is kind 3 and make deploy-dev delegable (autonomy-policy/FR-005 FR-006 FR-011, SC-007)"
 
 # --- Phase B mutations, answer (tasks.md T017/T019, SC-007): the answer source restrictions and the tag rule. Each entry
 # is one the real ledger refuses to delegate (the control); the mutant, with one guard removed, delegates it ------------
 # autonomy-policy/FR-007
 head_ "Autonomy security: answer mutations — the block kind, plan-review, the planner's phase, an open round, a missing spec.md, the question file's folder, the 32 KB cap, one tag per line, a known value, any non-none tag winning (HEF-61, SC-007)"
-au_fail=0; au_mc=0; AU_LG=""
-au_amut() { # au_amut <id> <sed program on ledger-autonomy.sh> <what>
+au_fail=0; AU_LG=""
+# suite-tiers: the control (au_actl, a behaviour check) runs outside any block, its mutant (au_amut) inside one (D11)
+au_actl() { # au_actl <id> — the real ledger refuses to delegate the answer on <id>
   [ -z "$(au_passes "autonomy classify answer $1")" ] || { bad "control: the real ledger must refuse to delegate the answer on $1 (autonomy-policy/FR-007)"; au_fail=1; }
+}
+au_amut() { # au_amut <id> <sed program on ledger-autonomy.sh> <what> — the mutant must delegate the answer on <id>
   au_mut ledger-autonomy.sh "$2"
   au_kill "$(au_passes "autonomy classify answer $1")" "$3"
   AU_LG=""
 }
+mut_helper au_amut
 au_spec HEF-180 "$AU_NONE"; au_qentry HEF-180 human:plan-review "$AU_SD" ""
-au_amut HEF-180 's/^    human:plan-review) au_plan_review_kind .*$/    human:plan-review) ;;/' "the plan-review arm removed, yet a human:plan-review block was still refused (FR-007)"
+au_actl HEF-180; mut_run hooks/ledger-autonomy.sh "au_amut HEF-180: the plan-review arm removed" au_amut HEF-180 's/^    human:plan-review) au_plan_review_kind .*$/    human:plan-review) ;;/' "the plan-review arm removed, yet a human:plan-review block was still refused (FR-007)"
 au_spec HEF-181 "$AU_NONE"; au_qentry HEF-181 human:merge "$AU_SD" ""
-au_amut HEF-181 '/^au_classify_answer()/,/^}/s/^    \*) au_line "kind 4: unclassified .*human:clarify block only.*$/    *) ;;/' "the block-kind check removed, yet a human:merge block was still refused (FR-007)"
+au_actl HEF-181; mut_run hooks/ledger-autonomy.sh "au_amut HEF-181: the block-kind check removed" au_amut HEF-181 '/^au_classify_answer()/,/^}/s/^    \*) au_line "kind 4: unclassified .*human:clarify block only.*$/    *) ;;/' "the block-kind check removed, yet a human:merge block was still refused (FR-007)"
 au_spec HEF-182 "$AU_NONE"; au_qentry HEF-182 human:clarify "$AU_SD" "" implement
-au_amut HEF-182 's/^  case "\$AU_PLAN_PHASES" in .*$/  :/' "the planner's-phase check removed, yet a builder's human:clarify was still refused (FR-007)"
+au_actl HEF-182; mut_run hooks/ledger-autonomy.sh "au_amut HEF-182: the planner's-phase check removed" au_amut HEF-182 's/^  case "\$AU_PLAN_PHASES" in .*$/  :/' "the planner's-phase check removed, yet a builder's human:clarify was still refused (FR-007)"
 au_spec HEF-183 "$AU_NONE"; au_qentry HEF-183 human:clarify "$AU_SD" "" plan '.reworks = [{n: 1, consumed: false}]'
-au_amut HEF-183 's/^  ! au_open_round "\$e" || .*$/  :/' "the open-round check removed, yet an entry with an open rework round was still refused (FR-007)"
+au_actl HEF-183; mut_run hooks/ledger-autonomy.sh "au_amut HEF-183: the open-round check removed" au_amut HEF-183 's/^  ! au_open_round "\$e" || .*$/  :/' "the open-round check removed, yet an entry with an open rework round was still refused (FR-007)"
 au_spec HEF-184 - "Q1: a best-practice question {kind: none}"; au_qentry HEF-184 human:clarify "$AU_SD" "$AU_QP"
-au_amut HEF-184 's/^  \[ -f "\$sd\/spec.md" \] || .*$/  :/' "the spec.md check removed, yet a spec folder with no spec.md was still refused (FR-007)"
+au_actl HEF-184; mut_run hooks/ledger-autonomy.sh "au_amut HEF-184: the spec.md check removed" au_amut HEF-184 's/^  \[ -f "\$sd\/spec.md" \] || .*$/  :/' "the spec.md check removed, yet a spec folder with no spec.md was still refused (FR-007)"
 printf 'Q1: a question {kind: none}\n' > "$AU_LD/HEF-185.question-1.md"
 au_spec HEF-185 "$AU_NONE"; au_qentry HEF-185 human:clarify "$AU_SD" "$AU_LD/HEF-185.question-1.md"
-au_amut HEF-185 's/^  case "\$AU_RQP" in .*$/  :/' "the question file's folder check removed, yet a launcher-written question file was still refused (FR-007)"
+au_actl HEF-185; mut_run hooks/ledger-autonomy.sh "au_amut HEF-185: the question file's folder check removed" au_amut HEF-185 's/^  case "\$AU_RQP" in .*$/  :/' "the question file's folder check removed, yet a launcher-written question file was still refused (FR-007)"
 au_spec HEF-186 -; { printf '%s\n' "$AU_NONE"; head -c 33000 /dev/zero | tr '\0' x; echo; } > "$AU_SD/spec.md"; au_qentry HEF-186 human:clarify "$AU_SD" ""
-au_amut HEF-186 's/^  au_under_32k "\$AU_RSD.*$/  :/' "the 32 KB cap removed, yet a spec.md over 32 KB was still refused (FR-007)"
+au_actl HEF-186; mut_run hooks/ledger-autonomy.sh "au_amut HEF-186: the 32 KB cap removed" au_amut HEF-186 's/^  au_under_32k "\$AU_RSD.*$/  :/' "the 32 KB cap removed, yet a spec.md over 32 KB was still refused (FR-007)"
 au_spec HEF-187 "$AU_NC two tags {kind: none} {kind: none}]"; au_qentry HEF-187 human:clarify "$AU_SD" ""
-au_amut HEF-187 's/if (c != 1) {/if (c < 1) {/' "one tag per line no longer required, yet a line with two tags was still refused (FR-007, D5)"
+au_actl HEF-187; mut_run hooks/ledger-autonomy.sh "au_amut HEF-187: one tag per line not required" au_amut HEF-187 's/if (c != 1) {/if (c < 1) {/' "one tag per line no longer required, yet a line with two tags was still refused (FR-007, D5)"
 au_spec HEF-189 "$AU_NONE"$'\n'"$AU_NC a priority {kind: 2}]"; au_qentry HEF-189 human:clarify "$AU_SD" ""
-au_amut HEF-189 's/if (\$2 != "none" && first == "") first = \$2/if (0) first = $2/' "a non-none tag no longer winning, yet none plus kind 2 was still refused (FR-007, D5)"
+au_actl HEF-189; mut_run hooks/ledger-autonomy.sh "au_amut HEF-189: a non-none tag not winning" au_amut HEF-189 's/if (\$2 != "none" && first == "") first = \$2/if (0) first = $2/' "a non-none tag no longer winning, yet none plus kind 2 was still refused (FR-007, D5)"
 # the known-value rule: the mutant accepts any value — {kind: 7} then reads as a kind of its own, and the refusal no
 # longer names kind 4 (it would also echo the model-written value)
 au_spec HEF-188 "$AU_NC an unknown value {kind: 7}]"; au_qentry HEF-188 human:clarify "$AU_SD" ""
 [ -z "$(au_unnamed "autonomy classify answer HEF-188" 'kind 4: unclassified')" ] || { bad "control: {kind: 7} must be kind 4: unclassified (autonomy-policy/FR-007)"; au_fail=1; }
-au_mut ledger-autonomy.sh 's#t ~ /.(1|2|3|4|none).*/ ||#t != "" ||#'
-au_kill "$(au_unnamed "autonomy classify answer HEF-188" 'kind 4: unclassified')" "the known-value check removed, yet {kind: 7} was still kind 4: unclassified (FR-007, D5)"
+if mut_begin hooks/ledger-autonomy.sh "the known-value check removed"; then
+  au_mut ledger-autonomy.sh 's#t ~ /.(1|2|3|4|none).*/ ||#t != "" ||#'
+  au_kill "$(au_unnamed "autonomy classify answer HEF-188" 'kind 4: unclassified')" "the known-value check removed, yet {kind: 7} was still kind 4: unclassified (FR-007, D5)"
+  mut_end; fi
 # shellcheck disable=SC2034  # AU_LG is read by part 21's au_lg (sourced): empty means the real ledger again
 AU_LG=""; rm -rf -- "${au_md:?}"
-[ "$au_fail" -eq 0 ] && ok "answer: $au_mc mutations caught — the plan-review arm, the block kind, the planner's phase, an open round, a missing spec.md, the question file's folder, the 32 KB cap, one tag per line, a known tag value, a non-none tag winning (autonomy-policy/FR-007, SC-007)"
+[ "$au_fail" -eq 0 ] && ok "answer controls: the real ledger refuses to delegate each mutated row — the plan-review arm, the block kind, the planner's phase, an open round, a missing spec.md, the question file's folder, the 32 KB cap, one tag per line, a known tag value, a non-none tag winning (autonomy-policy/FR-007, SC-007)"
 

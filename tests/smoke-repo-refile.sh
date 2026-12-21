@@ -236,85 +236,127 @@ rr_docs() { # rr_docs <repo root> → one line per doc that does not name the fo
 rr_r="$(rr_docs "$REPO")"
 [ -z "$rr_r" ] || { bad "FR-012: $rr_r"; x_fail=1; }
 mkdir -p "$rr_t/docmut/docs" "$rr_t/docmut/commands"; cp "$REPO/CHANGELOG.md" "$rr_t/docmut/"; cp "$REPO/docs/hooks.md" "$REPO/docs/install.md" "$rr_t/docmut/docs/"
-sed 's/record <id> --repo <name> --reviewed-by-human/record <id> --reviewed-by-human/' "$REPO/commands/hef.orchestrate.md" > "$rr_t/docmut/commands/hef.orchestrate.md"
-grep -qF 'hef.orchestrate.md' <<<"$(rr_docs "$rr_t/docmut")" || { bad "mutation survived (FR-012): the orchestrator's re-file line dropped, yet the docs check passed"; x_fail=1; }
-[ "$x_fail" -eq 0 ] && ok "the CHANGELOG's [Unreleased] names HEF-66, hooks.md names the form and what it keeps, install.md lists --repo among record's person-only forms, the orchestrator offers the re-file when --merge-sha is refused 'not in this clone'; the dropped-line mutant is caught (ledger-repo-refile/FR-012)"
+if mut_begin commands/hef.orchestrate.md "FR-012 the orchestrator's re-file line dropped"; then
+  sed 's/record <id> --repo <name> --reviewed-by-human/record <id> --reviewed-by-human/' "$REPO/commands/hef.orchestrate.md" > "$rr_t/docmut/commands/hef.orchestrate.md"
+  grep -qF 'hef.orchestrate.md' <<<"$(rr_docs "$rr_t/docmut")" || bad "mutation survived (FR-012): the orchestrator's re-file line dropped, yet the docs check passed"
+  mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "the CHANGELOG's [Unreleased] names HEF-66, hooks.md names the form and what it keeps, install.md lists --repo among record's person-only forms, the orchestrator offers the re-file when --merge-sha is refused 'not in this clone' (ledger-repo-refile/FR-012)"
 
 # --- SC-004: each guard, mutated, flips its own outcome ----------------------------------------------------------------------
 head_ "ledger-repo-refile mutations: every guard of the re-file and each half of the reset (HEF-66 FR-011 SC-004)"
-x_fail=0
 # ledger-repo-refile/FR-011
+# suite-tiers: each mutant below is its own registered block; RR_LG is put back inside each block (D11). M12 and M15–M17
+# consume the refusal section's fixtures (X-11/X-12, X-16, X-18, X-19), so that section's fixture gates them (--fixture).
 rr_mutant() { # rr_mutant <name> <file> <sed program> → RR_LG: a ledger.sh whose <file> is mutated (a temp hooks folder)
   local d="$rr_t/mut-$1" f
   mkdir -p "$d"; for f in "$REPO"/hooks/*; do ln -sf "$f" "$d/${f##*/}"; done
   rm -f "$d/ledger.sh" "$d/$2"; cp "$REPO/hooks/ledger.sh" "$d/ledger.sh"
   sed "$3" "$REPO/hooks/$2" > "$d/$2"
-  cmp -s "$REPO/hooks/$2" "$d/$2" && { bad "refile mutation $1 did not apply"; x_fail=1; }
+  if cmp -s "$REPO/hooks/$2" "$d/$2"; then   # R0 (the race seam) is a behaviour fixture, outside any block
+    if [ -n "$MUT_OPEN" ]; then mut_not_applied "refile mutation $1: the sed matched nothing"; else bad "refile seam $1: the sed matched nothing"; x_fail=1; fi
+  fi
   RR_LG="$d/ledger.sh"
 }
 rr_mut_passes() { # rr_mut_passes <label> <ledger args…> — the mutant's own outcome: the call the real helper refuses passes
   local l="$1"; shift
-  RR_O="$(rr "$@" 2>&1)" || { bad "mutation survived ($l): the mutant still refused it — got: $(head -c 300 <<<"$RR_O")"; x_fail=1; }
+  RR_O="$(rr "$@" 2>&1)" || bad "mutation survived ($l): the mutant still refused it — got: $(head -c 300 <<<"$RR_O")"
 }
+mut_helper rr_mut_passes
 rr_lcy=ledger-lifecycle.sh
-rr_mutant M1 "$rr_lcy" '/^repo_refile()/,/^}/{/\.repos | has/d;}'
-rr_entry X-9 fleet; rr_mut_passes "M1: the repos-key check removed" record X-9 --repo nosuch "${rr_sign[@]}"
-rr_mutant M2 "$rr_lcy" '/^repo_refile()/,/^}/{/decider_gate_person_only human:repo record/d;}'
-rr_entry X-9 fleet; rr_mut_passes "M2: the person gate removed" record X-9 --repo security
-rr_mutant M3 ledger-autonomy.sh '/^decider_gate_person_only()/,/^}/s/am_not_worker "\$2"; //'
-rr_entry X-9 fleet; RR_ENV="HEFESTO_WORKER=1" rr_mut_passes "M3: the worker check removed" record X-9 --repo security "${rr_sign[@]}"
-rr_mutant M4 "$rr_lcy" 's/"\$(am_vh_clear_jq)"/"."/'
-rr_entry X-9 fleet "$rr_pr"; rr_mut_passes "M4: the verified-head reset removed" record X-9 --repo security "${rr_sign[@]}"
-jq -e '.pr.verified_head' "$rr_ld/X-9.json" >/dev/null 2>&1 || { bad "mutation survived (M4): verified_head was cleared without am_vh_clear_jq"; x_fail=1; }
-rr_mutant M5 "$rr_lcy" '/^repo_refile()/,/^}/s/^  w=\$(refile_withdraw_merges .*$/  w=""/'
-rr_entry X-9 fleet; rr_act X-9-A1 X-9 merge approved 1; rr_mut_passes "M5: the withdrawal removed" record X-9 --repo security "${rr_sign[@]}"
-jq -e '.status == "approved"' "$rr_ld/actions/X-9-A1.json" >/dev/null 2>&1 || { bad "mutation survived (M5): X-9-A1 was withdrawn without refile_withdraw_merges"; x_fail=1; }
-rm -f "$rr_ld/actions/X-9-A1.json" "$rr_st/X-9-A1.json"
-rr_mutant M6 "$rr_lcy" '/^refile_preconditions()/,/^}/{/\.owner == null/d;}'
-rr_entry X-9 fleet '.owner = {session_name: "build-X-9", role: "implement"}'; rr_mut_passes "M6: the owner check removed" record X-9 --repo security "${rr_sign[@]}"
-rr_mutant M7 "$rr_lcy" '/^refile_preconditions()/,/^}/{/is taken — stop it first/d;}'
-rr_entry X-9 fleet; rr_act X-9-A1 X-9 merge taken 1
-RR_O="$(rr record X-9 --repo security "${rr_sign[@]}" 2>&1)" && { bad "M7: with the taken precondition gone, the post-write re-read must still exit non-zero"; x_fail=1; }
-[ "$(jq -r .repo "$rr_ld/X-9.json")" = security ] || { bad "mutation survived (M7): the entry with a taken merge action did not move"; x_fail=1; }
-grep -qF "X-9-A1" <<<"$RR_O" && grep -qF "action stop" <<<"$RR_O" || { bad "M7: the post-write re-read must name the taken aid and action stop — got: $(head -c 300 <<<"$RR_O")"; x_fail=1; }
-rr_mutant M11 "$rr_lcy" '/^refile_preconditions()/,/^}/{/is taken — stop it first/d;};/^repo_refile()/,/^}/{/taken meanwhile/d;}'
-rr_entry X-9 fleet; rr_mut_passes "M11: the precondition and the post-write re-read both removed" record X-9 --repo security "${rr_sign[@]}"
-rm -f "$rr_ld/actions/X-9-A1.json" "$rr_st/X-9-A1.json"
-rr_mutant M8 "$rr_lcy" '/^repo_refile()/,/^}/{/^  refile_args_ok "\$@"$/d;}'
-rr_entry X-9 fleet; rr_mut_passes "M8: the standalone check removed" record X-9 --repo security --branch b "${rr_sign[@]}"
-rr_mutant M9 "$rr_lcy" '/^refile_preconditions()/,/^}/{/already filed under/d;}'
-rr_entry X-9 fleet; rr_mut_passes "M9: the same-repo check removed" record X-9 --repo fleet "${rr_sign[@]}"
-rr_mutant M12 "$rr_lcy" '/^refile_merge_actions()/,/^}/{/not its own name/d;}'
-rr_mut_passes "M12: the .aid-is-its-file check removed" record X-11 --repo security "${rr_sign[@]}"
-jq -e '.status == "withdrawn"' "$rr_ld/actions/X-12-A1.json" >/dev/null 2>&1 || { bad "mutation survived (M12): X-12-A1 was not withdrawn through X-11-A1's .aid"; x_fail=1; }
-rm -f "$rr_ld/actions/X-11-A1.json" "$rr_ld/actions/X-12-A1.json"
-rr_mutant M13 "$rr_lcy" '/^refile_merge_actions()/,/^}/{/holds no action (empty)/d;}'
-rr_entry X-9 fleet; : > "$rr_ld/actions/ZZ-1-A2.json"
-rr_mut_passes "M13: the empty-action-file check removed" record X-9 --repo security "${rr_sign[@]}"
-rm -f "$rr_ld/actions/ZZ-1-A2.json"
-rr_mutant M10 "$rr_lcy" '/^refile_merge_actions()/,/^}/{s/"\$DIR"\/actions\/\*\.json/"$DIR"\/actions\/"$1"-A*.json/;s/\.entry == \$id and //;}'
-rr_entry X-9 fleet; rr_entry X-9-A7 fleet; rr_act X-9-A7-A1 X-9-A7 merge pending
-rr_mut_passes "M10: the .entry filter dropped, the glob back" record X-9 --repo security "${rr_sign[@]}"
-jq -e '.status == "withdrawn"' "$rr_ld/actions/X-9-A7-A1.json" >/dev/null 2>&1 || { bad "mutation survived (M10): X-9-A7's action was not withdrawn by the glob"; x_fail=1; }
-rr_mutant M14 "$rr_lcy" '/^refile_merge_actions()/,/^}/s/^  \[ -e "\$3" \] || \[ -L "\$3" \] || return 0$/  [ -f "${3:-}" ] || return 0/'
-rr_entry X-9 fleet; rr_act X-9-A1 X-9 merge taken 1; mkdir "$rr_ld/actions/00-A1.json"
-rr_mut_passes "M14: the first-match test back to -f" record X-9 --repo security "${rr_sign[@]}"
-rmdir "$rr_ld/actions/00-A1.json"; rm -f "$rr_ld/actions/X-9-A1.json" "$rr_st/X-9-A1.json"
-rr_mutant M15 "$rr_lcy" '/^refile_withdraw_merges()/,/^}/{/refile_approvals_ok/d;}'
-RR_O="$(rr record X-16 --repo security "${rr_sign[@]}" 2>&1)" && { bad "M15: the corrupt approval must still end the re-file non-zero"; x_fail=1; }
-jq -e '.status == "withdrawn"' "$rr_ld/actions/X-16-A1.json" >/dev/null 2>&1 || { bad "mutation survived (M15): X-16-A1 was not withdrawn before X-16-A2's corrupt approval refused"; x_fail=1; }
-rr_mutant M16 "$rr_lcy" '/^refile_preconditions()/,/^}/{/refile_entry_build/d;/is malformed/d;}'
-RR_O="$(rr record X-18 --repo security "${rr_sign[@]}" 2>&1)" && { bad "M16: the malformed entry must still end the re-file non-zero"; x_fail=1; }
-jq -e '.status == "withdrawn"' "$rr_ld/actions/X-18-A1.json" >/dev/null 2>&1 || { bad "mutation survived (M16): X-18-A1 was not withdrawn before the entry build refused"; x_fail=1; }
-if [ "$(id -u)" != 0 ]; then
-  rr_mutant M17 "$rr_lcy" '/^refile_withdraw_merges()/,/^}/{/refile_writable_ok/d;}'
-  chmod 500 "$rr_ld/actions"
-  RR_O="$(rr record X-19 --repo security "${rr_sign[@]}" 2>&1)" && { bad "M17: the read-only actions folder must still end the re-file non-zero"; x_fail=1; }
-  chmod 700 "$rr_ld/actions"
-  jq -e '.consumed_at | length > 0' "$rr_st/X-19-A1.json" >/dev/null 2>&1 || { bad "mutation survived (M17): X-19-A1's approval was not consumed before the action write refused"; x_fail=1; }
-fi
+if mut_begin hooks/ledger-lifecycle.sh "M1 the repos-key check removed"; then
+  rr_mutant M1 "$rr_lcy" '/^repo_refile()/,/^}/{/\.repos | has/d;}'
+  rr_entry X-9 fleet; rr_mut_passes "M1: the repos-key check removed" record X-9 --repo nosuch "${rr_sign[@]}"
+  RR_LG=""; mut_end; fi
+if mut_begin hooks/ledger-lifecycle.sh "M2 the person gate removed"; then
+  rr_mutant M2 "$rr_lcy" '/^repo_refile()/,/^}/{/decider_gate_person_only human:repo record/d;}'
+  rr_entry X-9 fleet; rr_mut_passes "M2: the person gate removed" record X-9 --repo security
+  RR_LG=""; mut_end; fi
+if mut_begin hooks/ledger-autonomy.sh "M3 the worker check removed"; then
+  rr_mutant M3 ledger-autonomy.sh '/^decider_gate_person_only()/,/^}/s/am_not_worker "\$2"; //'
+  rr_entry X-9 fleet; RR_ENV="HEFESTO_WORKER=1" rr_mut_passes "M3: the worker check removed" record X-9 --repo security "${rr_sign[@]}"
+  RR_LG=""; mut_end; fi
+if mut_begin hooks/ledger-lifecycle.sh "M4 the verified-head reset removed"; then
+  rr_mutant M4 "$rr_lcy" 's/"\$(am_vh_clear_jq)"/"."/'
+  rr_entry X-9 fleet "$rr_pr"; rr_mut_passes "M4: the verified-head reset removed" record X-9 --repo security "${rr_sign[@]}"
+  jq -e '.pr.verified_head' "$rr_ld/X-9.json" >/dev/null 2>&1 || bad "mutation survived (M4): verified_head was cleared without am_vh_clear_jq"
+  RR_LG=""; mut_end; fi
+if mut_begin hooks/ledger-lifecycle.sh "M5 the withdrawal removed"; then
+  rr_mutant M5 "$rr_lcy" '/^repo_refile()/,/^}/s/^  w=\$(refile_withdraw_merges .*$/  w=""/'
+  rr_entry X-9 fleet; rr_act X-9-A1 X-9 merge approved 1; rr_mut_passes "M5: the withdrawal removed" record X-9 --repo security "${rr_sign[@]}"
+  jq -e '.status == "approved"' "$rr_ld/actions/X-9-A1.json" >/dev/null 2>&1 || bad "mutation survived (M5): X-9-A1 was withdrawn without refile_withdraw_merges"
+  rm -f "$rr_ld/actions/X-9-A1.json" "$rr_st/X-9-A1.json"
+  RR_LG=""; mut_end; fi
+if mut_begin hooks/ledger-lifecycle.sh "M6 the owner check removed"; then
+  rr_mutant M6 "$rr_lcy" '/^refile_preconditions()/,/^}/{/\.owner == null/d;}'
+  rr_entry X-9 fleet '.owner = {session_name: "build-X-9", role: "implement"}'; rr_mut_passes "M6: the owner check removed" record X-9 --repo security "${rr_sign[@]}"
+  RR_LG=""; mut_end; fi
+if mut_begin hooks/ledger-lifecycle.sh "M7 the taken precondition removed"; then
+  rr_mutant M7 "$rr_lcy" '/^refile_preconditions()/,/^}/{/is taken — stop it first/d;}'
+  rr_entry X-9 fleet; rr_act X-9-A1 X-9 merge taken 1
+  RR_O="$(rr record X-9 --repo security "${rr_sign[@]}" 2>&1)" && bad "M7: with the taken precondition gone, the post-write re-read must still exit non-zero"
+  [ "$(jq -r .repo "$rr_ld/X-9.json")" = security ] || bad "mutation survived (M7): the entry with a taken merge action did not move"
+  grep -qF "X-9-A1" <<<"$RR_O" && grep -qF "action stop" <<<"$RR_O" || bad "M7: the post-write re-read must name the taken aid and action stop — got: $(head -c 300 <<<"$RR_O")"
+  rm -f "$rr_ld/actions/X-9-A1.json" "$rr_st/X-9-A1.json"
+  RR_LG=""; mut_end; fi
+if mut_begin hooks/ledger-lifecycle.sh "M11 the precondition and the post-write re-read both removed"; then
+  rr_mutant M11 "$rr_lcy" '/^refile_preconditions()/,/^}/{/is taken — stop it first/d;};/^repo_refile()/,/^}/{/taken meanwhile/d;}'
+  rr_entry X-9 fleet; rr_act X-9-A1 X-9 merge taken 1   # the taken merge action M7 used to leave behind, made here (D11)
+  rr_mut_passes "M11: the precondition and the post-write re-read both removed" record X-9 --repo security "${rr_sign[@]}"
+  rm -f "$rr_ld/actions/X-9-A1.json" "$rr_st/X-9-A1.json"
+  RR_LG=""; mut_end; fi
+if mut_begin hooks/ledger-lifecycle.sh "M8 the standalone (--branch) check removed"; then
+  rr_mutant M8 "$rr_lcy" '/^repo_refile()/,/^}/{/^  refile_args_ok "\$@"$/d;}'
+  rr_entry X-9 fleet; rr_mut_passes "M8: the standalone check removed" record X-9 --repo security --branch b "${rr_sign[@]}"
+  RR_LG=""; mut_end; fi
+if mut_begin hooks/ledger-lifecycle.sh "M9 the same-repo check removed"; then
+  rr_mutant M9 "$rr_lcy" '/^refile_preconditions()/,/^}/{/already filed under/d;}'
+  rr_entry X-9 fleet; rr_mut_passes "M9: the same-repo check removed" record X-9 --repo fleet "${rr_sign[@]}"
+  RR_LG=""; mut_end; fi
+if mut_begin --fixture "ledger-repo-refile: every refusal names its problem and writes nothing (HEF-66 FR-002 FR-003 FR-004 FR-005 SC-002)" hooks/ledger-lifecycle.sh "M12 the .aid-is-its-file check removed"; then
+  rr_mutant M12 "$rr_lcy" '/^refile_merge_actions()/,/^}/{/not its own name/d;}'
+  rr_mut_passes "M12: the .aid-is-its-file check removed" record X-11 --repo security "${rr_sign[@]}"
+  jq -e '.status == "withdrawn"' "$rr_ld/actions/X-12-A1.json" >/dev/null 2>&1 || bad "mutation survived (M12): X-12-A1 was not withdrawn through X-11-A1's .aid"
+  rm -f "$rr_ld/actions/X-11-A1.json" "$rr_ld/actions/X-12-A1.json"
+  RR_LG=""; mut_end; fi
+if mut_begin hooks/ledger-lifecycle.sh "M13 the empty-action-file check removed"; then
+  rr_mutant M13 "$rr_lcy" '/^refile_merge_actions()/,/^}/{/holds no action (empty)/d;}'
+  rr_entry X-9 fleet; : > "$rr_ld/actions/ZZ-1-A2.json"
+  rr_mut_passes "M13: the empty-action-file check removed" record X-9 --repo security "${rr_sign[@]}"
+  rm -f "$rr_ld/actions/ZZ-1-A2.json"
+  RR_LG=""; mut_end; fi
+if mut_begin hooks/ledger-lifecycle.sh "M10 the .entry filter dropped, the glob back"; then
+  rr_mutant M10 "$rr_lcy" '/^refile_merge_actions()/,/^}/{s/"\$DIR"\/actions\/\*\.json/"$DIR"\/actions\/"$1"-A*.json/;s/\.entry == \$id and //;}'
+  rr_entry X-9 fleet; rr_entry X-9-A7 fleet; rr_act X-9-A7-A1 X-9-A7 merge pending
+  rr_mut_passes "M10: the .entry filter dropped, the glob back" record X-9 --repo security "${rr_sign[@]}"
+  jq -e '.status == "withdrawn"' "$rr_ld/actions/X-9-A7-A1.json" >/dev/null 2>&1 || bad "mutation survived (M10): X-9-A7's action was not withdrawn by the glob"
+  RR_LG=""; mut_end; fi
+if mut_begin hooks/ledger-lifecycle.sh "M14 the first-match test back to -f"; then
+  rr_mutant M14 "$rr_lcy" '/^refile_merge_actions()/,/^}/s/^  \[ -e "\$3" \] || \[ -L "\$3" \] || return 0$/  [ -f "${3:-}" ] || return 0/'
+  rr_entry X-9 fleet; rr_act X-9-A1 X-9 merge taken 1; mkdir "$rr_ld/actions/00-A1.json"
+  rr_mut_passes "M14: the first-match test back to -f" record X-9 --repo security "${rr_sign[@]}"
+  rmdir "$rr_ld/actions/00-A1.json"; rm -f "$rr_ld/actions/X-9-A1.json" "$rr_st/X-9-A1.json"
+  RR_LG=""; mut_end; fi
+if mut_begin --fixture "ledger-repo-refile: every refusal names its problem and writes nothing (HEF-66 FR-002 FR-003 FR-004 FR-005 SC-002)" hooks/ledger-lifecycle.sh "M15 the approvals check moved after the write"; then
+  rr_mutant M15 "$rr_lcy" '/^refile_withdraw_merges()/,/^}/{/refile_approvals_ok/d;}'
+  RR_O="$(rr record X-16 --repo security "${rr_sign[@]}" 2>&1)" && bad "M15: the corrupt approval must still end the re-file non-zero"
+  jq -e '.status == "withdrawn"' "$rr_ld/actions/X-16-A1.json" >/dev/null 2>&1 || bad "mutation survived (M15): X-16-A1 was not withdrawn before X-16-A2's corrupt approval refused"
+  RR_LG=""; mut_end; fi
+if mut_begin --fixture "ledger-repo-refile: every refusal names its problem and writes nothing (HEF-66 FR-002 FR-003 FR-004 FR-005 SC-002)" hooks/ledger-lifecycle.sh "M16 the entry-build check moved after the write"; then
+  rr_mutant M16 "$rr_lcy" '/^refile_preconditions()/,/^}/{/refile_entry_build/d;/is malformed/d;}'
+  RR_O="$(rr record X-18 --repo security "${rr_sign[@]}" 2>&1)" && bad "M16: the malformed entry must still end the re-file non-zero"
+  jq -e '.status == "withdrawn"' "$rr_ld/actions/X-18-A1.json" >/dev/null 2>&1 || bad "mutation survived (M16): X-18-A1 was not withdrawn before the entry build refused"
+  RR_LG=""; mut_end; fi
+if mut_begin --fixture "ledger-repo-refile: every refusal names its problem and writes nothing (HEF-66 FR-002 FR-003 FR-004 FR-005 SC-002)" hooks/ledger-lifecycle.sh "M17 the writable check moved after the write"; then
+  if [ "$(id -u)" = 0 ]; then mut_skip "a folder root cannot write (root writes a mode-500 folder; X-19 is not built as root)"
+  else
+    rr_mutant M17 "$rr_lcy" '/^refile_withdraw_merges()/,/^}/{/refile_writable_ok/d;}'
+    chmod 500 "$rr_ld/actions"
+    RR_O="$(rr record X-19 --repo security "${rr_sign[@]}" 2>&1)" && bad "M17: the read-only actions folder must still end the re-file non-zero"
+    chmod 700 "$rr_ld/actions"
+    jq -e '.consumed_at | length > 0' "$rr_st/X-19-A1.json" >/dev/null 2>&1 || bad "mutation survived (M17): X-19-A1's approval was not consumed before the action write refused"
+  fi
+  RR_LG=""; mut_end; fi
 RR_LG=""
-[ "$x_fail" -eq 0 ] && ok "sixteen mutants each flip their own outcome (seventeen where a folder can be made read-only): an approval consumed before a read-only actions folder refused, a directory first read as no actions, a write before a later approval's refusal, a write before the entry build's refusal, an unknown name, the unsigned form, a worker, a kept verified head, a kept approved action, an owned entry, a taken action moved (then named by the re-read), both removed, --branch beside --repo, the same repo, another entry's action withdrawn by the glob, by a foreign .aid, and an empty action file read as none (ledger-repo-refile/FR-011)"
 
 # --- approve racing the re-file (HEF-66 verify round 3 review, B2 B3) ----------------------------------------------------------
 head_ "ledger-repo-refile: an approve racing the re-file never re-approves a withdrawn action (HEF-66 FR-005 FR-008 FR-011)"
@@ -341,29 +383,35 @@ RR_O="$(RR_ENV="RR_RACE=$rr_t/race.sh" rr approve X-20-A1 --sha "$RR_S" "${rr_ap
 grep -qF "it changed while it was checked (now withdrawn)" <<<"$RR_O" || { bad "the racing approve's refusal must name the change — got: $(head -c 300 <<<"$RR_O")"; x_fail=1; }
 [ ! -e "$rr_st/X-20-A1.json" ] || { bad "an approve refused after a withdrawal must write no approval (FR-005)"; x_fail=1; }
 jq -e '.status == "withdrawn"' "$rr_ld/actions/X-20-A1.json" >/dev/null 2>&1 || { bad "the racing approve must leave X-20-A1 withdrawn — got $(jq -c .status "$rr_ld/actions/X-20-A1.json")"; x_fail=1; }
-rr_mutant M18 ledger-actions.sh "$rr_race_sed"'/^approve_action()/,/^}/{/= pending \] \\$/d;/changed while it was checked/d;}'
-rr_req X-21
-RR_ENV="RR_RACE=$rr_t/race.sh" rr_mut_passes "M18: approve's status re-read removed" approve X-21-A1 --sha "$RR_S" "${rr_appr[@]}"
-jq -e '.status == "approved"' "$rr_ld/actions/X-21-A1.json" >/dev/null 2>&1 || { bad "mutation survived (M18): the withdrawn X-21-A1 was not re-approved without the re-read"; x_fail=1; }
+if mut_begin hooks/ledger-actions.sh "M18 approve's status re-read removed"; then
+  rr_mutant M18 ledger-actions.sh "$rr_race_sed"'/^approve_action()/,/^}/{/= pending \] \\$/d;/changed while it was checked/d;}'
+  rr_req X-21
+  RR_ENV="RR_RACE=$rr_t/race.sh" rr_mut_passes "M18: approve's status re-read removed" approve X-21-A1 --sha "$RR_S" "${rr_appr[@]}"
+  jq -e '.status == "approved"' "$rr_ld/actions/X-21-A1.json" >/dev/null 2>&1 || bad "mutation survived (M18): the withdrawn X-21-A1 was not re-approved without the re-read"
+  RR_LG=""; mut_end; fi
 # the re-read and the writes sit under the claim lock the re-file holds across its withdrawal (B2): while it is held,
 # approve waits, then is refused and writes nothing; with the lock removed (M19) it approves under a running re-file
 RR_LG=""; rr_req X-22; mkdir "$rr_ld/.claim.lock"
 rr_refused "an approve while a re-file holds the claim lock" "is held" approve X-22-A1 --sha "$RR_S" "${rr_appr[@]}"
-rr_mutant M19 ledger-actions.sh '/^approve_action()/,/^}/{/claim_lock "approve/d;}'
-mkdir -p "$rr_ld/.claim.lock"
-rr_mut_passes "M19: approve's claim lock removed" approve X-22-A1 --sha "$RR_S" "${rr_appr[@]}"
-rmdir "$rr_ld/.claim.lock" 2>/dev/null
+if mut_begin hooks/ledger-actions.sh "M19 approve's claim lock removed"; then
+  rr_mutant M19 ledger-actions.sh '/^approve_action()/,/^}/{/claim_lock "approve/d;}'
+  mkdir -p "$rr_ld/.claim.lock"
+  rr_mut_passes "M19: approve's claim lock removed" approve X-22-A1 --sha "$RR_S" "${rr_appr[@]}"
+  RR_LG=""; mut_end; fi
+rmdir "$rr_ld/.claim.lock" 2>/dev/null   # outside the block: it also frees the lock the behaviour check above made (D11)
 # the re-file's own side of that lock (HEF-66 verify round 4, B1): while a claim, a forward or an approve holds it, the
 # re-file waits, then is refused as `ledger record <id> --repo` with nothing written — no withdrawal, no consumed approval,
 # no move; with its claim_lock removed (M20) it re-files under the held lock
 RR_LG=""; rr_entry X-23 fleet "$rr_pr"; rr_act X-23-A1 X-23 merge approved 1; mkdir "$rr_ld/.claim.lock"
 rr_refused "a re-file while another writer holds the claim lock" "ledger record X-23 --repo: $rr_ld/.claim.lock is held" record X-23 --repo security "${rr_sign[@]}"
 [ -d "$rr_ld/.claim.lock" ] || { bad "a re-file refused on a held lock must leave that lock to its holder"; x_fail=1; }
-rr_mutant M20 "$rr_lcy" '/^repo_refile()/,/^}/s/^  claim_lock "record \$ID --repo"; /  /'
-mkdir -p "$rr_ld/.claim.lock"
-rr_mut_passes "M20: the re-file's claim lock removed" record X-23 --repo security "${rr_sign[@]}"
-[ "$(jq -r .repo "$rr_ld/X-23.json")" = security ] || { bad "mutation survived (M20): X-23 did not move under the held lock without claim_lock"; x_fail=1; }
-rmdir "$rr_ld/.claim.lock" 2>/dev/null
+if mut_begin hooks/ledger-lifecycle.sh "M20 the re-file's claim lock removed"; then
+  rr_mutant M20 "$rr_lcy" '/^repo_refile()/,/^}/s/^  claim_lock "record \$ID --repo"; /  /'
+  mkdir -p "$rr_ld/.claim.lock"
+  rr_mut_passes "M20: the re-file's claim lock removed" record X-23 --repo security "${rr_sign[@]}"
+  [ "$(jq -r .repo "$rr_ld/X-23.json")" = security ] || bad "mutation survived (M20): X-23 did not move under the held lock without claim_lock"
+  RR_LG=""; mut_end; fi
+rmdir "$rr_ld/.claim.lock" 2>/dev/null   # outside the block: it also frees the lock the behaviour check above made (D11)
 RR_LG=""
-[ "$x_fail" -eq 0 ] && ok "approve re-reads the status under the claim lock: a withdrawal that landed after its first read is refused with nothing written, and it waits out a held lock then refuses; the re-file waits out a held lock then refuses as 'ledger record <id> --repo', nothing written; M18 (the re-read removed), M19 (approve's lock removed) and M20 (the re-file's lock removed) each pass (ledger-repo-refile/FR-008 ledger-repo-refile/FR-011)"
+[ "$x_fail" -eq 0 ] && ok "approve re-reads the status under the claim lock: a withdrawal that landed after its first read is refused with nothing written, and it waits out a held lock then refuses; the re-file waits out a held lock then refuses as 'ledger record <id> --repo', nothing written (ledger-repo-refile/FR-008 ledger-repo-refile/FR-011)"
 rm -rf "$rr_t"

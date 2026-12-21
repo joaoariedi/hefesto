@@ -35,9 +35,12 @@ pr_mirror() { # → a temp hook folder of links to every hook, for a mutant to r
 pr_mut() { # label file sed-expr test-fn — a mutant of hooks/<file> must turn test-fn red
   local md red; md="$(pr_mirror)"; rm "$md/$2"; sed "$3" "$REPO/hooks/$2" > "$md/$2"
   if cmp -s "$REPO/hooks/$2" "$md/$2"; then bad "mutant did not apply to $2: $1"; rm -rf "$md"; return; fi
-  red="$(x_fail=0; PR_HOOKS="$md" "$4" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
+  # the block closed inside the subshell (MUT_OPEN/TIERS_D empty): test-fn's own bad calls are its red, never this
+  # block's verdict (suite-tiers D13)
+  red="$(mut_close_here; x_fail=0; PR_HOOKS="$md" "$4" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
   [ "$red" = 1 ] && ok "mutant killed: $1" || bad "mutant survived: $1"
 }
+mut_helper pr_mut
 
 # --- (a) (b) (c) the decision table, on the helper (FR-001, FR-002) --------------------------------------------------
 head_ "plan-review-round: revise until approve, a decision blocks on its round, the cap blocks (FR-001, FR-002)"
@@ -83,9 +86,9 @@ pr_case_c() { # FR-002 FR-003 US3: block cap on round N = cap; the next round re
 }
 x_fail=0; pr_case_a; pr_case_b; pr_case_c
 [ "$x_fail" = 0 ] && ok "plan-review-round: revise ×3 → approve (4 rounds), decisions block on their round and stop recording, the cap blocks and the next round is refused (FR-001, FR-002, FR-003)"
-pr_mut "FR-002 the cap check -ge → -gt" plan-review-lib.sh 's/\[ "\$3" -ge "\$4" \]/[ "$3" -gt "$4" ]/' pr_case_c
-pr_mut "FR-002 the decision line dropped" plan-review-lib.sh '/\[ "\$2" = 1 \] && { echo "block decision"/d' pr_case_b
-pr_mut "FR-001 the blocked-segment check dropped" plan-review-lib.sh '/prr_segment_blocked "\$log" && prr_die/d' pr_case_b
+mut_run hooks/plan-review-lib.sh "FR-002 the cap check -ge → -gt" pr_mut "FR-002 the cap check -ge → -gt" plan-review-lib.sh 's/\[ "\$3" -ge "\$4" \]/[ "$3" -gt "$4" ]/' pr_case_c
+mut_run hooks/plan-review-lib.sh "FR-002 the decision line dropped" pr_mut "FR-002 the decision line dropped" plan-review-lib.sh '/\[ "\$2" = 1 \] && { echo "block decision"/d' pr_case_b
+mut_run hooks/plan-review-lib.sh "FR-001 the blocked-segment check dropped" pr_mut "FR-001 the blocked-segment check dropped" plan-review-lib.sh '/prr_segment_blocked "\$log" && prr_die/d' pr_case_b
 
 # --- (d) the cap's range (FR-003) --------------------------------------------------------------------------------------
 head_ "plan_review_rounds: an integer from 1 to 20, refused otherwise by the helper (FR-003)"
@@ -102,7 +105,7 @@ pr_case_d() {
 }
 x_fail=0; pr_case_d
 [ "$x_fail" = 0 ] && ok "plan_review_rounds 0, -1, 2.5, \"5\", 21 and false are refused as --cap and in the config, naming the value and the range (FR-003)"
-pr_mut "FR-003 the upper bound widened" plan-review-lib.sh 's/-le 20 \]/-le 99 ]/' pr_case_d
+mut_run hooks/plan-review-lib.sh "FR-003 the upper bound widened" pr_mut "FR-003 the upper bound widened" plan-review-lib.sh 's/-le 20 \]/-le 99 ]/' pr_case_d
 
 # --- (f) a person's input opens a segment (FR-007, FR-008) -------------------------------------------------------------
 head_ "plan-review-round --person-input: a segment restarts the count; person review is unbounded; workers are refused (FR-007, FR-008)"
@@ -133,8 +136,8 @@ pr_case_f() {
 }
 x_fail=0; pr_case_f
 [ "$x_fail" = 0 ] && ok "--person-input opens a segment and restarts the count, idempotently; a person review never hits the cap; a lane's --cap opens a lane review; workers cannot take the person paths (FR-007, FR-008)"
-pr_mut "FR-001 the worker guard dropped" plan-review-lib.sh '/prr_worker && \[ -z "\$PRR_CAP_FLAG" \] && prr_die/d' pr_case_f
-pr_mut "FR-002 the bound dropped (a person review hits the cap)" plan-review-lib.sh 's/\[ "\$5" = 1 \] && \[ "\$3"/[ "$3"/' pr_case_f
+mut_run hooks/plan-review-lib.sh "FR-001 the worker guard dropped" pr_mut "FR-001 the worker guard dropped" plan-review-lib.sh '/prr_worker && \[ -z "\$PRR_CAP_FLAG" \] && prr_die/d' pr_case_f
+mut_run hooks/plan-review-lib.sh "FR-002 the bound dropped (a person review hits the cap)" pr_mut "FR-002 the bound dropped (a person review hits the cap)" plan-review-lib.sh 's/\[ "\$5" = 1 \] && \[ "\$3"/[ "$3"/' pr_case_f
 
 # --- (i) every refusal leaves the log byte-identical and the findings consumed (FR-001) -------------------------------
 head_ "plan-review-round refusals: the log is byte-identical and the findings file is gone (FR-001)"
@@ -190,10 +193,10 @@ pr_case_i() {
 }
 x_fail=0; pr_case_i
 [ "$x_fail" = 0 ] && ok "every refusal (forged lines ×3, malformed or missing header, blocked, cap mismatch, past cap, worker, paths) leaves the log byte-identical and consumes the findings (FR-001)"
-pr_mut "FR-001 the forgery check dropped" plan-review-lib.sh "s/'^(## (Round|Segment) |decision: )'/'^NEVER-MATCHES'/" pr_case_i
-pr_mut "FR-001 the forgery check narrowed to the two headers" plan-review-lib.sh "s/'^(## (Round|Segment) |decision: )'/'^## (Round|Segment) '/" pr_case_i
-pr_mut "FR-001 the findings-file name pin dropped" plan-review-lib.sh '/= .review-findings.md \] || prr_die/d' pr_case_i
-pr_mut "FR-001 the delete-on-refusal dropped" plan-review-lib.sh 's/; rm -f -- "\$ff"$//' pr_case_i
+mut_run hooks/plan-review-lib.sh "FR-001 the forgery check dropped" pr_mut "FR-001 the forgery check dropped" plan-review-lib.sh "s/'^(## (Round|Segment) |decision: )'/'^NEVER-MATCHES'/" pr_case_i
+mut_run hooks/plan-review-lib.sh "FR-001 the forgery check narrowed to the two headers" pr_mut "FR-001 the forgery check narrowed to the two headers" plan-review-lib.sh "s/'^(## (Round|Segment) |decision: )'/'^## (Round|Segment) '/" pr_case_i
+mut_run hooks/plan-review-lib.sh "FR-001 the findings-file name pin dropped" pr_mut "FR-001 the findings-file name pin dropped" plan-review-lib.sh '/= .review-findings.md \] || prr_die/d' pr_case_i
+mut_run hooks/plan-review-lib.sh "FR-001 the delete-on-refusal dropped" pr_mut "FR-001 the delete-on-refusal dropped" plan-review-lib.sh 's/; rm -f -- "\$ff"$//' pr_case_i
 
 # --- the launcher: cap validation (d), prompts (e), a retry keeps the segment's cap (g), the fake planner (a)–(c) ------
 pr_bin="$(mktemp -d)"; pr_cfg="$(mktemp -d)"
@@ -242,7 +245,7 @@ pr_case_dl() {
 }
 x_fail=0; pr_case_dl
 [ "$x_fail" = 0 ] && ok "the launcher refuses plan_review_rounds 0, -1, 2.5, \"5\", 21 and false before any worker starts (FR-004)"
-pr_mut "FR-004 the launcher's jq back to // 5 (false defaults)" session-launch.sh 's#plan_review_rounds | if .*tojson end#plan_review_rounds // 5#' pr_case_dl
+mut_run hooks/session-launch.sh "FR-004 the launcher's jq back to // 5 (false defaults)" pr_mut "FR-004 the launcher's jq back to // 5 (false defaults)" session-launch.sh 's#plan_review_rounds | if .*tojson end#plan_review_rounds // 5#' pr_case_dl
 
 head_ "planner prompts: the round-helper rule, never 'a second REVISE_PLAN' (FR-005, FR-006)"
 pr_prompt_check() { # label prompt-text
@@ -278,20 +281,21 @@ grep -qF 'PRR_SEG/<kind>/answer' <<<"$pr_sl_src" && grep -qF 'PRR_SEG/<kind>/rev
 grep -qF "run /hefesto:hef.review plan --cap '\"\$PRR_CAP\"' --spec-dir '\"\$PRR_SD\"' again" <<<"$pr_sl_src" \
   || { bad "FR-005 the revision block runs /hefesto:hef.review plan with --cap and --spec-dir"; x_fail=1; }
 [ "$x_fail" = 0 ] && ok "both planner prompts send the planner through /hefesto:hef.review plan --cap, map a refusal, never name --verdict; hef.review.md records, prints next:, asks for [DECISION] (FR-005, FR-006, FR-008)"
-pr_mut "FR-005 the refusal mapping dropped from the prompt" session-launch.sh 's/ If the round helper refuses instead: .*your summary quoting it"$/"/' pr_case_e
-pr_mut "FR-005 the fresh prompt's old sentence restored" session-launch.sh 's/for the review, \${PRR_RULE}\./blocked_on "human:plan-review" if the reviewer returns NEEDS_DISCUSSION or a second REVISE_PLAN./' pr_case_e
-pr_mut "FR-005 the resume prompt loses the real --spec-dir" session-launch.sh 's/PRR_SD="\${SPEC_DIR:-<spec dir>}"/PRR_SD="<spec dir>"/' pr_case_e
+mut_run hooks/session-launch.sh "FR-005 the refusal mapping dropped from the prompt" pr_mut "FR-005 the refusal mapping dropped from the prompt" session-launch.sh 's/ If the round helper refuses instead: .*your summary quoting it"$/"/' pr_case_e
+mut_run hooks/session-launch.sh "FR-005 the fresh prompt's old sentence restored" pr_mut "FR-005 the fresh prompt's old sentence restored" session-launch.sh 's/for the review, \${PRR_RULE}\./blocked_on "human:plan-review" if the reviewer returns NEEDS_DISCUSSION or a second REVISE_PLAN./' pr_case_e
+mut_run hooks/session-launch.sh "FR-005 the resume prompt loses the real --spec-dir" pr_mut "FR-005 the resume prompt loses the real --spec-dir" session-launch.sh 's/PRR_SD="\${SPEC_DIR:-<spec dir>}"/PRR_SD="<spec dir>"/' pr_case_e
 pr_mdmut() { # label phrase — hef.review.md with the line holding <phrase> deleted must turn (e) red
   local m red; m="$(mktemp)"; grep -vF -- "$2" "$REPO/commands/hef.review.md" > "$m"
   if cmp -s "$REPO/commands/hef.review.md" "$m"; then bad "mutant did not apply to hef.review.md: $1"; rm -f "$m"; return; fi
-  red="$(x_fail=0; PR_REVIEW_MD="$m" pr_case_e >/dev/null 2>&1; echo "$x_fail")"; rm -f "$m"
+  red="$(mut_close_here; x_fail=0; PR_REVIEW_MD="$m" pr_case_e >/dev/null 2>&1; echo "$x_fail")"; rm -f "$m"
   [ "$red" = 1 ] && ok "mutant killed: $1" || bad "mutant survived: $1"
 }
-pr_mdmut "FR-006 the helper call deleted" 'plan-review-round --verdict'
-pr_mdmut "FR-006 the next: line deleted" "Print \`next: <the helper's line>\`"
-pr_mdmut "FR-006 the [DECISION] brief sentence deleted" 'Prefix a suggested change with `[DECISION]`'
-pr_mdmut "FR-006 the person-review first step deleted" 'plan-review-round --person-input review'
-pr_mdmut "FR-006 the refusal mapping deleted" 'refusal naming a blocked round'
+mut_helper pr_mdmut
+mut_run commands/hef.review.md "FR-006 the helper call deleted" pr_mdmut "FR-006 the helper call deleted" 'plan-review-round --verdict'
+mut_run commands/hef.review.md "FR-006 the next: line deleted" pr_mdmut "FR-006 the next: line deleted" "Print \`next: <the helper's line>\`"
+mut_run commands/hef.review.md "FR-006 the [DECISION] brief sentence deleted" pr_mdmut "FR-006 the [DECISION] brief sentence deleted" 'Prefix a suggested change with `[DECISION]`'
+mut_run commands/hef.review.md "FR-006 the person-review first step deleted" pr_mdmut "FR-006 the person-review first step deleted" 'plan-review-round --person-input review'
+mut_run commands/hef.review.md "FR-006 the refusal mapping deleted" pr_mdmut "FR-006 the refusal mapping deleted" 'refusal naming a blocked round'
 
 head_ "session-launch plan: a retry keeps the open segment's cap after a config change (FR-004)"
 pr_case_g() {
@@ -305,7 +309,7 @@ pr_case_g() {
 }
 x_fail=0; pr_case_g
 [ "$x_fail" = 0 ] && ok "a plan retry keeps the open segment's cap after a config change; a person review segment passes the configured value (FR-004)"
-pr_mut "FR-004 the segment cap ignored on a retry" plan-review-lib.sh 's/|| sc="\$(prr_segment_cap "\$2")"/|| :/' pr_case_g
+mut_run hooks/plan-review-lib.sh "FR-004 the segment cap ignored on a retry" pr_mut "FR-004 the segment cap ignored on a retry" plan-review-lib.sh 's/|| sc="\$(prr_segment_cap "\$2")"/|| :/' pr_case_g
 
 head_ "the planner loop end to end: tasks with no block; a decision or the cap blocks with the log in the question (FR-009, FR-010)"
 pr_qf() { jq -r '.blocked_on.question_path // empty' "$(sld "$1")/$2.json" 2>/dev/null; }   # under the spec folder since HEF-61 (Amendment A1 H)
@@ -328,8 +332,8 @@ pr_case_e2e() {
 x_fail=0; pr_case_e2e
 [ "$x_fail" = 0 ] && ok "a fake planner driving the real helper: revise ×3 → approve reaches tasks; a decision and the cap block human:plan-review with the review log in the question (FR-010 a–c, FR-009)"
 # autonomy-followups/FR-001: the tail reaches the file only as plan_question_write's 5th argument (HEF-63)
-pr_mut "FR-009 the question tail dropped from transcribe" session-launch.sh 's/ dir)" "\$QT")" || QF=""/ dir)")" || QF=""/' pr_case_e2e
-pr_mut "autonomy-policy/FR-007 the question file back in the ledger folder" spec-root-lib.sh 's/qd="\$sd\/.questions" || { qd=""; qp=""; }/qd="" || { qd=""; qp=""; }/' pr_case_e2e
+mut_run hooks/session-launch.sh "FR-009 the question tail dropped from transcribe" pr_mut "FR-009 the question tail dropped from transcribe" session-launch.sh 's/ dir)" "\$QT")" || QF=""/ dir)")" || QF=""/' pr_case_e2e
+mut_run hooks/spec-root-lib.sh "autonomy-policy/FR-007 the question file back in the ledger folder" pr_mut "autonomy-policy/FR-007 the question file back in the ledger folder" spec-root-lib.sh 's/qd="\$sd\/.questions" || { qd=""; qp=""; }/qd="" || { qd=""; qp=""; }/' pr_case_e2e
 
 # --- HEF-63: the tail is staged with the summary, inside the budget; nothing appends to the placed file ----------------
 # autonomy-followups/FR-001
@@ -370,19 +374,23 @@ pr_case_budget() {
 }
 x_fail=0; pr_case_budget
 [ "$x_fail" = 0 ] && ok "the tail is staged with the summary: 20 rounds and a 4,000-byte summary placed ≤ 8,000 bytes, a 7,500-byte summary too (autonomy-followups/FR-001)"
-pr_mut "autonomy-followups/FR-001 the byte budget ignores the summary" plan-review-lib.sh 's/7600 - /76000 - /' pr_case_budget
-pr_mut "autonomy-followups/FR-001 the staged text not capped at 8,000 bytes" spec-root-lib.sh 's/ | head -c 8000 > "\$f"/ > "$f"/' pr_case_budget
+mut_run hooks/plan-review-lib.sh "autonomy-followups/FR-001 the byte budget ignores the summary" pr_mut "autonomy-followups/FR-001 the byte budget ignores the summary" plan-review-lib.sh 's/7600 - /76000 - /' pr_case_budget
+mut_run hooks/spec-root-lib.sh "autonomy-followups/FR-001 the staged text not capped at 8,000 bytes" pr_mut "autonomy-followups/FR-001 the staged text not capped at 8,000 bytes" spec-root-lib.sh 's/ | head -c 8000 > "\$f"/ > "$f"/' pr_case_budget
 # The mutant differs from the code only where a builtin printf writing past head's 8,000 bytes fails the pipe (SIGPIPE,
 # as on Linux). On macOS /bin/bash 3.2 that pipe exits 0, so there the mutant is equivalent (CI smoke-macos, #243).
 # On macOS the pipe is a race: it failed in one run and not in the next (CI smoke-macos on #249, the mutant "survived"
 # after the probe said it would not). So the mutant runs only where the pipe fails every time, ten out of ten.
-pr_pipe_fails=1; pr_big="$(head -c 100000 /dev/zero | tr '\0' y)"
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if ( set -o pipefail; printf '%s' "$pr_big" | head -c 8000 >/dev/null ) 2>/dev/null; then pr_pipe_fails=0; break; fi
-done; unset pr_big
-if [ "$pr_pipe_fails" = 1 ] && [ "$(uname -s)" != Darwin ]; then
-  pr_mut "autonomy-followups/FR-001 the cut back under pipefail (a long summary refused)" spec-root-lib.sh 's/( set -C +o pipefail; printf/( set -C -o pipefail; printf/' pr_case_budget
-else ok "the cut-under-pipefail mutant is equivalent or a race on this platform (the pipe does not fail every time) — not run"; fi
+# suite-tiers: registered on every platform; the probe (set-up for this mutant only) sits inside, and a platform where
+# the pipe does not fail every time reports the block skipped (D10)
+if mut_begin hooks/spec-root-lib.sh "autonomy-followups/FR-001 the cut back under pipefail (a long summary refused)"; then
+  pr_pipe_fails=1; pr_big="$(head -c 100000 /dev/zero | tr '\0' y)"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if ( set -o pipefail; printf '%s' "$pr_big" | head -c 8000 >/dev/null ) 2>/dev/null; then pr_pipe_fails=0; break; fi
+  done; unset pr_big
+  if [ "$pr_pipe_fails" = 1 ] && [ "$(uname -s)" != Darwin ]; then
+    pr_mut "autonomy-followups/FR-001 the cut back under pipefail (a long summary refused)" spec-root-lib.sh 's/( set -C +o pipefail; printf/( set -C -o pipefail; printf/' pr_case_budget
+  else mut_skip "a pipe that fails every time (SIGPIPE under pipefail, 10 of 10, not Darwin): here the mutant is equivalent or a race"; fi
+  mut_end; fi
 pr_case_noappend() { # autonomy-followups/FR-001: no append to the question file remains in the launcher or its lib
   local h="${PR_HOOKS:-$REPO/hooks}" hit
   hit="$(grep -nE 'prr_append_question_tail|>>[[:space:]]*"\$QF"' "$h/session-launch.sh" "$h/plan-review-lib.sh" 2>&1)"
@@ -390,8 +398,7 @@ pr_case_noappend() { # autonomy-followups/FR-001: no append to the question file
 }
 x_fail=0; pr_case_noappend
 [ "$x_fail" = 0 ] && ok "no prr_append_question_tail and no >> \"\$QF\" in session-launch.sh or plan-review-lib.sh (autonomy-followups/FR-001)"
-pr_mut "autonomy-followups/FR-001 the old post-placement append re-added" session-launch.sh \
-  's/ dir)" "\$QT")" || QF=""$/ dir)" "$QT")" || QF=""; [ -z "$QF" ] || prr_append_question_tail "$QF" "$WT" ""/' pr_case_noappend
+mut_run hooks/session-launch.sh "autonomy-followups/FR-001 the old post-placement append re-added" pr_mut "autonomy-followups/FR-001 the old post-placement append re-added" session-launch.sh 's/ dir)" "\$QT")" || QF=""$/ dir)" "$QT")" || QF=""; [ -z "$QF" ] || prr_append_question_tail "$QF" "$WT" ""/' pr_case_noappend
 
 # --- (h) the question tail's skip paths and its byte budget (FR-009) --------------------------------------------------
 head_ "prr_question_tail: a note for a symlink or an outside spec dir, nothing without a log, inside 8,000 bytes (FR-009)"
@@ -415,9 +422,9 @@ pr_case_h() {
 }
 x_fail=0; pr_case_h
 [ "$x_fail" = 0 ] && ok "the question tail: one note for a symlinked log or an outside spec dir, nothing without a log, ≤ 8,000 bytes with 20 rounds and a multibyte summary (FR-009)"
-pr_mut "FR-009 the byte budget cut dropped" plan-review-lib.sh 's/head -c "\$left"/cat/g' pr_case_h
-pr_mut "autonomy-followups/FR-001 a budget <= 0 still prints the headers" plan-review-lib.sh 's/\[ "\$left" -gt 0 \] || return 0/[ "$left" -gt 0 ] || left=0/' pr_case_h
-pr_mut "autonomy-followups/FR-001 a note ignores the budget" plan-review-lib.sh 's/ -gt "\$3" \] || printf/ -gt 99999 ] || printf/' pr_case_h
+mut_run hooks/plan-review-lib.sh "FR-009 the byte budget cut dropped" pr_mut "FR-009 the byte budget cut dropped" plan-review-lib.sh 's/head -c "\$left"/cat/g' pr_case_h
+mut_run hooks/plan-review-lib.sh "autonomy-followups/FR-001 a budget <= 0 still prints the headers" pr_mut "autonomy-followups/FR-001 a budget <= 0 still prints the headers" plan-review-lib.sh 's/\[ "\$left" -gt 0 \] || return 0/[ "$left" -gt 0 ] || left=0/' pr_case_h
+mut_run hooks/plan-review-lib.sh "autonomy-followups/FR-001 a note ignores the budget" pr_mut "autonomy-followups/FR-001 a note ignores the budget" plan-review-lib.sh 's/ -gt "\$3" \] || printf/ -gt 99999 ] || printf/' pr_case_h
 rm -rf "$pr_bin" "$pr_cfg"
 
 # --- FR-011 the docs name the key, the subcommand, the lib and the log --------------------------------------------------
@@ -435,8 +442,10 @@ pr_case_docs() {
 }
 x_fail=0; pr_case_docs
 [ "$x_fail" = 0 ] && ok "install.md, hooks.md, architecture.md and the CHANGELOG document the round loop (FR-011)"
-pr_dm="$(mktemp -d)"; mkdir -p "$pr_dm/docs"; cp "$REPO/docs/hooks.md" "$REPO/docs/architecture.md" "$pr_dm/docs/"; cp "$REPO/CHANGELOG.md" "$pr_dm/"
-grep -vF 'plan_review_rounds' "$REPO/docs/install.md" > "$pr_dm/docs/install.md"
-[ "$(x_fail=0; PR_DOCROOT="$pr_dm" pr_case_docs >/dev/null 2>&1; echo "$x_fail")" = 1 ] && ok "mutant killed: FR-011 the install.md key line deleted" || bad "mutant survived: FR-011 the install.md key line deleted"
-rm -rf "$pr_dm"
+if mut_begin docs/install.md "FR-011 the install.md key line deleted"; then
+  pr_dm="$(mktemp -d)"; mkdir -p "$pr_dm/docs"; cp "$REPO/docs/hooks.md" "$REPO/docs/architecture.md" "$pr_dm/docs/"; cp "$REPO/CHANGELOG.md" "$pr_dm/"
+  grep -vF 'plan_review_rounds' "$REPO/docs/install.md" > "$pr_dm/docs/install.md"
+  # the block closed inside the subshell: pr_case_docs's own bad calls are its red, never this block's verdict (D13)
+  [ "$(mut_close_here; x_fail=0; PR_DOCROOT="$pr_dm" pr_case_docs >/dev/null 2>&1; echo "$x_fail")" = 1 ] && ok "mutant killed: FR-011 the install.md key line deleted" || bad "mutant survived: FR-011 the install.md key line deleted"
+  rm -rf "$pr_dm"; mut_end; fi
 

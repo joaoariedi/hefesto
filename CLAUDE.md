@@ -1,3 +1,9 @@
+## tests
+
+This repository's own suite: the builder's in-session run, the verify stage and the orchestrator run
+`bash tests/smoke.sh --changed` (the behaviour tier plus the mutation checks the branch touches);
+`--all` before a release. How the tiers work: `docs/contributing.md`.
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.

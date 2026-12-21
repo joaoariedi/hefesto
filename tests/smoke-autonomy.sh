@@ -515,61 +515,9 @@ au_unlabelled() { # au_unlabelled <orchestrate text> → "<rows> <rows whose Kin
 }
 [ "$(au_unlabelled "$REPO/commands/hef.orchestrate.md")" = "8 0" ] \
   || { bad "every row of the orchestrator's blocked-entry table names its kind (\`kind <n> · <name>\`) — rows/unlabelled: $(au_unlabelled "$REPO/commands/hef.orchestrate.md") (SC-006, autonomy-policy/FR-012)"; au_fail=1; }
-sed 's/| `kind 2 · priority` (more runs on this item) |/| (more runs on this item) |/' "$REPO/commands/hef.orchestrate.md" > "$au_t/orch-mut.md"
-[ "$(au_unlabelled "$au_t/orch-mut.md")" = "8 1" ] || { bad "mutation survived: a table row's kind label deleted, yet the table check stayed green (SC-006, SC-007)"; au_fail=1; }
-[ "$au_fail" -eq 0 ] && ok "the orchestrator text: Who decides, every form's kind label (8 table rows, a deleted label caught), --decision-kind, escalate never de-escalate, no routine check-ins; spec, clarify and plan: exactly one {kind: …} tag, {kind: 1} never decided, {kind: 2} for kind or priority (autonomy-policy/FR-012, FR-013, SC-006)"
+if mut_begin commands/hef.orchestrate.md "a table row's kind label deleted"; then
+  sed 's/| `kind 2 · priority` (more runs on this item) |/| (more runs on this item) |/' "$REPO/commands/hef.orchestrate.md" > "$au_t/orch-mut.md"
+  [ "$(au_unlabelled "$au_t/orch-mut.md")" = "8 1" ] || bad "mutation survived: a table row's kind label deleted, yet the table check stayed green (SC-006, SC-007)"
+  mut_end; fi
+[ "$au_fail" -eq 0 ] && ok "the orchestrator text: Who decides, every form's kind label (8 table rows), --decision-kind, escalate never de-escalate, no routine check-ins; spec, clarify and plan: exactly one {kind: …} tag, {kind: 1} never decided, {kind: 2} for kind or priority (autonomy-policy/FR-012, FR-013, SC-006)"
 
-# --- Phase A mutations (tasks.md T013, SC-007): each guard, mutated on a copy beside the real helpers, turns a row red ---
-# autonomy-policy/FR-001 autonomy-policy/FR-002 autonomy-policy/FR-003 autonomy-policy/FR-004 autonomy-policy/FR-011
-head_ "Autonomy: Phase A mutations — the decider-form refusals, the positive gate's two halves, the grant match, the worker refusal, ownership, the person-only refusals, the branch-model pin (HEF-61, SC-007)"
-au_fail=0; au_mc=0; au_md="$au_t/mut"
-au_mut() { # au_mut <file in hooks/> <sed program> → AU_LG: a ledger.sh whose part <file> is mutated, the rest the real helpers
-  local f; rm -rf -- "${au_md:?}"; mkdir -p "$au_md"
-  for f in "$REPO"/hooks/*.sh; do ln -s "$f" "$au_md/${f##*/}"; done
-  rm -f "$au_md/$1"; sed "$2" "$REPO/hooks/$1" > "$au_md/$1"
-  cmp -s "$REPO/hooks/$1" "$au_md/$1" && { bad "autonomy mutation did not apply ($1): $2"; au_fail=1; }
-  AU_LG="$au_md/ledger.sh"
-}
-au_kill() { if [ "$1" = caught ]; then au_mc=$((au_mc + 1)); else bad "mutation survived: $2"; au_fail=1; fi; }
-au_passes() { au_args "$1"; au_lg "${AU_ARGS[@]}" >/dev/null 2>&1 && echo caught; }   # the mutant let it through
-au_unnamed() { au_args "$1"; grep -qF -- "$2" <<<"$(au_lg "${AU_ARGS[@]}" 2>&1)" || echo caught; }   # the row's text went missing
-AU_LG=""; au_grant
-for au_i in 40 41 42 43 44; do au_entry "HEF-$au_i" ".phase = \"plan-review\" | $(au_block human:plan-approval)"; done
-for au_i in 45 46; do au_entry "HEF-$au_i" ".phase = \"plan\" | $(au_block human:clarify)"; done
-au_entry OP-40 '.item_kind = "op" | .phase = "queued"'
-jq --arg m "$AU_M" '.id = "HEF-47" | .phase = "merged" | .branch = "feat" | .pr = {url: null, merge_sha: $m}' "$AU_LD/HEF-12.json" > "$AU_LD/HEF-47.json"
-AU_PO="drop HEF-43 --reason-file $RF|fold HEF-43 --into HEF-44 --reason-file $RF|supersede HEF-43 --with HEF-44 --reason-file $RF|reopen HEF-47 --reason-file $RF|record HEF-11 --body-from-board"
-IFS='|' read -r -a au_po <<<"$AU_PO"
-for au_l in "${au_po[@]}"; do [ -z "$(au_unnamed "$au_l --by orchestrator" 'kind 4')" ] || { bad "control: the real ledger must refuse '$au_l --by orchestrator' naming kind 4 (autonomy-policy/FR-001)"; au_fail=1; }; done
-au_mut ledger-autonomy.sh '/^decider_gate() {/,/^}/s/^  \[ "\$RBY" = orchestrator \] || die/  true || die/'
-au_kill "$(au_passes "revise HEF-40 --file $RF")" "the 'name the decider' refusal removed, yet neither form was still refused (FR-001)"
-au_mut ledger-autonomy.sh '/^decider_gate() {/,/^}/s/^  \[ -z "\${DKIND:-}" \] || die/  true || die/'
-au_kill "$(au_passes "revise HEF-41 --file $RF --by orchestrator --decision-kind 2")" "the delegated form's --decision-kind refusal removed, yet it was still refused (FR-001)"
-au_mut ledger-autonomy.sh '/^decider_gate() {/,/^}/s/^  am_not_worker "\$2"; au_lane_ok "\$2"$/  au_lane_ok "$2"/'
-au_kill "$(AU_ENV=HEFESTO_WORKER=1 au_passes "op close OP-40 --outcome-file $RF --by orchestrator")" "decider_gate's worker refusal removed, yet a worker's delegated op close was still refused (FR-011)"
-au_mut ledger-autonomy.sh '/^au_classify_op()/,/^}/s/^  \[ "\$k" = op \] || {/  true || {/'
-au_kill "$(au_passes "autonomy classify op close HEF-40 --outcome-file f")" "the owned-op check removed, yet an item still classified as kind 4 (FR-004)"
-au_mut ledger-autonomy.sh '/^decider_gate_person_only()/,/^}/s/^  \[ "\$REVIEWED" = 1 \] || \[ "\$RBY" != orchestrator \] || die/  true || die/'
-for au_l in "${au_po[@]:0:4}"; do au_kill "$(au_unnamed "$au_l --by orchestrator" 'kind 4')" "the person-only kind 4 refusal removed, yet '$au_l --by orchestrator' still named kind 4 (FR-001)"; done
-au_mut ledger-lanes.sh 's/^  \[ "\$REVIEWED" = 1 \] || \[ "\$RBY" != orchestrator \] || \[ "\$kind\$body" = 00 \] \\$/  true \\/'
-au_kill "$(au_unnamed "${au_po[4]} --by orchestrator" 'kind 4')" "record's person-only refusal removed, yet record --body-from-board --by orchestrator still named kind 4 (FR-001)"
-# the positive gate's two halves (D2, NR-005), each alone: a classifier bug that exits 0 on a kind line is stopped by the
-# regex, one that prints delegable with exit 3 by the exit-0 check — and with that half also removed, the bug leaks
-au_mut ledger-autonomy.sh '/^au_line() {/s/case "\$1" in delegable:\*) return 0 ;; \*) return 3 ;; esac;/return 0;/'
-[ -z "$(au_passes "answer HEF-45 --file $RF --by orchestrator")" ] || { bad "a classifier that exits 0 on a kind line must still be refused by the regex (autonomy-policy/FR-004)"; au_fail=1; }
-au_mut ledger-autonomy.sh '/^au_line() {/s/case "\$1" in delegable:\*) return 0 ;; \*) return 3 ;; esac;/return 0;/; /^decider_gate() {/,/^}/s/ && \[\[ "\$c" =~ .*\$ \]\]//'
-au_kill "$(au_passes "answer HEF-45 --file $RF --by orchestrator")" "the positive gate's regex removed, yet a kind line with exit 0 was still refused (FR-004)"
-au_mut ledger-autonomy.sh "/^au_line() {/s/printf '%s\\\\n' \"\\\$1\";/printf 'delegable:bug\\\\n';/"
-[ -z "$(au_passes "answer HEF-46 --file $RF --by orchestrator")" ] || { bad "a classifier that prints delegable with exit 3 must still be refused by the exit-0 check (autonomy-policy/FR-004)"; au_fail=1; }
-au_mut ledger-autonomy.sh "/^au_line() {/s/printf '%s\\\\n' \"\\\$1\";/printf 'delegable:bug\\\\n';/; /^decider_gate() {/,/^}/s/\\[ \"\\\$rc\" -eq 0 \\] && \\[\\[/[[/"
-au_kill "$(au_passes "answer HEF-46 --file $RF --by orchestrator")" "the positive gate's exit-0 check removed, yet a delegable line with exit 3 was still refused (FR-004)"
-# the grant match (FR-003): no grant, and the mutant delegates anyway
-AU_LG=""; au_ledger_ok "autonomy revoke --reviewed-by-human --by Ana" "the revoke before the grant-match mutant"
-au_mut ledger-autonomy.sh '/^decider_gate() {/,/^}/s/^  au_grant_match "\$2" || exit 1$/  :/'
-au_kill "$(au_passes "revise HEF-42 --file $RF --by orchestrator")" "the grant match removed, yet a delegated revise with no grant was still refused (FR-003)"
-# the branch-model pin (FR-002): with branches dropped from the preview, a new environment no longer stales the grant
-au_mut ledger-autonomy.sh 's/branches: \$b, excluded: \$x}/branches: {}, excluded: $x}/'
-au_grant; au_cfg "$AU_POL" '{"integration": "dev", "environments": ["dev", "qa", "stg", "main"]}'
-au_kill "$(grep -qF 'matches the current policy' <<<"$(au_lg autonomy show 2>&1)" && echo caught)" "branches dropped from the preview, yet a new environment still staled the grant (FR-002)"
-AU_LG=""; au_cfg "$AU_POL"; rm -rf -- "${au_md:?}"
-[ "$au_fail" -eq 0 ] && ok "Phase A: $au_mc mutations caught — neither form, --decision-kind on the delegated form, decider_gate's worker refusal, the owned-op check, the person-only kind 4 refusal on drop/fold/supersede/reopen and on record --body-from-board, each half of the positive gate (the other half holding alone), the grant match, the branch-model pin (autonomy-policy/FR-001 FR-002 FR-003 FR-004 FR-011, SC-007)"
