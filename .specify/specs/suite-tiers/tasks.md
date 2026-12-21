@@ -52,7 +52,7 @@
 - [x] T007 [P] [US1] [US2] [FR-004] [FR-005] Gate every mutant in the `tests/smoke.sh` core (Sketch 6 shapes, D11
   restores at `:3224-3247`, folded lines like `:1388` split), same per-file checks as T006. `tests/smoke.sh`
   owns: tests/smoke.sh
-- [~] T008 [US1] [FR-001] Measure before the bulk (plan step 4): project SC-001 from `SMOKE_TIMES=1` section times;
+- [x] T008 [US1] [FR-001] (met under owner amendment A1 in spec.md: SC-001 is ≤ 55%; measured 52–55%) Measure before the bulk (plan step 4): project SC-001 from `SMOKE_TIMES=1` section times;
   if ≥ 50%, apply the `mut_fixture` fallback before T009–T012 (keeping the behaviour `ok` count), else proceed; if it
   still misses, stop and report the numbers as a blocker. Measure `--changed` on a scratch branch adding one source
   line to `tests/smoke.sh`: only that section's mutants selected; record the time. Results in
