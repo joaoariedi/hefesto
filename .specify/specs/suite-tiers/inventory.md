@@ -1520,3 +1520,22 @@ out). **119 lines.**
 - Behaviour-tier state leaks found by the behaviour-only run (D11) and fixed: `fw_take HEF-34/35`
   (`tests/smoke-forward.sh`) and `fw_take HEF-72/73` (`tests/smoke-forward-routing.sh`) were outside their blocks; a
   take a skipped block never closed refused every later merge action on the repository.
+
+## Success criteria map (T018, on 0d356c7, Linux, 2026-12-21)
+
+| SC | Evidence | Result |
+|---|---|---|
+| SC-001 (A1: ≤ 55%) | behaviour 607 s against `--all` 1,102 s and 1,163 s, back to back (above) | met under A1: 52–55% |
+| SC-002 | baseline 787 ok − 173 pure-mutant ok printed per run + 38 new behaviour lines = 652; behaviour-tier run: `652 passed, 0 failed` | met |
+| SC-003 | inventory 926 + 34 tier-library + 8 docs = 968 = `--list` lines (968) = the final `--all`'s 968 caught + 0 skipped (Linux); macOS: the `smoke-macos-mutants` job on the PR | Linux met; macOS on the PR |
+| SC-004 | `--mutants --for hooks/pr-watch.sh`: 15 result lines, each `[hooks/pr-watch.sh]`, 15 caught, 0 survived, exit 0; `--list` lines with that target: 15 | met |
+| SC-005 | tier self-test "a failed fixture's blocks are reported not run, never caught or survived" ok | met |
+| SC-007 | the 34 tier-library mutants (`--list` target `tests/smoke-tiers.sh`), all caught in the final `--all` | met |
+| SC-006 | the PR's checks: `smoke`, `smoke-mutants`, `smoke-macos`, `smoke-macos-mutants` | on the PR |
+| SC-008 | final `--all`: 968 caught, 0 survived, 0 not applied, 0 not run, exit 0; self-test "--all … same mutant counters as --mutants" ok; macOS jobs on the PR | Linux met; macOS on the PR |
+
+The 38 new behaviour `ok` lines (SC-002): 32 cite `suite-tiers/FR-*` — 22 tier self-test cases
+(`tests/smoke-tiers-selftest.sh:215-236`), 8 FR-016/FR-017 docs checks, the wiring check (FR-018) and the CI-shape
+check (FR-015); 6 are behaviour controls that replaced a removed mutant aggregate line (D12):
+`tests/smoke-automerge-repos.sh:404`, `tests/smoke-autonomy-mutants.sh:90`, `tests/smoke-autonomy-security.sh:431`
+and `:477`, `tests/smoke-code-review-security.sh:330`, `tests/smoke.sh:4604`. None of the six texts exists at 00d20a9.

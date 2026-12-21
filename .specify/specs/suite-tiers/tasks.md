@@ -96,11 +96,11 @@
 ## Phase 4: Polish
 - [x] T017 [US2] [FR-003] [FR-004] Migration gate (plan step 6): `--list` total == inventory total + D17 blocks;
   record it in the PR. `.specify/specs/suite-tiers/inventory.md`
-- [ ] T018 [US1] [US2] [US4] [FR-001] [FR-003] [FR-008] Measure and map SC-001..SC-008 (plan step 8): back-to-back
+- [x] T018 [US1] [US2] [US4] [FR-001] [FR-003] [FR-008] Measure and map SC-001..SC-008 (plan step 8): back-to-back
   timings; SC-002 with the enumerated new behaviour lines; SC-003 on Linux and from the macOS mutation job;
   SC-004 via `--mutants --for hooks/pr-watch.sh` vs `--list`; SC-005/SC-007 from the self-test; SC-006 the four PR
   checks; SC-008 one Linux `--all` run + macOS jobs green. `.specify/specs/suite-tiers/inventory.md`
-- [ ] T019 [US6] PR notes: D8 rollout (owner marks `smoke-mutants`, `smoke-macos-mutants` required), the stale
+- [x] T019 [US6] PR notes: D8 rollout (owner marks `smoke-mutants`, `smoke-macos-mutants` required), the stale
   constitution Testing line (`.specify/memory/constitution.md:51-52`) as an owner follow-up, CI minutes note (D5).
   `.specify/specs/suite-tiers/plan.md`
 
