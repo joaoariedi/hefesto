@@ -22,7 +22,7 @@ head_ "Confirm-verify: through the real launcher — a full FAIL records its rep
 cv_n=0
 cv_id() { cv_n=$((cv_n + 1)); CV_ID="$1$cv_n"; }   # a fresh id per case: worktrees and entries never collide
 cv_sha() { printf '%s' "$1" | sha256sum | cut -c1-64; }
-cv_add() { # cv_add <id> <path> → the path committed in the item's worktree; prints the new head
+cv_add() { # cv_add <id> <path> → the path committed in the worktree of the item; prints the new head
   local p="$cv_w/.claude/worktrees/$1"; mkdir -p "$(dirname "$p/$2")" && printf '%s\n' "$2" > "$p/$2"
   cv_g "$p" add -A >/dev/null 2>&1 && cv_g "$p" commit -q -m "add $2" >/dev/null 2>&1; git -C "$p" rev-parse HEAD
 }
