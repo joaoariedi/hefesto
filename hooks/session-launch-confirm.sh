@@ -29,9 +29,11 @@ VM_FULL_RULE='Report mode "full" in the structured output. When /hefesto:hef.rev
 # line end and at the end trimmed, cut at 600 with "… (cut)"; exit the bare number. A model that re-formats cannot dodge it.
 # review round 1, F8: the comparison key is cut-independent — a trailing "… (cut)" stripped, then the first 593 characters
 # — so two schema-valid cuts of one long output (593 + the marker, a hard 600) compare equal
+# review round 3, G3: "no output" has one spelling on both sides — a blank (empty or whitespace-only) output is "(no
+# output)"; an exit is its bare number — whitespace, a leading `exit:` (any case) and leading zeros gone ("00" is "0")
 VM_NORM_JQ='def vm_norm: tostring | gsub("\r"; "") | gsub("[ \t]*\n"; "⏎") | gsub("[ \t]+⏎"; "⏎") | sub("[\\s⏎]+$"; "")
-  | sub("… \\(cut\\)$"; "") | .[0:593];
-def vm_exit: tostring | sub("^\\s*exit:\\s*"; "") | gsub("\\s"; "");'
+  | sub("… \\(cut\\)$"; "") | (if . == "" then "(no output)" else . end) | .[0:593];
+def vm_exit: tostring | gsub("\\s"; "") | sub("^exit:"; ""; "i") | sub("^0+(?=[0-9])"; "");'
 
 # --- the launch: check, compute (read-only, before the claim), the prompt, record (after the claim) ---------------------
 verify_mode_check() { # FR-006, from verify_rounds_check: absent → confirm; confirm | full; anything else dies naming it
@@ -45,16 +47,18 @@ vm_sha() { { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64; }   # stdin
 
 verify_mode_compute() { # Sketch 4: VMODE VREASON VBASE VCF VREPROS; writes nothing. The ancestor test and the diff run in
   # $WORKTREE — the item's worktree, checked by the arm — never in the ledger: an external board decides as any other (M32)
+  # review round 3, G1: the worktree is the builder's — every git call here ignores replace refs (GIT_NO_REPLACE_OBJECTS),
+  # or `git replace <reviewed head> <HEAD>` there would empty the changed-file list and the round would review nothing
   local l h
   l="$("$LEDGER" verify-mode "$ID")" || exit 1
   VMODE="${l%% *}"; VREASON="${l#* }"; VBASE=""; VCF=""; VREPROS='[]'
   [ "$VMODE" = confirm ] || return 0
   VBASE="$VREASON"
   [ "$LANE_MODE" = 0 ] || { [ ! -L "$WORKTREE" ] && wt_branch "$WORKTREE" >/dev/null; } || { vm_full "the worktree's git pointer is not usable"; return 0; }
-  h="$(git -C "$WORKTREE" rev-parse HEAD 2>/dev/null)" || { vm_full "cannot read HEAD in $WORKTREE"; return 0; }
-  git -C "$WORKTREE" merge-base --is-ancestor "$VBASE" "$h" 2>/dev/null || { vm_full "the last reviewed head ($VBASE) is not an ancestor of $h"; return 0; }
-  VGD="$(git -C "$WORKTREE" rev-parse --absolute-git-dir 2>/dev/null)" && [ -d "$VGD" ] || { vm_full "cannot read the git dir of $WORKTREE"; return 0; }
-  VCF="$(git -C "$WORKTREE" -c core.quotePath=false diff --name-only "$VBASE..$h" 2>/dev/null)" || { vm_full "cannot compute the diff $VBASE..$h"; return 0; }
+  h="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WORKTREE" rev-parse HEAD 2>/dev/null)" || { vm_full "cannot read HEAD in $WORKTREE"; return 0; }
+  GIT_NO_REPLACE_OBJECTS=1 git -C "$WORKTREE" merge-base --is-ancestor "$VBASE" "$h" 2>/dev/null || { vm_full "the last reviewed head ($VBASE) is not an ancestor of $h"; return 0; }
+  VGD="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WORKTREE" rev-parse --absolute-git-dir 2>/dev/null)" && [ -d "$VGD" ] || { vm_full "cannot read the git dir of $WORKTREE"; return 0; }
+  VCF="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WORKTREE" -c core.quotePath=false diff --name-only "$VBASE..$h" 2>/dev/null)" || { vm_full "cannot compute the diff $VBASE..$h"; return 0; }
   [ "$(vm_count "$VCF")" -le "$VM_FILES_BUDGET" ] || { vm_full "more than $VM_FILES_BUDGET changed files since $VBASE"; return 0; }
   jq -Rse --argjson m "$VM_PATH_MAX" 'split("\n") | all(length <= $m)' <<<"$VCF" >/dev/null || { vm_full "a changed path is longer than $VM_PATH_MAX characters"; return 0; }
   VREPROS="$(vm_repros "$E")" || die "session-launch verify $ID: cannot read the recorded reproductions (verdicts[].findings)"
@@ -168,7 +172,11 @@ review_verdict_write() { # $1 verdict, $2 evidence[, $3 synth] → the review ro
   [ -z "${3:-}" ] || VSYNTH=1
   if [ "$1" != FAIL ] || ! vm_full_route; then HEFESTO_LAUNCHER=1 "$LEDGER" verdict "$ID" --gate review --verdict "$1" --by "$NAME" --evidence "$2" >/dev/null; return; fi
   ff="$(findings_file_write "${3:-}")" || return 1
-  [ -n "${3:-}" ] || t="$(jq -r '.findings_total // empty | if type == "number" then tostring else "not a number" end' <<<"$SO")"
+  # review round 3, G7: no findings_total → the larger of the findings' count and the evidence's leading `BLOCKING <n>`
+  # (hef.review's verify-run rule), so blockers beyond the reproductions are never stored as none
+  [ -n "${3:-}" ] || t="$(jq -r --arg e "$2" 'if .findings_total == null then [((.findings // []) | if type == "array" then length else 0 end),
+    ($e | capture("^\\s*BLOCKING (?<n>[0-9]+)")? | .n | tonumber)] | max | tostring
+    else .findings_total | if type == "number" then tostring else "not a number" end end' <<<"$SO")"
   out="$(HEFESTO_LAUNCHER=1 "$LEDGER" verdict "$ID" --gate review --verdict FAIL --by "$NAME" --evidence "$2" --findings "$ff" ${t:+--findings-total "$t"} 2>&1 >/dev/null)" || rc=$?
   rm -f -- "$ff"
   [ "$rc" != 0 ] || return 0
@@ -185,15 +193,16 @@ findings_file_write() { # [$1 synth] → <ledger dir>/<id>.findings: the outcome
 }
 
 findings_refused_block() { # FR-003: blocked on verdict with a question naming the blockers without a reproduction (≤ 10, then
-  # "… +k more"); no rework is routed and the verified head is none (FAIL is set)
+  # "… +k more"); no rework is routed and the verified head is none (FAIL is set). Review round 3, G4: an item is named by
+  # the ledger's own rule (VM_ITEM_BAD_JQ, each item alone) — exit "-", "exit: 1", a blank recipe or output included
   local q names
   q="$("$LEDGER" dir)/$ID.findings-refused.md" || return 1
-  names="$(jq -r '[(.findings // [])[]? | select(type != "object" or ([.recipe, .exit, .output] | any(type != "string" or . == "")))
+  names="$(jq -r '[(.findings // [])[]? | . as $i | select([[$i] | ('"$VM_ITEM_BAD_JQ"')] | length > 0)
     | "\(.id? // "?") at \((.where? // "?") | tostring | .[0:80])"] | if length > 10 then .[:10] + ["… +\(length - 10) more"] else . end | join(", ")' <<<"$SO" 2>/dev/null)"
   rm -f -- "$q" || return 1
   { printf '# %s — the verify review FAILed and its findings were refused\n\n' "$ID"
     printf 'ledger.sh verdict refused the review FAIL'"'"'s findings: %s\n' "${VREFUSED_WHY:-see the launcher output}"
-    printf 'Blockers without a reproduction (a non-empty recipe, exit and output): %s\n\n' "${names:-none listed in findings[] — the refusal above says how many were reported}"
+    printf 'Blockers without a reproduction (a non-blank recipe, the bare exit number of a run, a non-blank output): %s\n\n' "${names:-none listed in findings[] — the refusal above says how many were reported}"
     printf 'The review FAIL is recorded without findings: no rework was routed and no head is verified. A person decides: another round (ledger.sh rework %s --past-cap --by <name>) or re-verify (ledger.sh unblock %s).\n' "$ID" "$ID"
   } | sed 's/<!--/<!-\\-/g' | (set -C; cat > "$q") || return 1
   "$LEDGER" block "$ID" --kind verdict --question "$q" >/dev/null
@@ -243,17 +252,21 @@ vm_guard_fail() { # $1 why — fails closed: gate review FAIL "confirm guard err
 
 confirm_check_json() { # $1 SO file, $2 reproductions file, $3 changed-files file, $4 the mode step's findings → {bad, open}
   # (FR-010): no confirmation → UNCONFIRMED; STILL_REPRODUCES, or the same exit and output as recorded → STILL_REPRODUCES;
-  # a changed file missing from reviewed[] → INCOMPLETE. Every input is a file (the 128 KB argument ceiling)
+  # a changed file missing from reviewed[] → INCOMPLETE. Every input is a file (the 128 KB argument ceiling). Review round
+  # 3: a confirmation whose exit is no bare number (`-`: never run) is none (G2); two for one recipe_sha are none either —
+  # STILL_REPRODUCES if any of them says so (G6): the first one never decides alone
   jq -c --slurpfile r "$2" --rawfile cf "$3" --argjson b "$4" "$VM_NORM_JQ"'
     ((.confirmations // []) | if type == "array" then . else error("confirmations is not a list") end) as $cs
     | ((.reviewed // []) | if type == "array" then . else error("reviewed is not a list") end) as $rv
-    | [$r[0][] | . as $x | ([$cs[] | select(.recipe_sha == $x.recipe_sha)] | first) as $c
+    | [$r[0][] | . as $x | [$cs[] | select(.recipe_sha == $x.recipe_sha)] as $all
+        | ([$all[] | select(.exit | vm_exit | test("^[0-9]+$"))] | first) as $c
         | ($x.recipe | tostring | split("\n")[0] | .[0:80]) as $l
-        | if $c == null then {s: "UNCONFIRMED", x: $x, l: $l}
+        | if ($all | length) > 1 then {s: (if any($all[]; .status == "STILL_REPRODUCES") then "STILL_REPRODUCES" else "UNCONFIRMED" end), x: $x, l: $l, w: " (confirmed twice)"}
+          elif $c == null then {s: "UNCONFIRMED", x: $x, l: $l}
           elif $c.status == "STILL_REPRODUCES" then {s: "STILL_REPRODUCES", x: $x, l: $l}
           elif ($c.exit | vm_exit) == ($x.exit | vm_exit) and ($c.output | vm_norm) == ($x.output | vm_norm) then {s: "STILL_REPRODUCES (identical output)", x: $x, l: $l}
           else empty end] as $f
-    | {bad: ($b + [$f[] | "\(.s) \(.x.id) (\(.l))"]
+    | {bad: ($b + [$f[] | "\(.s) \(.x.id)\(.w // "") (\(.l))"]
         + [$cf | split("\n")[] | select(. != "") | . as $p | select(any($rv[]; . == $p) | not) | "INCOMPLETE: \($p) not reviewed"]),
        open: [$f[] | .x]}' "$1"
 }

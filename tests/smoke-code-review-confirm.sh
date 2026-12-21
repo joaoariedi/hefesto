@@ -100,7 +100,13 @@ cc_t_empty() {     # confirm-verify/FR-009 (review round 1, F7): a FIXED recipe 
   cc_expect "a FIXED confirmation written (no output)" "$(cc_report "$(cc_conf 1 "$CC_S1" FIXED 0 '(no output)')"$'\n'"$(cc_conf 2 "$CC_S2" FIXED 0 ok)")" 0 APPROVE
   cc_expect "an empty output still needs its separator" "$(cc_report "C1 $CC_S1: FIXED — exit: 0"$'\n'"$(cc_conf 2 "$CC_S2" FIXED 0 ok)")" 1 INCOMPLETE '\[shape\]'
 }
-CC_TESTS="cc_t_approve cc_t_request cc_t_strip cc_t_reviewed cc_t_head cc_t_confirmed cc_t_shape cc_t_args cc_t_empty"
+cc_t_dash() {      # confirm-verify/FR-009 FR-008 (review round 3, G2): `exit: -` is an UNCONFIRMED line's only — FIXED or STILL_REPRODUCES name a run
+  cc_expect "a FIXED confirmation with exit: -" "$(cc_report "$(cc_conf 1 "$CC_S1" FIXED - denied)"$'\n'"$(cc_conf 2 "$CC_S2" FIXED 0 ok)")" \
+    1 INCOMPLETE '\[shape\] a Confirmations line that is not one C<n> line'
+  cc_expect "a STILL_REPRODUCES confirmation with exit: -" "$(cc_report "$(cc_conf 1 "$CC_S1" FIXED 0 denied)"$'\n'"$(cc_conf 2 "$CC_S2" STILL_REPRODUCES - allowed)")" \
+    1 INCOMPLETE '\[shape\] a Confirmations line that is not one C<n> line'
+}
+CC_TESTS="cc_t_approve cc_t_request cc_t_strip cc_t_reviewed cc_t_head cc_t_confirmed cc_t_shape cc_t_args cc_t_empty cc_t_dash"
 
 cc_mut() { # label sed-expr test-fn — a mutant of hooks/code-review-lib.sh in a mirror of hooks/ must turn test-fn red
   local md red h f=code-review-lib.sh; md="$(mktemp -d)"
@@ -122,7 +128,8 @@ cc_mut "M31 a missing C<n> line accepted" '/a handed recipe has no C<n> line/s/;
 cc_mut "M38 a reviewed: inside a confirmation's output counted" 's/if \[ "\$sec" = rev \] && \[\[ "\$t" =~ .reviewed:/if [[ "$t" =~ reviewed:/' cc_t_head
 cc_mut "the STILL_REPRODUCES/UNCONFIRMED statuses ignored" 's/(STILL_REPRODUCES|UNCONFIRMED) " <<<"\$s"/(NEVER) " <<<"$s"/' cc_t_request
 cc_mut "F7 an empty confirmation output a shape violation again" "s/ —( \\[^\\[:space:\\]\\]|\\\$)'\$/ — [^[:space:]]'/" cc_t_empty
-[ "$x_fail" -eq 0 ] && ok "code-review-check --confirm: M11, M26, M31, M38, the status rule and the empty-output rule (F7) each killed; an empty output and (no output) approve (confirm-verify/FR-009)"
+cc_mut "G2 exit: - accepted on a FIXED or STILL_REPRODUCES line again (confirm-verify/FR-009)" 's/((FIXED|STILL_REPRODUCES) — exit: \[0-9\]+|UNCONFIRMED — exit: (\[0-9\]+|-))/(FIXED|STILL_REPRODUCES|UNCONFIRMED) — exit: ([0-9]+|-)/' cc_t_dash
+[ "$x_fail" -eq 0 ] && ok "code-review-check --confirm: M11, M26, M31, M38, the status rule, the empty-output rule (F7) and exit: - off UNCONFIRMED (G2) each killed; an empty output and (no output) approve (confirm-verify/FR-009)"
 
 # --- structure: the --confirm section and the verify-run outcome rule are documented (FR-008, FR-001) ---------------------
 cc_sno() { bad "$1"; x_fail=1; }

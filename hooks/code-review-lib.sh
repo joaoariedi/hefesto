@@ -244,10 +244,11 @@ crc_check() {
 
 CRC_CONFIRM_LENS="all four (changed lines)"
 CRC_CONFIRM_FINDERS_RE='^Finders: changed-lines \([^()]+\) · confirm verifier \([^()]+\)$'
-# C1 <recipe_sha>: FIXED — exit: 0 — <the output on ONE line>; an UNCONFIRMED line may carry `exit: -`. An empty output
-# is written `(no output)`; one left empty (`— exit: 0 —` and nothing after, trimmed) is accepted too — a FIXED recipe
-# that now prints nothing is no shape violation (review round 1, F7)
-CRC_CONF_RE='^C[0-9]+ ([0-9a-f]{64}): (FIXED|STILL_REPRODUCES|UNCONFIRMED) — exit: ([0-9]+|-) —( [^[:space:]]|$)'
+# C1 <recipe_sha>: FIXED — exit: 0 — <the output on ONE line>; only an UNCONFIRMED line may carry `exit: -` — a FIXED or
+# STILL_REPRODUCES one names the bare number of its run (review round 3, G2: `-` there is a run that never happened, a
+# shape violation). An empty output is written `(no output)`; one left empty (`— exit: 0 —` and nothing after, trimmed)
+# is accepted too — a FIXED recipe that now prints nothing is no shape violation (review round 1, F7)
+CRC_CONF_RE='^C[0-9]+ ([0-9a-f]{64}): ((FIXED|STILL_REPRODUCES) — exit: [0-9]+|UNCONFIRMED — exit: ([0-9]+|-)) —( [^[:space:]]|$)'
 
 # The head — every line before the first `## Lens: ` heading — as tagged rows `fin|hd|conf|rev|bad<TAB>text`. Only a
 # line that STARTS `reviewed: ` under `## Reviewed` is a rev row: a confirmation's output text naming `reviewed: x`

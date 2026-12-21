@@ -370,6 +370,67 @@ cv_c_r9 || { bad "R9: recorded exit 0 'count: 0', confirmed exit 0 'count: 3' FI
 cv_try session-launch-confirm.sh 's/(\$c.exit | vm_exit) == (\$x.exit | vm_exit) and/($c.exit | vm_exit) == ($x.exit | vm_exit) or/' "R9 the identical-output floor's 'and' made 'or', yet the same exit with another output passed (confirm-verify/FR-010)" cv_c_r9
 [ "$x_fail" -eq 0 ] && ok "review round 2 through the launcher: the findings file (<id>.findings) is never *.json — list parses while it exists, accepted or refused; a confirm round with no review verdict of the worker's own (none, SKIPPED) and a guard finding records no reviewed_head, nor does a synthesized FAIL; [] beside 3 blockers blocks on verdict naming them; the same exit with another output is FIXED; each mutant caught (confirm-verify/FR-002 confirm-verify/FR-003 confirm-verify/FR-010)"
 
+# --- review round 3: G1 replace refs, G2 a confirmation that never ran, G3 "no output" respelled, G4 the refusal's names,
+# G5 the scan's severity, G6 one recipe confirmed twice, G7 BLOCKING <n> beyond the findings ------------------------------
+head_ "Confirm-verify: review round 3 through the launcher — replace refs, exit \"-\", respelled outputs, the refusal's names, the scan severity, a double confirmation, BLOCKING <n> (confirm-verify FR-003 FR-004 FR-007 FR-008 FR-010)"
+x_fail=0; cv_cfg '{}'
+cv_c_g1() { # G1: `git replace <reviewed head> <HEAD>` in the item's worktree — the confirm diff still lists src/fix.sh
+  local p rc=0; cv_id CV-RP; cv_cfx "$CV_ID" "$(cv_fs 1)"; p="$cv_w/.claude/worktrees/$CV_ID"
+  git -C "$p" replace "$cv_a" "$cv_b" || return 1
+  cv_o="$(cv_sl verify "$CV_ID" --dry-run 2>&1)"
+  grep -qF "verify $CV_ID: confirm — rework since $cv_a — 1 reproductions, 1 changed files" <<<"$cv_o" && grep -qxF src/fix.sh <<<"$cv_o" || rc=1
+  git -C "$p" replace -d "$cv_a" >/dev/null 2>&1; return "$rc"
+}
+cv_c_g1 || { bad "G1: a replace ref (reviewed head → HEAD) in the worktree leaves the changed-file list intact: 1 changed file, src/fix.sh (confirm-verify/FR-007) — got: $(grep -F "verify $CV_ID" <<<"$cv_o" | head -c 300)"; x_fail=1; }
+cv_try session-launch-confirm.sh 's/GIT_NO_REPLACE_OBJECTS=1 //g' "G1 replace refs honoured, yet the replaced base still listed src/fix.sh (confirm-verify/FR-007)" cv_c_g1
+cv_c_g2() { cv_crun "$(cv_fs 2)" '.confirmations[1] += {exit: "-"}'; cv_rvj "$CV_ID" '.verdict == "FAIL" and (.evidence | contains("UNCONFIRMED F2 (bash t.sh 2)"))'; }
+cv_c_g2 || { bad "G2: a FIXED confirmation with exit \"-\" (never run) is no confirmation → UNCONFIRMED F2 (confirm-verify/FR-010) — got: $(cv_rv "$CV_ID" | head -c 300)"; x_fail=1; }
+cv_try session-launch-confirm.sh 's/ | select(.exit | vm_exit | test("^\[0-9\]+\$"))//' "G2 a confirmation's exit - accepted, yet F2 was UNCONFIRMED (confirm-verify/FR-010)" cv_c_g2
+cv_c_g3() { # G3: $1 the confirmed exit, $2 the confirmed output (FIXED) against the recorded exit "1", output "(no output)"
+  cv_crun '[{"id": "F1", "where": "a.sh:1", "recipe": "bash t.sh none", "exit": "1", "output": "(no output)"}]' \
+    ".confirmations[0] += {exit: $(jq -nc --arg v "$1" '$v'), output: $(jq -nc --arg v "$2" '$v')}"
+  cv_rvj "$CV_ID" '.verdict == "FAIL" and (.evidence | contains("STILL_REPRODUCES (identical output) F1 (bash t.sh none)"))'
+}
+cv_c_g3e() { cv_c_g3 1 ''; }; cv_c_g3w() { cv_c_g3 1 '   '; }; cv_c_g3z() { cv_c_g3 01 '(no output)'; }; cv_c_g3x() { cv_c_g3 'Exit: 1' '(no output)'; }
+for cv_c in cv_c_g3e cv_c_g3w cv_c_g3z cv_c_g3x; do "$cv_c" || { bad "G3 $cv_c: a respelled 'no output' or exit is the identical output → STILL_REPRODUCES (confirm-verify/FR-010) — got: $(cv_rv "$CV_ID" | head -c 300)"; x_fail=1; }; done
+cv_try session-launch-confirm.sh 's/ | (if \. == "" then "(no output)" else \. end)//' "G3 an empty output not read as (no output), yet it compared identical (confirm-verify/FR-010)" cv_c_g3e
+cv_try session-launch-confirm.sh 's/ | (if \. == "" then "(no output)" else \. end)//' "G3 a whitespace output not read as (no output), yet it compared identical (confirm-verify/FR-010)" cv_c_g3w
+cv_try session-launch-confirm.sh 's/^def vm_exit: .*$/def vm_exit: tostring;'"'"'/' "G3 vm_exit reduced to tostring, yet exit 01 compared identical (confirm-verify/FR-010)" cv_c_g3z
+cv_try session-launch-confirm.sh 's/^def vm_exit: .*$/def vm_exit: tostring;'"'"'/' "G3 vm_exit reduced to tostring, yet exit 'Exit: 1' compared identical (confirm-verify/FR-010)" cv_c_g3x
+cv_c_g4() { # G4: the refusal question names each item the ledger refuses — exit "-", "exit: 1", a blank recipe, a blank output
+  cv_id CV-R; cv_wt "$CV_ID" >/dev/null; cv_entry "$CV_ID" '.verdicts = []'
+  cv_fso '.verdicts[1] = {gate: "review", verdict: "FAIL", evidence: "BLOCKING 5"} | .findings = [{id: "F0", where: "a.sh:1", recipe: "r0", exit: "1", output: "o"},
+    {id: "F1", where: "d.sh:1", recipe: "r1", exit: "-", output: "o"}, {id: "F2", where: "e.sh:2", recipe: "r2", exit: "exit: 1", output: "o"},
+    {id: "F3", where: "w.sh:3", recipe: "  ", exit: "1", output: "o"}, {id: "F4", where: "o.sh:4", recipe: "r4", exit: "1", output: " \n "}] | .findings_total = 5'
+  cv_sl verify "$CV_ID" >/dev/null 2>&1; cv_q="$(cat "$(jq -r '.blocked_on.question_path // "/nonexistent"' "$cv_ld/$CV_ID.json")" 2>/dev/null)"
+  cv_j "$CV_ID" '.blocked_on.kind == "verdict"' && grep -qF 'F1 at d.sh:1, F2 at e.sh:2, F3 at w.sh:3, F4 at o.sh:4' <<<"$cv_q" && ! grep -qF 'F0 at' <<<"$cv_q"
+}
+cv_c_g4 || { bad "G4: the refusal question names F1..F4 (exit -, exit: 1, blank recipe, blank output), never F0 (confirm-verify/FR-003) — got: $(head -c 400 <<<"${cv_q:-}")"; x_fail=1; }
+cv_try session-launch-confirm.sh 's#('"'"'"\$VM_ITEM_BAD_JQ"'"'"')#(.[] | select(type != "object" or ([.recipe, .exit, .output] | any(type != "string" or . == ""))))#' \
+  "G4 the refusal names only empty fields again, yet F1..F4 were named (confirm-verify/FR-003)" cv_c_g4
+cv_c_g5() { # G5 (D9): the worker's scan PASS with severity high → the launcher's scan row carries it; the next verify is full for it
+  cv_id CV-SV; cv_wt "$CV_ID" >/dev/null; cv_entry "$CV_ID" '.verdicts = []'; cv_fso '.verdicts[3] += {severity: "high"}'; cv_sl verify "$CV_ID" >/dev/null 2>&1
+  cv_j "$CV_ID" '[.verdicts[] | select(.gate == "scan")][-1] | .verdict == "PASS" and .severity == "high" and .via == "launcher"' && [ "$(cv_vm "$CV_ID")" = 'full last scan PASS high' ]
+}
+cv_c_g5 || { bad "G5: a scan PASS of severity high is stored with it (via launcher) and the next verify is 'full last scan PASS high' (confirm-verify/FR-004) — got: $(jq -c '[.verdicts[] | select(.gate == "scan")]' "$cv_ld/$CV_ID.json") / $(cv_vm "$CV_ID")"; x_fail=1; }
+cv_try session-launch-confirm.sh 's/ \${s:+--severity "\$s"}//' "G5 the scan severity not passed through, yet the row carried high (confirm-verify/FR-004)" cv_c_g5
+cv_c_g6() { cv_crun "$(cv_fs 1)" '.confirmations += [.confirmations[0] + {status: "STILL_REPRODUCES", exit: "1", output: "still"}]'
+  cv_rvj "$CV_ID" '.verdict == "FAIL" and (.evidence | contains("STILL_REPRODUCES F1 (confirmed twice) (bash t.sh 1)"))'; }
+cv_c_g6f() { cv_crun "$(cv_fs 1)" '.confirmations += .confirmations'; cv_rvj "$CV_ID" '.verdict == "FAIL" and (.evidence | contains("UNCONFIRMED F1 (confirmed twice) (bash t.sh 1)"))'; }
+for cv_c in cv_c_g6 cv_c_g6f; do "$cv_c" || { bad "G6 $cv_c: two confirmations of one recipe_sha never read clean (confirm-verify/FR-010) — got: $(cv_rv "$CV_ID" | head -c 300)"; x_fail=1; }; done
+cv_try session-launch-confirm.sh 's/if (\$all | length) > 1 then/if false then/' "G6 the first confirmation decided alone, yet FIXED then STILL_REPRODUCES failed (confirm-verify/FR-010)" cv_c_g6
+cv_try session-launch-confirm.sh 's/if (\$all | length) > 1 then/if false then/' "G6 the first confirmation decided alone, yet FIXED twice failed (confirm-verify/FR-010)" cv_c_g6f
+cv_c_g7() { # G7: evidence BLOCKING 3, two findings, no findings_total → stored total 3; after the rework the next verify is full
+  cv_id CV-BT; cv_wt "$CV_ID" >/dev/null; cv_entry "$CV_ID" '.verdicts = []'
+  cv_fso '.verdicts[1] = {gate: "review", verdict: "FAIL", evidence: "BLOCKING 3: F1, F2, F3"} | .findings = $f | del(.findings_total)' --argjson f "$(cv_fs 2)"
+  cv_sl verify "$CV_ID" >/dev/null 2>&1; cv_rvj "$CV_ID" '.verdict == "FAIL" and (.findings | length) == 2 and .findings_total == 3' || return 1
+  cv_add "$CV_ID" src/fix.sh >/dev/null; cv_ires; cv_sl implement "$CV_ID" >/dev/null 2>&1
+  [ "$(cv_vm "$CV_ID")" = 'full blockers beyond the recorded reproductions' ]
+}
+cv_c_g7 || { bad "G7: BLOCKING 3 with two findings and no findings_total stores total 3; the next verify is 'full blockers beyond the recorded reproductions' (confirm-verify/FR-004) — got: $(cv_rv "$CV_ID" | head -c 300) / $(cv_vm "$CV_ID")"; x_fail=1; }
+cv_try session-launch-confirm.sh 's/(\$e | capture(/(empty | capture(/' "G7 the evidence's BLOCKING <n> ignored, yet the total was 3 (confirm-verify/FR-004)" cv_c_g7
+[ "$x_fail" -eq 0 ] && ok "review round 3 through the launcher: a replace ref in the worktree leaves the changed-file list; a FIXED exit \"-\" is UNCONFIRMED; an empty, whitespace, 01 or 'Exit: 1' respelling of the recorded run is identical output; the refusal names every item the ledger refuses; a scan PASS high is stored and makes the next verify full; one recipe confirmed twice fails; BLOCKING 3 beside two findings stores total 3 and the next verify is full; each mutant caught (confirm-verify/FR-003 confirm-verify/FR-004 confirm-verify/FR-007 confirm-verify/FR-010)"
+
 # --- cleanup: part 18c's fixture and this part's, their ledgers, run folders, the lane records ---------------------------
 rm -f "$HOME"/.cache/hefesto/sessions/sid-cv-*-0001.json
 rm -rf -- "${XDG_CACHE_HOME:-$HOME/.cache}/hefesto/runs/$(printf '%s' "$cv_ld" | cksum | cut -d' ' -f1)" "${cv_ld:?}" "${cv_xld:?}" "${cv_t:?}"
@@ -377,4 +438,5 @@ unset -f cv cvl cvn cvw cvs cv_lane cvlb cvlo cv_sl cv_vm cv_mut cv_mkmut cv_mut
   cv_id cv_sha cv_add cv_fs cv_fso cv_cso cv_ires cv_cfx cv_rv cv_rvj cv_try cv_crun cv_c_still cv_c_ident cv_c_missing cv_c_clean cv_c_m10a cv_c_m10b \
   cv_c_rev cv_c_err cv_c_broken cv_c_refused cv_c_busy cv_c_anc cv_c_ext cv_c_t1 cv_c_t1b cv_lp cv_lf cv_c_lclean cv_c_lmis cv_fbig cv_bud \
   cv_fx cv_f1s cv_f1r cv_f1n cv_try1 cv_gd cv_c_files cv_fo cv_c_many cv_c_33 cv_c_bfull cv_c_long cv_c_151 cv_c_cut cv_c_121 \
-  cv_r2m cv_r4 cv_r4a cv_r4b cv_r4c cv_r4d cv_r7 cv_wrap cv_c_r3 cv_c_r6a cv_c_r6n cv_c_r6s cv_c_r6b cv_c_r8 cv_c_r9
+  cv_r2m cv_r4 cv_r4a cv_r4b cv_r4c cv_r4d cv_r7 cv_wrap cv_c_r3 cv_c_r6a cv_c_r6n cv_c_r6s cv_c_r6b cv_c_r8 cv_c_r9 \
+  cv_c_g1 cv_c_g2 cv_c_g3 cv_c_g3e cv_c_g3w cv_c_g3z cv_c_g3x cv_c_g4 cv_c_g5 cv_c_g6 cv_c_g6f cv_c_g7
