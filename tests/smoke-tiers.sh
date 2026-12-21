@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2016  # sed scripts are single-quoted on purpose
 #
-# suite-tiers (HEF-85) — the suite's two tiers. Tier 1 runs as the behaviour tier (default) or the mutation tier
+# suite-tiers (HEF-85) — the two tiers of the suite. Tier 1 runs as the behaviour tier (default) or the mutation tier
 # (--mutants), or both (--all); Tier 2 (SMOKE_LIVE=1) adds live on top of whichever runs. A mutation check is a
 # registered block — `mut_run <target> "<label>" <cmd…>` or `if mut_begin <target> "<label>"; then …; mut_end; fi` —
 # written literally at its call site, so a static scan of the call sites IS the registry (--list, the registry check).
@@ -19,7 +19,7 @@
 SMOKE_TIER=behaviour SMOKE_FOR="" SMOKE_FOR_SET=0 SMOKE_CHANGED="" SMOKE_SECTIONS=""
 MUT_OPEN="" MUT_TARGET="" MUT_SITE="" FX_TITLE="" MUT_HELPERS="" TIERS_D="" TIERS_FX_T0=$SECONDS
 # FX_N: behaviour assertions since the last head_; FX_FILE: the file that called it. A block whose section has none of
-# its own re-runs an earlier section's fixture, so a failed fixture anywhere earlier in that file gates it (review F4).
+# its own re-runs the fixture of an earlier section, so a failed fixture anywhere earlier in that file gates it (review F4).
 FX_N=0 FX_FILE=""
 # The registering files: the entry and its parts. The library and its self-test (which holds scratch parts as text) are
 # never registrations.
@@ -45,14 +45,16 @@ tiers_parse() { # "$@" of smoke.sh → SMOKE_TIER/SMOKE_FOR/SMOKE_CHANGED, or a 
       *) tiers_usage "unknown argument '$1'" ;;
     esac; shift
   done
-  if [ "$SMOKE_FOR_SET" = 1 ]; then
-    [ "$SMOKE_TIER" = mutants ] || tiers_usage "--for needs --mutants (and never goes with --changed)"
-    [ -n "$SMOKE_FOR" ] || tiers_usage "--for needs at least one path"
-  fi
+  tiers_for_valid
   [ -z "$SMOKE_CHANGED" ] || tiers_changed_paths "$SMOKE_CHANGED"
 }
+tiers_for_valid() { # --for was given → it goes with --mutants and names a path, or a refusal (exit 2)
+  [ "$SMOKE_FOR_SET" = 1 ] || return 0
+  [ "$SMOKE_TIER" = mutants ] || tiers_usage "--for needs --mutants (and never goes with --changed)"
+  [ -n "$SMOKE_FOR" ] || tiers_usage "--for needs at least one path"
+}
 
-tiers_init() { # after SMOKE_TMP exists: the run's tier files, made before any test can chmod a folder read-only
+tiers_init() { # after SMOKE_TMP exists: the tier files of the run, made before any test can chmod a folder read-only
   TIERS_D="$SMOKE_TMP/tiers"; mkdir -p "$TIERS_D"
   : > "$TIERS_D/verdict"; : > "$TIERS_D/fx.failed"; : > "$TIERS_D/fx.files"; : > "$TIERS_D/reg"; : > "$TIERS_D/results"
 }
@@ -66,12 +68,12 @@ tiers_is_result() { # <text> → 0 when it reads as a mutant result (D16: such a
   esac
   return 1
 }
-ok() { # a behaviour pass; inside a block it is the mutant's own chatter and is dropped (the verdict file decides)
+ok() { # a behaviour pass; inside a block it is chatter of the mutant and is dropped (the verdict file decides)
   [ -z "$MUT_OPEN" ] || return 0
   if tiers_is_result "$1"; then bad "$1"; return 0; fi
   FX_N=$((FX_N + 1)); PASS=$((PASS + 1)); [ "$SMOKE_TIER" = mutants ] || printf '  \033[32mok\033[0m   %s\n' "$1"
 }
-bad() { # inside a block: the mutant's verdict; outside: a FAIL that also marks the fixture failed (FR-005)
+bad() { # inside a block: the verdict of the mutant; outside: a FAIL that also marks the fixture failed (FR-005)
   if [ -n "$MUT_OPEN" ]; then printf '%s\n' "$1" >> "$TIERS_D/verdict"; return 0; fi
   if tiers_is_result "$1"; then set -- "a mutant result outside a registered mutation block (suite-tiers D16): $1"; fi
   printf '  \033[31mFAIL\033[0m %s\n' "$1"; FAIL=$((FAIL + 1)); FX_N=$((FX_N + 1))
@@ -141,7 +143,7 @@ mut_run() { # [--fixture <title>] <target> <label> <command…> → one block ar
   else mut_begin "$1" "$2" || return 0; shift 2; fi
   "$@"; mut_end
 }
-mut_not_applied() { # <why> → the open block's mutant did not apply (a FAIL)
+mut_not_applied() { # <why> → the mutant of the open block did not apply (a FAIL)
   if [ -z "$MUT_OPEN" ]; then bad "mut_not_applied outside a mutation block: $1"; return 0; fi
   printf '#noapply %s\n' "$1" >> "$TIERS_D/verdict"
 }
@@ -150,7 +152,7 @@ mut_skip() { # <precondition> → the platform lacks it: the block is reported s
   printf '#skip %s\n' "$1" >> "$TIERS_D/verdict"
 }
 mut_close_here() { # in a ( … ) or $( … ) inside a block: close the block for the commands that follow, so a behaviour
-  # test run against the mutant counts its own bad calls (its red signal) instead of writing the mutant's verdict
+  # test run against the mutant counts its own bad calls (its red signal) instead of writing the verdict of the mutant
   MUT_OPEN="" TIERS_D=""
 }
 mut_helper() { # <name>…→ helpers that judge a mutant themselves (call bad on survival); checked by tiers_helper_check
@@ -185,7 +187,7 @@ tiers_hit_sections() { # <merge-base> <file> → "file:S-E" per section a hunk t
   local mb="$1" f="$2" starts hunks h c n lo hi s e out=""
   if ! git -C "$REPO" cat-file -e "$mb:$f" 2>/dev/null; then printf '%s:1-999999999' "$f"; return 0; fi
   starts="$(grep -nE '^[[:space:]]*head_[[:space:]]' "$REPO/$f" 2>/dev/null | cut -d: -f1 | tr '\n' ' ')"
-  # --no-color/--no-ext-diff: a caller's color.ui=always or diff.external would hide every @@ header (review F2)
+  # --no-color/--no-ext-diff: a user config with color.ui=always or diff.external would hide every @@ header (review F2)
   hunks="$(git -C "$REPO" diff -U0 --no-color --no-ext-diff "$mb" -- "$f" | sed -nE 's/^@@ -[0-9,]+ \+([0-9]+)(,([0-9]+))? @@.*/\1,\3/p' | tr '\n' ' ')"
   for h in $hunks; do
     c="${h%%,*}"; n="${h#*,}"; [ -n "$n" ] || n=1
@@ -237,7 +239,7 @@ tiers_judge_re() { local r=bad h; for h in $MUT_HELPERS; do r="$r|$h"; done; pri
 tiers_judge_check() { # D15: every block has a judge — `bad` in command position, or a helper named by mut_helper
   local re sites s
   re="$(tiers_judge_re)"
-  # a judge follows a separator or keyword, or — mut_run's helper — a label's closing quote and a space; an opening
+  # a judge follows a separator or keyword, or — the helper of mut_run — the closing quote of a label and a space; an opening
   # quote ("bad … label) or a no-op `: bad` is no judge (review F1)
   sites="$(tiers_spans | grep -vE "(([;&|({]|then|do|else)[[:space:]]*|\"[[:space:]]+)($re)([[:space:]]|;|$)" | cut -d: -f1,2)"
   for s in $sites; do bad "the mutation block at $s has no judge: no bad in command position and no mut_helper call (suite-tiers D15)"; done
@@ -282,7 +284,7 @@ tiers_registry_check() { # D3: a full --mutants/--all run registered exactly the
 # --- the shape checks (D18, FR-015) --------------------------------------------------------------------------------
 tiers_line() { grep -nE "$1" "$2" | head -1 | cut -d: -f1; }   # <ERE> <file> → the first matching line number
 tiers_wired() { # <smoke.sh> → 0 when the tiers are wired: parse before SMOKE_TMP, init after, finish before the
-  # totals; then the self-test's own fixture: head_ "tier machinery self-test" → tiers_selftest → its mut_run lines
+  # totals; then the fixture of the self-test: head_ "tier machinery self-test" → tiers_selftest → its mut_run lines
   local f="$1" p t i c r h s b m
   p=$(tiers_line '^tiers_parse ' "$f"); t=$(tiers_line '^SMOKE_TMP=' "$f"); i=$(tiers_line '^tiers_init' "$f")
   c=$(tiers_line '^tiers_finish' "$f"); r=$(grep -nF "printf '\\n%s passed" "$f" | head -1 | cut -d: -f1)

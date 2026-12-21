@@ -6,7 +6,7 @@
 # asserts its output lines, counters, exit code and that its temp folder is gone. tiers_selftest runs every case
 # against the real library (behaviour checks); tiers_selftest_mut runs one case against a mutated copy of the library,
 # which must turn it red — tests/smoke.sh registers one such block per rule, right after tiers_selftest (D17).
-# This file holds literal mut_begin/mut_run text inside the scratch parts, so the library's static scans skip it.
+# This file holds literal mut_begin/mut_run text inside the scratch parts, so the static scans of the library skip it.
 #
 # SOURCED by tests/smoke.sh (needs ok, bad, REPO, SMOKE_TMP, mut_helper).
 
@@ -95,7 +95,7 @@ st_repo() { # <name> <part id>… → a scratch repository $ST/<name> with the d
   for p in a b c; do printf 'echo %s\n' "$p" > "$d/tgt/$p.sh"; done
   for p in "$@"; do st_part "$p" > "$d/tests/smoke-$p.sh"; done
 }
-st_run() { # <name> [flag…] → st_out (stdout+stderr), st_rc, st_tmp (the run's TMPDIR, must end empty)
+st_run() { # <name> [flag…] → st_out (stdout+stderr), st_rc, st_tmp (the TMPDIR of the run, must end empty)
   local d="$ST/$1"; shift
   st_tmp="$ST/tmp.$RANDOM$RANDOM"; mkdir -p "$st_tmp"; rm -f "$st_tmp.live"
   st_rc=0
@@ -145,7 +145,7 @@ c_badref() { # suite-tiers/FR-011: an unresolvable --changed base → exit 2 nam
   st_run pass --changed no-such-ref-xyz
   [ "$st_rc" = 2 ] && st_has "no-such-ref-xyz" && st_has "git fetch origin main" && ! st_has "behaviour one" && st_clean
 }
-c_redfx() { # suite-tiers/FR-005, FR-006, SC-005: a failed fixture's blocks are "not run", never caught nor survived
+c_redfx() { # suite-tiers/FR-005, FR-006, SC-005: the blocks of a failed fixture are "not run", never caught nor survived
   st_run redfx --mutants
   [ "$st_rc" = 1 ] && [ "$(grep -c 'mutant not run:' <<<"$st_out")" = 2 ] && st_has 'fixture "fixture two" failed' \
     && ! st_has "mutant caught" && ! st_has "mutant survived" && st_has "FAIL" && st_clean
@@ -184,9 +184,9 @@ st_changed() { # <file> <sed> <expected result count> [text] → one --changed r
 }
 c_changed() { # suite-tiers/FR-010: target or changed call-site section, statically; deletion-only hunks; --fixture
   st_repo chg a b; st_git init -q && st_git add -A && st_git commit -qm init || return 1
-  st_changed tests/smoke-a.sh '7s/1 = 1/2 = 2/' 4 || return 1           # a hunk inside fixture one's section
+  st_changed tests/smoke-a.sh '7s/1 = 1/2 = 2/' 4 || return 1           # a hunk inside the section of fixture one
   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=color.ui GIT_CONFIG_VALUE_0=always \
-    st_changed tests/smoke-a.sh '7s/1 = 1/2 = 2/' 4 || return 1           # the same under a caller's color.ui=always
+    st_changed tests/smoke-a.sh '7s/1 = 1/2 = 2/' 4 || return 1           # the same with color.ui=always in the caller
   ! st_has "fixture override" || return 1
   st_changed tests/smoke-a.sh '13s/two/2/' 0 "no mutation check targets" || return 1   # the behaviour-only section
   st_changed tests/smoke-a.sh '4d' 4 || return 1                         # deletion-only: +3,0 hits the section of 3
@@ -203,15 +203,19 @@ c_cnf() { # suite-tiers/FR-019: the undefined-command FAIL, the cleanup and the 
   ST_LIVE=1 st_run pass --mutants; [ "$st_rc" = 0 ] && [ -e "$st_tmp.live" ]   # tier 2 still reached
 }
 
-c_real_entry() { # suite-tiers/FR-009, FR-011, FR-012 through the real tests/smoke.sh: refusals exit 2, --list reads the
-  # real registrations; neither creates a hefesto-smoke.* folder (D18)
-  local d="$ST/real.$RANDOM" a rc out t; t="$(printf '\t')"; mkdir -p "$d"
+st_real_refuses() { # <empty TMPDIR> → 0 when the real tests/smoke.sh refuses each bad command line and creates nothing
+  local d="$1" a rc out
   for a in "--mutants --all" "--for tests/smoke-tiers.sh" "--changed no-such-ref-xyz" "--bogus"; do
     rc=0
     # shellcheck disable=SC2086  # the flags are split on purpose
     out="$(TMPDIR="$d" LC_ALL=C "$BASH" "$REPO/tests/smoke.sh" $a 2>&1)" || rc=$?
     [ "$rc" = 2 ] && grep -qF 'usage:' <<<"$out" && [ -z "$(ls -A "$d")" ] || { st_rc=$rc st_out="$a: $out"; return 1; }
   done
+}
+c_real_entry() { # suite-tiers/FR-009, FR-011, FR-012 through the real tests/smoke.sh: refusals exit 2, --list reads the
+  # real registrations; neither creates a hefesto-smoke.* folder (D18)
+  local d="$ST/real.$RANDOM" rc out t; t="$(printf '\t')"; mkdir -p "$d"
+  st_real_refuses "$d" || return 1
   rc=0; out="$(TMPDIR="$d" LC_ALL=C "$BASH" "$REPO/tests/smoke.sh" --list 2>&1)" || rc=$?
   st_rc=$rc st_out="--list: $(tail -c 300 <<<"$out")"
   [ "$rc" = 0 ] && grep -qF "tests/smoke-tiers.sh${t}tests/smoke.sh:" <<<"$out" && [ -z "$(ls -A "$d")" ]

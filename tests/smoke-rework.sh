@@ -81,7 +81,7 @@ rw_snap() { cksum < "$rw_ld/$1.json" > "$rw_t/snap.ck"; ls -a "$rw_ld" > "$rw_t/
 rw_same() { [ "$(cksum < "$rw_ld/$1.json")" = "$(cat "$rw_t/snap.ck")" ] && [ "$(ls -a "$rw_ld")" = "$(cat "$rw_t/snap.ls")" ]; }   # entry AND folder
 rw_calls() { touch "$rw_t/claude.log"; wc -l < "$rw_t/claude.log" | tr -d ' '; }
 rw_res() { jq -nc --argjson so "$1" '{session_id: "rw", total_cost_usd: 0, structured_output: $so}' > "$rw_t/result.json"; }
-rw_vres() { # rw_vres <review verdict> [evidence] → a verifier's outcome: review as given, verify/quality/scan PASS
+rw_vres() { # rw_vres <review verdict> [evidence] → the outcome of a verifier: review as given, verify/quality/scan PASS
   rw_res "$(jq -nc --arg v "$1" --arg e "${2:-}" '{summary: "VERIFIER-SUMMARY", verdicts: [{gate: "verify", verdict: "PASS"}, {gate: "review", verdict: $v, evidence: $e}, {gate: "quality", verdict: "PASS"}, {gate: "scan", verdict: "PASS"}]}')"
 }
 rw_ires() { rw_res "$(jq -nc --arg o "$1" --argjson u "$2" '{summary: "fixed", route: "fix", outcome: $o, pr_url: $u, blocked_on: null, spec_dir: null}')"; }   # an implement outcome
@@ -188,8 +188,8 @@ rw_case() { # rw_case <text> <entry filter> <runner> [rework args…]: refused n
   o="$("$r" rework RW-R "$@" 2>&1)" && { bad "rework must refuse ('$tx') — got: $(head -c 300 <<<"$o") (verify-fix-loop/FR-003)"; x_fail=1; }
   grep -qF -- "$tx" <<<"$o" && rw_same RW-R || { bad "rework's refusal must name '$tx', entry and ledger folder byte-identical (verify-fix-loop/FR-003) — got: $(head -c 300 <<<"$o")"; x_fail=1; }
 }
-rw_case_mut() { # rw_case_mut <text> <entry filter> <runner> [rework args…]: the entry rw_case refused, rebuilt; then that
-  # guard's `|| die` → `|| true` in ledger-rework.sh: the text must be gone (a later guard, or the move)
+rw_case_mut() { # rw_case_mut <text> <entry filter> <runner> [rework args…]: the entry rw_case refused, rebuilt; then the
+  # `|| die` of that guard → `|| true` in ledger-rework.sh: the text must be gone (a later guard, or the move)
   local tx="$1" f="$2" r="$3"; shift 3
   rw_entry RW-R "$f"
   rw_mut ledger-rework.sh "/$tx/s/|| die/|| true/" || return 0
@@ -240,13 +240,13 @@ for rw_r in rwn rws; do
   grep -qF "ledger rework: the launcher's own record — only session-launch.sh calls it" <<<"$rw_o" && rw_same RW-R \
     || { bad "a plain rework without the marker or with a session id ($rw_r): the launcher's own record, entry unchanged (verify-fix-loop/FR-003) — got: $(head -c 300 <<<"$rw_o")"; x_fail=1; }
 done
-# an inverse judge: with lane-lib's is_launcher_sub blind to rework, rework_cmd's own marker check must still refuse
+# an inverse judge: with is_launcher_sub (lane-lib.sh) blind to rework, the marker check in rework_cmd must still refuse
 if mut_begin hooks/lane-lib.sh "is_launcher_sub blind to rework - rework_cmd still refuses"; then
   if rw_mut lane-lib.sh '/^    rework) shift; for a in/d'; then
     grep -qF "ledger rework RW-R: the verify launcher's own move" <<<"$(rwn rework RW-R 2>&1)" && rw_same RW-R || bad "with is_launcher_sub blind to rework, rework_cmd's own marker check must still refuse (verify-fix-loop/FR-003)"
   fi; rw_unmut
   mut_end; fi
-# both checks dropped (lane-lib.sh as above, then ledger-rework.sh's): the plain rework must now go through
+# both checks dropped (lane-lib.sh as above, then ledger-rework.sh): the plain rework must now go through
 if mut_begin hooks/ledger-rework.sh "both launcher-marker checks dropped"; then
   rw_mut lane-lib.sh '/^    rework) shift; for a in/d' \
     && rw_mut_add ledger-rework.sh "/verify launcher.s own move/s/|| die/|| true/" && { rwn rework RW-R >/dev/null 2>&1; rw_same RW-R && rw_survived "both launcher-marker checks dropped, yet a plain rework without the marker was refused"; }
@@ -376,7 +376,7 @@ if mut_begin hooks/session-launch.sh "the rework schema dropped"; then
   rw_mut session-launch.sh 's/\[ -z "\$FWP\$RWP" \] || SCHEMA=/[ -z "$FWP" ] || SCHEMA=/' \
     && { rw_sl implement RW-2 --prepare --lane repo-builder >/dev/null 2>&1; grep -qF '"question"' "$rw_ld/RW-2.prompt.md" 2>/dev/null && rw_survived "the rework schema dropped, yet the lane's prompt carried question"; }; rw_unmut
   mut_end; fi
-# outside the block: it frees the slot after the mutant's --prepare, and is harmless when the block was skipped (D11)
+# outside the block: it frees the slot after the --prepare of the mutant, and is harmless when the block was skipped (D11)
 rw_put RW-2 '.owner = null'; rm -f "$rw_ld/RW-2.prepare" "$rw_ld/RW-2.prompt.md"   # the lane's claim holds the repository's one implement slot
 [ "$x_fail" -eq 0 ] && ok "a lane's verify --prepare/--finish with a FAIL reworks (head from the prepare record, finished line phase implement); the implement --prepare prompt carries the brief and the question schema; its --finish pr consumes the row and reaches verify (verify-fix-loop/FR-001 verify-fix-loop/FR-008 verify-fix-loop/FR-009 verify-fix-loop/FR-010 verify-fix-loop/FR-016)"
 
@@ -481,5 +481,5 @@ rw_unmut   # outside the block: it also drops the rw_rm scratch copy above (D11)
 # --- cleanup: the fixture, its ledger, its run folder, the lane records ------------------------------------------------
 rm -f "$HOME"/.cache/hefesto/sessions/sid-rw-*-0001.json
 rm -rf -- "${XDG_CACHE_HOME:-$HOME/.cache}/hefesto/runs/$(printf '%s' "$rw_ld" | cksum | cut -d' ' -f1)" "${rw_ld:?}" "${rw_t:?}"
-# rw_survived, rw_bmut and rw_case_mut stay defined: the run's end checks each mut_helper name (suite-tiers D15)
+# rw_survived, rw_bmut and rw_case_mut stay defined: the end of the run checks each mut_helper name (suite-tiers D15)
 unset -f rw rwl rwn rww rws rw_lane rw_sl rw_mut rw_rm rw_mkmut rw_mut_add rw_unmut rw_case rw_bmove rw_rr rw_gd rw_su rw_wtno rw_moved

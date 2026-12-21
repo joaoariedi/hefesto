@@ -180,7 +180,7 @@ pc_done() { # publish-commit/FR-001
   { [ "$o" = "PD-1 published 🔨 (not marked — the item is in DONE)" ] && [ "$(pch)" = "$h" ] && [ "$(pcsum "$PK/tasks/DONE.md")" = "$s" ] && pcj PD-1 '.published.state == "🔨"'; } \
     || { bad "a DONE item with publish_commit on: no commit, published recorded as today: $o"; x_fail=1; }
 }
-pc_off() { # publish-commit/FR-001: absent, false, the STRING "true" → today's behaviour exactly
+pc_off() { # publish-commit/FR-001: absent, false, the STRING "true" → exactly the behaviour of today
   local c h o
   for c in 'del(.orchestrate.publish_commit)' '.orchestrate.publish_commit = false' '.orchestrate.publish_commit = "true"'; do
     pc_fixture "$c" || return; h=$(pch); o=$(pcl publish PC-1 2>&1)
@@ -232,8 +232,8 @@ pc_mut() { # $1 label, $2 file under hooks/, $3 sed program, $4 the case that mu
   for f in "$REPO"/hooks/*.sh; do ln -s "$f" "$d/${f##*/}"; done
   rm "$d/$2"; sed "$3" "$REPO/hooks/$2" > "$d/$2"
   if cmp -s "$REPO/hooks/$2" "$d/$2"; then mut_not_applied "the sed matched nothing: $1"; return; fi
-  # the case's own bad() calls turn it red in a subshell with the block closed there (MUT_OPEN/TIERS_D empty), so they
-  # land neither in the block's verdict file nor in the fixture's failures (suite-tiers D13)
+  # the bad() calls of the case turn it red in a subshell with the block closed there (MUT_OPEN/TIERS_D empty), so they
+  # land neither in the verdict file of the block nor in the failures of the fixture (suite-tiers D13)
   red="$(mut_close_here; x_fail=0; PC_SRC="$d" "$4" >/dev/null 2>&1; echo "$x_fail")"
   [ "$red" = 1 ] || bad "publish-commit mutation survived: $1"
 }
