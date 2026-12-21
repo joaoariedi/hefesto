@@ -55,6 +55,35 @@ it is what caught the hand-bumped era:
 
 ### Security
 
+- **The `CLAUDE_ALLOW_DESTRUCTIVE=1` prefix is honoured only in a person's interactive session (HEF-75).**
+  `block-destructive-commands.sh` reads the session kind from its own environment (`HEFESTO_WORKER`) and hefesto's
+  session record, never from the command text. In a headless worker or a stage lane (`plan`, `build`, `deploy`),
+  which could type the prefix from injected text, the prefix is ignored, and the denial no longer names it: it
+  points to the safer form, or says to stop and report the command.
+- **A floor no session lifts (HEF-75).** These commands are refused in every session, with or without the prefix.
+  The person runs them in a terminal outside Claude Code:
+  - a recursive `rm` of `/`, the home folder, a repository root (the main checkout too, from a worktree), or an
+    ancestor of one;
+  - a forced push (`-f`, `--force`, `--force-with-lease`, `+refspec`, `--all`, `--mirror`) to a protected branch:
+    `main`, `master`, and what `ledger.sh branches` protects, in the pushed repository and its main checkout. A
+    branch model that cannot be read refuses every forced push;
+  - `mkfs`, and `dd` onto a device under `/dev/`.
+- **Behaviour change:** a `--force-with-lease` push to a protected branch is no longer allowed from a session
+  (spec D4). A lease to an unprotected branch still passes.
+- The hook's reading of a command no longer loses live text: a backslash-newline continues the line, a here-string
+  (`<<<`) is not a heredoc, a `<<-` terminator may be tab-indented, and quoted spans are read in one pass, so the
+  apostrophe of a quoted `"don't"` no longer hides the commands after it. A quoted path with a space stays one word.
+- **Behaviour change: text the hook cannot read reliably fails closed (HEF-75 amendment A1).** A command that
+  mentions a floor command (a recursive `rm`, `mkfs`, `dd`, or a forced or mirror `git push`) inside a heredoc, a
+  quote over several lines, a backslash-newline, an escaped quote, `$( )`, a backtick, `eval` or `sh -c` is refused as
+  a floor command in every session. This includes a heredoc commit message that names such a command: commit it with
+  `git commit -F <file>`, or run it outside Claude Code. Every command the previous hook refused is still refused, and
+  an internal failure (an unset `HOME`, unreadable input) now refuses instead of letting the command through, on
+  macOS `/bin/bash` 3.2 too: that bash ends its exit handler with status 0 after such an error, so the hook allows a
+  command only through an explicit allow path and refuses any other way out.
+- **Behaviour change:** `git push --mirror` is refused with or without `-f` (it overwrites every remote branch).
+- **Behaviour change:** `rm -rf ./*` is now denied like `rm -rf .`, `./` and `*` (with the prefix, a person's
+  interactive session may still run it); it was not caught before.
 - **A CI log is untrusted data by mechanism, not only by prose (HEF-82).** `pr-watch.sh failed-log` prints the
   log's path, then the tail of the log stripped of HTML comments inside one per-call nonce block, as comment bodies
   already were; the raw log stays on disk as evidence, and a log cut at an unclosed `<!--` gets a fixed note that
