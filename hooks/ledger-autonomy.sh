@@ -47,11 +47,15 @@ AU_TESTS='[
  {"entry":["terraform plan"],"admits":"-input=false -no-color -var-file=<path> -target=<addr>; never -out -chdir"},
  {"entry":["ansible-playbook --check"],"admits":"--diff, -i <inventory>, -l <limit>, one playbook path; never -e --extra-vars"},
  {"entry":["kubectl apply --dry-run=client","kubectl apply --dry-run=server","kubectl diff"],"admits":"-f <path>, -k <dir>, -n <ns>; never a second --dry-run or a remote-selecting option"}]'
+# The plan-review cap answer (HEF-84, ledger-plancap.sh): the two fixed answers' ids and what stays the person's
+AU_PLAN_CAP='{"answers":["apply-and-approve","approve-as-is"],"person_keeps":["decision","marker","tag","incident","vulnerability"]}'
 # The program names setup writes into sandbox.excludedCommands for each live hefesto root: dropped from `excluded`, so a
 # helper-path change after an upgrade (a new plugin-cache folder) does not stale the grant.
 AU_HELPER_RE='/hooks/(session-launch|lane-driver|ledger|pr-watch|status-board)[.]sh$'
 # no decider until a gate names one: an inherited DECIDER=person in the environment must never reach decider_json (code review)
 DECIDER=""; AU_CLASS=""
+# nor an inherited DG_PRE=1 (HEF-84): it ends decider_gate before the classifier, so only answer_item's own prefix sets it
+DG_PRE=""
 # nor an inherited --decision-kind (round 2 F20), nor a --by seen before this call's own (au_by)
 DKIND=""; AU_BY_SET=""
 au_by() { # $1 the --by value — the one --by of a call: a second is refused, never "the last one wins" (round 2 F25,
@@ -139,8 +143,9 @@ au_policy() { # → the preview object as one line, or dies naming the bad key o
   done <<<"$rs"
   # the board's key, "(board)": a repo name never has parentheses (the repos map's names are plain words)
   if is_external; then x=$(au_board_excluded) || exit 1; ex=$(jq -c --argjson x "$x" '. + {"(board)": $x}' <<<"$ex"); fi
-  jq -c --argjson r "$AU_READS" --argjson t "$AU_TESTS" --argjson b "$br" --argjson x "$ex" \
-    '{kinds: [1, 2, 3, 4]} + . + {reads: $r, tests: $t, branches: $b, excluded: $x}' <<<"$pol"
+  # plan_cap (HEF-84 FR-012): the cap answer is a widened delegation, so it is in the sha — a grant signed before it is stale
+  jq -c --argjson r "$AU_READS" --argjson t "$AU_TESTS" --argjson pc "$AU_PLAN_CAP" --argjson b "$br" --argjson x "$ex" \
+    '{kinds: [1, 2, 3, 4]} + . + {reads: $r, tests: $t, plan_cap: $pc, branches: $b, excluded: $x}' <<<"$pol"
 }
 au_grant_match() { # $1 the command, for the message → 0 when a grant exists and pins today's policy (FR-003)
   local g p d
@@ -185,6 +190,7 @@ decider_gate() { # $1 block/decision kind, $2 the command, then the classify inp
   [ "$RBY" = orchestrator ] || die "ledger $2 ${ID:-}: name the decider — --reviewed-by-human --by <your name> (a dialog), or --by orchestrator (delegated; kinds 1–4 are refused)"
   [ -z "${DKIND:-}" ] || die "ledger $2 ${ID:-}: --decision-kind goes with the person's form only (the delegated form decides no kind)"
   au_grant_match "$2" || exit 1
+  [ "${DG_PRE:-0}" != 1 ] || return 0   # HEF-84 R2.5: answer's text-independent refusals first, before its text is read
   local c rc; c=$(au_classify "$2" "${@:3}"); rc=$?
   # a positive gate (D2, NR-005): exit 0 AND a delegable line; a crashed or empty classifier refuses
   [ "$rc" -eq 0 ] && [[ "$c" =~ ^delegable:[a-z-]+$ ]] \
@@ -358,11 +364,8 @@ au_open_round() { # $1 entry JSON → 0 when a rework or merge-forward round is 
   # an unreadable entry counts as open (fail closed)
   [ "$(jq -r '[((.reworks // [])[], (.forwards // [])[]) | select(.consumed != true)] | length > 0' <<<"$1" 2>/dev/null)" != false ]
 }
-au_plan_review_kind() { # $1 the question file or "" — the plan-review gate's block is the person's call on the plan, never delegated
-  if [ -n "$1" ] && [ -f "$1" ] && grep -qF '[DECISION]' "$1" 2>/dev/null; then
-    au_line "kind 1: architecture/security — a plan-review [DECISION] is the person's call on the plan"
-  else au_line "kind 4: unclassified — the plan-review gate's block (its round cap) is the person's call on the plan"; fi
-}
+# a human:plan-review block: the cap arm, au_classify_plan_cap, lives in its own part (ledger-plancap.sh, HEF-84) —
+# delegated only at the round cap with one of two fixed answers; today's kind 1 [DECISION] line is its first check
 au_under_32k() { # the sources → 1 when one is over 32 KB, or unreadable; an absent one is the spec.md check's, not this one's
   local f; for f in "$@"; do [ -z "$f" ] || [ ! -e "$f" ] || [ "$(wc -c < "$f" | tr -d ' ')" -le 32768 ] 2>/dev/null || return 1; done
 }
@@ -385,7 +388,7 @@ au_classify_answer() { # <entry JSON> | <id> [answer's flags] → one line; rc 0
   k=$(jq -r '.blocked_on.kind // empty' <<<"$e") && ph=$(jq -r '.phase // empty' <<<"$e") || return 1
   case "$k" in
     human:clarify) ;;
-    human:plan-review) au_plan_review_kind "$(jq -r '.blocked_on.question_path // empty' <<<"$e")"; return ;;
+    human:plan-review) au_classify_plan_cap "$e" "${@:2}"; return ;;
     *) au_line "kind 4: unclassified — answer is delegated on a planner's human:clarify block only (this one: ${k:-none})"; return ;;
   esac
   case "$AU_PLAN_PHASES" in *" $ph "*) ;; *) au_line "kind 4: unclassified — a human:clarify block at phase ${ph:-none} is not a planner's"; return ;; esac
