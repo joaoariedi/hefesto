@@ -50,7 +50,9 @@ file that makes it true.
   - one statement: `mut_run hooks/pr-watch.sh "cancelled checks read as passing" pw_case …`;
   - several: `if mut_begin hooks/pr-watch.sh "<label>"; then …; mut_end; fi` — a restore of state the mutant
     disturbed goes inside the block, because the behaviour tier skips it;
-  - re-running an earlier section's fixture: `mut_begin --fixture "<that head_ title>" <target> "<label>"`.
+  - re-running an earlier section's fixture: `mut_begin --fixture "<that head_ title>" <target> "<label>"`. A block
+    in a section with no behaviour assertion of its own and no `--fixture` is not run once any earlier fixture of the
+    same file failed.
 
   Inside a block a `bad` is the mutant's verdict (it survived); a helper that judges by itself is declared with
   `mut_helper <name>`. Five results: **caught**, **survived**, **did not apply** (`mut_not_applied "<why>"`), **not

@@ -7793,7 +7793,18 @@ td_miss="$(td_lacks "$REPO/docs/contributing.md" 'mut_run' 'mut_begin' 'declared
   'smoke-mutants' 'smoke-macos-mutants' 'still pays a silent behaviour pass' 'selects that' 'tests/smoke.sh --list')"
 [ -z "$td_miss" ] && ok "docs/contributing.md says where a mutation check goes, its registration and target, the five results, the four CI jobs, the --for cost and the --changed limitation (suite-tiers/FR-017)" \
   || bad "docs/contributing.md must document the tiers — missing: $(tr '\n' '|' <<<"$td_miss") (suite-tiers/FR-017)"
-td_miss="$(td_lacks "$REPO/tests/smoke.sh" 'Tier 1 runs as the behaviour tier' '--mutants' '--all' '--changed' '--list' 'mut_run <target>' 'mut_begin <target>' 'skipped (mut_skip')"
+# The header only — every line above `set -uo pipefail`: the whole file also holds each text in this check's own line
+# and in its mutant's, so a check of the whole file could not fail (review F5).
+td_hdr() { sed -n '/^set -uo pipefail$/q;p' "$1" > "$2"; }   # <smoke.sh copy> <out>
+td_hdr_mut() { # <text> → the header without the lines holding the text must be reported lacking it
+  td_hdr "$REPO/tests/smoke.sh" "$SMOKE_TMP/td.hdr0"
+  grep -vF -- "$1" "$REPO/tests/smoke.sh" > "$SMOKE_TMP/td.mut"; td_hdr "$SMOKE_TMP/td.mut" "$SMOKE_TMP/td.hdr1"
+  if cmp -s "$SMOKE_TMP/td.hdr0" "$SMOKE_TMP/td.hdr1"; then mut_not_applied "no header line of tests/smoke.sh holds: $1"; return 0; fi
+  [ -n "$(td_lacks "$SMOKE_TMP/td.hdr1" "$1")" ] || bad "survived: $1 deleted from the tests/smoke.sh header, yet the header check passed"
+}
+mut_helper td_hdr_mut
+td_hdr "$REPO/tests/smoke.sh" "$SMOKE_TMP/td.hdr"
+td_miss="$(td_lacks "$SMOKE_TMP/td.hdr" 'Tier 1 runs as the behaviour tier' '--mutants' '--all' '--changed' '--list' 'mut_run <target>' 'mut_begin <target>' 'skipped (mut_skip')"
 [ -z "$td_miss" ] && ok "the tests/smoke.sh header names the tiers, every flag, both registration forms and the five results (suite-tiers/FR-017)" \
   || bad "the tests/smoke.sh header must document the tiers — missing: $(tr '\n' '|' <<<"$td_miss") (suite-tiers/FR-017)"
 mut_run CLAUDE.md "FR-016: the branch command deleted from the root CLAUDE.md" td_mut CLAUDE.md 'bash tests/smoke.sh --changed'
@@ -7803,7 +7814,8 @@ mut_run commands/hef.release.md "FR-016: --all deleted from the release command"
 mut_run hooks/release.sh "FR-016: --all deleted from the release hint" td_mut hooks/release.sh 'next: tests/smoke.sh --all'
 mut_run docs/contributing.md "FR-017: the registration form deleted from contributing" td_mut docs/contributing.md 'mut_begin'
 mut_run docs/contributing.md "FR-017: the four CI jobs deleted from contributing" td_mut docs/contributing.md 'smoke-macos-mutants'
-mut_run tests/smoke.sh "FR-017: the tier note deleted from the header" td_mut tests/smoke.sh 'Tier 1 runs as the behaviour tier'
+mut_run tests/smoke.sh "FR-017: the tier note deleted from the header" td_hdr_mut 'Tier 1 runs as the behaviour tier'
+mut_run tests/smoke.sh "FR-017: the registration forms deleted from the header" td_hdr_mut 'mut_run <target>'
 
 cnf_selftest                                   # HEF-60 item 8: the command-not-found scan proven on fixture parts (merge-forward-fixes FR-012)
 
@@ -7850,6 +7862,10 @@ mut_run tests/smoke-tiers.sh "D17: tiers_selftest removed" tiers_wired_mut '/^ti
 mut_run tests/smoke-tiers.sh "D17: a head_ between the self-test and its mutants" tiers_wired_mut 's/^tiers_wired "\$REPO/head_ "x"; &/'
 mut_run tests/smoke-tiers.sh "FR-015: the Linux mutation job removed" tiers_ci_mut 's/^  smoke-mutants:/  smoke-mutnts:/'
 mut_run tests/smoke-tiers.sh "FR-015: a mutation job off --mutants" tiers_ci_mut 's/tests\/smoke.sh --mutants/tests\/smoke.sh/'
+mut_run tests/smoke-tiers.sh "FR-005: a mutation-only section not gated by an earlier red fixture" tiers_selftest_mut 's/if \[ "\$own\$FX_N" = 00 ] && grep/if false \&\& grep/' c_redsec
+mut_run tests/smoke-tiers.sh "FR-009: an empty --for path accepted" tiers_selftest_mut 's/\[ -n "\$1" ] || tiers_usage "--for: an empty path/true || tiers_usage "--for: an empty path/' c_refuse
+mut_run tests/smoke-tiers.sh "FR-010: the diff read in the caller's colours" tiers_selftest_mut 's/diff -U0 --no-color --no-ext-diff/diff -U0/' c_changed
+mut_run tests/smoke-tiers.sh "D15: an opening quote or a no-op colon read as a judge" tiers_selftest_mut 's/|\\"\[\[:space:]]+)(/|[\\":][[:space:]]*)(/' c_nojudge
 
 # 9.3.0: a plugin command resolves only as /hefesto:hef.<name> (code.claude.com/docs/en/plugins/components.md), so a
 # command written for a person to type — or for a session to tell a person — is never the bare /hef.<name>.

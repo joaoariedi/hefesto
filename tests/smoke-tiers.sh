@@ -18,6 +18,9 @@
 
 SMOKE_TIER=behaviour SMOKE_FOR="" SMOKE_FOR_SET=0 SMOKE_CHANGED="" SMOKE_SECTIONS=""
 MUT_OPEN="" MUT_TARGET="" MUT_SITE="" FX_TITLE="" MUT_HELPERS="" TIERS_D="" TIERS_FX_T0=$SECONDS
+# FX_N: behaviour assertions since the last head_; FX_FILE: the file that called it. A block whose section has none of
+# its own re-runs an earlier section's fixture, so a failed fixture anywhere earlier in that file gates it (review F4).
+FX_N=0 FX_FILE=""
 # The registering files: the entry and its parts. The library and its self-test (which holds scratch parts as text) are
 # never registrations.
 TIERS_REG_RE='[;&|({:[:space:]]mut_(run|begin)[[:space:]]'
@@ -35,7 +38,10 @@ tiers_parse() { # "$@" of smoke.sh → SMOKE_TIER/SMOKE_FOR/SMOKE_CHANGED, or a 
       --changed) tiers_set "$1"
         case "${2:-}" in ""|-*) SMOKE_CHANGED=origin/main ;; *) SMOKE_CHANGED="$2"; shift ;; esac ;;
       --for) SMOKE_FOR_SET=1; shift
-        while [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; do SMOKE_FOR="$SMOKE_FOR ${1#./}"; shift; done; continue ;;
+        while [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; do
+          [ -n "$1" ] || tiers_usage "--for: an empty path selects nothing"   # e.g. an unset variable (review F3)
+          SMOKE_FOR="$SMOKE_FOR ${1#./}"; shift
+        done; continue ;;
       *) tiers_usage "unknown argument '$1'" ;;
     esac; shift
   done
@@ -48,7 +54,7 @@ tiers_parse() { # "$@" of smoke.sh → SMOKE_TIER/SMOKE_FOR/SMOKE_CHANGED, or a 
 
 tiers_init() { # after SMOKE_TMP exists: the run's tier files, made before any test can chmod a folder read-only
   TIERS_D="$SMOKE_TMP/tiers"; mkdir -p "$TIERS_D"
-  : > "$TIERS_D/verdict"; : > "$TIERS_D/fx.failed"; : > "$TIERS_D/reg"; : > "$TIERS_D/results"
+  : > "$TIERS_D/verdict"; : > "$TIERS_D/fx.failed"; : > "$TIERS_D/fx.files"; : > "$TIERS_D/reg"; : > "$TIERS_D/results"
 }
 
 # --- the result vocabulary ---------------------------------------------------------------------------------------
@@ -63,20 +69,20 @@ tiers_is_result() { # <text> → 0 when it reads as a mutant result (D16: such a
 ok() { # a behaviour pass; inside a block it is the mutant's own chatter and is dropped (the verdict file decides)
   [ -z "$MUT_OPEN" ] || return 0
   if tiers_is_result "$1"; then bad "$1"; return 0; fi
-  PASS=$((PASS + 1)); [ "$SMOKE_TIER" = mutants ] || printf '  \033[32mok\033[0m   %s\n' "$1"
+  FX_N=$((FX_N + 1)); PASS=$((PASS + 1)); [ "$SMOKE_TIER" = mutants ] || printf '  \033[32mok\033[0m   %s\n' "$1"
 }
 bad() { # inside a block: the mutant's verdict; outside: a FAIL that also marks the fixture failed (FR-005)
   if [ -n "$MUT_OPEN" ]; then printf '%s\n' "$1" >> "$TIERS_D/verdict"; return 0; fi
   if tiers_is_result "$1"; then set -- "a mutant result outside a registered mutation block (suite-tiers D16): $1"; fi
-  printf '  \033[31mFAIL\033[0m %s\n' "$1"; FAIL=$((FAIL + 1))
-  [ -z "$TIERS_D" ] || printf '%s\n' "$FX_TITLE" >> "$TIERS_D/fx.failed"
+  printf '  \033[31mFAIL\033[0m %s\n' "$1"; FAIL=$((FAIL + 1)); FX_N=$((FX_N + 1))
+  [ -z "$TIERS_D" ] || { printf '%s\n' "$FX_TITLE" >> "$TIERS_D/fx.failed"; printf '%s\n' "$FX_FILE" >> "$TIERS_D/fx.files"; }
 }
 head_() { # the fixture boundary (D2): a fixture passed when no behaviour bad happened since its head_
   mut_open_check "head_ \"$1\""
   if [ "${SMOKE_TIMES:-0}" = 1 ] && [ -n "$FX_TITLE" ]; then
     printf '  \033[2mtime %ss  %s\033[0m\n' $((SECONDS - TIERS_FX_T0)) "$FX_TITLE"
   fi
-  TIERS_FX_T0=$SECONDS; FX_TITLE="$1"
+  TIERS_FX_T0=$SECONDS; FX_TITLE="$1"; FX_N=0; FX_FILE="${BASH_SOURCE[1]}"
   [ "$SMOKE_TIER" = mutants ] || printf '\n\033[1m%s\033[0m\n' "$1"
 }
 mut_open_check() { # <where> → a block still open is a FAIL, and is closed (D14)
@@ -97,11 +103,11 @@ mut_result() { # <kind> <label> <target> [<detail>] → one counted, printed res
 
 # --- the gate -----------------------------------------------------------------------------------------------------
 mut_begin() { # [--fixture <title>] <target> <label> → 0 run the block now (then mut_end); 1 skip it
-  local fx="$FX_TITLE" site="$MUT_SITE"
+  local fx="$FX_TITLE" site="$MUT_SITE" own=0
   [ -n "$site" ] || site="tests/${BASH_SOURCE[1]##*/}:${BASH_LINENO[0]}"   # D9a: the call site, file:line
   MUT_SITE=""
   mut_open_check "mut_begin at $site"
-  if [ "${1:-}" = --fixture ]; then fx="${2:-}"; shift 2; fi
+  if [ "${1:-}" = --fixture ]; then fx="${2:-}"; own=1; shift 2; fi
   if [ -z "${1:-}" ] || [ ! -e "$REPO/$1" ]; then   # FR-013, every tier
     bad "the mutation check '${2:-}' at $site declares no existing target '${1:-}' (suite-tiers FR-013)"; return 1
   fi
@@ -110,6 +116,10 @@ mut_begin() { # [--fixture <title>] <target> <label> → 0 run the block now (th
   tiers_selected "$1" "$site" || return 1
   if [ -s "$TIERS_D/fx.failed" ] && grep -qxF -- "$fx" "$TIERS_D/fx.failed"; then   # FR-005, FR-006
     mut_result notrun "$2" "$1" "fixture \"$fx\" failed"; return 1
+  fi
+  if [ "$own$FX_N" = 00 ] && grep -qxF -- "$FX_FILE" "$TIERS_D/fx.files"; then   # a mutation-only section (FR-005)
+    mut_result notrun "$2" "$1" "an earlier fixture of ${FX_FILE##*/} failed, and section \"$fx\" has none of its own"
+    return 1
   fi
   MUT_OPEN="$2" MUT_TARGET="$1"; : > "$TIERS_D/verdict"
 }
@@ -175,7 +185,8 @@ tiers_hit_sections() { # <merge-base> <file> → "file:S-E" per section a hunk t
   local mb="$1" f="$2" starts hunks h c n lo hi s e out=""
   if ! git -C "$REPO" cat-file -e "$mb:$f" 2>/dev/null; then printf '%s:1-999999999' "$f"; return 0; fi
   starts="$(grep -nE '^[[:space:]]*head_[[:space:]]' "$REPO/$f" 2>/dev/null | cut -d: -f1 | tr '\n' ' ')"
-  hunks="$(git -C "$REPO" diff -U0 "$mb" -- "$f" | sed -nE 's/^@@ -[0-9,]+ \+([0-9]+)(,([0-9]+))? @@.*/\1,\3/p' | tr '\n' ' ')"
+  # --no-color/--no-ext-diff: a caller's color.ui=always or diff.external would hide every @@ header (review F2)
+  hunks="$(git -C "$REPO" diff -U0 --no-color --no-ext-diff "$mb" -- "$f" | sed -nE 's/^@@ -[0-9,]+ \+([0-9]+)(,([0-9]+))? @@.*/\1,\3/p' | tr '\n' ' ')"
   for h in $hunks; do
     c="${h%%,*}"; n="${h#*,}"; [ -n "$n" ] || n=1
     lo=$c; hi=$((c + n - 1))
@@ -226,7 +237,9 @@ tiers_judge_re() { local r=bad h; for h in $MUT_HELPERS; do r="$r|$h"; done; pri
 tiers_judge_check() { # D15: every block has a judge — `bad` in command position, or a helper named by mut_helper
   local re sites s
   re="$(tiers_judge_re)"
-  sites="$(tiers_spans | grep -vE "([;&|({:]|then|do|else|\")[[:space:]]*($re)([[:space:]]|;|$)" | cut -d: -f1,2)"
+  # a judge follows a separator or keyword, or — mut_run's helper — a label's closing quote and a space; an opening
+  # quote ("bad … label) or a no-op `: bad` is no judge (review F1)
+  sites="$(tiers_spans | grep -vE "(([;&|({]|then|do|else)[[:space:]]*|\"[[:space:]]+)($re)([[:space:]]|;|$)" | cut -d: -f1,2)"
   for s in $sites; do bad "the mutation block at $s has no judge: no bad in command position and no mut_helper call (suite-tiers D15)"; done
 }
 tiers_helper_check() { # every call of a mut_helper name sits in a block; a listed helper must itself judge

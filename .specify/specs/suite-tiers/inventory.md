@@ -1539,3 +1539,10 @@ The 38 new behaviour `ok` lines (SC-002): 32 cite `suite-tiers/FR-*` — 22 tier
 check (FR-015); 6 are behaviour controls that replaced a removed mutant aggregate line (D12):
 `tests/smoke-automerge-repos.sh:404`, `tests/smoke-autonomy-mutants.sh:90`, `tests/smoke-autonomy-security.sh:431`
 and `:477`, `tests/smoke-code-review-security.sh:330`, `tests/smoke.sh:4604`. None of the six texts exists at 00d20a9.
+
+**After the code review's five reproduced blockers (fixed on this branch):** one more behaviour line (the tier self-test
+case `c_redsec`: a section with no assertion of its own is not run after an earlier red fixture of its file) and five
+more mutants (four tier-library: the mutation-only gate, an empty `--for` path, a coloured diff, the judge's quote/colon
+rule; one docs: the header's registration forms). `--all`: behaviour 653 ok (= 787 − 173 + 39), 0 fail; mutants 973
+caught (= 926 + 38 tier-library + 9 docs), 0 survived, 0 not applied, 0 not run, 0 skipped, registered 973 of 973
+listed; `1626 passed, 0 failed`, exit 0.
