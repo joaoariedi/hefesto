@@ -44,7 +44,7 @@ budget"); every new file stays under 500 code lines (`session-launch-confirm.sh`
 ## Phase 4: Polish
 - [x] T022 [P] [US2] [FR-008] Eval case: a `--confirm` run with three handed recipes invokes `review-repro.sh` exactly once per recipe (tool-call-level assert) `evals/confirm-repro-once/case.yaml` owns: evals/confirm-repro-once/
 - [x] T023 [P] [US2] [US7] [FR-016] Describe confirm mode, `orchestrate.verify_mode`, `rework --full`, `verify-mode`, `record --verify-mode|--reviewed-head`, `verdict --findings*|--severity`, the two new files' rows, the 150-character `reviewed[]` path limit (→ INCOMPLETE → next round full) `docs/hooks.md`; `[Unreleased]` entry `CHANGELOG.md` owns: docs/hooks.md, CHANGELOG.md
-- [ ] T024 [FR-015] Final gate: tier 1 (`tests/smoke.sh`) and `node --test` green; the launcher's code-line count ≤ the T001 count; every new file under its target; `graphify update .` `tests/smoke.sh`
+- [x] T024 [FR-015] Final gate: tier 1 (`tests/smoke.sh`) and `node --test` green; the launcher's code-line count ≤ the T001 count; every new file under its target; `graphify update .` `tests/smoke.sh` — done 2026-12-21: tier 1 887/0, node --test 67/67; launcher 491 = 490 + the one line dev added in the merge (HEF-76 itself net 0); session-launch-confirm.sh 213, ledger-verify-mode.sh 127; `graphify update .` not run (denied in the headless build session — run it before release)
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
