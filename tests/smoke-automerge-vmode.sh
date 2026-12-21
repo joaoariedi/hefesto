@@ -1,5 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2016  # jq programs are single-quoted on purpose
+# shellcheck disable=SC2154  # am_ld, am_t, am_h1, am_w: the merge-auto fixture of tests/smoke-automerge.sh, which sources this
+# shellcheck disable=SC2034  # x_fail is read by the caller; AM_LG by am(), in the same subshell
 #
 # confirm-verify (HEF-76) FR-014 checks for part 13 — which kind of verify passed a head. SOURCED by
 # tests/smoke-automerge.sh (it needs that part's merge-auto fixture: am, am_ld, am_t, am_h1, am_w, am_entry, am_pr,
