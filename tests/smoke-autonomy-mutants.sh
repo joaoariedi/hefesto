@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2016  # jq programs are single-quoted on purpose
 # shellcheck disable=SC2154  # au_* fixture paths and helpers are part 21's (tests/smoke-autonomy.sh), sourced just before
+# shellcheck disable=SC2034  # AU_LG is read by part 21's helpers (au_lg), defined in tests/smoke-autonomy.sh
 #
 # autonomy-policy (HEF-61) smoke checks, part 21m: the Phase A mutations, split out of part 21 (tests/smoke-autonomy.sh)
 # to keep each file under the 500-code-line limit (suite-tiers, HEF-85). SOURCED by tests/smoke.sh right after part 21,
