@@ -461,7 +461,7 @@ cv_c_mm() { # a scan FAIL forces full; the worker reports confirm with a finding
   [ "$(cv_vm "$CV_ID")" = 'full review FAIL recorded no reproduction' ]
 }
 cv_c_mm || { bad "a full round (scan FAIL) whose worker reported confirm with a finding stores review FAIL [] total 0, and the next verify is 'full review FAIL recorded no reproduction' (confirm-verify/FR-011 confirm-verify/FR-004 D4) — got: $(cv_rv "$CV_ID" | head -c 300) / $(cv_vm "$CV_ID")"; x_fail=1; }
-cv_try session-launch-confirm.sh '/if grep -qF .*"launched .* synth; return 0; fi$/d' "rework 1 a mismatch kept the worker's findings, yet the next verify was full (confirm-verify/FR-011 D4)" cv_c_mm
+cv_try session-launch-confirm.sh '/if \[ "\$mismatch" = 1 \]; then .* synth; return 0; fi$/d' "rework 1 a mismatch kept the worker's findings, yet the next verify was full (confirm-verify/FR-011 D4)" cv_c_mm
 cv_c_sub() { # a gitlink committed past the reviewed head, diff.ignoreSubmodules all in the repository's config → still listed
   local p rc=0; cv_id CV-SM; cv_cfx "$CV_ID" "$(cv_fs 1)"; p="$cv_w/.claude/worktrees/$CV_ID"
   cv_g "$p" update-index --add --cacheinfo "160000,$cv_a,sub" && cv_g "$p" commit -q -m sub >/dev/null 2>&1 || return 1
@@ -496,6 +496,8 @@ for cv_k in "${cv_arm_cases[@]}"; do
 done
 rm -f "$cv_t/wt-link"
 [ "$x_fail" -eq 0 ] && ok "rework round 1: a full round whose worker reported confirm stores review FAIL [] (total 0) and the next verify is full again; a gitlink under diff.ignoreSubmodules all is listed; an unusable worktree pointer (lane), an unreadable HEAD or git dir and an uncomputable diff each make the round full naming it; each mutant caught (confirm-verify/FR-004 confirm-verify/FR-007 confirm-verify/FR-011)"
+
+. "$REPO/tests/smoke-confirm-verify-rework2.sh"   # rework round 2, over this fixture (this file sits near the 500-code-line limit)
 
 # --- cleanup: part 18c's fixture and this part's, their ledgers, run folders, the lane records ---------------------------
 rm -f "$HOME"/.cache/hefesto/sessions/sid-cv-*-0001.json

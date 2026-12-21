@@ -51,7 +51,7 @@ it is what caught the hand-bumped era:
   `ledger.sh verdict --findings`, the launcher's alone. A FAIL without one is refused and the entry blocks on `verdict`,
   naming the blockers. The rework brief shows each recipe and its recorded output. Only the launcher's own verdict
   rows decide the mode, so a session's `verdict … PASS` clears no full reason. More than 32 reproductions, or a changed
-  path over 150 characters, make the round full from the start.
+  path over 150 characters or holding a newline, make the round full from the start.
 - The launcher re-checks a confirm outcome itself and fails the review if:
   - a reproduction has no confirmation;
   - its output is unchanged;

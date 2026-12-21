@@ -230,7 +230,9 @@ recipe block's body (≤ 1200 chars), `exit` the bare number of the verifier's `
 excerpt — in one normalised form: newlines as `⏎`, trailing whitespace trimmed, cut at 600 characters with `… (cut)`.
 A `REPRODUCED` blocker whose run printed nothing after its `exit:` line records `output: "(no output)"` — the ledger
 refuses a blank output, and an `exit` that is not the bare number of a run (confirm-verify FR-002). An `UNREPRODUCED` blocker has no run: its `exit` and `output` are `""`, so the ledger refuses the verdict and a person
-decides (confirm-verify D4). A next verify in confirm mode re-runs exactly these recipes, so copy them verbatim.
+decides (confirm-verify D4). A next verify in confirm mode re-runs exactly these recipes, so copy them verbatim, **as
+run**: when a verifier fixed a recipe and ran it again, the finding's recipe block, and so `recipe`, is the fixed text
+whose `exit` and `output` you record, never the finder's original (confirm-verify D3).
 A recipe longer than 1200 characters is never cut — a cut recipe re-runs as another command: record that blocker as an
 `UNREPRODUCED` one, `recipe` its first line (≤ 150 chars) followed by ` … (over 1200 characters, not recorded)`, `exit`
 and `output` `""`, so the ledger refuses the verdict and a person decides (confirm-verify D4).
@@ -258,12 +260,16 @@ pinned tier. The **confirm verifier**, its brief verbatim, then every handed rep
 > trailing whitespace trimmed, cut at 600 characters with `… (cut)`; a run that printed nothing after its `exit:` line
 > is written `(no output)`). Never edit a file, never add a finding, never write a verdict.
 
-The **changed-lines finder**, its brief verbatim, then the changed-file list:
+The **changed-lines finder**, its brief verbatim, with the path on the data block's `changed-lines diff file:` line
+(absolute, ending `hef-confirm-changes.diff`) in place of `<changed-lines diff file>`, then the changed-file list. A
+block that names no such file, or a file that cannot be read → the round is `INCOMPLETE`.
 
 > Role: **finder**, lens `all four` (see "Lenses" and "Finder role" in your instructions), over the changed lines only.
-> The spec is in `<spec dir>`: read `spec.md` and `plan.md` there. Review `git diff <base>..HEAD` (when git is
-> unavailable, `.git/hef-review.diff`), every hunk of every file in the list below, and write one `reviewed: <file>`
-> line per file of the list, exactly as listed, after its hunks. Report every candidate defect in those lines that you
+> The spec is in `<spec dir>`: read `spec.md` and `plan.md` there. Read `<changed-lines diff file>` whole: the
+> launcher wrote every change since `<base>` there. Never run `git diff` in its place — the worktree's refs and git
+> config can hide a change from it. Review every hunk of every file in the list below (a file it shows only as `Binary
+> files … differ` is read from the worktree instead), and write one `reviewed: <file>` line per file of the list, exactly
+> as listed, after its hunks. Report every candidate defect in those lines that you
 > can back with a `file:line` and a recipe, as in your Finder role, `raised by: all four`. Nothing found →
 > `none — checked: <what>`. No verdict, no status. Do not edit files.
 

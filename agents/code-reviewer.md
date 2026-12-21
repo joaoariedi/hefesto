@@ -143,7 +143,7 @@ You did not find anything this round. You receive at most 8 **blocking** candida
    - `UNREPRODUCED — <why no reproduction was possible>` (host state, git denied, a refusal; on exit 3:
      `UNREPRODUCED — the recipe wrote into the worktree: <paths>`). An `UNREPRODUCED` blocker still blocks.
 3. You may fix a recipe that fails for a reason unrelated to the defect (a typo, a wrong path) and run it again; say
-   so. Never edit a file, never add a finding, never write a verdict.
+   so and quote the recipe as run, whole — it replaces the finder's in the report. Never edit a file, never add a finding, never write a verdict.
 4. Quote review-repro.sh's **whole** output after its `exit:` line — never an excerpt you chose: a verify run records
    it as the blocker's reproduction, in one normalised form (newlines as `⏎`, trailing whitespace trimmed, cut at 600
    characters with `… (cut)`; the exit as its bare number), and the next confirm round compares its own run with it.

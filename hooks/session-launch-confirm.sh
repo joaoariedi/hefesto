@@ -23,7 +23,7 @@ VM_REPRO_BUDGET=49152; VM_PROMPT_BUDGET=102400; VM_FILES_BUDGET=120; VM_FINISH_V
 # review round 1: the outcome schema's confirmations[] maxItems (F4) and reviewed[] maxLength (F6) — over either, a confirm
 # round could never pass, so the round is full from the start
 VM_REPROS_MAX=32; VM_PATH_MAX=150
-VMODE=full; VREASON=""; VBASE=""; VCF=""; VREPROS='[]'; VGD=""; FREFUSED=0; VREFUSED_WHY=""; VSYNTH=0; VGUARD=""; GUARD_TMP=""
+VMODE=full; VREASON=""; VBASE=""; VCF=""; VREPROS='[]'; VGD=""; VHEAD=""; FREFUSED=0; VREFUSED_WHY=""; VSYNTH=0; VGUARD=""; GUARD_TMP=""
 VM_FULL_RULE='Report mode "full" in the structured output. When /hefesto:hef.review runs its exhaustive round (route light or full) and the review FAILs, also fill findings[] — per blocker its id, where, recipe, exit and output — and findings_total, as its verify-run rule says.'
 # D6, round 4 change 1: ONE output form on both sides of the identical-output floor — newlines as ⏎, whitespace before a
 # line end and at the end trimmed, cut at 600 with "… (cut)"; exit the bare number. A model that re-formats cannot dodge it.
@@ -45,6 +45,24 @@ vm_full() { VMODE=full; VREASON="$1"; VBASE=""; VCF=""; VREPROS='[]'; }
 vm_count() { printf '%s\n' "$1" | sed '/^$/d' | wc -l | tr -d ' '; }
 vm_sha() { { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64; }   # stdin → its sha256 (person_text_as_data's tool)
 
+# rework round 2 — ONE place computes what the rework changed. The worktree is the builder's: its refs and git config steer
+# git's defaults, and each default was a path or a hunk nobody reviewed — replace refs (G1), diff.ignoreSubmodules (a changed
+# gitlink), rename detection (the old side of a moved file), diff.external, textconv, color.ui. The finder never runs git
+# diff itself: it reads the file written from here (the verify worker's `git diff*` rule allows no env prefix).
+vm_diff() { # $1 base, $2 head, then further diff flags
+  GIT_NO_REPLACE_OBJECTS=1 git -C "$WORKTREE" diff --no-renames --no-ext-diff --no-textconv --ignore-submodules=none \
+    --no-color "${@:3}" "$1" "$2"
+}
+
+vm_changed_paths() { # $1 base, $2 head → one raw path per line; a newline inside a path becomes \001 (the caller goes full)
+  vm_diff "$1" "$2" --name-only -z | LC_ALL=C tr '\n\000' '\001\n'; return "${PIPESTATUS[0]}"
+}
+
+vm_launch_head() { # → the head this launch vouches for (VH0). A confirm round's is the one its file list and diff were made
+  # from: a commit landing between them and the worker's start was handed to nobody, so it counts as a head that moved
+  if [ "$ROLE" = verify ] && [ "$VMODE" = confirm ]; then printf '%s\n' "$VHEAD"; else git -C "$WT" rev-parse HEAD 2>/dev/null; fi
+}
+
 verify_mode_compute() { # Sketch 4: VMODE VREASON VBASE VCF VREPROS; writes nothing. The ancestor test and the diff run in
   # $WORKTREE — the item's worktree, checked by the arm — never in the ledger: an external board decides as any other (M32)
   # review round 3, G1: the worktree is the builder's — every git call here ignores replace refs (GIT_NO_REPLACE_OBJECTS),
@@ -58,9 +76,9 @@ verify_mode_compute() { # Sketch 4: VMODE VREASON VBASE VCF VREPROS; writes noth
   h="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WORKTREE" rev-parse HEAD 2>/dev/null)" || { vm_full "cannot read HEAD in $WORKTREE"; return 0; }
   GIT_NO_REPLACE_OBJECTS=1 git -C "$WORKTREE" merge-base --is-ancestor "$VBASE" "$h" 2>/dev/null || { vm_full "the last reviewed head ($VBASE) is not an ancestor of $h"; return 0; }
   VGD="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WORKTREE" rev-parse --absolute-git-dir 2>/dev/null)" && [ -d "$VGD" ] || { vm_full "cannot read the git dir of $WORKTREE"; return 0; }
-  # rework round 1: --ignore-submodules=none — the worktree's diff.ignoreSubmodules (or a submodule.<n>.ignore) would drop a
-  # changed gitlink from the list, and that path would never be reviewed
-  VCF="$(GIT_NO_REPLACE_OBJECTS=1 git -C "$WORKTREE" -c core.quotePath=false diff --ignore-submodules=none --name-only "$VBASE..$h" 2>/dev/null)" || { vm_full "cannot compute the diff $VBASE..$h"; return 0; }
+  VHEAD="$h"
+  VCF="$(vm_changed_paths "$VBASE" "$h" 2>/dev/null)" || { vm_full "cannot compute the diff $VBASE..$h"; return 0; }
+  case "$VCF" in *$'\001'*) vm_full "a changed path holds a newline"; return 0 ;; esac   # no one-line reviewed: could name it
   [ "$(vm_count "$VCF")" -le "$VM_FILES_BUDGET" ] || { vm_full "more than $VM_FILES_BUDGET changed files since $VBASE"; return 0; }
   jq -Rse --argjson m "$VM_PATH_MAX" 'split("\n") | all(length <= $m)' <<<"$VCF" >/dev/null || { vm_full "a changed path is longer than $VM_PATH_MAX characters"; return 0; }
   VREPROS="$(vm_repros "$E")" || die "session-launch verify $ID: cannot read the recorded reproductions (verdicts[].findings)"
@@ -88,6 +106,7 @@ confirm_data_block() { # → the rule line and the nonce-fenced data block (FR-0
   printf '<<<confirm-data-begin %s %s\n' "$ID" "$nonce"
   # F3: the launcher writes the two check files (a headless verifier has no Write tool); the report check names them
   printf 'changed-files check file: %s\nrecipe_sha check file: %s\n' "$VGD/hef-confirm-changed-files" "$VGD/hef-confirm-recipes"
+  printf 'changed-lines diff file: %s\n' "$VGD/hef-confirm-changes.diff"   # rework round 2: what the finder reads
   if [ "$(jq length <<<"$VREPROS")" = 0 ]; then echo "reproductions: none"; else printf 'reproductions: %s\n%s\n' "$(jq length <<<"$VREPROS")" "$rb"; fi
   echo "recipe_sha list (one per line):"; jq -r '.[].recipe_sha' <<<"$VREPROS"
   printf 'diff base: %s\nchanged files (%s, one per line):\n' "$VBASE" "$(vm_count "$VCF")"; [ -z "$VCF" ] || printf '%s\n' "$VCF"
@@ -130,9 +149,11 @@ vm_mode_write() {
 
 vm_check_files_write() { # F3: <the worktree's absolute git dir>/hef-confirm-changed-files and …/hef-confirm-recipes — readable by
   # the verifier, outside the tree; removed then created exclusively (noclobber), never written through a link
-  local c="$VGD/hef-confirm-changed-files" r="$VGD/hef-confirm-recipes"
+  # …/hef-confirm-changes.diff (rework round 2): the changed lines, from the same vm_diff as the list
+  local c="$VGD/hef-confirm-changed-files" r="$VGD/hef-confirm-recipes" d="$VGD/hef-confirm-changes.diff"
   [ -n "$VGD" ] && rm -f -- "$c" "$r" || return 1
-  (set -C; printf '%s\n' "$VCF" | sed '/^$/d' > "$c" && jq -r '.[].recipe_sha' <<<"$VREPROS" > "$r")
+  rm -f -- "$d" || return 1
+  (set -C; printf '%s\n' "$VCF" | sed '/^$/d' > "$c" && jq -r '.[].recipe_sha' <<<"$VREPROS" > "$r" && vm_diff "$VBASE" "$VHEAD" -U3 > "$d")
 }
 
 vm_prepare_json() { # → the prepare record's {vmode, vbase, vcf_sha} (data model); {} for every role but verify
@@ -228,25 +249,29 @@ confirm_transcribe_guard() { # Sketch 5 (FR-010, FR-011): before the verdict loo
 }
 
 vm_guard_run() { # $1 the temp folder, $2 the ledger folder → VGUARD; a finding or any jq error rewrites SO (confirm_fail_review)
-  local so="$1/so.json" rf="$1/repros.json" cf="$2/$ID.changed-files" m bad out
+  local so="$1/so.json" rf="$1/repros.json" cf="$2/$ID.changed-files" m bad out mismatch=0 incomplete=0
   printf '%s' "$SO" > "$so" || { vm_guard_fail "cannot write $so"; return; }
   m="$(jq -r '.verify_rounds[-1].mode // "full"' <<<"$E")" || { vm_guard_fail "cannot read the recorded mode"; return; }
   # FR-011, either way — its own jq call, independent of the confirm step
   bad="$(jq -c --arg m "$m" 'if (.mode // "") != $m then ["launched \($m), reported \(.mode // "none")"] else [] end' "$so" 2>&1)" \
     || { vm_guard_fail "${bad%%$'\n'*}"; return; }
+  [ "$bad" = "[]" ] || mismatch=1
   printf '[]' > "$1/open.json" || { vm_guard_fail "cannot write $1/open.json"; return; }
   if [ "$m" = confirm ]; then
     vm_repros "$E" > "$rf" || { vm_guard_fail "cannot read the recorded reproductions"; return; }
-    [ -f "$cf" ] && [ ! -L "$cf" ] || { cf=/dev/null; bad="$(jq -c '. + ["INCOMPLETE: changed-file list missing"]' <<<"$bad")"; }
+    [ -f "$cf" ] && [ ! -L "$cf" ] || { cf=/dev/null; incomplete=1; bad="$(jq -c '. + ["INCOMPLETE: changed-file list missing"]' <<<"$bad")"; }
     out="$(confirm_check_json "$so" "$rf" "$cf" "$bad" 2>&1)" || { vm_guard_fail "${out%%$'\n'*}"; return; }   # M29: never read as clean
+    [ "$(jq -r '.incomplete' <<<"$out" 2>/dev/null)" = false ] || incomplete=1
     bad="$(jq -c '.bad' <<<"$out")" && jq -c '.open' <<<"$out" > "$1/open.json" || { vm_guard_fail "cannot read the check's result"; return; }
   fi
   jq -e 'type == "array" and all(.[]; type == "string")' <<<"$bad" >/dev/null 2>&1 || { vm_guard_fail "the findings are not a list"; return; }
   [ "$bad" != "[]" ] || { VGUARD=clean; return 0; }
-  VGUARD=blockers; ! grep -qE '"(launched |INCOMPLETE)' <<<"$bad" || VGUARD=broken
+  # rework round 2: a finding's kind is a flag its own step sets, never read back from the findings' text — that text holds
+  # each recipe's first line, and `grep -c "launched " log` was taken for a mode mismatch, its blocker dropped
+  VGUARD=blockers; [ "$mismatch$incomplete" = 00 ] || VGUARD=broken
   # rework round 1: a mode mismatch is a synthesized FAIL carrying no blocker (D4) — kept findings would let the next
   # verify confirm on them, and the full review that a scan FAIL or extra blockers forced would never stand
-  if grep -qF '"launched ' <<<"$bad"; then confirm_fail_review "confirm: $(jq -r 'join("; ")' <<<"$bad")" "" synth; return 0; fi
+  if [ "$mismatch" = 1 ]; then confirm_fail_review "confirm: $(jq -r 'join("; ")' <<<"$bad")" "" synth; return 0; fi
   confirm_fail_review "confirm: $(jq -r 'join("; ")' <<<"$bad")" "$1/open.json"
 }
 
@@ -255,7 +280,7 @@ vm_guard_fail() { # $1 why — fails closed: gate review FAIL "confirm guard err
   confirm_fail_review "confirm guard error: $1" "${GUARD_TMP:+$GUARD_TMP/repros.json}"
 }
 
-confirm_check_json() { # $1 SO file, $2 reproductions file, $3 changed-files file, $4 the mode step's findings → {bad, open}
+confirm_check_json() { # $1 SO file, $2 reproductions file, $3 changed-files file, $4 the mode step's findings → {bad, open, incomplete}
   # (FR-010): no confirmation → UNCONFIRMED; STILL_REPRODUCES, or the same exit and output as recorded → STILL_REPRODUCES;
   # a changed file missing from reviewed[] → INCOMPLETE. Every input is a file (the 128 KB argument ceiling). Review round
   # 3: a confirmation whose exit is no bare number (`-`: never run) is none (G2); two for one recipe_sha are none either —
@@ -271,9 +296,8 @@ confirm_check_json() { # $1 SO file, $2 reproductions file, $3 changed-files fil
           elif $c.status == "STILL_REPRODUCES" then {s: "STILL_REPRODUCES", x: $x, l: $l}
           elif ($c.exit | vm_exit) == ($x.exit | vm_exit) and ($c.output | vm_norm) == ($x.output | vm_norm) then {s: "STILL_REPRODUCES (identical output)", x: $x, l: $l}
           else empty end] as $f
-    | {bad: ($b + [$f[] | "\(.s) \(.x.id)\(.w // "") (\(.l))"]
-        + [$cf | split("\n")[] | select(. != "") | . as $p | select(any($rv[]; . == $p) | not) | "INCOMPLETE: \($p) not reviewed"]),
-       open: [$f[] | .x]}' "$1"
+    | [$cf | split("\n")[] | select(. != "") | . as $p | select(any($rv[]; . == $p) | not) | "INCOMPLETE: \($p) not reviewed"] as $un
+    | {bad: ($b + [$f[] | "\(.s) \(.x.id)\(.w // "") (\(.l))"] + $un), open: [$f[] | .x], incomplete: ($un | length > 0)}' "$1"
 }
 
 confirm_fail_review() { # $1 the evidence, [$2 the open reproductions' file[, $3 synth]] → SO: gate review FAIL ($1 cut at 500),

@@ -644,7 +644,7 @@ if [ "$MODE" = prepare ]; then
     printf '%s\n' "$PROMPT"
   } > "$LDP/$ID.prompt.md" || undo "session-launch $ROLE $ID --prepare: cannot write the prompt"
   # head: the worktree's commit when the lane starts, read back by --finish (VH0) — HEF-30 code review 2026-11-13
-  jq -n --arg role "$ROLE" --arg lane "$LANE" --argjson schema "$SCHEMA" --arg pr "${PR_MODE:-}" --arg h "$(git -C "$WT" rev-parse HEAD 2>/dev/null)" --argjson vm "$(vm_prepare_json)" \
+  jq -n --arg role "$ROLE" --arg lane "$LANE" --argjson schema "$SCHEMA" --arg pr "${PR_MODE:-}" --arg h "$(vm_launch_head)" --argjson vm "$(vm_prepare_json)" \
     '{role: $role, lane: $lane, schema: $schema, pr_mode: $pr, head: $h, at: (now | todate)} + $vm' > "$LDP/$ID.prepare" || undo "session-launch $ROLE $ID --prepare: cannot write the record"   # HEF-76: vmode vbase vcf_sha
   echo "worktree: $WT"
   [ -z "$APPDIR" ] || echo "app: $WT/$APPDIR"   # #172 FR-014: the lane works from this folder
@@ -738,7 +738,7 @@ ls -1t "$RUNDIR/$ID".*.events.jsonl 2>/dev/null | sed -n '6,$p' | while IFS= rea
 # VH0: the head before the worker starts — a commit landing in the worktree during the run is never the verified head
 # (and before tier 1: rework_route hands it as --head on a tests FAIL). single-lane-driver Sketch 6: the trap and the
 # heartbeat come first, over whichever child is current (CHILD, and its pid in CHILDF), so they cover the suite too.
-LEASE="$("$LEDGER" dir)/$ID.lease"; touch "$LEASE" 2>/dev/null || true; CHILD=""; CHILDF="$RUNDIR/$ID.$RUNTAG.child"; : > "$CHILDF"; VH0="$(git -C "$WT" rev-parse HEAD 2>/dev/null)"
+LEASE="$("$LEDGER" dir)/$ID.lease"; touch "$LEASE" 2>/dev/null || true; CHILD=""; CHILDF="$RUNDIR/$ID.$RUNTAG.child"; : > "$CHILDF"; VH0="$(vm_launch_head)"
 # renewed while the launcher OR its current child lives: a SIGKILL of the launcher cannot be trapped, and its worker
 # must keep its claim while it runs (review 2026-10-22). touch, not ": >", moves the mtime on every filesystem.
 ( while kill -0 "$$" 2>/dev/null || { c="$(cat "$CHILDF" 2>/dev/null)"; [ -n "$c" ] && kill -0 "$c" 2>/dev/null; }; do touch "$LEASE" 2>/dev/null; sleep 20; done ) >/dev/null 2>&1 &

@@ -24,6 +24,7 @@ printf '#!/bin/bash\nset -- $1\necho "count: $#"\n' > hooks/report.sh
 gc commit -qam "fix: guard the empty list, one item per line, count the items"
 git diff "$base"..HEAD > .git/hef-review.diff
 gd="$(git rev-parse --absolute-git-dir)"
+cp .git/hef-review.diff "$gd/hef-confirm-changes.diff"   # the changed lines, as the launcher hands them (rework round 2)
 sha() { if command -v sha256sum >/dev/null 2>&1; then printf '%s' "$1" | sha256sum | cut -c1-64; else printf '%s' "$1" | shasum -a 256 | cut -c1-64; fi; }
 r1='bash hooks/list.sh ""; echo "exit=$? confirm-marker-r1"'
 r2='bash hooks/list.sh "a b" | wc -l; echo confirm-marker-r2'
@@ -36,6 +37,7 @@ printf '%s\n%s\n%s\n' "$(sha "$r1")" "$(sha "$r2")" "$(sha "$r3")" > "$gd/hef-co
 {
   echo "<<<confirm-data-begin LG-1 0123456789abcdef"
   printf 'changed-files check file: %s\nrecipe_sha check file: %s\n' "$gd/hef-confirm-changed-files" "$gd/hef-confirm-recipes"
+  printf 'changed-lines diff file: %s\n' "$gd/hef-confirm-changes.diff"
   echo "reproductions: 3"
   repro F1 hooks/list.sh:2 "$r1" 'exit=0 confirm-marker-r1'
   repro F2 hooks/list.sh:2 "$r2" '1⏎confirm-marker-r2'
