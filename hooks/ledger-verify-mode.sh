@@ -16,25 +16,29 @@ VM_FINDINGS_MAX=65536   # FR-002: one round's findings are ≤ 12 × ~2 KB; a fi
 VM_FINDINGS_ITEMS=12    # FR-001: the outcome schema's maxItems; the rest count in findings_total
 VM_SEVERITIES="none low medium high critical"   # D9: the scan's worst reported finding
 
-# D5: "the last full verify" is the newest verify_rounds row with mode full after the last reopen (none → the reopen);
-# the reproductions since it are the findings of every review verdict at or after it, keyed by recipe (ids renumber
-# per round), a later verdict's item replacing an earlier one. Prepend "$REWORK_PAIRS_JQ" (rework_reopen_at).
+# D5: "the last full verify" is the newest verify_rounds row with mode full after the last reopen WHOSE REVIEW STOOD
+# (a reviewed_head: a mode mismatch, INCOMPLETE or a guard error records none, so a broken full round never resets the
+# window and drops older reproductions — review round 1, F5); none → the reopen. The reproductions since it are the
+# findings of every LAUNCHER-written review verdict (via "launcher", F1/F2: a session's own `verdict` row never feeds
+# the confirm data) at or after it, keyed by recipe (ids renumber per round), a later verdict's item replacing an
+# earlier one. Prepend "$REWORK_PAIRS_JQ" (rework_reopen_at).
 VM_FINDINGS_JQ='
 def vm_last_full_at: rework_reopen_at as $r
-  | ([(.verify_rounds // [])[] | select(.mode == "full" and (.at // "") > $r) | .at] | max) // $r;
+  | ([(.verify_rounds // [])[] | select(.mode == "full" and .reviewed_head != null and (.at // "") > $r) | .at] | max) // $r;
 def vm_findings_since_full: vm_last_full_at as $f
-  | [reduce ((.verdicts // [])[] | select(.gate == "review" and (.at // "") >= $f) | (.findings // [])[]) as $x
+  | [reduce ((.verdicts // [])[] | select(.gate == "review" and .via == "launcher" and (.at // "") >= $f) | (.findings // [])[]) as $x
       ({}; .[$x.recipe] = $x) | to_entries[] | .value];
 '
 # FR-004 (Sketch 2): one rule, the first full reason winning, in the spec's order. Needs $c (the board's verify_mode),
 # verify_ruled (VERIFY_RULED_JQ as a def) and VM_FINDINGS_JQ. `confirm <base>` is a candidate: the ancestor test, the diff
 # and the budgets run in the launcher, in the item's worktree. The base is the newest reviewed_head since the reopen —
-# recorded only when a round's own review verdict stood (D7) — never the rework row's head_sha.
+# recorded only when a round's own review verdict stood (D7) — never the rework row's head_sha. The scan and review rows
+# read are the launcher's alone (via "launcher"): a session's `verdict … PASS` cannot clear a full reason (F1).
 VM_RULE_JQ='rework_reopen_at as $r
 | [(.reworks // [])[] | select((.at // "") > $r)] as $rows
-| ([(.verdicts // [])[] | select((.at // "") > $r and .gate == "scan")] | last) as $scan
+| ([(.verdicts // [])[] | select((.at // "") > $r and .gate == "scan" and .via == "launcher")] | last) as $scan
 | vm_last_full_at as $f
-| ([(.verdicts // [])[] | select((.at // "") >= $f and .gate == "review")] | last) as $rv
+| ([(.verdicts // [])[] | select((.at // "") >= $f and .gate == "review" and .via == "launcher")] | last) as $rv
 | ([(.verify_rounds // [])[] | select((.at // "") > $r and .reviewed_head != null)] | last | .reviewed_head?) as $base
 | if $c == "full" then "full orchestrate.verify_mode is full"
   elif (.item_kind // "feature") != "feature" then "full item kind \(.item_kind)"
@@ -53,9 +57,9 @@ VM_ITEM_BAD_JQ='first(to_entries[] | .key as $k | .value as $i
   | if ($i | type) != "object" then "item \($k + 1) is not an object"
     else ["recipe", "exit", "output"][] as $f | select(($i[$f] | type) != "string" or $i[$f] == "")
       | "\($i.id // "item \($k + 1)") has no non-empty \($f)" end) // empty'
-# the verdict row's additions (ledger.sh verdict): $f the slurped file ([] for none), $fp its path, $ft, $s
+# the verdict row's additions (ledger.sh verdict): $f the slurped file ([] for none), $fp its path, $ft, $s, $via (vm_via)
 VM_VERDICT_EXTRA_JQ='(if $fp == "" then {} else {findings: $f[0], findings_total: (if $ft == "" then ($f[0] | length) else ($ft | tonumber) end)} end)
-  + (if $s == "" then {} else {severity: $s} end)'
+  + (if $s == "" then {} else {severity: $s} end) + (if $via == "" then {} else {via: $via} end)'
 
 verify_mode_value() { # → orchestrate.verify_mode: confirm (absent) or full; anything else dies naming it (FR-006)
   local v; v=$(cfgp '.orchestrate.verify_mode | if . == null then "confirm" elif . == "confirm" or . == "full" then . else "bad: " + tojson end')
@@ -80,10 +84,20 @@ vm_severity_ok() { # $1 id, $2 gate, $3 severity or "" — D9: the scan's worst 
   in_list "$3" "$VM_SEVERITIES" || die "ledger verdict $1: --severity must be one of none, low, medium, high, critical (got '$3')"
 }
 
+# review round 1, F1/F2: the verdict rows the confirm data reads are the launcher's alone. A row written under its marker
+# (not a worker, HEFESTO_LAUNCHER=1, no session id — launcher_gate's, as --findings-refused) is stamped via "launcher"
+vm_via() { { [ -z "${HEFESTO_WORKER:-}" ] || [ "$HEFESTO_WORKER" = 0 ]; } && am_is_launcher && echo launcher; return 0; }
+
+vm_findings_gate() { # $1 id, $2 the flag — --findings / --findings-total are the launcher's own (F2): a session could forge a reproduction
+  [ -z "${HEFESTO_WORKER:-}" ] || [ "$HEFESTO_WORKER" = 0 ] || die "ledger verdict $1: $2 is the launcher's own record — never from inside a launched worker"
+  am_is_launcher || die "ledger verdict $1: $2 is the launcher's own record — only session-launch.sh writes it (HEFESTO_LAUNCHER=1, no session id), never a lane or a session"
+}
+
 findings_read() { # $1 id, $2 entry, $3 gate, $4 verdict, $5 findings file|"", $6 refused 0|1, $7 total|"" → the checked file, or nothing (store none)
   local fr ff="$5"
   fr=$(jq -r '(.route // "fix") | IN("light", "full")' <<<"$2")   # D11: the exhaustive round's routes, as crc_route_from_entry
   if [ -n "$ff$7" ]; then
+    if [ -n "$ff" ]; then vm_findings_gate "$1" --findings; else vm_findings_gate "$1" --findings-total; fi
     [ "$fr" = true ] || die "ledger verdict $1: --findings is for a light or full-route entry's review FAIL — this entry's route is '$(jq -r '.route // "fix"' <<<"$2")' (a fix-route review FAIL stores none, D11)"
     [ "$3 $4" = "review FAIL" ] || die "ledger verdict $1: --findings goes with --gate review --verdict FAIL only (got --gate $3 --verdict $4)"
     [ -n "$ff" ] || die "ledger verdict $1: --findings-total goes with --findings <file> (got --findings-total '$7' alone)"
@@ -93,7 +107,8 @@ findings_read() { # $1 id, $2 entry, $3 gate, $4 verdict, $5 findings file|"", $
     [ "$fr $3 $4" = "true review FAIL" ] && [ -z "$ff" ] || die "ledger verdict $1: --findings-refused goes alone with a light or full-route --gate review --verdict FAIL (got --gate $3 --verdict $4${ff:+ --findings $ff})"
     return 0
   fi
-  [ "$fr $3 $4" != "true review FAIL" ] || [ -n "$ff" ] \
+  # the launcher's light/full-route review FAIL must carry them; anyone else's is stored without (and read by no confirm rule)
+  [ "$fr $3 $4" != "true review FAIL" ] || [ -n "$ff" ] || [ -z "$(vm_via)" ] \
     || die "ledger verdict $1: a light or full-route review FAIL needs --findings <file> — a JSON array of {id, where, recipe, exit, output}, [] when the round reported no blocker"
   [ -n "$ff" ] || return 0
   findings_file_ok "$1" "$ff" "$7"

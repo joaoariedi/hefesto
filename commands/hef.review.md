@@ -251,8 +251,8 @@ pinned tier. The **confirm verifier**, its brief verbatim, then every handed rep
 > — the recipe as ONE single-quoted argument, nothing before or after it, no heredoc. Give each one line
 > `C<n> <recipe_sha>: FIXED|STILL_REPRODUCES — exit: <n> — <output>`: `STILL_REPRODUCES` when the recorded defect still
 > shows, else `FIXED`; the output is the run's whole output after its `exit:` line, on ONE line (newlines as `⏎`,
-> trailing whitespace trimmed, cut at 600 characters with `… (cut)`). Never edit a file, never add a finding, never
-> write a verdict.
+> trailing whitespace trimmed, cut at 600 characters with `… (cut)`; a run that printed nothing after its `exit:` line
+> is written `(no output)`). Never edit a file, never add a finding, never write a verdict.
 
 The **changed-lines finder**, its brief verbatim, then the changed-file list:
 
@@ -273,13 +273,14 @@ so every confirmation is `UNCONFIRMED` and the round is `REQUEST_CHANGES`, never
 exhaustive round (the same briefs, at most 8 per verifier); a `SUGGESTION` is `not verified — never blocks`.
 
 **3. Write the report and check it.** Write the merged report in the shape "Confirm round report" in
-`agents/code-reviewer.md` gives, without a verdict or a `BLOCKING` line. With the Write tool, copy the data block's
-changed-file list and its `recipe_sha` list, verbatim, one per line (an empty file when none), to
-`<tmp>/hef-confirm-changed-files` and `<tmp>/hef-confirm-recipes` — `<tmp>` is the absolute `$TMPDIR`
-(`printenv TMPDIR`). Then run with the Bash tool, as one plain command:
+`agents/code-reviewer.md` gives, without a verdict or a `BLOCKING` line. The launcher already wrote the data block's
+changed-file list and its `recipe_sha` list, one per line, to the two files the data block names — its
+`changed-files check file:` and `recipe_sha check file:` lines, absolute paths ending `hef-confirm-changed-files` and
+`hef-confirm-recipes`; write no file. Run `code-review-check --confirm` with those two paths, with the Bash tool, as
+one plain command:
 
 ```
-${CLAUDE_PLUGIN_ROOT}/hooks/speckit-helper.sh code-review-check --confirm <tmp>/hef-confirm-changed-files <tmp>/hef-confirm-recipes <<'HEF_CRC_CONFIRM_END'
+${CLAUDE_PLUGIN_ROOT}/hooks/speckit-helper.sh code-review-check --confirm <changed-files check file> <recipe_sha check file> <<'HEF_CRC_CONFIRM_END'
 <the merged confirm report>
 HEF_CRC_CONFIRM_END
 ```

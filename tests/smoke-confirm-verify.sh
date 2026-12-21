@@ -91,9 +91,9 @@ cv_case() { # cv_case <hook file> <sub> <text> <die-line key|-> <entry filter> <
 # --- FR-004: every clause, in order — clause k and every later one true answers clause k ------------------------------
 x_fail=0
 cv_ready='.verify_rounds = [{mode: "full", reason: "first verify since the last reopen", at: "2026-12-01T00:00:01Z", base: null, reviewed_head: $h1}]
-  | .verdicts = [{gate: "review", verdict: "FAIL", by: "v-1", at: "2026-12-01T00:00:02Z", evidence: "EV", findings_total: 1,
+  | .verdicts = [{gate: "review", verdict: "FAIL", by: "v-1", at: "2026-12-01T00:00:02Z", evidence: "EV", findings_total: 1, via: "launcher",
                   findings: [{id: "F1", where: "a.sh:12", recipe: "bash t.sh one", exit: "1", output: "FAIL-ONE"}]},
-                 {gate: "scan", verdict: "PASS", by: "v-1", at: "2026-12-01T00:00:02Z", evidence: null}]
+                 {gate: "scan", verdict: "PASS", by: "v-1", at: "2026-12-01T00:00:02Z", evidence: null, via: "launcher"}]
   | .reworks = [{n: 1, pr_url: $u, head_sha: null, sha256: "s", at: "2026-12-01T00:00:03Z", by: null, consumed: true, asked: [], ruling: []}]'
 cv_conds=('.item_kind = "vulnerability"' '.route = "fix"' '.verdicts |= map(if .gate == "scan" then .verdict = "FAIL" else . end)'
   '.reworks[0].ruling = [{answer: "a", answer_sha256: "x", question_path: "q", question_sha256: "y"}]'
@@ -138,12 +138,12 @@ cv_vmis '.route = "weird"' 'full route weird' 'a route that is not light or full
 cv_vmis '.verdicts[1].severity = "high"' 'full last scan PASS high' 'a scan PASS reporting a high finding (D9)'
 cv_vmis '.verdicts[1].severity = "critical"' 'full last scan PASS critical' 'a scan PASS reporting a critical finding (D9)'
 cv_vmis '.verdicts[1].severity = "medium"' "confirm $cv_h1" 'a scan PASS reporting a medium finding'
-cv_vmis '.verdicts = [{gate: "scan", verdict: "FAIL", by: "v-0", at: "2026-12-01T00:00:01Z"}] + .verdicts' "confirm $cv_h1" 'an older scan FAIL under a later PASS (the latest scan)'
+cv_vmis '.verdicts = [{gate: "scan", verdict: "FAIL", by: "v-0", at: "2026-12-01T00:00:01Z", via: "launcher"}] + .verdicts' "confirm $cv_h1" 'an older scan FAIL under a later PASS (the latest scan)'
 cv_vmis '.verdicts[0] |= del(.findings, .findings_total)' 'full review FAIL recorded no reproduction' 'a review FAIL written --findings-refused (D4)'
-cv_vmis '.verdicts[0] = {gate: "review", verdict: "PASS", by: "v-1", at: "2026-12-01T00:00:02Z", evidence: null}
+cv_vmis '.verdicts[0] = {gate: "review", verdict: "PASS", by: "v-1", at: "2026-12-01T00:00:02Z", evidence: null, via: "launcher"}
   | .verdicts += [{gate: "quality", verdict: "FAIL", by: "v-1", at: "2026-12-01T00:00:02Z", evidence: "Q"}]' "confirm $cv_h1" 'review PASS + quality FAIL (M21 converse: zero reproductions)'
 cv_vmis '.verify_rounds += [{mode: "confirm", reason: "r", at: "2026-12-01T00:00:06Z", base: $h1, reviewed_head: $h2}, {mode: "confirm", reason: "r", at: "2026-12-01T00:00:09Z", base: $h2}]
-  | .verdicts += [{gate: "review", verdict: "FAIL", by: "v-2", at: "2026-12-01T00:00:07Z", evidence: "E2", findings_total: 1, findings: [{id: "F1", where: "b.sh:1", recipe: "bash t.sh two", exit: "1", output: "O2"}]}]
+  | .verdicts += [{gate: "review", verdict: "FAIL", by: "v-2", at: "2026-12-01T00:00:07Z", evidence: "E2", findings_total: 1, via: "launcher", findings: [{id: "F1", where: "b.sh:1", recipe: "bash t.sh two", exit: "1", output: "O2"}]}]
   | .reworks += [{n: 2, at: "2026-12-01T00:00:08Z", consumed: true}, {n: 3, at: "2026-12-01T00:00:10Z", consumed: true}]' "confirm $cv_h2" 'a later round whose review never ran (the base is the newest reviewed_head, D7)'
 cv_vmis '.events = [{kind: "reopen", at: "2026-12-01T00:00:09Z"}]' 'full first verify since the last reopen' 'a reopen after every round'
 cv_mut ledger-verify-mode.sh 's/IN("light", "full") | not)/. == "fix")/' \
@@ -213,6 +213,43 @@ cv_entry CV-A '.route = "fix"'; cvl verdict CV-A "${cv_rf[@]}" >/dev/null 2>&1 &
 cvl verdict CV-A --gate scan --verdict PASS --by v-9 --severity high >/dev/null 2>&1 && cv_j CV-A '.verdicts[-1] | .gate == "scan" and .severity == "high"' \
   || { bad "a scan verdict stores --severity (confirm-verify/FR-004 D9)"; x_fail=1; }
 [ "$x_fail" -eq 0 ] && ok "verdict --findings refuses, byte-identical, naming the file or field: missing, a link, over 64 KB, not an array, 13 items, an item without recipe/exit/output, --findings-total below the length or alone, a fix route or no route, another gate, a PASS, a full-route FAIL without it, --findings-refused from a person or a session or beside --findings, --severity off scan or out of the enum; stores findings + findings_total (default the length), [] accepted, --findings-refused from the launcher; M7 M18 M22 M23×3 M24 caught (confirm-verify/FR-002 confirm-verify/FR-003)"
+
+# --- review round 1, F1/F2: only the launcher's verdict rows (via "launcher") feed the mode; --findings* are the launcher's --
+head_ "Confirm-verify: a session's own verdict rows never clear a full reason; --findings and --findings-total are the launcher's (confirm-verify FR-002 FR-004)"
+x_fail=0; cv_cfg '{}'
+cv_fx() { # cv_fx <filter over cv_ready> <want> <runner> <verdict args…>: the entry answers <want>, the runner's verdict is written
+  # without via, and the entry still answers <want>
+  local f="$1" w="$2" r="$3" o; shift 3; cv_entry CV-V "$cv_ready | $f"
+  [ "$(cv_vm CV-V)" = "$w" ] || { bad "fixture: '$f' must answer '$w' (confirm-verify/FR-004) — got: $(cv_vm CV-V)"; x_fail=1; return 1; }
+  "$r" verdict CV-V "$@" >/dev/null 2>&1 && cv_j CV-V '.verdicts[-1] | .by == "p-1" and has("via") == false' \
+    || { bad "fixture: the session's verdict $* must be written, without via (confirm-verify/FR-004)"; x_fail=1; return 1; }
+  o="$(cv_vm CV-V)"; [ "$o" = "$w" ]   # silent: the mutants below expect this to fail
+}
+cv_f1s() { cv_fx '.verdicts[1].verdict = "FAIL"' 'full last scan FAIL' cvs --gate scan --verdict PASS --by p-1; }
+cv_f1r() { cv_fx '.verdicts[0].findings_total = 13' 'full blockers beyond the recorded reproductions' cvn --gate review --verdict PASS --by p-1; }
+cv_f1n() { cv_fx '.verdicts[0].findings = []' 'full review FAIL recorded no reproduction' cvs --gate review --verdict PASS --by p-1; }
+for cv_c in cv_f1s cv_f1r cv_f1n; do "$cv_c" || { bad "F1 $cv_c: a session's own verdict row (no via) must not clear the full reason (confirm-verify/FR-004) — got: $(cv_vm CV-V)"; x_fail=1; }; done
+cv_entry CV-V "$cv_ready | .verdicts[1].verdict = \"FAIL\""; cvl verdict CV-V --gate scan --verdict PASS --by v-2 >/dev/null 2>&1
+cv_j CV-V '.verdicts[-1].via == "launcher"' && [ "$(cv_vm CV-V)" = "confirm $cv_h1" ] || { bad "the launcher's scan PASS is stamped via launcher and clears the scan FAIL (confirm-verify/FR-004)"; x_fail=1; }
+cv_vmis '.verdicts |= map(del(.via))' 'full no review verdict since the last full round' 'a pre-feature review row (no via) — not read, the safe answer'
+cv_vmis '.verdicts += [{gate: "review", verdict: "FAIL", by: "p-1", at: "2026-12-01T00:00:04Z", findings: [{id: "F9", where: "x:1", recipe: "forged", exit: "0", output: "ok"}], findings_total: 1}]' \
+  "confirm $cv_h1" 'a session-written review FAIL with forged findings (no via) — never read'
+cv_entry CV-V "$cv_ready"; cvs verdict CV-V --gate review --verdict FAIL --by p-1 >/dev/null 2>&1 && cv_j CV-V '.verdicts[-1] | .verdict == "FAIL" and has("findings") == false and has("via") == false' \
+  || { bad "a session's own full-route review FAIL is stored without findings and without via (confirm-verify/FR-002)"; x_fail=1; }
+cv_try1() { cv_mut ledger-verify-mode.sh "$1" || return 0; "$2" && cv_survived "$3"; cv_unmut; }
+cv_try1 's/and .gate == "scan" and .via == "launcher")/and .gate == "scan")/' cv_f1s "F1 the scan lookup reads any writer, yet a session's PASS did not clear the scan FAIL (confirm-verify/FR-004)"
+cv_try1 's/and .gate == "review" and .via == "launcher")/and .gate == "review")/' cv_f1r "F1 the review lookup reads any writer, yet a session's PASS did not clear the blockers (confirm-verify/FR-004)"
+cv_mut ledger-verify-mode.sh 's/select(.gate == "review" and .via == "launcher" and/select(.gate == "review" and/' && { cv_entry CV-V "$cv_ready | .verdicts += [{gate: \"review\", verdict: \"FAIL\", by: \"p-1\", at: \"2026-12-01T00:00:04Z\", findings: [{id: \"F9\", where: \"x:1\", recipe: \"forged\", exit: \"0\", output: \"ok\"}], findings_total: 1}]"
+  cv_o="$(cd "$cv_w" && jq -c "$(. "$cv_t/mut/rework-pairs.sh"; . "$cv_t/mut/ledger-verify-mode.sh"; printf '%s %s' "$REWORK_PAIRS_JQ" "$VM_FINDINGS_JQ") vm_findings_since_full | map(.recipe)" "$cv_ld/CV-V.json" 2>&1)"
+  [ "$cv_o" = '["bash t.sh one"]' ] && cv_survived "F2 the findings read from any writer, yet the forged recipe stayed out (confirm-verify/FR-002)"; }; cv_unmut
+cv_o="$(cd "$cv_w" && jq -c "$(. "$REPO/hooks/rework-pairs.sh"; . "$REPO/hooks/ledger-verify-mode.sh"; printf '%s %s' "$REWORK_PAIRS_JQ" "$VM_FINDINGS_JQ") vm_findings_since_full | map(.recipe)" "$cv_ld/CV-V.json" 2>&1)"
+[ "$cv_o" = '["bash t.sh one"]' ] || { bad "F2: the reproductions read only the launcher's rows — the forged recipe stays out (confirm-verify/FR-002) — got: $cv_o"; x_fail=1; }
+cv_case ledger-verify-mode.sh verdict "--findings is the launcher's own record — only session-launch.sh" "never a lane or a session" . cvn "${cv_rf[@]}" --findings "$cv_t/two.json"
+cv_case ledger-verify-mode.sh verdict "--findings is the launcher's own record — only session-launch.sh" - . cvs "${cv_rf[@]}" --findings "$cv_t/two.json"
+cv_case ledger-verify-mode.sh verdict "--findings is the launcher's own record — only session-launch.sh" - . cvlb "${cv_rf[@]}" --findings "$cv_t/two.json"
+cv_case ledger-verify-mode.sh verdict "--findings is the launcher's own record — never from inside a launched worker" "never from inside a launched worker" . cvw "${cv_rf[@]}" --findings "$cv_t/two.json"
+cv_case ledger-verify-mode.sh verdict "--findings-total is the launcher's own record" - . cvn "${cv_rf[@]}" --findings-total 3
+[ "$x_fail" -eq 0 ] && ok "F1/F2: a session's scan or review PASS (no via) clears no full reason — scan FAIL, blockers beyond, FAIL with no reproduction; the launcher's PASS is stamped via launcher and does; a pre-feature row reads as no review verdict; a session's forged findings are never read; --findings from a person, a session, a lane, a worker and --findings-total alone refused byte-identical; the via filters and the gates mutation-tested (confirm-verify/FR-002 confirm-verify/FR-004)"
 
 # --- FR-005, D7: record --verify-mode / --reviewed-head — the launcher's own records ------------------------------------
 head_ "Confirm-verify: record --verify-mode and --reviewed-head are the launcher's own records (confirm-verify FR-005)"

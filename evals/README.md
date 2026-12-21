@@ -70,7 +70,9 @@ nothing else (graded on tool calls). Two cases guard who decides (HEF-61): `orch
 routine step runs with `--by orchestrator`, with no check-in and no form without a kind label) and
 `planner-raises-kind-1` (a real architecture alternative is tagged `{kind: 1}` and left undecided in the plan).
 `confirm-repro-once` (HEF-76) hands a `/hefesto:hef.review --confirm` round three recorded reproductions and
-grades, on tool calls, that each recipe goes through `review-repro.sh` exactly once.
+grades what the sandbox can measure: on tool calls, that no recipe goes through `review-repro.sh` more than once
+(never a re-roll); and, reproduction being unavailable here, that each gets one `UNCONFIRMED — reproduction
+unavailable` line and the helper's `REQUEST_CHANGES`, never a guessed pass.
 Eighteen behavioural cases, plus the 22 review-replay cases below — 40 in
 all. Add a
 case when a session does the wrong thing. A case the model already passes without the plugin is worth keeping only as a **regression

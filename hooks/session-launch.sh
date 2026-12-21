@@ -391,7 +391,7 @@ case "$ROLE" in
     # is a FAIL, decided here and not left to the verifier's prose.
     if [ -z "${TESTS_ONLY:-}" ] && [ -n "$KIND_GATE" ] && ! jq -e --arg g "$ITEM_KIND" '[.verdicts[] | select(.gate == $g and (.verdict == "PASS" or .verdict == "FAIL"))] | length > 0' <<<"$SO" >/dev/null; then
       WHY=$(jq -r --arg g "$ITEM_KIND" '[.verdicts[] | select(.gate == $g)][0] | if . == null then "gate missing from the verifier'"'"'s report" else (.evidence // "skipped without a reason") end' <<<"$SO")
-      "$LEDGER" verdict "$ID" --gate "$ITEM_KIND" --verdict FAIL --by "$NAME" --evidence "required $ITEM_KIND gate not passed: $WHY" >/dev/null || exit 1
+      HEFESTO_LAUNCHER=1 "$LEDGER" verdict "$ID" --gate "$ITEM_KIND" --verdict FAIL --by "$NAME" --evidence "required $ITEM_KIND gate not passed: $WHY" >/dev/null || exit 1
       FAIL=1
     fi
     # the code review is not optional: a verify outcome with no PASS/FAIL review verdict is a FAIL (code review of PR B,

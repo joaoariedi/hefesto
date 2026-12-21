@@ -60,7 +60,7 @@ tests_run_step() { # FR-014, from the verifier's cwd under the run block's trap 
   env "${WORKER_ENV[@]}" HEFESTO_WORKER=1 "$HERE/run-bounded.sh" -k 30 "$((TESTS_MIN * 60))" bash -c "$TESTS_CMD" > "$OUT.tests" 2>&1 &
   CHILD=$!; echo "$CHILD" > "$CHILDF"; wait "$CHILD"; trc=$?; CHILD=""
   if [ "$trc" -eq 0 ]; then
-    "$LEDGER" verdict "$ID" --gate tests --verdict PASS --by "$NAME" --evidence "orchestrate.tests exited 0" >/dev/null || exit 1
+    HEFESTO_LAUNCHER=1 "$LEDGER" verdict "$ID" --gate tests --verdict PASS --by "$NAME" --evidence "orchestrate.tests exited 0" >/dev/null || exit 1
     return 0
   fi
   trap - TERM INT HUP; kill "$HB" 2>/dev/null   # as after the worker: heartbeat and trap gone before `run` drops the lease

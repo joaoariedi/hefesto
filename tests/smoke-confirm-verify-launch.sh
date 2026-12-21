@@ -42,7 +42,7 @@ cv_cfx() { # cv_cfx <id> <findings JSON> [filter] → confirm-ready: a full roun
     phase: "verify", owner: null, route: "full", pr: {url: $u, number: 7}, prs: [{url: $u, number: 7}], branch: "b-\($id)", worktree: $wt, runs: [],
     attempts: 0, blocked_on: null, updated: "2026-12-01T00:00:00Z",
     verify_rounds: [{mode: "full", reason: "first verify since the last reopen", at: "2026-12-02T00:00:01Z", base: null, reviewed_head: $a}],
-    verdicts: [{gate: "review", verdict: "FAIL", by: "v-1", at: "2026-12-02T00:00:02Z", evidence: "E", findings: $f, findings_total: ($f | length)}],
+    verdicts: [{gate: "review", verdict: "FAIL", by: "v-1", at: "2026-12-02T00:00:02Z", evidence: "E", findings: $f, findings_total: ($f | length), via: "launcher"}],
     reworks: [{n: 1, pr_url: $u, head_sha: $a, sha256: "s", at: "2026-12-02T00:00:03Z", by: null, consumed: true, asked: [], ruling: []}]}' \
     | jq "${3:-.}" > "$cv_ld/$1.json"
 }
@@ -146,7 +146,7 @@ for cv_k in 0 1 2 3 5 6 7 8 9 10; do
 done
 cv_cfg '{"verify_mode": 7}'; cv_o="$(cv_sl verify CV-O --dry-run 2>&1)" && { bad "verify_mode 7 must stop the launch (confirm-verify/FR-006)"; x_fail=1; }
 grep -qF "session-launch verify CV-O: orchestrate.verify_mode must be confirm or full (default confirm) — got 'bad: 7'" <<<"$cv_o" || { bad "the launch dies naming verify_mode 7 (confirm-verify/FR-006) — got: $(head -c 300 <<<"$cv_o")"; x_fail=1; }
-cv_cfg '{}'; cv_id CV-N; cv_cfx "$CV_ID" '[]' '.verdicts = [{gate: "review", verdict: "PASS", by: "v-1", at: "2026-12-02T00:00:02Z"}, {gate: "quality", verdict: "FAIL", by: "v-1", at: "2026-12-02T00:00:02Z", evidence: "Q"}]'
+cv_cfg '{}'; cv_id CV-N; cv_cfx "$CV_ID" '[]' '.verdicts = [{gate: "review", verdict: "PASS", by: "v-1", at: "2026-12-02T00:00:02Z", via: "launcher"}, {gate: "quality", verdict: "FAIL", by: "v-1", at: "2026-12-02T00:00:02Z", evidence: "Q"}]'
 cv_snap "$CV_ID"; cv_o="$(cv_sl verify "$CV_ID" --dry-run 2>&1)"
 grep -qF -- '--confirm' <<<"$cv_o" && grep -qF 'reproductions: none' <<<"$cv_o" && cv_same "$CV_ID" || { bad "review PASS + quality FAIL → confirm with reproductions: none, nothing written (confirm-verify/FR-004 SC-004)"; x_fail=1; }
 cv_try session-launch.sh 's/verify_mode_compute; CHAIN/verify_mode_compute; DRY=0 verify_mode_record; CHAIN/' "M28 the mode recorded before the claim, yet the dry run left the ledger byte-identical (confirm-verify/FR-005)" \
@@ -230,22 +230,99 @@ cv_put "$CV_ID" '.owner = null'; rm -f "$cv_ld/$CV_ID.prepare" "$cv_ld/$CV_ID.pr
 cv_cfg '{}'
 cv_fbig() { jq -nc --argjson n "$1" --argjson o "$2" '[range($n) | {id: "F\(. + 1)", where: "w\(. + $o).sh:1", recipe: ("bash t.sh \(. + $o) " + ("r" * 1180)), exit: "1", output: ("o" * 600)}]'; }
 cv_bud() { # cv_bud <items in rounds 2 and 3 each> → the dry run's mode lines, over three review FAIL rounds since the full one
-  cv_id CV-B; cv_cfx "$CV_ID" "$(cv_fbig 12 0)" ".verdicts += [{gate: \"review\", verdict: \"FAIL\", by: \"v-2\", at: \"2026-12-02T00:00:04Z\", evidence: \"E\", findings: $(cv_fbig "$1" 100), findings_total: $1},
-    {gate: \"review\", verdict: \"FAIL\", by: \"v-3\", at: \"2026-12-02T00:00:05Z\", evidence: \"E\", findings: $(cv_fbig "$1" 200), findings_total: $1}]"
+  cv_id CV-B; cv_cfx "$CV_ID" "$(cv_fbig 12 0)" ".verdicts += [{gate: \"review\", verdict: \"FAIL\", by: \"v-2\", at: \"2026-12-02T00:00:04Z\", evidence: \"E\", findings: $(cv_fbig "$1" 100), findings_total: $1, via: \"launcher\"},
+    {gate: \"review\", verdict: \"FAIL\", by: \"v-3\", at: \"2026-12-02T00:00:05Z\", evidence: \"E\", findings: $(cv_fbig "$1" 200), findings_total: $1, via: \"launcher\"}]"
   cv_sl verify "$CV_ID" --dry-run 2>&1 | grep -F "verify $CV_ID: "
 }
 cv_o="$(cv_bud 6)"; grep -qF ': confirm — rework since' <<<"$cv_o" && grep -qF '24 reproductions' <<<"$cv_o" || { bad "24 recorded reproductions (≈ 47 KB) fit the confirm budget (confirm-verify/FR-007) — got: $cv_o"; x_fail=1; }
 cv_o="$(cv_bud 7)"; grep -qF ': full — the reproductions exceed the confirm budget (48 KB)' <<<"$cv_o" || { bad "26 recorded reproductions (> 48 KB) launch full naming the budget (confirm-verify/FR-007) — got: $cv_o"; x_fail=1; }
 cv_id CV-P; cv_cfx "$CV_ID" "$(cv_fs 1)"; cv_dd="$(head -c 240 /dev/zero | tr '\0' d)"; cv_dp="$cv_dd/$cv_dd/$cv_dd/$cv_dd"; cv_p="$cv_w/.claude/worktrees/$CV_ID"
 mkdir -p "$cv_p/$cv_dp" && for cv_i in $(seq 110); do printf '%s\n' "$cv_i" > "$cv_p/$cv_dp/f$cv_i"; done; cv_g "$cv_p" add -A >/dev/null 2>&1; cv_g "$cv_p" commit -q -m long >/dev/null 2>&1
-cv_o="$(cv_sl verify "$CV_ID" --dry-run 2>&1)"
+# review round 1, F6: a changed path over 150 characters now makes the round full before the prompt is built, so this
+# defence-in-depth arm is reached through a scratch copy with the path rule lifted (the long-path case below covers F6)
+cv_mut session-launch-confirm.sh 's/VM_PATH_MAX=150/VM_PATH_MAX=99999/' && cv_o="$(cv_sl verify "$CV_ID" --dry-run 2>&1)"; cv_unmut
 grep -qF "verify $CV_ID: full — the confirm prompt is over 100 KB" <<<"$cv_o" && grep -qF '(code mode)' <<<"$cv_o" && ! grep -qF 'confirm-data-begin' <<<"$cv_o" \
   || { bad "a confirm prompt over 100 KB (111 long changed paths) launches full with the full prompt (confirm-verify/FR-007) — got: $(grep -F "verify $CV_ID" <<<"$cv_o" | head -c 300)"; x_fail=1; }
 [ "$x_fail" -eq 0 ] && ok "a lane's clean confirm --finish passes, verified in the lane, no .guard.* left; a changed-file list unlike the prepared one dies before any write; an unwritable temp folder is 'confirm guard error'; a ≈ 90 KB verify outcome is accepted, a 33 KB implement one refused; 24 reproductions over three rounds confirm, 26 go full, a > 100 KB prompt goes full; M33 M40 caught (confirm-verify/FR-001 confirm-verify/FR-005 confirm-verify/FR-007 confirm-verify/FR-010)"
+
+# --- review round 1: F3 the check files, F4 > 32 reproductions, F5 a broken full round, F6 a long path, F8 a cut-independent
+# identical output, F11 > 120 changed files ------------------------------------------------------------------------------
+head_ "Confirm-verify: the launcher writes the verifier's check files; the reproduction, path and file budgets; a broken full round keeps the window (confirm-verify FR-004 FR-007 FR-008 FR-010 SC-001)"
+x_fail=0; cv_cfg '{}'
+cv_gd() { git -C "$cv_w/.claude/worktrees/$1" rev-parse --absolute-git-dir; }
+cv_c_files() { # F3: a dry run names both files and writes neither; the run writes them (a stale link replaced, its target
+  # untouched) with the changed files and the recipe_sha list, and code-review-check --confirm reads them
+  local g o; cv_id CV-K; cv_cfx "$CV_ID" "$(cv_fs 2)"; g="$(cv_gd "$CV_ID")"
+  printf 'keep\n' > "$cv_t/k.target"; ln -s "$cv_t/k.target" "$g/hef-confirm-recipes"
+  cv_o="$(cv_sl verify "$CV_ID" --dry-run 2>&1)"
+  grep -qF "changed-files check file: $g/hef-confirm-changed-files" <<<"$cv_o" && grep -qF "recipe_sha check file: $g/hef-confirm-recipes" <<<"$cv_o" \
+    && [ ! -e "$g/hef-confirm-changed-files" ] && [ -L "$g/hef-confirm-recipes" ] || return 1
+  cv_cso "$(cv_fs 2)"; cv_sl verify "$CV_ID" >/dev/null 2>&1
+  [ "$(cat "$g/hef-confirm-changed-files")" = src/fix.sh ] && [ ! -L "$g/hef-confirm-recipes" ] && [ "$(cat "$cv_t/k.target")" = keep ] \
+    && [ "$(cat "$g/hef-confirm-recipes")" = "$(cv_sha 'bash t.sh 1')"$'\n'"$(cv_sha 'bash t.sh 2')" ] \
+    && grep -qF "recipe_sha check file: $g/hef-confirm-recipes" "$cv_t/claude.log" && cv_j "$CV_ID" '.phase == "pr"' || return 1
+  o="$(printf 'Finders: changed-lines (opus) · confirm verifier (fable)\n## Confirmations\nC1 %s: FIXED — exit: 0 — ok\nC2 %s: FIXED — exit: 0 — (no output)\n## Reviewed\nreviewed: src/fix.sh\n## Lens: all four (changed lines)\nnone — checked: src/fix.sh\n## Open questions\nnone\n' \
+    "$(cv_sha 'bash t.sh 1')" "$(cv_sha 'bash t.sh 2')" | bash "$REPO/hooks/speckit-helper.sh" code-review-check --confirm "$g/hef-confirm-changed-files" "$g/hef-confirm-recipes" 2>&1)"
+  grep -qx '## Verdict: APPROVE' <<<"$o"
+}
+cv_c_files || { bad "F3: a confirm launch writes <git dir>/hef-confirm-changed-files and hef-confirm-recipes after the claim (never through a link, a dry run writes neither), the prompt names them, code-review-check --confirm approves on them (confirm-verify/FR-008 SC-001) — got: $(grep -F 'check file' <<<"$cv_o" | head -c 300)"; x_fail=1; }
+cv_try session-launch-confirm.sh 's/\[ -n "\$VGD" \] \&\& rm -f -- "\$c" "\$r" || return 1/[ -n "$VGD" ] || return 1/' "F3 the check files written over a stale link, yet the launch passed (confirm-verify/FR-008)" cv_c_files
+cv_try session-launch-confirm.sh '/check file: %s/d' "F3 the data block names no check file, yet the prompt named them (confirm-verify/FR-008)" cv_c_files
+cv_fo() { jq -nc --argjson n "$1" --argjson o "$2" '[range($n) | {id: "F\(. + 1)", where: "w.sh:1", recipe: "bash t.sh o\(. + $o)", exit: "1", output: "o"}]'; }
+cv_c_many() { # F4: 12 + 12 + $1 reproductions over three review FAIL rounds since the full one → the dry run, nothing written
+  cv_id CV-M; cv_cfx "$CV_ID" "$(cv_fo 12 0)" ".verdicts += [{gate: \"review\", verdict: \"FAIL\", by: \"v-2\", at: \"2026-12-02T00:00:04Z\", evidence: \"E\", findings: $(cv_fo 12 100), findings_total: 12, via: \"launcher\"},
+    {gate: \"review\", verdict: \"FAIL\", by: \"v-3\", at: \"2026-12-02T00:00:05Z\", evidence: \"E\", findings: $(cv_fo "$1" 200), findings_total: $1, via: \"launcher\"}]"
+  cv_snap "$CV_ID"; cv_o="$(cv_sl verify "$CV_ID" --dry-run 2>&1)"; cv_same "$CV_ID"
+}
+cv_c_33() { cv_c_many 9 && grep -qF "verify $CV_ID: full — more than 32 reproductions since the last full round (a dry run records nothing)" <<<"$cv_o"; }
+cv_c_33 || { bad "F4: 33 reproductions since the last full round launch full naming it, nothing written (confirm-verify/FR-007) — got: $(grep -F "verify $CV_ID" <<<"$cv_o" | head -c 300)"; x_fail=1; }
+cv_c_many 8 && grep -qF "verify $CV_ID: confirm — rework since $cv_a — 32 reproductions" <<<"$cv_o" || { bad "F4: 32 reproductions still confirm (confirm-verify/FR-007) — got: $(grep -F "verify $CV_ID" <<<"$cv_o" | head -c 300)"; x_fail=1; }
+cv_try session-launch-confirm.sh '/more than \$VM_REPROS_MAX reproductions/d' "F4 the 32-reproduction budget dropped, yet 33 went full (confirm-verify/FR-007)" cv_c_33
+cv_c_bfull() { # F5: full reviewed at A (F1) → a full round whose review did not stand (no reviewed_head) FAILs with "nine" → the
+  # next verify still carries F1 (the broken round never resets the window)
+  cv_id CV-W; cv_cfx "$CV_ID" "$(cv_fs 1)" '.verify_rounds += [{mode: "full", reason: "the owner asked (Ana)", at: "2026-12-02T00:00:04Z", base: null}]
+    | .verdicts += [{gate: "review", verdict: "FAIL", by: "v-2", at: "2026-12-02T00:00:05Z", evidence: "confirm: launched full, reported confirm", via: "launcher",
+        findings: [{id: "F1", where: "n.sh:1", recipe: "bash t.sh nine", exit: "1", output: "N"}], findings_total: 1}] | .reworks += [{n: 2, at: "2026-12-02T00:00:06Z", consumed: true}]'
+  cv_o="$(cv_sl verify "$CV_ID" --dry-run 2>&1)"
+  grep -qF "verify $CV_ID: confirm — rework since $cv_a — 2 reproductions" <<<"$cv_o" && grep -qxF 'bash t.sh 1' <<<"$cv_o" && grep -qxF 'bash t.sh nine' <<<"$cv_o"
+}
+cv_c_bfull || { bad "F5: a full round whose review did not stand keeps the last reviewed full round's reproductions (confirm-verify/FR-004 D5) — got: $(grep -F "verify $CV_ID" <<<"$cv_o" | head -c 300)"; x_fail=1; }
+cv_try ledger-verify-mode.sh 's/select(.mode == "full" and .reviewed_head != null and/select(.mode == "full" and/' "F5 every launched full row resets the window, yet F1 was still carried (confirm-verify/FR-004)" cv_c_bfull
+cv_c_long() { # F6: a file at a path of $1 characters ($2, default q) added past the reviewed head → the dry run, nothing written
+  local n; n="$(printf "${2:-q}%.0s" $(seq "$1"))"; cv_id CV-H; cv_cfx "$CV_ID" "$(cv_fs 1)"; cv_add "$CV_ID" "$n" >/dev/null
+  cv_snap "$CV_ID"; cv_o="$(cv_sl verify "$CV_ID" --dry-run 2>&1)"; cv_same "$CV_ID"
+}
+cv_c_151() { cv_c_long 151 && grep -qF "verify $CV_ID: full — a changed path is longer than 150 characters (a dry run records nothing)" <<<"$cv_o"; }
+cv_c_151 || { bad "F6: a changed path of 151 characters launches full naming it, nothing written (confirm-verify/FR-010) — got: $(grep -F "verify $CV_ID" <<<"$cv_o" | head -c 300)"; x_fail=1; }
+for cv_k in '150 q' '120 é'; do   # 120 two-byte characters: 240 bytes, under NAME_MAX, over 150 if bytes were counted
+  cv_c_long $cv_k && grep -qF "verify $CV_ID: confirm — rework since $cv_a — 1 reproductions, 2 changed files" <<<"$cv_o" \
+    || { bad "F6: a changed path of ${cv_k% *} characters ('${cv_k#* }', counted as characters, not bytes) still confirms (confirm-verify/FR-010) — got: $(grep -F "verify $CV_ID" <<<"$cv_o" | head -c 300)"; x_fail=1; }
+done
+cv_try session-launch-confirm.sh '/a changed path is longer than/d' "F6 the path rule dropped, yet a 151-character path went full (confirm-verify/FR-010)" cv_c_151
+cv_c_cut() { # F8: one long output recorded as a hard 600 cut and confirmed FIXED as a 593 cut + "… (cut)" → identical output
+  local o; o="$(jq -nr '[range(300)] | map(tostring) | join(" ")')"
+  cv_crun "$(jq -nc --arg o "${o:0:600}" '[{id: "F1", where: "a.sh:1", recipe: "bash t.sh cut", exit: "1", output: $o}]')" \
+    ".confirmations[0] += {exit: \"1\", output: $(jq -n --arg o "${o:0:593}… (cut)" '$o')}"
+  cv_rvj "$CV_ID" '.verdict == "FAIL" and (.evidence | contains("STILL_REPRODUCES (identical output) F1 (bash t.sh cut)"))'
+}
+cv_c_cut || { bad "F8: a 593 + marker cut and a hard 600 cut of one output compare identical → STILL_REPRODUCES (confirm-verify/FR-010) — got: $(cv_rv "$CV_ID" | head -c 300)"; x_fail=1; }
+grep -qF '"output":{"type":"string","maxLength":610}' "$cv_t/claude.log" && ! grep -qF '"output":{"type":"string","maxLength":600}' "$cv_t/claude.log" \
+  || { bad "F8: the outcome schema caps findings[].output and confirmations[].output at 610, room for 600 + '… (cut)' (confirm-verify/FR-001)"; x_fail=1; }
+cv_try session-launch-confirm.sh 's/ | \.\[0:593\];/;/' "F8 the comparison key keeps the cut's length, yet two cuts compared identical (confirm-verify/FR-010)" cv_c_cut
+cv_c_121() { # F11: 120 more files past the reviewed head (121 changed) → full naming the budget, nothing written
+  local p i; cv_id CV-E; cv_cfx "$CV_ID" "$(cv_fs 1)"; p="$cv_w/.claude/worktrees/$CV_ID"; mkdir -p "$p/many"
+  for i in $(seq 120); do printf '%s\n' "$i" > "$p/many/f$i"; done; cv_g "$p" add -A >/dev/null 2>&1; cv_g "$p" commit -q -m many >/dev/null 2>&1
+  cv_snap "$CV_ID"; cv_o="$(cv_sl verify "$CV_ID" --dry-run 2>&1)"
+  grep -qF "verify $CV_ID: full — more than 120 changed files since $cv_a (a dry run records nothing)" <<<"$cv_o" && cv_same "$CV_ID"
+}
+cv_c_121 || { bad "F11: 121 changed files launch full naming the 120-file budget, nothing written (confirm-verify/FR-007) — got: $(grep -F "verify $CV_ID" <<<"$cv_o" | head -c 300)"; x_fail=1; }
+cv_try session-launch-confirm.sh '/more than \$VM_FILES_BUDGET changed files/d' "F11 the 120-file budget dropped, yet 121 files went full (confirm-verify/FR-007)" cv_c_121
+[ "$x_fail" -eq 0 ] && ok "review round 1: the launcher writes both check files in the git dir after the claim (a stale link replaced, a dry run none) and names them, code-review-check approves on them; 33 reproductions go full, 32 confirm; a broken full round keeps F1; a 151-character path goes full, 150 and 120 two-byte characters confirm; a 593 + marker cut equals a hard 600 cut, the schema caps output at 610; 121 changed files go full; each guard's mutant caught (confirm-verify/FR-004 confirm-verify/FR-007 confirm-verify/FR-008 confirm-verify/FR-010)"
 
 # --- cleanup: part 18c's fixture and this part's, their ledgers, run folders, the lane records ---------------------------
 rm -f "$HOME"/.cache/hefesto/sessions/sid-cv-*-0001.json
 rm -rf -- "${XDG_CACHE_HOME:-$HOME/.cache}/hefesto/runs/$(printf '%s' "$cv_ld" | cksum | cut -d' ' -f1)" "${cv_ld:?}" "${cv_xld:?}" "${cv_t:?}"
 unset -f cv cvl cvn cvw cvs cv_lane cvlb cvlo cv_sl cv_vm cv_mut cv_mkmut cv_mut_add cv_unmut cv_case cv_vmmut cv_vmis cv_step cv_want cv_ff cv_entry cv_wt \
   cv_id cv_sha cv_add cv_fs cv_fso cv_cso cv_ires cv_cfx cv_rv cv_rvj cv_try cv_crun cv_c_still cv_c_ident cv_c_missing cv_c_clean cv_c_m10a cv_c_m10b \
-  cv_c_rev cv_c_err cv_c_broken cv_c_refused cv_c_busy cv_c_anc cv_c_ext cv_c_t1 cv_c_t1b cv_lp cv_lf cv_c_lclean cv_c_lmis cv_fbig cv_bud
+  cv_c_rev cv_c_err cv_c_broken cv_c_refused cv_c_busy cv_c_anc cv_c_ext cv_c_t1 cv_c_t1b cv_lp cv_lf cv_c_lclean cv_c_lmis cv_fbig cv_bud \
+  cv_fx cv_f1s cv_f1r cv_f1n cv_try1 cv_gd cv_c_files cv_fo cv_c_many cv_c_33 cv_c_bfull cv_c_long cv_c_151 cv_c_cut cv_c_121

@@ -95,7 +95,12 @@ cc_t_args() {      # confirm-verify/FR-009: a missing or unreadable file argumen
   [ "$(cat "$cc_t/rc")" = 2 ] && grep -qF "$cc_t/missing-shas" "$cc_t/err" && ! grep -q 'Verdict' "$cc_t/out" || cc_no "a missing recipe-sha file exits 2 naming it"
   ccc ""; [ "$(cat "$cc_t/rc")" = 2 ] && ! grep -q 'Verdict' "$cc_t/out" || cc_no "an empty report exits 2 with no verdict"
 }
-CC_TESTS="cc_t_approve cc_t_request cc_t_strip cc_t_reviewed cc_t_head cc_t_confirmed cc_t_shape cc_t_args"
+cc_t_empty() {     # confirm-verify/FR-009 (review round 1, F7): a FIXED recipe that now prints nothing is no shape violation
+  cc_expect "a FIXED confirmation with an empty output" "$(cc_report "$(cc_conf 1 "$CC_S1" FIXED 0 '')"$'\n'"$(cc_conf 2 "$CC_S2" FIXED 0 ok)")" 0 APPROVE
+  cc_expect "a FIXED confirmation written (no output)" "$(cc_report "$(cc_conf 1 "$CC_S1" FIXED 0 '(no output)')"$'\n'"$(cc_conf 2 "$CC_S2" FIXED 0 ok)")" 0 APPROVE
+  cc_expect "an empty output still needs its separator" "$(cc_report "C1 $CC_S1: FIXED — exit: 0"$'\n'"$(cc_conf 2 "$CC_S2" FIXED 0 ok)")" 1 INCOMPLETE '\[shape\]'
+}
+CC_TESTS="cc_t_approve cc_t_request cc_t_strip cc_t_reviewed cc_t_head cc_t_confirmed cc_t_shape cc_t_args cc_t_empty"
 
 cc_mut() { # label sed-expr test-fn — a mutant of hooks/code-review-lib.sh in a mirror of hooks/ must turn test-fn red
   local md red h f=code-review-lib.sh; md="$(mktemp -d)"
@@ -116,15 +121,21 @@ cc_mut "M26 no recipe strip before the statuses are matched" 's/^  s="\$(crc_str
 cc_mut "M31 a missing C<n> line accepted" '/a handed recipe has no C<n> line/s/; bad=1; }/; }/' cc_t_confirmed
 cc_mut "M38 a reviewed: inside a confirmation's output counted" 's/if \[ "\$sec" = rev \] && \[\[ "\$t" =~ .reviewed:/if [[ "$t" =~ reviewed:/' cc_t_head
 cc_mut "the STILL_REPRODUCES/UNCONFIRMED statuses ignored" 's/(STILL_REPRODUCES|UNCONFIRMED) " <<<"\$s"/(NEVER) " <<<"$s"/' cc_t_request
-[ "$x_fail" -eq 0 ] && ok "code-review-check --confirm: M11, M26, M31, M38 and the status rule each killed (confirm-verify/FR-009)"
+cc_mut "F7 an empty confirmation output a shape violation again" "s/ —( \\[^\\[:space:\\]\\]|\\\$)'\$/ — [^[:space:]]'/" cc_t_empty
+[ "$x_fail" -eq 0 ] && ok "code-review-check --confirm: M11, M26, M31, M38, the status rule and the empty-output rule (F7) each killed; an empty output and (no output) approve (confirm-verify/FR-009)"
 
 # --- structure: the --confirm section and the verify-run outcome rule are documented (FR-008, FR-001) ---------------------
 cc_sno() { bad "$1"; x_fail=1; }
 cc_t_struct() { # cc_t_struct [hef.review.md] [code-reviewer.md]
   local c="${1:-$REPO/commands/hef.review.md}" a="${2:-$REPO/agents/code-reviewer.md}"
   grep -qx '### Confirm round — `--confirm`' "$c" || cc_sno "confirm-verify/FR-008: hef.review.md must carry the --confirm section"
-  grep -qF "speckit-helper.sh code-review-check --confirm <tmp>/hef-confirm-changed-files <tmp>/hef-confirm-recipes <<'HEF_CRC_CONFIRM_END'" "$c" \
+  grep -qF "speckit-helper.sh code-review-check --confirm <changed-files check file> <recipe_sha check file> <<'HEF_CRC_CONFIRM_END'" "$c" \
     || cc_sno "confirm-verify/FR-008: the --confirm section must decide through code-review-check --confirm"
+  # review round 1, F3: a headless verifier has no Write tool — the launcher writes both files and the data block names them
+  grep -qF 'The launcher already wrote the data block'"'"'s' "$c" && grep -qF '`changed-files check file:` and `recipe_sha check file:` lines' "$c" \
+    && grep -qF 'write no file' "$c" && ! grep -qF 'With the Write tool, copy the data block' "$c" \
+    || cc_sno "confirm-verify/FR-008 SC-001: the confirm step 3 runs the check on the two files the launcher wrote, writing none itself"
+  grep -qF 'is written `(no output)`' "$c" && grep -qF 'is written `(no output)`' "$a" || cc_sno "confirm-verify/FR-009: an empty run output is written (no output) (F7)"
   grep -qF 'reproduction below through `review-repro.sh` **exactly once**' "$c" || cc_sno "confirm-verify/FR-008: one verifier re-runs each handed recipe exactly once"
   grep -qF 'every confirmation is `UNCONFIRMED`' "$c" || cc_sno "confirm-verify/FR-008: reproduction unavailable makes every confirmation UNCONFIRMED"
   grep -qF '`findings[]` — one item per `[BLOCKING]` finding' "$c" && grep -qF '`findings_total`' "$c" && grep -qF '`mode: "full"`' "$c" \
@@ -151,5 +162,36 @@ cc_smut "FR-008 the confirm verifier may re-run a recipe" commands/hef.review.md
 cc_smut "FR-001 the verify-run rule loses findings_total" commands/hef.review.md 's/`findings_total`/`total`/g'
 cc_smut "FR-008 the agent loses the confirm report shape" agents/code-reviewer.md 's/^## Confirm round report$/## Confirm report/'
 cc_smut "FR-004 an INCOMPLETE review keeps its findings" commands/hef.review.md 's/send `findings: \[\]` and `findings_total: 0`/send the findings/'
-[ "$x_fail" -eq 0 ] && ok "structure: 4 mutants killed (confirm-verify/FR-008, confirm-verify/FR-001, confirm-verify/FR-004)"
+cc_smut "F3 the worker told to write the check files again" commands/hef.review.md 's/; write no file\./; write them with the Write tool./'
+cc_smut "F7 the agent loses the (no output) form" agents/code-reviewer.md 's/is written `(no output)`/is left out/'
+[ "$x_fail" -eq 0 ] && ok "structure: 6 mutants killed (confirm-verify/FR-008, confirm-verify/FR-001, confirm-verify/FR-004, confirm-verify/FR-009)"
+
+# --- FR-016, FR-014 (review round 1, F10): the docs the feature ships — docs/hooks.md, CHANGELOG [Unreleased], the merge form
+head_ "Confirm-verify docs: hooks.md's Confirm verify paragraph and file rows, the CHANGELOG entry, the merge form's verified line (confirm-verify FR-016 FR-014)"
+cc_t_docs() { # cc_t_docs [hooks.md] [CHANGELOG.md] [hef.orchestrate.md] — every text captured first (pipefail: no pipe into grep -q)
+  local h="${1:-$REPO/docs/hooks.md}" cl="${2:-$REPO/CHANGELOG.md}" o="${3:-$REPO/commands/hef.orchestrate.md}" un
+  grep -qF '**Confirm verify** (HEF-76, in `ledger-verify-mode.sh`)' "$h" && grep -qF 'verify-mode <id>' "$h" \
+    || cc_sno "confirm-verify/FR-016: docs/hooks.md must carry the Confirm verify paragraph (verify-mode <id>)"
+  grep -qE '^\| 🧩 `ledger-verify-mode\.sh` \| sourced by `ledger\.sh`' "$h" && grep -qE '^\| 🧩 `session-launch-confirm\.sh` \| sourced by `session-launch\.sh`' "$h" \
+    || cc_sno "confirm-verify/FR-016: docs/hooks.md must list ledger-verify-mode.sh and session-launch-confirm.sh in the hooks table"
+  un="$(awk '/^## \[Unreleased\]/{p=1; next} /^## \[/{p=0} p' "$cl")"
+  grep -qF 'Confirm verify after a rework (HEF-76)' <<<"$un" || cc_sno "confirm-verify/FR-016: CHANGELOG.md's [Unreleased] must carry 'Confirm verify after a rework (HEF-76)'"
+  grep -qF 'verified: confirm (' "$o" && grep -qF 'verified: full review' "$o" \
+    || cc_sno "confirm-verify/FR-014: hef.orchestrate.md's merge form must say 'verified: confirm (' or 'verified: full review'"
+}
+x_fail=0; cc_t_docs
+[ "$x_fail" -eq 0 ] && ok "docs/hooks.md carries the Confirm verify paragraph and both file rows, CHANGELOG [Unreleased] the HEF-76 entry, hef.orchestrate.md the verified: confirm/full review lines (confirm-verify/FR-016 confirm-verify/FR-014)"
+cc_dmut() { # label which(1 hooks|2 changelog|3 orchestrate) sed-expr — a mutant copy must turn cc_t_docs red
+  local d red; d="$(mktemp -d)"; cp "$REPO/docs/hooks.md" "$d/1"; cp "$REPO/CHANGELOG.md" "$d/2"; cp "$REPO/commands/hef.orchestrate.md" "$d/3"
+  sed "$3" "$d/$2" >"$d/m" && mv "$d/m" "$d/$2"
+  if cmp -s "$d/1" "$REPO/docs/hooks.md" && cmp -s "$d/2" "$REPO/CHANGELOG.md" && cmp -s "$d/3" "$REPO/commands/hef.orchestrate.md"; then bad "docs mutant did not apply: $1"; x_fail=1; rm -rf "$d"; return; fi
+  red="$(x_fail=0; cc_t_docs "$d/1" "$d/2" "$d/3" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$d"
+  [ "$red" = 1 ] && ok "mutant killed: $1" || { bad "mutant survived: $1"; x_fail=1; }
+}
+x_fail=0
+cc_dmut "FR-016 the Confirm verify paragraph dropped" 1 's/\*\*Confirm verify\*\* (HEF-76/**Confirm** (HEF-76/'
+cc_dmut "FR-016 the session-launch-confirm.sh row dropped" 1 '/^| 🧩 `session-launch-confirm\.sh` |/d'
+cc_dmut "FR-016 the CHANGELOG entry moved out of [Unreleased]" 2 's/Confirm verify after a rework (HEF-76)/Confirm verify (HEF-76)/'
+cc_dmut "FR-014 the merge form's confirm line dropped" 3 's/verified: confirm (/verified: (/g'
+[ "$x_fail" -eq 0 ] && ok "docs: 4 mutants killed (confirm-verify/FR-016 confirm-verify/FR-014)"
 rm -rf "$cc_t"

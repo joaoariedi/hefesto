@@ -185,7 +185,7 @@ from the helper's output, never written by an agent.
 reproduction's recipe exactly once, in the Verifier role's call shape, and gives each one line
 `C<n> <recipe_sha>: FIXED|STILL_REPRODUCES — exit: <n> — <output>` (`STILL_REPRODUCES` when the recorded defect still
 shows; the output the run's whole output after `exit:`, on ONE line in the normalised form above, never a fenced
-block) — and a **changed-lines finder** (the Finder role, all four lenses, only the hunks of the changed files) that
+block; a run that printed nothing after `exit:` is written `(no output)`) — and a **changed-lines finder** (the Finder role, all four lenses, only the hunks of the changed files) that
 writes one `reviewed: <file>` line per changed file. The command merges them and writes, in order (the helper
 `code-review-check --confirm` rejects anything else):
 ```

@@ -48,8 +48,10 @@ it is what caught the hand-bumped era:
   `ledger.sh rework <id> --full --by <name>`, or `orchestrate.verify_mode: full`. The launcher decides the mode, and the
   launch line names the reason.
 - On a `light`/`full`-route item a review FAIL must record each blocker's reproduction (recipe, `exit:` line, output):
-  `ledger.sh verdict --findings`. A FAIL without one is refused and the entry blocks on `verdict`, naming the blockers.
-  The rework brief shows each recipe and its recorded output.
+  `ledger.sh verdict --findings`, the launcher's alone. A FAIL without one is refused and the entry blocks on `verdict`,
+  naming the blockers. The rework brief shows each recipe and its recorded output. Only the launcher's own verdict
+  rows decide the mode, so a session's `verdict … PASS` clears no full reason. More than 32 reproductions, or a changed
+  path over 150 characters, make the round full from the start.
 - The launcher re-checks a confirm outcome itself and fails the review if:
   - a reproduction has no confirmation;
   - its output is unchanged;

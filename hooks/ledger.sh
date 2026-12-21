@@ -33,7 +33,7 @@ usage: ledger.sh <subcommand> …
   claim <id> --session <name> --role <role> [--pid <launcher pid>]   exclusive; implement attempts > 2, plan or verify attempts > 3 → stall (a person's clear starts the count again); releases claims whose lease (<id>.lease, renewed by the launcher) is over 5 min old
   advance <id> <phase>                                  forward-only along the phase enum
   verdict <id> --gate <g> --verdict <PASS|FAIL|SKIPPED> --by <session> [--evidence <text>] [--severity none|low|medium|high|critical]
-    [--findings <file> [--findings-total <n>] | --findings-refused]   a light/full-route review FAIL: its blockers' reproductions, a JSON array of {id, where, recipe, exit, output} ≤ 12 ([] for none); --findings-refused: the launcher's; --severity: scan only
+    [--findings <file> [--findings-total <n>] | --findings-refused]   a light/full-route review FAIL: its blockers' reproductions, a JSON array of {id, where, recipe, exit, output} ≤ 12 ([] for none); --findings* and --findings-refused: the launcher's; --severity: scan only
   block <id> --kind <kind> [--question <path>] [--cause push-refused|host-denied|credential-helper-missing [--host <h>]]   (--cause/--host: stall only; the reason is rendered from the plugin's fix table)
   unblock <id> [--reviewed-by-human --by <name>] [--merge-sha <sha> <decider>]   human:* kinds need artifact evidence (intake and plan-approval: a person's name; merge: the branch, or the PR's merge commit once the branch is deleted)
     <decider> (HEF-61) is exactly one of: --reviewed-by-human --by <name> [--decision-kind <1-4|name>] (the person, a dialog) or --by orchestrator (delegated: classified, under the autonomy grant)
@@ -653,7 +653,7 @@ case "$SUB" in
     # confirm-verify FR-002/D9 (ledger-verify-mode.sh): every findings refusal before the write; the file is read with
     # --slurpfile, never --argjson (the 128 KB argument ceiling)
     vm_severity_ok "$ID" "$GATE" "$SEV"; FP=$(findings_read "$ID" "$E" "$GATE" "$V" "$FF" "$FREF" "$FT") || exit 1
-    jq --arg g "$GATE" --arg v "$V" --arg b "$BY" --arg e "$EV" --slurpfile f "${FP:-/dev/null}" --arg fp "$FP" --arg ft "$FT" --arg s "$SEV" \
+    jq --arg g "$GATE" --arg v "$V" --arg b "$BY" --arg e "$EV" --slurpfile f "${FP:-/dev/null}" --arg fp "$FP" --arg ft "$FT" --arg s "$SEV" --arg via "$(vm_via)" \
       '.verdicts += [{gate: $g, verdict: $v, by: $b, at: (now | todate), evidence: (if $e == "" then null else $e end)} + '"$VM_VERDICT_EXTRA_JQ"'] | if $v == "PASS" then . else '"$(am_vh_clear_jq)"' end' <<<"$E" | write_entry "$ID" || exit 1
     echo "$ID $GATE $V by $BY" ;;
 
