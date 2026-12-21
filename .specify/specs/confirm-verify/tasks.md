@@ -55,3 +55,18 @@ The previous build stopped believing tests could not run. They can: this session
 whole suite, about 25 minutes), a single part such as `bash tests/smoke-rework-ruling.sh` (sourced parts need the
 suite's harness — run the suite when a part refuses to run on its own), `jq`, `node --test` and `bash -n`. Pushing and
 opening the PR may fail in this session; if so, commit everything and say so — the orchestrator pushes and opens it.
+
+## Orchestrator note (2026-12-21, after verify round 3): fix the class, not the instance
+
+Rounds 2 and 3 found the same class three times: the changed-file list a confirm round reviews is computed by a git
+porcelain command whose result the repository's configuration or refs can change (round 2: a gitlink under
+`diff.ignoreSubmodules`; round 3: a renamed file dropped by rename detection, and the confirm finder's own `git diff` in
+`commands/hef.review.md:264` honouring replace refs). A third instance will follow unless the computation is one place:
+- One helper computes the changed paths, used by the launcher (`session-launch-confirm.sh`) and named verbatim in the
+  confirm finder's prompt (`commands/hef.review.md`): `GIT_NO_REPLACE_OBJECTS=1 git -c core.quotePath=false
+  -c diff.renames=false diff --no-renames --no-ext-diff --no-textconv --ignore-submodules=none --name-only -z A B`
+  (both sides of a rename are listed; NUL-separated, so no path is mis-split).
+- One test per hazard, each with a mutant: `diff.renames=copies` / a pure rename, `diff.ignoreSubmodules=all` with a
+  changed gitlink, a replace ref over the head, `diff.external` set, a path with a newline or non-ASCII.
+- Round 3's third blocker (`session-launch-confirm.sh:246`): classify the synthesized findings by a structured field
+  the check emits, not by `grep '"launched '` over the JSON text, which a finding's own text can contain.
