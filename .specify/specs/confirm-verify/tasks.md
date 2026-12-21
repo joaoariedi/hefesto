@@ -46,3 +46,10 @@ budget"); every new file stays under 500 code lines (`session-launch-confirm.sh`
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
+
+## Orchestrator note (2026-12-21): how to run the tests in this session
+
+The previous build stopped believing tests could not run. They can: this session may run `bash tests/smoke.sh` (the
+whole suite, about 25 minutes), a single part such as `bash tests/smoke-rework-ruling.sh` (sourced parts need the
+suite's harness — run the suite when a part refuses to run on its own), `jq`, `node --test` and `bash -n`. Pushing and
+opening the PR may fail in this session; if so, commit everything and say so — the orchestrator pushes and opens it.
