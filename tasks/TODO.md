@@ -922,6 +922,14 @@ through commands, never by parsing ledger files or column files. Most of it exis
   board file) and keeps running, so a UI follows the pipeline without polling every file. Every read output carries
   the time of its data.
 
+**Added by the owner's decision of 2026-12-21 (the pipeline UI's board view, planned before this item ships):**
+- `status-board.sh --json` carries, at the top level, the `subjects` (id, label, dispatch rank) and the `columns` in
+  board order, and on each item its blocked kind and its PR. A sub-subject may carry its own dispatch rank; without
+  one it takes its parent subject's rank (the category guide works Bugs and Data integrity together, though Data
+  integrity sits inside Security).
+- Until this ships, the UI joins the board read with `ledger.sh list` by id for the blocked kind and the PR. Once it
+  ships, the UI reads one source and drops the join.
+
 **Done when:**
 - A board with glyph categories and P-levels round-trips through `--json` with every item's category and priority.
 - `decisions --json` lists a plan approval, a merge and a pending action, each with its kind and its command.
