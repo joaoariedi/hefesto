@@ -77,8 +77,10 @@ person_text_as_data() { # $1 answers|revisions|followups, $2 the rule line[, $3 
   # The path is derived from the ledger dir and the row's index, never read from the entry; the hash catches
   # an accidental edit only (it sits in the same writable entry).
   # a row with no decider (recorded before HEF-61) is the person's
+  # a plan-cap row (HEF-84) is never relayed as text: plan_cap_block prints its fixed instruction instead
   rows="$(jq -c --arg k "$1" --arg d "$dsel" '.[$k] // [] | to_entries[] | select(.value.consumed != true)
-    | select($d == "" or ((.value.decider // "person") == "orchestrator") == ($d == "orchestrator")) | {n: (.key + 1), sha256: .value.sha256}' <<<"$E")"
+    | select($d == "" or ((.value.decider // "person") == "orchestrator") == ($d == "orchestrator"))
+    | select($d != "orchestrator" or .value.autonomy_class != "plan-cap") | {n: (.key + 1), sha256: .value.sha256}' <<<"$E")"
   [ -n "$rows" ] || return 0
   while IFS= read -r r; do
     p="$LDIR/$ID.$sfx-$(jq -r .n <<<"$r").md"; h="$(jq -r .sha256 <<<"$r")"
@@ -89,6 +91,46 @@ person_text_as_data() { # $1 answers|revisions|followups, $2 the rule line[, $3 
   nonce="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)"
   local who=person; [ "$dsel" != orchestrator ] || who=orchestrator
   printf '%s\n<<<%s-%s-begin %s %s\n%s\n%s-%s-end %s>>>\n' "$2" "$who" "$1" "$ID" "$nonce" "$out" "$who" "$1" "$nonce"
+}
+# HEF-84 (plan-review-cap-delegation FR-011): the orchestrator's cap answer reaches the planner as a FIXED instruction
+# chosen by its id — never as relayed text — and only while the review log is the one it was given on (R1.6). Reads
+# E, ID and SPEC_DIR (the launcher's own, R3.3), and plan-review-lib.sh, which the plan arm sources before calling it.
+plan_cap_block() { # → the block, nothing, or die
+  local i r a rd log
+  i=$(jq '[.answers // [] | to_entries[] | select(.value.consumed != true and .value.autonomy_class == "plan-cap")] | last | .key // empty' <<<"$E")
+  [ -n "$i" ] || return 0
+  # a person's answer recorded after it outranks it: their block is printed as today, this one not at all
+  [ "$(jq --argjson i "$i" '[.answers[$i+1:][] | select(.consumed != true and (.decider // "person") != "orchestrator")] | length' <<<"$E")" = 0 ] || return 0
+  r=$(jq -c --argjson i "$i" '.answers[$i]' <<<"$E"); a=$(jq -r '.cap_answer // empty' <<<"$r")
+  case "$a" in apply-and-approve|approve-as-is) ;; *) plan_cap_reblock; die "session-launch plan $ID: answer row $((i + 1)) has an unknown cap_answer — blocked on human:plan-review: record it again (ledger.sh answer $ID)" ;; esac
+  log="$SPEC_DIR/plan-review.md"
+  plan_cap_matches_log "$r" "$log" || { plan_cap_reblock; die "session-launch plan $ID: the review log changed after the orchestrator's cap answer (segment, round or sha256) — blocked on human:plan-review: record it again (ledger.sh answer $ID)"; }
+  rd=$(jq -r '.cap_round.round' <<<"$r")
+  printf 'The orchestrator cleared the plan-review cap (round %s of %s, answer %s, recorded decider orchestrator). ' "$rd" "$(jq -r '.cap_round.cap' <<<"$r")" "$a"
+  if [ "$a" = apply-and-approve ]; then
+    if plan_cap_has_lists "$log"; then printf 'Apply every required change of round %s in plan-review.md to plan.md (optional ones only where they are a test or wording addition; name any skipped in your summary). ' "$rd"
+    else printf 'Apply every numbered change of round %s in plan-review.md to plan.md. ' "$rd"; fi
+  fi
+  printf 'For this run this replaces the rule to run /hefesto:hef.review plan after every plan change: the review is settled at the cap. '
+  printf 'Append "## Reviewed <today> — approved at the plan-review cap by the orchestrator (round %s)" to plan.md, do not run /hefesto:hef.review again, and go on to /hefesto:hef.tasks.\n' "$rd"
+}
+# the cap answer cleared blocked_on, so without this the named fix (ledger.sh answer) refused "it waits on nothing" and
+# every later plan launch died here again — the item sat queued with no block (HEF-84 verify round 2, BLOCKING 1).
+# Same shape as rfc_drifted's re-block in session-launch.sh: a dry run reports, never writes the ledger.
+plan_cap_reblock() {
+  [ "${DRY:-0}" = 1 ] || "$LEDGER" block "$ID" --kind human:plan-review >/dev/null \
+    || die "session-launch plan $ID: the cap answer no longer holds and re-blocking on human:plan-review failed — run ledger.sh block $ID --kind human:plan-review"
+}
+plan_cap_matches_log() { # $1 the row, $2 the log → 0 when the log is still the one the answer was given on (every
+  # number printed into the prompt is compared with the log's, so no row text reaches the planner)
+  [ -f "$2" ] && [ ! -L "$2" ] || return 1
+  [ "$(prr_segment_kind "$2")" = "$(jq -r '.cap_round.segment // empty' <<<"$1")" ] || return 1
+  [ "$(prr_rounds_in_segment "$2")" = "$(jq -r '.cap_round.round // empty' <<<"$1")" ] || return 1
+  [ "$(prr_segment_cap "$2")" = "$(jq -r '.cap_round.cap // empty' <<<"$1")" ] || return 1
+  [ "$({ sha256sum 2>/dev/null || shasum -a 256; } < "$2" | cut -c1-64)" = "$(jq -r '.cap_round.log_sha256 // empty' <<<"$1")" ]
+}
+plan_cap_has_lists() { # $1 the log → 0 when the open segment's last round carries a required: line (none before HEF-84, R2.7)
+  awk '/^## Segment /{b=0; next} /^## Round /{b=0} /^required: /{b=1} END{exit !b}' "$1"
 }
 rfc_drifted() { # 0 when a pinned RFC no longer holds what its plan was made from
   local p pin; p=$(jq -r '.source.rfc.path // empty' <<<"$E"); pin=$(jq -r '.source.rfc.sha256 // empty' <<<"$E")

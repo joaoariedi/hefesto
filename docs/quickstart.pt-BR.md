@@ -125,7 +125,13 @@ para todas elas, cada uma registrando exit 143 e liberando seu claim, e o próxi
    claude --name meuproduto-deployer
    ```
    Um mapa explícito também serve: `"lanes": {"orchestrator": "…", "plan": "…", "build": ["…", "…"], "deploy": "…"}`.
-   Rode a preparação de novo depois de mudar os nomes.
+   Rode a preparação de novo depois de mudar os nomes. Com um quadro externo que alimenta vários repositórios,
+   `build` pode ligar cada builder aos seus repositórios, `"build": {"meuproduto-builder": ["app"], "meuproduto-ops": ["ops"]}`:
+   cada builder recebe só os itens dos seus repositórios (um repositório fora de toda lista vai para todos). Rode a
+   preparação de novo depois de editar as listas também — as sessões leem a cópia que a preparação fixou. A linha
+   `owner: <builder>` de um item o manda para aquele builder, e uma linha `priority: P1` (ou `P1` no título) o
+   classifica: o `next` entrega primeiro os itens que você fixou (`ledger.sh prioritize`), depois por prioridade,
+   depois pela posição no quadro. É roteamento, não imposição: decide o que cada sessão recebe.
 3. **Inicie cada sessão de etapa uma vez:** `/hefesto:hef.orchestrate --stage plan` na planner, `--stage build` na
    builder, `--stage deploy` na deployer. Daí em diante elas esperam a campainha da orchestrator, e cada uma
    narra a sua execução enquanto ela acontece (`· /hefesto:hef.spec`, `· write …/plan.md`, `· run: go test ./...`,
@@ -316,6 +322,10 @@ formulário e cada pedido antes de responder.
 ## Notas de atualização
 
 Rode o comando de instalação, depois a preparação em cada projeto (seção 2). Além disso:
+
+- **Depois da 11.0 (next-priority, HEF-40):** rode `hefesto-setup.sh --lanes` de novo em todo projeto com sessões —
+  até lá as sessões builder param com uma mensagem que cita esse comando (`hefesto-setup.sh --check` avisa). Um item
+  cuja linha `priority:` não seja `P0`–`P9` (`priority: high`) passa a ser recusado no registro até você editar a linha.
 
 - **Depois da 9.6.1 (quem decide, HEF-61):** rode o setup de novo em cada projeto e reabra as lanes: ele libera a
   forma `--by orchestrator` da orchestrator e pergunta só pela sua. Até você assinar a autorização de autonomia, toda
