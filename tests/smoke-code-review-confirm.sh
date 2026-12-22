@@ -226,13 +226,14 @@ cc_t_docs() { # cc_t_docs [hooks.md] [CHANGELOG.md] [hef.orchestrate.md] — eve
     || cc_sno "confirm-verify/FR-016: docs/hooks.md must carry the Confirm verify paragraph (verify-mode <id>)"
   grep -qE '^\| 🧩 `ledger-verify-mode\.sh` \| sourced by `ledger\.sh`' "$h" && grep -qE '^\| 🧩 `session-launch-confirm\.sh` \| sourced by `session-launch\.sh`' "$h" \
     || cc_sno "confirm-verify/FR-016: docs/hooks.md must list ledger-verify-mode.sh and session-launch-confirm.sh in the hooks table"
-  un="$(awk '/^## \[Unreleased\]/{p=1; next} /^## \[/{p=0} p' "$cl")"
-  grep -qF 'Confirm verify after a rework (HEF-76)' <<<"$un" || cc_sno "confirm-verify/FR-016: CHANGELOG.md's [Unreleased] must carry 'Confirm verify after a rework (HEF-76)'"
+  # everything above [11.0.0], the last release without it: a release cut must not fail its own suite
+  un="$(awk '/^## \[11\.0\.0\]/{exit} /^## \[Unreleased\]/{p=1; next} p' "$cl")"
+  grep -qF 'Confirm verify after a rework (HEF-76)' <<<"$un" || cc_sno "confirm-verify/FR-016: CHANGELOG.md, above [11.0.0], must carry 'Confirm verify after a rework (HEF-76)'"
   grep -qF 'verified: confirm (' "$o" && grep -qF 'verified: full review' "$o" \
     || cc_sno "confirm-verify/FR-014: hef.orchestrate.md's merge form must say 'verified: confirm (' or 'verified: full review'"
 }
 x_fail=0; cc_t_docs
-[ "$x_fail" -eq 0 ] && ok "docs/hooks.md carries the Confirm verify paragraph and both file rows, CHANGELOG [Unreleased] the HEF-76 entry, hef.orchestrate.md the verified: confirm/full review lines (confirm-verify/FR-016 confirm-verify/FR-014)"
+[ "$x_fail" -eq 0 ] && ok "docs/hooks.md carries the Confirm verify paragraph and both file rows, CHANGELOG (above [11.0.0]) the HEF-76 entry, hef.orchestrate.md the verified: confirm/full review lines (confirm-verify/FR-016 confirm-verify/FR-014)"
 cc_dmut() { # label which(1 hooks|2 changelog|3 orchestrate) sed-expr — a mutant copy must turn cc_t_docs red
   local d red; d="$(mktemp -d)"; cp "$REPO/docs/hooks.md" "$d/1"; cp "$REPO/CHANGELOG.md" "$d/2"; cp "$REPO/commands/hef.orchestrate.md" "$d/3"
   sed "$3" "$d/$2" >"$d/m" && mv "$d/m" "$d/$2"

@@ -77,3 +77,6 @@ porcelain command whose result the repository's configuration or refs can change
   `origin/dev`; rules/code-quality.md): `verify_mode_compute` (CCN 16) and `vm_guard_run` (CCN 17) went over 10 in
   rework round 2. Split each into named steps (each guard or refusal its own small function), behaviour unchanged,
   comments kept; reword any comment apostrophe lizard misreads. Then run the confirm-verify parts and the full suite.
+  — 2026-12-22: both functions split into named steps, the highest hand count is 9. Still open: `lizard` is refused in the
+  headless build session, and a reviewer reported it misparsing `findings_refused_block` and `confirm_check_json` in this
+  file. Measure it outside the session before ticking this.

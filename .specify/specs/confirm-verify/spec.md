@@ -229,6 +229,14 @@ the command and the output that showed it; a blocker without one is refused when
   normalised form (newlines as `⏎`, cut at 600), `exit` the bare number; both sides normalised before the
   identical-output comparison.
 
+### Session 2026-12-22 (code review, rework round 3 — amendment from the review, no owner decision in it)
+
+- FR-004: one more launcher-tested `full` reason, after the ancestor test: the worktree's files are not those of `HEAD`
+  (an uncommitted or untracked, unignored change). A recipe runs on the working files while the round vouches for the
+  commit, so a fix never committed would confirm as `FIXED`. It can only turn a confirm round into a full one. The comparison
+  runs no program the worktree configures, so a file kept through a filter (git-lfs) and a populated submodule count as
+  a difference: such a project keeps full rounds.
+
 ### Session 2026-12-19 (plan review at the cap — owner decision on a form)
 
 - Q: Plan review reached its cap after round 4. Approve the plan as revised (round 4's applied changes included), run

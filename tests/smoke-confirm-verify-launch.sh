@@ -28,11 +28,12 @@ cv_add() { # cv_add <id> <path> → the path committed in the worktree of the it
 }
 cv_fs() { jq -nc --argjson n "$1" '[range($n) | {id: "F\(. + 1)", where: "f\(. + 1).sh:1", recipe: "bash t.sh \(. + 1)", exit: "1", output: "OUT-\(. + 1)"}]'; }
 CV_PASS='[{gate: "verify", verdict: "PASS"}, {gate: "review", verdict: "PASS", evidence: "APPROVE"}, {gate: "quality", verdict: "PASS"}, {gate: "scan", verdict: "PASS"}]'
-cv_fso() { cv_res "$(jq -nc "{summary: \"V\", mode: \"full\", verdicts: $CV_PASS}" | jq -c "${@:2}" "${1:-.}")"; }   # cv_fso [filter [args]] → a full outcome
+# the program single-quoted, never "{a, b}" with escaped quotes inside "$( )": bash 3.2 (macOS) brace-expands that one
+cv_fso() { cv_res "$(jq -nc --argjson v "$(jq -nc "$CV_PASS")" '{summary: "V", mode: "full", verdicts: $v}' | jq -c "${@:2}" "${1:-.}")"; }   # cv_fso [filter [args]] → a full outcome
 cv_cso() { # cv_cso <findings JSON> [filter] → a confirm outcome: every gate PASS, each recipe FIXED, src/fix.sh reviewed
   local c="[]" r
   while IFS= read -r r; do [ -z "$r" ] || c="$(jq -c --arg s "$(cv_sha "$r")" '. + [{recipe_sha: $s, status: "FIXED", exit: "0", output: "fixed"}]' <<<"$c")"; done < <(jq -r '.[].recipe' <<<"$1")
-  cv_res "$(jq -nc --argjson c "$c" "{summary: \"V\", mode: \"confirm\", verdicts: $CV_PASS, confirmations: \$c, reviewed: [\"src/fix.sh\"]}" | jq -c "${2:-.}")"
+  cv_res "$(jq -nc --argjson c "$c" --argjson v "$(jq -nc "$CV_PASS")" '{summary: "V", mode: "confirm", verdicts: $v, confirmations: $c, reviewed: ["src/fix.sh"]}' | jq -c "${2:-.}")"
 }
 cv_ires() { cv_res "$(jq -nc --arg u "$cv_url" '{summary: "fixed", route: "full", outcome: "pr", pr_url: $u, blocked_on: null, spec_dir: null}')"; }
 cv_cfx() { # cv_cfx <id> <findings JSON> [filter] → confirm-ready: a full round reviewed at A, its review FAIL with <findings>, the
@@ -107,7 +108,8 @@ cv_c_m10a() { cv_crun "$(cv_fs 1)" '.mode = "full"'; cv_rvj "$CV_ID" '.verdict =
 cv_c_m10b() { cv_id CV-G; cv_wt "$CV_ID" >/dev/null; cv_entry "$CV_ID" '.verdicts = []'; cv_cso '[]'; cv_sl verify "$CV_ID" >/dev/null 2>&1
   cv_rvj "$CV_ID" '.verdict == "FAIL" and (.evidence | contains("launched full, reported confirm"))' && cv_j "$CV_ID" '.verify_rounds[-1] | has("reviewed_head") | not'; }
 cv_c_rev() { cv_crun "$(cv_fs 1)" '.reviewed = []'; cv_rvj "$CV_ID" '.verdict == "FAIL" and (.evidence | contains("INCOMPLETE: src/fix.sh not reviewed"))'; }
-cv_c_err() { cv_crun "$(cv_fs 1)" '.confirmations = "x"'; cv_rvj "$CV_ID" '.verdict == "FAIL" and (.evidence | startswith("confirm guard error: "))'; }
+cv_c_err() { cv_crun "$(cv_fs 1)" '.confirmations = "x"'; cv_rvj "$CV_ID" '.verdict == "FAIL" and (.evidence | startswith("confirm guard error: "))' \
+  && cv_j "$CV_ID" '.verify_rounds[-1] | has("reviewed_head") | not'; }   # D7: a guard error never advances the base
 cv_c_broken() { # M36: INCOMPLETE + STILL_REPRODUCES → findings merged, no reviewed_head; the next list still holds the unreviewed file
   cv_crun "$(cv_fs 1)" '.reviewed = [] | .confirmations[0].status = "STILL_REPRODUCES"'
   cv_rvj "$CV_ID" '.verdict == "FAIL" and any(.findings[]; .recipe == "bash t.sh 1")' && cv_j "$CV_ID" '.verify_rounds[-1] | has("reviewed_head") | not' || return 1
@@ -125,6 +127,7 @@ cv_try session-launch-confirm.sh 's/if (.mode \/\/ "") != \$m then/if false then
 cv_try session-launch-confirm.sh 's/select(any(\$rv\[\]; \. == \$p) | not)/select(false)/' "M11b the launcher's reviewed[] check removed, yet an unreviewed file failed (confirm-verify/FR-010)" cv_c_rev
 cv_try session-launch-confirm.sh 's/((\$o\[0\] \/\/ \[\]) | map(del(.recipe_sha))) + /[] + /' "M27 the old failing reproductions dropped from the merge, yet F2 was kept (confirm-verify/FR-010)" cv_c_still
 cv_try session-launch-confirm.sh '/# M29: never read as clean/s/|| { vm_guard_fail .*; return; }/|| { VGUARD=clean; return; }/' "M29 a guard jq error read as clean, yet it failed (confirm-verify/FR-010)" cv_c_err
+cv_try session-launch-confirm.sh 's/changed-files" || return 0; fi$/changed-files"; fi/' "the failed confirm step no longer ends the guard, yet the base stayed (confirm-verify/FR-010 D7)" cv_c_err
 cv_try session-launch-confirm.sh 's/case "\$VGUARD" in clean|blockers)/case "$VGUARD" in clean|blockers|broken)/' "M36 reviewed_head recorded on a broken guard, yet the base stayed (confirm-verify/FR-010 D7)" cv_c_broken
 cv_try session-launch-confirm.sh '/^  E="\$("\$LEDGER" show "\$ID")" || { vm_guard_fail/d' "M39 the guard read the stale entry, yet the clean confirm round passed (confirm-verify/FR-011)" cv_c_clean
 [ "$x_fail" -eq 0 ] && ok "the guard: STILL_REPRODUCES names F2 and its recipe (kept in the merged findings, the base advanced), identical output through the ⏎ form is STILL_REPRODUCES though FIXED, a missing confirmation UNCONFIRMED, confirm→full and full→confirm fail naming both, an unreviewed changed file INCOMPLETE, a jq error 'confirm guard error'; INCOMPLETE leaves the base; M8×2 M9 M10a M10b M11b M27 M29 M36 M39 caught (confirm-verify/FR-010 confirm-verify/FR-011)"
@@ -250,7 +253,8 @@ cv_bud() { # cv_bud <items in rounds 2 and 3 each> → the dry run's mode lines,
 }
 cv_o="$(cv_bud 6)"; grep -qF ': confirm — rework since' <<<"$cv_o" && grep -qF '24 reproductions' <<<"$cv_o" || { bad "24 recorded reproductions (≈ 47 KB) fit the confirm budget (confirm-verify/FR-007) — got: $cv_o"; x_fail=1; }
 cv_o="$(cv_bud 7)"; grep -qF ': full — the reproductions exceed the confirm budget (48 KB)' <<<"$cv_o" || { bad "26 recorded reproductions (> 48 KB) launch full naming the budget (confirm-verify/FR-007) — got: $cv_o"; x_fail=1; }
-cv_id CV-P; cv_cfx "$CV_ID" "$(cv_fs 1)"; cv_dd="$(head -c 240 /dev/zero | tr '\0' d)"; cv_dp="$cv_dd/$cv_dd/$cv_dd/$cv_dd"; cv_p="$cv_w/.claude/worktrees/$CV_ID"
+# 12 large reproductions (≈ 23 KB) and 110 paths of ≈ 807: a longer path passes macOS's 1024-byte limit under its temp folder
+cv_id CV-P; cv_cfx "$CV_ID" "$(cv_fbig 12 0)"; cv_dd="$(head -c 200 /dev/zero | tr '\0' d)"; cv_dp="$cv_dd/$cv_dd/$cv_dd/$cv_dd"; cv_p="$cv_w/.claude/worktrees/$CV_ID"
 mkdir -p "$cv_p/$cv_dp" && for cv_i in $(seq 110); do printf '%s\n' "$cv_i" > "$cv_p/$cv_dp/f$cv_i"; done; cv_g "$cv_p" add -A >/dev/null 2>&1; cv_g "$cv_p" commit -q -m long >/dev/null 2>&1
 # review round 1, F6: a changed path over 150 characters now makes the round full before the prompt is built, so this
 # defence-in-depth arm is reached through a scratch copy with the path rule lifted (the long-path case below covers F6)
@@ -498,6 +502,7 @@ rm -f "$cv_t/wt-link"
 [ "$x_fail" -eq 0 ] && ok "rework round 1: a full round whose worker reported confirm stores review FAIL [] (total 0) and the next verify is full again; a gitlink under diff.ignoreSubmodules all is listed; an unusable worktree pointer (lane), an unreadable HEAD or git dir and an uncomputable diff each make the round full naming it; each mutant caught (confirm-verify/FR-004 confirm-verify/FR-007 confirm-verify/FR-011)"
 
 . "$REPO/tests/smoke-confirm-verify-rework2.sh"   # rework round 2, over this fixture (this file sits near the 500-code-line limit)
+. "$REPO/tests/smoke-confirm-verify-rework3.sh"   # rework round 3, the same way
 
 # --- cleanup: part 18c's fixture and this part's, their ledgers, run folders, the lane records ---------------------------
 rm -f "$HOME"/.cache/hefesto/sessions/sid-cv-*-0001.json

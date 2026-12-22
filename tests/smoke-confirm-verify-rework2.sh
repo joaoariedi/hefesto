@@ -58,7 +58,7 @@ done
 cv_try session-launch-confirm.sh 's/ --no-ext-diff / /' "rework 2 diff.external honoured, yet the diff file held the line (confirm-verify/FR-008)" cv_x_dfile external
 cv_try session-launch-confirm.sh 's/ --no-textconv / /' "rework 2 a textconv honoured, yet the diff file held the line (confirm-verify/FR-008)" cv_x_dfile
 cv_try session-launch-confirm.sh 's/--no-color //' "rework 2 color.ui honoured, yet the diff file held the plain line (confirm-verify/FR-008)" cv_x_dfile
-cv_try session-launch-confirm.sh 's/GIT_NO_REPLACE_OBJECTS=1 git -C "\$WORKTREE" diff/git -C "$WORKTREE" diff/' "rework 2 replace refs honoured in vm_diff, yet the diff file held the line (confirm-verify/FR-008)" cv_x_dfile
+cv_try session-launch-confirm.sh 's/GIT_NO_REPLACE_OBJECTS=1 \(git -C "\$WORKTREE" .* diff --no-renames\)/\1/' "rework 2 replace refs honoured in vm_diff, yet the diff file held the line (confirm-verify/FR-008)" cv_x_dfile
 cv_try session-launch-confirm.sh '/^  rm -f -- "\$d" || return 1$/d' "rework 2 the diff file written over a stale link, yet the launch passed (confirm-verify/FR-008)" cv_x_dfile
 cv_try session-launch-confirm.sh "/^  printf 'changed-lines diff file: /d" "rework 2 the data block names no diff file, yet the prompt named it (confirm-verify/FR-008)" cv_x_dfile
 # the finder's brief reads that file: its own `git diff` would honour every setting above
@@ -74,7 +74,7 @@ head_ "Confirm-verify: rework round 2 — a commit landing after the changed-fil
 x_fail=0; cv_cfg '{}'
 cv_x_shim() { # $1 the worktree: a git that commits src/late.sh there right after the launcher's first --name-only diff
   local g; g="$(command -v git)"; rm -f "$cv_t/late.done"
-  printf '#!/bin/bash\n%q "$@"; r=$?\ncase " $* " in *" --name-only "*) [ -e %q ] || { : > %q; mkdir -p %q; echo late > %q; %q -C %q add src/late.sh; %q -C %q -c user.email=t@t -c user.name=t commit -q -m late; } >/dev/null 2>&1 ;; esac\nexit "$r"\n' \
+  printf '#!/bin/bash\n%q "$@"; r=$?\ncase " $* " in *" diff "*" --name-only "*) [ -e %q ] || { : > %q; mkdir -p %q; echo late > %q; %q -C %q add src/late.sh; %q -C %q -c user.email=t@t -c user.name=t commit -q -m late; } >/dev/null 2>&1 ;; esac\nexit "$r"\n' \
     "$g" "$cv_t/late.done" "$cv_t/late.done" "$1/src" "$1/src/late.sh" "$g" "$1" "$g" "$1" > "$cv_t/bin/git"; chmod +x "$cv_t/bin/git"
 }
 cv_x_late() { # run mode: the outcome is clean for the listed file → no verified head; the reviewed head is the list's
