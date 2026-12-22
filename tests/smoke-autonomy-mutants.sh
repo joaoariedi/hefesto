@@ -10,6 +10,7 @@
 # --- Phase A mutations (tasks.md T013, SC-007): each guard, mutated on a copy beside the real helpers, turns a row red ---
 # autonomy-policy/FR-001 autonomy-policy/FR-002 autonomy-policy/FR-003 autonomy-policy/FR-004 autonomy-policy/FR-011
 head_ "Autonomy: Phase A mutations — the decider-form refusals, the positive gate's two halves, the grant match, the worker refusal, ownership, the person-only refusals, the branch-model pin (HEF-61, SC-007)"
+mut_fixture_of smoke-autonomy.sh
 au_fail=0; au_md="$au_t/mut"
 # suite-tiers: au_mut and au_kill run only inside registered mutation blocks — a did-not-apply or a survivor is the
 # block's own verdict (no au_fail, no au_mc: the per-block results are the count, D12)

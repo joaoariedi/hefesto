@@ -233,6 +233,7 @@ fw record HEF-16 --forward-consumed >/dev/null 2>&1 || { bad "record --forward-c
 
 # --- FR-017: every guard above, reintroduced as a defect in a scratch copy, turns its assertion red ------------------
 head_ "Merge forward mutations: each guard removed on a scratch copy is caught (merge-forward FR-017, SC-004)"
+mut_fixture_of smoke-forward.sh
 x_fail=0
 fw_mut_moves() { # fw_mut_moves <label> <id> <forward args…>: under the mutant, an entry that must be refused moves
   local l="$1" id="$2"; shift 2

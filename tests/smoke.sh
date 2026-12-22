@@ -7759,63 +7759,72 @@ td_lacks() { # <file> <fixed text>… → the texts the file does not hold, one 
   local f="$1" t; shift
   for t; do grep -qF -- "$t" "$f" || printf '%s\n' "$t"; done
 }
-td_mut() { # <repo file> <text> → a copy without the lines holding the text must be reported lacking it
+td_mut() { # <repo file> <text> <check> → the behaviour check itself, run on a copy without the lines holding the text,
+  # must report that text: a text dropped from the check's own list is a survivor
   grep -vF -- "$2" "$REPO/$1" > "$SMOKE_TMP/td.mut"
   if cmp -s "$SMOKE_TMP/td.mut" "$REPO/$1"; then mut_not_applied "no line of $1 holds: $2"; return 0; fi
-  [ -n "$(td_lacks "$SMOKE_TMP/td.mut" "$2")" ] || bad "survived: $2 deleted from $1, yet the docs check passed"
+  grep -qxF -- "$2" <<<"$("$3" "$SMOKE_TMP/td.mut")" || bad "survived: $2 deleted from $1, yet $3 did not report it"
 }
 mut_helper td_mut
 TD_CHANGED='bash tests/smoke.sh --changed'
-td_miss="$(td_lacks "$REPO/CLAUDE.md" "$TD_CHANGED" 'builder' 'verify' 'orchestrator' '`--all` before a release')"
+# the checks: each a function of the file it reads → the texts missing from it
+td_claude() { td_lacks "$1" "$TD_CHANGED" 'builder' 'verify' 'orchestrator' '`--all` before a release'; }
+td_agents() { td_lacks "$1" "$TD_CHANGED" 'tests/smoke.sh --all' 'builder' 'verify' 'orchestrator'; }
+td_actors() { td_lacks "$1" "$TD_CHANGED" 'tests/smoke.sh --all' 'builder' 'verify stage' 'orchestrator'; }
+td_release() { td_lacks "$1" 'tests/smoke.sh --all'; }
+td_tiers() {
+  td_lacks "$1" 'mut_run' 'mut_begin' 'mut_fixture_of' 'declared target' '**caught**' '**survived**' '**did not apply**' \
+    'run** (its fixture failed' '**skipped**' 'smoke-mutants' 'smoke-macos-mutants' 'still pays a silent behaviour pass' \
+    'selects that' 'tests/smoke.sh --list'
+}
+td_hint() { # <release.sh> → the hint missing from the next: line it prints, run on a scratch copy of the declaration files
+  local t out; t="$(mktemp -d)"; mkdir -p "$t/.claude-plugin" "$t/.claude" "$t/hooks"
+  cp "$REPO/.claude-plugin/plugin.json" "$REPO/.claude-plugin/marketplace.json" "$t/.claude-plugin/"
+  cp "$REPO/.claude/CLAUDE.md" "$t/.claude/"; cp "$REPO/README.md" "$REPO/CHANGELOG.md" "$t/"
+  cat "$1" > "$t/hooks/release.sh"; chmod +x "$t/hooks/release.sh"
+  ( cd "$t" && git init -q . && git add -A && git -c user.email=s@t -c user.name=s commit -q -m 'chore: import' && git tag v0.0.1 \
+    && printf 'x\n' > x && git add x && git -c user.email=s@t -c user.name=s commit -q -m 'feat: x' ) >/dev/null 2>&1
+  out="$(cd "$t" && hooks/release.sh 99.1.3 2030-01-02 2>&1)"; rm -rf "$t"
+  grep -qF 'next: tests/smoke.sh --all ' <<<"$out" || printf 'next: tests/smoke.sh --all\n'
+}
+# The header only — every line above `set -uo pipefail`: the whole file also holds each text in this check and in its
+# mutant, so a check of the whole file could not fail (review F5).
+td_header() { # <smoke.sh copy>
+  sed -n '/^set -uo pipefail$/q;p' "$1" > "$SMOKE_TMP/td.hdr"
+  td_lacks "$SMOKE_TMP/td.hdr" 'Tier 1 runs as the behaviour tier' '--mutants' '--all' '--changed' '--list' \
+    'mut_run <target>' 'mut_begin <target>' 'skipped (mut_skip'
+}
+td_miss="$(td_claude "$REPO/CLAUDE.md")"
 [ -z "$td_miss" ] && ok "the root CLAUDE.md names bash tests/smoke.sh --changed for builder, verify and orchestrator, --all before a release (suite-tiers/FR-016)" \
   || bad "the root CLAUDE.md must name the branch check and the release run — missing: $(tr '\n' '|' <<<"$td_miss") (suite-tiers/FR-016)"
-td_miss="$(td_lacks "$REPO/AGENTS.md" "$TD_CHANGED" 'tests/smoke.sh --all' 'builder' 'verify' 'orchestrator')"
+td_miss="$(td_agents "$REPO/AGENTS.md")"
 [ -z "$td_miss" ] && ok "AGENTS.md names bash tests/smoke.sh --changed for builder, verify and orchestrator, and --all before a release (suite-tiers/FR-016)" \
   || bad "AGENTS.md must name the branch check and the release run — missing: $(tr '\n' '|' <<<"$td_miss") (suite-tiers/FR-016)"
-td_miss="$(td_lacks "$REPO/docs/contributing.md" "$TD_CHANGED" 'tests/smoke.sh --all' 'builder' 'verify stage' 'orchestrator')"
+td_miss="$(td_actors "$REPO/docs/contributing.md")"
 [ -z "$td_miss" ] && ok "docs/contributing.md names bash tests/smoke.sh --changed per actor and --all for a release (suite-tiers/FR-016)" \
   || bad "docs/contributing.md must name which command each actor runs — missing: $(tr '\n' '|' <<<"$td_miss") (suite-tiers/FR-016)"
 grep -qF 'tests/smoke.sh' "$REPO/.claude/CLAUDE.md" && bad ".claude/CLAUDE.md is installed for every adopter: it must not name this repository's tests/smoke.sh (suite-tiers/FR-016)" \
   || ok ".claude/CLAUDE.md, installed for adopters, does not name tests/smoke.sh (suite-tiers/FR-016)"
-td_miss="$(td_lacks "$REPO/commands/hef.release.md" 'tests/smoke.sh --all')"
+td_miss="$(td_release "$REPO/commands/hef.release.md")"
 [ -z "$td_miss" ] && ok "/hefesto:hef.release runs tests/smoke.sh --all (suite-tiers/FR-016)" || bad "commands/hef.release.md must run tests/smoke.sh --all (suite-tiers/FR-016)"
-# the next: line release.sh prints, read from a run on a scratch copy of the declaration files
-td_t="$(mktemp -d)"; mkdir -p "$td_t/.claude-plugin" "$td_t/.claude" "$td_t/hooks"
-cp "$REPO/.claude-plugin/plugin.json" "$REPO/.claude-plugin/marketplace.json" "$td_t/.claude-plugin/"
-cp "$REPO/.claude/CLAUDE.md" "$td_t/.claude/"; cp "$REPO/README.md" "$REPO/CHANGELOG.md" "$td_t/"; cp "$REPO/hooks/release.sh" "$td_t/hooks/"
-( cd "$td_t" && git init -q . && git add -A && git -c user.email=s@t -c user.name=s commit -q -m 'chore: import' && git tag v0.0.1 \
-  && printf 'x\n' > x && git add x && git -c user.email=s@t -c user.name=s commit -q -m 'feat: x' ) >/dev/null 2>&1
-td_rel="$(cd "$td_t" && hooks/release.sh 99.1.3 2030-01-02 2>&1)"
-grep -qF 'next: tests/smoke.sh --all ' <<<"$td_rel" && ok "release.sh's next: hint names tests/smoke.sh --all (suite-tiers/FR-016)" \
-  || bad "release.sh must print a next: hint naming tests/smoke.sh --all — got: $(grep -F 'next:' <<<"$td_rel") (suite-tiers/FR-016)"
-rm -rf "$td_t"
-td_miss="$(td_lacks "$REPO/docs/contributing.md" 'mut_run' 'mut_begin' 'declared target' 'caught' 'survived' 'did not apply' 'not' 'skipped' \
-  'smoke-mutants' 'smoke-macos-mutants' 'still pays a silent behaviour pass' 'selects that' 'tests/smoke.sh --list')"
+td_miss="$(td_hint "$REPO/hooks/release.sh")"
+[ -z "$td_miss" ] && ok "release.sh's next: hint names tests/smoke.sh --all (suite-tiers/FR-016)" \
+  || bad "release.sh must print a next: hint naming tests/smoke.sh --all (suite-tiers/FR-016)"
+td_miss="$(td_tiers "$REPO/docs/contributing.md")"
 [ -z "$td_miss" ] && ok "docs/contributing.md says where a mutation check goes, its registration and target, the five results, the four CI jobs, the --for cost and the --changed limitation (suite-tiers/FR-017)" \
   || bad "docs/contributing.md must document the tiers — missing: $(tr '\n' '|' <<<"$td_miss") (suite-tiers/FR-017)"
-# The header only — every line above `set -uo pipefail`: the whole file also holds each text in this check's own line
-# and in its mutant's, so a check of the whole file could not fail (review F5).
-td_hdr() { sed -n '/^set -uo pipefail$/q;p' "$1" > "$2"; }   # <smoke.sh copy> <out>
-td_hdr_mut() { # <text> → the header without the lines holding the text must be reported lacking it
-  td_hdr "$REPO/tests/smoke.sh" "$SMOKE_TMP/td.hdr0"
-  grep -vF -- "$1" "$REPO/tests/smoke.sh" > "$SMOKE_TMP/td.mut"; td_hdr "$SMOKE_TMP/td.mut" "$SMOKE_TMP/td.hdr1"
-  if cmp -s "$SMOKE_TMP/td.hdr0" "$SMOKE_TMP/td.hdr1"; then mut_not_applied "no header line of tests/smoke.sh holds: $1"; return 0; fi
-  [ -n "$(td_lacks "$SMOKE_TMP/td.hdr1" "$1")" ] || bad "survived: $1 deleted from the tests/smoke.sh header, yet the header check passed"
-}
-mut_helper td_hdr_mut
-td_hdr "$REPO/tests/smoke.sh" "$SMOKE_TMP/td.hdr"
-td_miss="$(td_lacks "$SMOKE_TMP/td.hdr" 'Tier 1 runs as the behaviour tier' '--mutants' '--all' '--changed' '--list' 'mut_run <target>' 'mut_begin <target>' 'skipped (mut_skip')"
+td_miss="$(td_header "$REPO/tests/smoke.sh")"
 [ -z "$td_miss" ] && ok "the tests/smoke.sh header names the tiers, every flag, both registration forms and the five results (suite-tiers/FR-017)" \
   || bad "the tests/smoke.sh header must document the tiers — missing: $(tr '\n' '|' <<<"$td_miss") (suite-tiers/FR-017)"
-mut_run CLAUDE.md "FR-016: the branch command deleted from the root CLAUDE.md" td_mut CLAUDE.md 'bash tests/smoke.sh --changed'
-mut_run AGENTS.md "FR-016: the release run deleted from AGENTS.md" td_mut AGENTS.md 'tests/smoke.sh --all'
-mut_run docs/contributing.md "FR-016: the per-actor command deleted from contributing" td_mut docs/contributing.md 'bash tests/smoke.sh --changed'
-mut_run commands/hef.release.md "FR-016: --all deleted from the release command" td_mut commands/hef.release.md 'tests/smoke.sh --all'
-mut_run hooks/release.sh "FR-016: --all deleted from the release hint" td_mut hooks/release.sh 'next: tests/smoke.sh --all'
-mut_run docs/contributing.md "FR-017: the registration form deleted from contributing" td_mut docs/contributing.md 'mut_begin'
-mut_run docs/contributing.md "FR-017: the four CI jobs deleted from contributing" td_mut docs/contributing.md 'smoke-macos-mutants'
-mut_run tests/smoke.sh "FR-017: the tier note deleted from the header" td_hdr_mut 'Tier 1 runs as the behaviour tier'
-mut_run tests/smoke.sh "FR-017: the registration forms deleted from the header" td_hdr_mut 'mut_run <target>'
+mut_run CLAUDE.md "FR-016: the branch command deleted from the root CLAUDE.md" td_mut CLAUDE.md 'bash tests/smoke.sh --changed' td_claude
+mut_run AGENTS.md "FR-016: the release run deleted from AGENTS.md" td_mut AGENTS.md 'tests/smoke.sh --all' td_agents
+mut_run docs/contributing.md "FR-016: the per-actor command deleted from contributing" td_mut docs/contributing.md 'bash tests/smoke.sh --changed' td_actors
+mut_run commands/hef.release.md "FR-016: --all deleted from the release command" td_mut commands/hef.release.md 'tests/smoke.sh --all' td_release
+mut_run hooks/release.sh "FR-016: --all deleted from the release hint" td_mut hooks/release.sh 'next: tests/smoke.sh --all' td_hint
+mut_run docs/contributing.md "FR-017: the registration form deleted from contributing" td_mut docs/contributing.md 'mut_begin' td_tiers
+mut_run docs/contributing.md "FR-017: the four CI jobs deleted from contributing" td_mut docs/contributing.md 'smoke-macos-mutants' td_tiers
+mut_run tests/smoke.sh "FR-017: the tier note deleted from the header" td_mut tests/smoke.sh 'Tier 1 runs as the behaviour tier' td_header
+mut_run tests/smoke.sh "FR-017: the registration forms deleted from the header" td_mut tests/smoke.sh 'mut_run <target>' td_header
 
 cnf_selftest                                   # HEF-60 item 8: the command-not-found scan proven on fixture parts (merge-forward-fixes FR-012)
 
@@ -7830,7 +7839,7 @@ tiers_ci_check "$REPO/.github/workflows/smoke.yml" && ok "CI runs four jobs: smo
   || bad "the CI workflow must run smoke (+ node --test), smoke-mutants, smoke-macos, smoke-macos-mutants, the mutation jobs on --mutants (suite-tiers/FR-015)"
 mut_run tests/smoke-tiers.sh "FR-001: the behaviour tier runs the blocks" tiers_selftest_mut 's/^  \[ "\$SMOKE_TIER" = behaviour ] && return 1$/  :/' c_behaviour
 mut_run tests/smoke-tiers.sh "FR-002: behaviour ok printed in the mutation tier" tiers_selftest_mut 's/PASS=\$((PASS + 1)); \[ "\$SMOKE_TIER" = mutants ] || printf/PASS=$((PASS + 1)); printf/' c_mutants
-mut_run tests/smoke-tiers.sh "FR-005: no fixture gate" tiers_selftest_mut 's/if \[ -s "\$TIERS_D\/fx.failed" ] && grep -qxF/if false \&\& grep -qxF/' c_redfx
+mut_run tests/smoke-tiers.sh "FR-005: no fixture gate" tiers_selftest_mut 's/if grep -qxF -- "\$3"/if false \&\& grep -qxF -- "$3"/' c_redfx
 mut_run tests/smoke-tiers.sh "FR-006: a not-run block reported caught" tiers_selftest_mut 's/mut_result notrun "\$2"/mut_result caught "$2"/' c_redfx
 mut_run tests/smoke-tiers.sh "FR-008: --for selects by substring" tiers_selftest_mut 's/\*" \$1 "\*) return 0/*"$1"*) return 0/' c_for
 mut_run tests/smoke-tiers.sh "FR-008: a leading ./ not normalised" tiers_selftest_mut 's/SMOKE_FOR="\$SMOKE_FOR \${1#\.\/}"/SMOKE_FOR="$SMOKE_FOR $1"/' c_for
@@ -7839,7 +7848,7 @@ mut_run tests/smoke-tiers.sh "FR-009: two tier flags accepted" tiers_selftest_mu
 mut_run tests/smoke-tiers.sh "FR-009: an unknown argument ignored" tiers_selftest_mut 's/tiers_usage "unknown argument/: "unknown argument/' c_refuse
 mut_run tests/smoke-tiers.sh "FR-010: the changed call-site section never selects" tiers_selftest_mut 's/&& tiers_in_section "\$2"/\&\& false/' c_changed
 mut_run tests/smoke-tiers.sh "FR-010: a deletion-only hunk hits no section" tiers_selftest_mut 's/^    \[ "\$hi" -ge "\$lo" ] || hi=\$lo /    : /' c_changed
-mut_run tests/smoke-tiers.sh "FR-010: a changed target not selected" tiers_selftest_mut 's/SMOKE_FOR="\$( {/SMOKE_FOR_X="$( {/' c_changed
+mut_run tests/smoke-tiers.sh "FR-010: a changed target not selected" tiers_selftest_mut 's/"\$changed" "\$new"/"" "$new"/' c_changed
 mut_run tests/smoke-tiers.sh "FR-011: an unresolvable base runs as no change" tiers_selftest_mut 's/|| tiers_usage "--changed: cannot resolve/|| : "--changed: cannot resolve/' c_badref
 mut_run tests/smoke-tiers.sh "FR-012: comment lines listed as registrations" tiers_selftest_mut 's/^    | grep -vE .\^\[\^:]\*:\[0-9]+:\[\[:space:]]\*#.$/    | cat/' c_list
 mut_run tests/smoke-tiers.sh "FR-012: a double registration not caught" tiers_selftest_mut 's/for s in \$(uniq -d/for s in $(true/' c_twice
@@ -7862,7 +7871,15 @@ mut_run tests/smoke-tiers.sh "D17: tiers_selftest removed" tiers_wired_mut '/^ti
 mut_run tests/smoke-tiers.sh "D17: a head_ between the self-test and its mutants" tiers_wired_mut 's/^tiers_wired "\$REPO/head_ "x"; &/'
 mut_run tests/smoke-tiers.sh "FR-015: the Linux mutation job removed" tiers_ci_mut 's/^  smoke-mutants:/  smoke-mutnts:/'
 mut_run tests/smoke-tiers.sh "FR-015: a mutation job off --mutants" tiers_ci_mut 's/tests\/smoke.sh --mutants/tests\/smoke.sh/'
-mut_run tests/smoke-tiers.sh "FR-005: a mutation-only section not gated by an earlier red fixture" tiers_selftest_mut 's/if \[ "\$own\$FX_N" = 00 ] && grep/if false \&\& grep/' c_redsec
+mut_run tests/smoke-tiers.sh "FR-005: a mutation-only section not gated by an earlier red fixture" tiers_selftest_mut 's/^  \[ "\$FX_N" = 0 ] && ! tiers_section_asserts/  false \&\& ! tiers_section_asserts/' c_redsec
+mut_run tests/smoke-tiers.sh "FR-005: a section printing its ok last gated by an unrelated red one" tiers_selftest_mut 's/ && ! tiers_section_asserts "\$FX_FILE" "\$FX_LINE"//' c_lateok
+mut_run tests/smoke-tiers.sh "FR-005: a declared fixture file not gating" tiers_selftest_mut 's/^  FX_OF="\$1"$/  :/' c_splitfx
+mut_run tests/smoke-tiers.sh "FR-005: a fixture file that does not exist accepted" tiers_selftest_mut 's/if \[ ! -f "\$REPO\/tests\/\$1" ]; then/if false; then/' c_nofxfile
+mut_run tests/smoke-tiers.sh "FR-010: untracked files not counted" tiers_selftest_mut 's/"\$changed" "\$new"/"$changed" ""/' c_scope
+mut_run tests/smoke-tiers.sh "FR-010: changes counted from the ref, not the merge-base" tiers_selftest_mut 's/merge-base "\$1" HEAD 2>/rev-parse --verify "$1^{commit}" 2>/' c_scope
+mut_run tests/smoke-tiers.sh "FR-010: the default base is HEAD" tiers_selftest_mut 's/SMOKE_CHANGED=origin\/main/SMOKE_CHANGED=HEAD/' c_scope
+mut_run tests/smoke-tiers.sh "FR-010: a new part selects none of its blocks" tiers_selftest_mut 's/then printf .%s:1-999999999. "\$f"; return 0; fi/then return 0; fi/' c_scope
+mut_run tests/smoke-tiers.sh "FR-011: a git failure reads as no change" tiers_selftest_mut 's/ || tiers_git_failed$//' c_gitfail
 mut_run tests/smoke-tiers.sh "FR-009: an empty --for path accepted" tiers_selftest_mut 's/\[ -n "\$1" ] || tiers_usage "--for: an empty path/true || tiers_usage "--for: an empty path/' c_refuse
 mut_run tests/smoke-tiers.sh "FR-010: the diff read in the caller's colours" tiers_selftest_mut 's/diff -U0 --no-color --no-ext-diff/diff -U0/' c_changed
 mut_run tests/smoke-tiers.sh "D15: an opening quote or a no-op colon read as a judge" tiers_selftest_mut 's/|\\"\[\[:space:]]+)(/|[\\":][[:space:]]*)(/' c_nojudge

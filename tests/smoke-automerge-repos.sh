@@ -306,6 +306,7 @@ amx_doc CHANGELOG.md 'Auto-merge is granted per repo (HEF-65)'; amx_doc CHANGELO
 
 # --- FR-011, SC-005: each rule, mutated on a copy beside the real helpers, turns its case red ----------------------------
 head_ "merge-auto-per-repo mutations: the person row, the skip reason, the --entry narrowing and its validation, the launcher, the validity projection, the no-eligible guard, the check vetting (HEF-65 FR-011 SC-005)"
+mut_fixture_of smoke-automerge-repos.sh
 x_fail=0
 # merge-auto-per-repo/FR-011 merge-auto-per-repo/FR-001 merge-auto-per-repo/FR-004 merge-auto-per-repo/FR-005 merge-auto-per-repo/FR-006 merge-auto-per-repo/FR-007 merge-auto-per-repo/FR-008
 # suite-tiers: each of the 15 mutants is its own registered block (D12: no aggregate count); amx_mut and amx_kill run

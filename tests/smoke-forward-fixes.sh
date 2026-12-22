@@ -228,6 +228,7 @@ if mut_begin hooks/session-launch-rework.sh "one copy of the plain-ref class cha
 
 # --- defects 5 and 6: the two mutation checks that could not fail, moved here and proven live (FR-007–FR-009) -----------
 head_ "Merge forward fixes: the URL-shape and D13 builder-claim mutation checks catch their mutants and report a sham (merge-forward-fixes FR-007 FR-008 FR-009)"
+mut_fixture_of smoke-forward-fixes.sh
 x_fail=0
 FW_URL_MUT='s#\[\[ "\$u" =~ \$HEF_PR_URL_RE \]\] && return 0#return 0#'
 FW_D13_MUT='s/^  \[ "\$FWD" = 1 \] || { HEFESTO_LAUNCHER=1/  HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 0 --usd 0 --session-id in-lane --note in-lane >\/dev\/null 2>\&1; [ "$FWD" = 1 ] || { HEFESTO_LAUNCHER=1/'

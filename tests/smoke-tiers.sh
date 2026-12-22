@@ -18,9 +18,10 @@
 
 SMOKE_TIER=behaviour SMOKE_FOR="" SMOKE_FOR_SET=0 SMOKE_CHANGED="" SMOKE_SECTIONS=""
 MUT_OPEN="" MUT_TARGET="" MUT_SITE="" FX_TITLE="" MUT_HELPERS="" TIERS_D="" TIERS_FX_T0=$SECONDS
-# FX_N: behaviour assertions since the last head_; FX_FILE: the file that called it. A block whose section has none of
-# its own re-runs the fixture of an earlier section, so a failed fixture anywhere earlier in that file gates it (review F4).
-FX_N=0 FX_FILE=""
+# FX_N: behaviour assertions since the last head_; FX_FILE, FX_LINE: where it was called; FX_OF: the file named by
+# mut_fixture_of, if any. A block whose section asserts nothing itself re-runs the fixture of an earlier section, so a
+# failed fixture anywhere earlier in the declared file (or in its own) gates it (review F4).
+FX_N=0 FX_FILE="" FX_LINE=0 FX_OF=""
 # The registering files: the entry and its parts. The library and its self-test (which holds scratch parts as text) are
 # never registrations.
 TIERS_REG_RE='[;&|({:[:space:]]mut_(run|begin)[[:space:]]'
@@ -77,14 +78,14 @@ bad() { # inside a block: the verdict of the mutant; outside: a FAIL that also m
   if [ -n "$MUT_OPEN" ]; then printf '%s\n' "$1" >> "$TIERS_D/verdict"; return 0; fi
   if tiers_is_result "$1"; then set -- "a mutant result outside a registered mutation block (suite-tiers D16): $1"; fi
   printf '  \033[31mFAIL\033[0m %s\n' "$1"; FAIL=$((FAIL + 1)); FX_N=$((FX_N + 1))
-  [ -z "$TIERS_D" ] || { printf '%s\n' "$FX_TITLE" >> "$TIERS_D/fx.failed"; printf '%s\n' "$FX_FILE" >> "$TIERS_D/fx.files"; }
+  [ -z "$TIERS_D" ] || { printf '%s\n' "$FX_TITLE" >> "$TIERS_D/fx.failed"; printf '%s\n' "${FX_FILE##*/}" >> "$TIERS_D/fx.files"; }
 }
 head_() { # the fixture boundary (D2): a fixture passed when no behaviour bad happened since its head_
   mut_open_check "head_ \"$1\""
   if [ "${SMOKE_TIMES:-0}" = 1 ] && [ -n "$FX_TITLE" ]; then
     printf '  \033[2mtime %ss  %s\033[0m\n' $((SECONDS - TIERS_FX_T0)) "$FX_TITLE"
   fi
-  TIERS_FX_T0=$SECONDS; FX_TITLE="$1"; FX_N=0; FX_FILE="${BASH_SOURCE[1]}"
+  TIERS_FX_T0=$SECONDS; FX_TITLE="$1"; FX_N=0; FX_FILE="${BASH_SOURCE[1]}"; FX_LINE="${BASH_LINENO[0]}"; FX_OF=""
   [ "$SMOKE_TIER" = mutants ] || printf '\n\033[1m%s\033[0m\n' "$1"
 }
 mut_open_check() { # <where> → a block still open is a FAIL, and is closed (D14)
@@ -116,14 +117,35 @@ mut_begin() { # [--fixture <title>] <target> <label> → 0 run the block now (th
   printf '%s\n' "$site" >> "$TIERS_D/reg"
   [ "$SMOKE_TIER" = behaviour ] && return 1
   tiers_selected "$1" "$site" || return 1
-  if [ -s "$TIERS_D/fx.failed" ] && grep -qxF -- "$fx" "$TIERS_D/fx.failed"; then   # FR-005, FR-006
-    mut_result notrun "$2" "$1" "fixture \"$fx\" failed"; return 1
-  fi
-  if [ "$own$FX_N" = 00 ] && grep -qxF -- "$FX_FILE" "$TIERS_D/fx.files"; then   # a mutation-only section (FR-005)
-    mut_result notrun "$2" "$1" "an earlier fixture of ${FX_FILE##*/} failed, and section \"$fx\" has none of its own"
-    return 1
-  fi
+  [ -s "$TIERS_D/fx.failed" ] && mut_gated "$1" "$2" "$fx" "$own" && return 1
   MUT_OPEN="$2" MUT_TARGET="$1"; : > "$TIERS_D/verdict"
+}
+mut_gated() { # <target> <label> <fixture title> <1: given by --fixture> → 0 when a failed fixture gates the block,
+  # reported "not run" (FR-005, FR-006)
+  local f
+  if grep -qxF -- "$3" "$TIERS_D/fx.failed"; then mut_result notrun "$2" "$1" "fixture \"$3\" failed"; return 0; fi
+  [ "$4" = 0 ] || return 1
+  f="$(mut_fixture_file)"; [ -n "$f" ] || return 1
+  grep -qxF -- "$f" "$TIERS_D/fx.files" || return 1
+  mut_result notrun "$2" "$1" "an earlier fixture of $f failed, and section \"$3\" re-runs it"
+}
+mut_fixture_of() { # <part> → after head_: this section re-runs the fixtures of tests/<part>, so any of them failing gates
+  # its blocks. For a mutation section split from its fixture, or one whose own ok covers only its controls:
+  #   head_ "part 21 mutations"; mut_fixture_of smoke-autonomy.sh
+  if [ ! -f "$REPO/tests/$1" ]; then bad "mut_fixture_of names no file under tests/: '$1' (suite-tiers FR-005)"; return 0; fi
+  FX_OF="$1"
+}
+mut_fixture_file() { # → the file whose earlier fixtures gate this section: the declared one, its own when it asserts
+  # nothing itself, or nothing
+  if [ -n "$FX_OF" ]; then printf '%s\n' "$FX_OF"; return 0; fi
+  [ "$FX_N" = 0 ] && ! tiers_section_asserts "$FX_FILE" "$FX_LINE" && printf '%s\n' "${FX_FILE##*/}"
+  return 0
+}
+tiers_section_asserts() { # <file> <head_ line> → 0 when that section holds an ok call. Read from the source: the usual
+  # section calls bad on failure and prints its one ok after its blocks, so nothing was counted yet when they run
+  local body
+  body="$(sed -n "$(($2 + 1)),\$p" "$1" | sed -e '/^[[:space:]]*head_[[:space:]]/,$d' -e '/^[[:space:]]*#/d')"
+  grep -qE '(^|[;&|({[:space:]])ok[[:space:]]+"' <<<"$body"
 }
 mut_end() { # close the open block: an empty verdict is caught; its first line names anything else
   if [ -z "$MUT_OPEN" ]; then bad "mut_end with no open mutation block (suite-tiers D14)"; return 0; fi
@@ -174,21 +196,28 @@ tiers_in_section() { # <file:line> → 0 when a changed section range of that fi
   return 1
 }
 tiers_changed_paths() { # <ref> → SMOKE_FOR = the files changed since merge-base(ref, HEAD), SMOKE_SECTIONS their sections
-  local mb f
+  local mb f changed new hit
   mb="$(git -C "$REPO" merge-base "$1" HEAD 2>/dev/null)" && [ -n "$mb" ] \
     || tiers_usage "--changed: cannot resolve '$1' against HEAD — run 'git fetch origin main', or pass a ref: --changed <ref>"
-  SMOKE_FOR="$( { git -C "$REPO" diff --name-only "$mb" --; git -C "$REPO" ls-files --others --exclude-standard; } | sort -u | tr '\n' ' ')"
+  # each git call on its own: in a pipeline its failure would read as "nothing changed" (FR-011)
+  changed="$(git -C "$REPO" diff --name-only "$mb" --)" || tiers_git_failed
+  new="$(git -C "$REPO" ls-files --others --exclude-standard)" || tiers_git_failed
+  SMOKE_FOR="$(printf '%s\n%s\n' "$changed" "$new" | sort -u | tr '\n' ' ')"
   for f in $SMOKE_FOR; do
-    case "$f" in tests/smoke*.sh) SMOKE_SECTIONS="$SMOKE_SECTIONS $(tiers_hit_sections "$mb" "$f")" ;; esac
+    case "$f" in tests/smoke*.sh)
+      hit="$(tiers_hit_sections "$mb" "$f")" || tiers_git_failed
+      SMOKE_SECTIONS="$SMOKE_SECTIONS $hit" ;; esac
   done
 }
+tiers_git_failed() { tiers_usage "--changed: git could not list the changes (its error is above) — check 'git status' in $REPO"; }
 tiers_hit_sections() { # <merge-base> <file> → "file:S-E" per section a hunk touches; a section runs from a head_ call
   # line to the line before the next one; +c,len hits [c, c+len-1]; a deletion-only +c,0 hits the section holding c
   local mb="$1" f="$2" starts hunks h c n lo hi s e out=""
   if ! git -C "$REPO" cat-file -e "$mb:$f" 2>/dev/null; then printf '%s:1-999999999' "$f"; return 0; fi
   starts="$(grep -nE '^[[:space:]]*head_[[:space:]]' "$REPO/$f" 2>/dev/null | cut -d: -f1 | tr '\n' ' ')"
   # --no-color/--no-ext-diff: a user config with color.ui=always or diff.external would hide every @@ header (review F2)
-  hunks="$(git -C "$REPO" diff -U0 --no-color --no-ext-diff "$mb" -- "$f" | sed -nE 's/^@@ -[0-9,]+ \+([0-9]+)(,([0-9]+))? @@.*/\1,\3/p' | tr '\n' ' ')"
+  hunks="$(git -C "$REPO" diff -U0 --no-color --no-ext-diff "$mb" -- "$f")" || return 2
+  hunks="$(sed -nE 's/^@@ -[0-9,]+ \+([0-9]+)(,([0-9]+))? @@.*/\1,\3/p' <<<"$hunks" | tr '\n' ' ')"
   for h in $hunks; do
     c="${h%%,*}"; n="${h#*,}"; [ -n "$n" ] || n=1
     lo=$c; hi=$((c + n - 1))

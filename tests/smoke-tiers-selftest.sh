@@ -72,6 +72,11 @@ EOF
     g) printf '%s\n' 'head_ "no judge"' 'if mut_begin tgt/a.sh "judges nothing"; then' '  : nothing' '  mut_end; fi' \
          'if mut_begin tgt/a.sh "judge only in a comment"; then' '  # [ 1 = 1 ] || bad "x"' '  mut_end; fi' \
          'if mut_begin tgt/a.sh "bad words in the label: a no-op judge"; then' '  : bad "a no-op"' '  mut_end; fi' ;;
+    *) st_part_more "$1" ;;
+  esac
+}
+st_part_more() { # <id> → the parts of st_part from h on (one function would pass the 50-line limit)
+  case "$1" in
     h) printf '%s\n' 'head_ "stray"' 'ok "#9 mutant caught: ungated"' ;;
     i) printf '%s\n' 'st_hi() { [ "$1" = ok ] || bad "x"; }' 'mut_helper st_hi' 'head_ "twice"' \
          'for st_i in 1 2; do mut_run tgt/a.sh "in a loop" st_hi ok; done' ;;
@@ -85,6 +90,12 @@ EOF
          "eval 'mut_run tgt/a.sh \"hidden from the list\" st_ho ok'" ;;
     p) printf '%s\n' 'head_ "behaviour p"' 'bad "behaviour p is red"' 'head_ "mutations of p, no assertion of their own"' \
          'if mut_begin tgt/a.sh "behind an earlier red section"; then [ 1 = 1 ] || bad "never"; mut_end; fi' ;;
+    q) printf '%s\n' 'head_ "mutations of p, split into their own file"' 'mut_fixture_of smoke-p.sh' 'ok "a control of its own"' \
+         'if mut_begin tgt/a.sh "split from its red fixture"; then [ 1 = 1 ] || bad "never"; mut_end; fi' ;;
+    r) printf '%s\n' 'head_ "unrelated"' 'bad "unrelated red"' 'head_ "healthy, its ok printed last"' '[ 1 = 1 ] || bad "never"' \
+         'if mut_begin tgt/a.sh "behind its own green fixture"; then [ 1 = 1 ] || bad "never"; mut_end; fi' 'ok "healthy holds"' ;;
+    s) printf '%s\n' 'head_ "a fixture file that does not exist"' 'mut_fixture_of smoke-none.sh' 'ok "s"' ;;
+    z) printf '%s\n' 'head_ "a part the branch adds"' 'if mut_begin tgt/a.sh "in a new part"; then [ 1 = 1 ] || bad "never"; mut_end; fi' ;;
   esac
 }
 
@@ -155,6 +166,15 @@ c_redsec() { # suite-tiers/FR-005, FR-006: a section with no assertion of its ow
   [ "$st_rc" = 1 ] && st_has "mutant not run: behind an earlier red section" && st_has "an earlier fixture of smoke-p.sh failed" \
     && ! st_has "mutant caught" && st_clean
 }
+c_splitfx() { # suite-tiers/FR-005, FR-006: a section naming its fixture file is gated by a failure there, its own ok or not
+  st_run splitfx --mutants
+  [ "$st_rc" = 1 ] && st_has "mutant not run: split from its red fixture" && ! st_has "mutant caught" && st_clean
+}
+c_lateok() { # suite-tiers/FR-005 (US3 edge): a section printing its ok after its blocks is not gated by an unrelated red one
+  st_run lateok --mutants
+  [ "$st_rc" = 1 ] && st_has "mutant caught: behind its own green fixture" && ! st_has "mutant not run" && st_clean
+}
+c_nofxfile() { st_red nofxfile "mut_fixture_of names no file under tests/: 'smoke-none.sh'"; }   # suite-tiers/FR-005
 c_sham() { st_red sham "mutant survived: sham no-op mutant" --mutants; }          # D12, D13: a judged no-op survives
 c_noapply() { st_red noapply "mutant did not apply: no apply" --mutants && st_has "mutant did not apply: legacy text"; }
 c_open() { st_red open "was still open" --mutants; }                              # D14
@@ -194,6 +214,26 @@ c_changed() { # suite-tiers/FR-010: target or changed call-site section, statica
 # one more line' 1 "fixture override" || return 1                       # another file than the executing head_
   st_changed tgt/b.sh 's/b/B/' 2 "[tgt/b.sh]"                            # by target
 }
+st_selects() { # <count> <--changed arguments…> → 0 when that --changed run is green with <count> mutant results
+  local n="$1"; shift
+  st_run chg "$@"; [ "$st_rc" = 0 ] && [ "$(st_results)" = "$n" ]
+}
+c_scope() { # suite-tiers/FR-010: which changes count — untracked files, since the merge-base, from origin/main by default
+  st_repo chg a b; st_git init -q && st_git add tests tgt/a.sh tgt/b.sh && st_git commit -qm init || return 1
+  st_git update-ref refs/remotes/origin/main HEAD; st_git branch up; st_git checkout -q -b work
+  st_selects 1 --changed HEAD && st_has "fixture override" || return 1   # tgt/c.sh, untracked
+  st_edit tgt/b.sh 's/b/B/'; st_git commit -qam work || return 1
+  st_selects 3 --changed || return 1                                     # no ref: the commit since origin/main counts
+  st_git checkout -q up; st_edit tgt/a.sh 's/a/A/'; st_git commit -qam up || return 1; st_git checkout -q work
+  st_selects 3 --changed up && ! st_has "[tgt/a.sh]" || return 1         # a change only on the other side does not count
+  st_part z > "$ST/chg/tests/smoke-z.sh"
+  st_selects 2 --changed HEAD && st_has "in a new part"                  # a new part is one changed section
+}
+c_gitfail() { # suite-tiers/FR-011: git failing after the merge-base resolved is exit 2, never "nothing changed"
+  st_repo chg a b; st_git init -q && st_git add -A && st_git commit -qm init || return 1
+  st_edit tgt/b.sh 's/b/B/'; printf 'garbage' > "$ST/chg/.git/index"
+  st_run chg --changed HEAD; [ "$st_rc" = 2 ] && st_has "could not list the changes" && ! st_has "behaviour one" && st_clean
+}
 c_cnf() { # suite-tiers/FR-019: the undefined-command FAIL, the cleanup and the exit code hold in every tier
   local f
   for f in "" --mutants --all; do
@@ -226,6 +266,7 @@ tiers_selftest() { # the behaviour cases against the real library, each its own 
   st_repo pass a b; st_repo redfx c; st_repo sham d; st_repo noapply e; st_repo open f; st_repo nojudge g
   st_repo stray h; st_repo twice i; st_repo unreached j; st_repo notarget k; st_repo helper l; st_repo nonlit m
   st_repo cnf a n; st_repo unlisted o; st_repo redsec p
+  st_repo splitfx p q; st_repo lateok r; st_repo nofxfile s
   local c
   for c in "c_behaviour:the behaviour tier prints behaviour and runs no block (suite-tiers/FR-001 suite-tiers/FR-019)" \
     "c_mutants:--mutants runs every block, behaviour ok counted not printed; caught and skipped counted (suite-tiers/FR-002 suite-tiers/FR-014)" \
@@ -235,6 +276,11 @@ tiers_selftest() { # the behaviour cases against the real library, each its own 
     "c_badref:an unresolvable --changed base exits 2 naming the ref and the fix (suite-tiers/FR-011)" \
     "c_redfx:a failed fixture's blocks are reported not run, never caught or survived (suite-tiers/FR-005 suite-tiers/FR-006)" \
     "c_redsec:a section with no assertion of its own is not run after an earlier fixture of its file failed (suite-tiers/FR-005 suite-tiers/FR-006)" \
+    "c_splitfx:a section that names its fixture's file is not run when a fixture there failed (suite-tiers/FR-005 suite-tiers/FR-006)" \
+    "c_lateok:a section printing its ok after its blocks runs them behind an unrelated red section (suite-tiers/FR-005)" \
+    "c_nofxfile:mut_fixture_of naming a file that does not exist is a FAIL in every tier (suite-tiers/FR-005)" \
+    "c_scope:--changed counts untracked files, new parts and commits since the merge-base, from origin/main by default (suite-tiers/FR-010)" \
+    "c_gitfail:git failing to list the changes exits 2, never a run that selects nothing (suite-tiers/FR-011)" \
     "c_sham:a judged no-op mutant and a verdict raised in a subshell read survived (suite-tiers/FR-002)" \
     "c_noapply:mut_not_applied, and a helper's legacy not-applied verdict text, read not applied (suite-tiers/FR-014)" \
     "c_open:a block left open is a FAIL (suite-tiers/FR-005)" \

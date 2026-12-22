@@ -92,6 +92,7 @@ am_case "a signed downgrade, four gates PASS" HEF-42 0 none "merged"
 
 # --- FR-008: each guard half, mutated, turns the suite red -----------------------------------------------------------------
 head_ "item-kind-downgrade mutations: the record guard, the launcher marker, the signature, and each kind in automerge's union (HEF-54 FR-008 SC-003)"
+mut_fixture_of smoke-item-kind.sh
 # item-kind-downgrade/FR-008
 ik_mutant() { # ik_mutant <name> <sed program> → IK_LG: a ledger.sh whose ledger-automerge.sh is mutated (a temp hooks folder)
   local d="$am_t/mut-$1" f

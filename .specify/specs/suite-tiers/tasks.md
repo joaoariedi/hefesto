@@ -109,7 +109,8 @@
 
 ## Orchestrator note (2026-12-21, before verify): the lizard delta
 
-- [ ] T020 [FR-001] Bring the changed test files back under the delta gate (`lizard -C 10 -L 50 -w`, compared with
+- [x] T020 (done from the listed findings; `lizard` itself was refused to the builder session, so the delta against
+  `origin/dev` still needs one run) [FR-001] Bring the changed test files back under the delta gate (`lizard -C 10 -L 50 -w`, compared with
   `origin/dev`; rules/code-quality.md). Real new excesses: `tests/smoke-publish-commit.sh` `pc_off` (57 lines),
   `tests/smoke-tiers-selftest.sh` `st_run` (55 lines) and `c_real_entry` (CCN 11), `tests/smoke-tiers.sh`
   `tiers_parse` (CCN 11) and `mut_close_here` (52 lines) — split each, behaviour unchanged. Misparses to fix by

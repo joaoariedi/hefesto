@@ -244,6 +244,7 @@ if mut_begin commands/hef.orchestrate.md "FR-012 the orchestrator's re-file line
 
 # --- SC-004: each guard, mutated, flips its own outcome ----------------------------------------------------------------------
 head_ "ledger-repo-refile mutations: every guard of the re-file and each half of the reset (HEF-66 FR-011 SC-004)"
+mut_fixture_of smoke-repo-refile.sh
 # ledger-repo-refile/FR-011
 # suite-tiers: each mutant below is its own registered block; RR_LG is put back inside each block (D11). M12 and M15–M17
 # consume the refusal section's fixtures (X-11/X-12, X-16, X-18, X-19), so that section's fixture gates them (--fixture).

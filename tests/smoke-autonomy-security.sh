@@ -359,6 +359,7 @@ au_guard deployer "$(printf 'journalctl -u api -n 200\nid')" noallow   # try_gra
 # helpers (part 21's au_mut: a portable `sed prog file > copy`, refused when it did not apply), turns a named row red ---
 # autonomy-policy/FR-005 autonomy-policy/FR-006 autonomy-policy/FR-011
 head_ "Autonomy security: Phase B mutations — the charset, the * refusal, per-verb options, the test grammar, ssh and curl hosts, the whole-command match, secret reads, read_paths, excluded and the ssh exception's host check, whole-token branches (HEF-61, SC-007)"
+mut_fixture_of smoke-autonomy-security.sh
 au_fail=0; AU_LG=""
 au_mrow() { AU_LG=""; au_n=$((au_n + 1)); au_draft "OP-$((200 + au_n))" --to deployer --commands "$1" && AU_MA="$AU_AID"; }   # → AU_MA, AU_S
 # suite-tiers: a row is the control (au_bctl, a behaviour check, outside any block) then its mutant (au_bmut, inside a
@@ -434,6 +435,7 @@ rm -f "$AU_W/.claude/settings.json"; AU_LG=""; au_grant; rm -rf -- "${au_md:?}"
 # is one the real ledger refuses to delegate (the control); the mutant, with one guard removed, delegates it ------------
 # autonomy-policy/FR-007
 head_ "Autonomy security: answer mutations — the block kind, plan-review, the planner's phase, an open round, a missing spec.md, the question file's folder, the 32 KB cap, one tag per line, a known value, any non-none tag winning (HEF-61, SC-007)"
+mut_fixture_of smoke-autonomy-security.sh
 au_fail=0; AU_LG=""
 # suite-tiers: the control (au_actl, a behaviour check) runs outside any block, its mutant (au_amut) inside one (D11)
 au_actl() { # au_actl <id> — the real ledger refuses to delegate the answer on <id>
