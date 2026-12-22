@@ -70,3 +70,10 @@ porcelain command whose result the repository's configuration or refs can change
   changed gitlink, a replace ref over the head, `diff.external` set, a path with a newline or non-ASCII.
 - Round 3's third blocker (`session-launch-confirm.sh:246`): classify the synthesized findings by a structured field
   the check emits, not by `grep '"launched '` over the JSON text, which a finding's own text can contain.
+
+## Orchestrator note (2026-12-22, before verify round 4): the lizard delta
+
+- [ ] Bring `hooks/session-launch-confirm.sh` back under the delta gate (`lizard -C 10 -L 50 -w`, compared with
+  `origin/dev`; rules/code-quality.md): `verify_mode_compute` (CCN 16) and `vm_guard_run` (CCN 17) went over 10 in
+  rework round 2. Split each into named steps (each guard or refusal its own small function), behaviour unchanged,
+  comments kept; reword any comment apostrophe lizard misreads. Then run the confirm-verify parts and the full suite.
