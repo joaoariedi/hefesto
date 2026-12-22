@@ -448,7 +448,7 @@ au_amut() { # au_amut <id> <sed program on ledger-autonomy.sh> <what> — the mu
 }
 mut_helper au_amut
 au_spec HEF-180 "$AU_NONE"; au_qentry HEF-180 human:plan-review "$AU_SD" ""
-au_actl HEF-180; mut_run hooks/ledger-autonomy.sh "au_amut HEF-180: the plan-review arm removed" au_amut HEF-180 's/^    human:plan-review) au_plan_review_kind .*$/    human:plan-review) ;;/' "the plan-review arm removed, yet a human:plan-review block was still refused (FR-007)"
+au_actl HEF-180; mut_run hooks/ledger-autonomy.sh "au_amut HEF-180: the plan-review arm removed" au_amut HEF-180 's/^    human:plan-review) au_classify_plan_cap .*$/    human:plan-review) ;;/' "the plan-review arm removed, yet a human:plan-review block was still refused (FR-007)"
 au_spec HEF-181 "$AU_NONE"; au_qentry HEF-181 human:merge "$AU_SD" ""
 au_actl HEF-181; mut_run hooks/ledger-autonomy.sh "au_amut HEF-181: the block-kind check removed" au_amut HEF-181 '/^au_classify_answer()/,/^}/s/^    \*) au_line "kind 4: unclassified .*human:clarify block only.*$/    *) ;;/' "the block-kind check removed, yet a human:merge block was still refused (FR-007)"
 au_spec HEF-182 "$AU_NONE"; au_qentry HEF-182 human:clarify "$AU_SD" "" implement

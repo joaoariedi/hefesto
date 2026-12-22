@@ -83,6 +83,11 @@ pre-flight outputs (spec, plan, constitution) in full:
 > Prefix a suggested change with `[DECISION]` when it needs a product or design choice that has no
 > best-practice answer in the code, the spec or the item; keep `NEEDS_DISCUSSION` for a verdict that rests
 > on such a question.
+> Prefix a suggested change with `[OPTIONAL]` when the plan is sound without it (a nicety, not a fix);
+> every unmarked change is required. A change that is both is a `[DECISION]`, and required.
+> Both prefixes count only at the start of a change's text, right after its number: a `[DECISION]` or
+> `[OPTIONAL]` quoted or mentioned later in the line marks nothing.
+> No findings line may start with `required:` or `optional:` — the round helper writes those lines.
 > Do not edit files. Do not write `## Reviewed`. Report.
 
 When the agent returns, relay the report unchanged. Then record the round — every verdict, every
@@ -90,7 +95,9 @@ round, in `<spec dir>/plan-review.md`, which only the helper writes. Save the Su
 `<spec dir>/.review-findings.md` — write it even when it is empty (an `APPROVE` has no Suggested
 Changes; a missing file is refused), and run with the Bash tool
 `${CLAUDE_PLUGIN_ROOT}/hooks/speckit-helper.sh plan-review-round --verdict <V> --findings-file <spec dir>/.review-findings.md [--decision] [--cap <N>] [--spec-dir <d>]`
-(`--decision` when you cannot settle a finding from the code and the item). The helper deletes the
+(`--decision` when you cannot settle a finding from the code and the item). The helper logs the round
+with a `required:` and an `optional:` line listing the numbered changes it read (an unmarked change is
+required), and sets `decision: yes` only for a change that begins with `[DECISION]`. The helper deletes the
 findings file whether it records or refuses: the log holds them, a stray copy would be committed by
 `git add .specify`, and a headless planner has no `rm`. Print `next: <the helper's line>`, and act on
 that line, never on the bare verdict:

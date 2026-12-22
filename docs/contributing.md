@@ -20,7 +20,8 @@ file that makes it true.
     or whose call site lies in a changed **section** of its test file (a section runs from one `head_` line to the
     next), so a branch that weakens a test re-runs that section's mutants. An unknown base exits 2 naming the fix.
     Limitation: a change to a test library a part sources (`tests/smoke-cnf.sh`, `tests/smoke-tiers.sh`) selects that
-    file's own sections, not its callers'.
+    file's own sections, not its callers'; the same holds for a helper defined above a part's first `head_` and for the
+    fixture file `mut_fixture_of` names. Run `--mutants` after such a change.
   - `tests/smoke.sh --list` — the registered mutation checks, read from the source (target, call site, fixture,
     label); runs nothing.
 - **Which command each actor runs** — in this repository the builder's in-session run, the verify stage and the

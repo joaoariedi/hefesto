@@ -57,7 +57,8 @@ tiers_for_valid() { # --for was given → it goes with --mutants and names a pat
 
 tiers_init() { # after SMOKE_TMP exists: the tier files of the run, made before any test can chmod a folder read-only
   TIERS_D="$SMOKE_TMP/tiers"; mkdir -p "$TIERS_D"
-  : > "$TIERS_D/verdict"; : > "$TIERS_D/fx.failed"; : > "$TIERS_D/fx.files"; : > "$TIERS_D/reg"; : > "$TIERS_D/results"
+  : > "$TIERS_D/verdict"; : > "$TIERS_D/fx.failed"; : > "$TIERS_D/fx.files"; : > "$TIERS_D/fx.titles"
+  : > "$TIERS_D/reg"; : > "$TIERS_D/results"
 }
 
 # --- the result vocabulary ---------------------------------------------------------------------------------------
@@ -65,7 +66,7 @@ tiers_is_result() { # <text> → 0 when it reads as a mutant result (D16: such a
   case "$1" in
     *"mutant caught"*|*"mutants caught"*|*"mutant survived"*|*"mutants survived"*) return 0 ;;
     *"mutation caught"*|*"mutations caught"*|*"mutation survived"*|*"mutations survived"*) return 0 ;;
-    *"did not apply"*) return 0 ;;
+    *"mutant killed"*|*"mutants killed"*|*"did not apply"*) return 0 ;;
   esac
   return 1
 }
@@ -86,6 +87,7 @@ head_() { # the fixture boundary (D2): a fixture passed when no behaviour bad ha
     printf '  \033[2mtime %ss  %s\033[0m\n' $((SECONDS - TIERS_FX_T0)) "$FX_TITLE"
   fi
   TIERS_FX_T0=$SECONDS; FX_TITLE="$1"; FX_N=0; FX_FILE="${BASH_SOURCE[1]}"; FX_LINE="${BASH_LINENO[0]}"; FX_OF=""
+  [ -z "$TIERS_D" ] || printf '%s\n' "$1" >> "$TIERS_D/fx.titles"
   [ "$SMOKE_TIER" = mutants ] || printf '\n\033[1m%s\033[0m\n' "$1"
 }
 mut_open_check() { # <where> → a block still open is a FAIL, and is closed (D14)
@@ -110,7 +112,10 @@ mut_begin() { # [--fixture <title>] <target> <label> → 0 run the block now (th
   [ -n "$site" ] || site="tests/${BASH_SOURCE[1]##*/}:${BASH_LINENO[0]}"   # D9a: the call site, file:line
   MUT_SITE=""
   mut_open_check "mut_begin at $site"
-  if [ "${1:-}" = --fixture ]; then fx="${2:-}"; own=1; shift 2; fi
+  if [ "${1:-}" = --fixture ]; then
+    fx="${2:-}"; own=1; shift 2
+    mut_fixture_known "$fx" "$site"
+  fi
   if [ -z "${1:-}" ] || [ ! -e "$REPO/$1" ]; then   # FR-013, every tier
     bad "the mutation check '${2:-}' at $site declares no existing target '${1:-}' (suite-tiers FR-013)"; return 1
   fi
@@ -119,6 +124,12 @@ mut_begin() { # [--fixture <title>] <target> <label> → 0 run the block now (th
   tiers_selected "$1" "$site" || return 1
   [ -s "$TIERS_D/fx.failed" ] && mut_gated "$1" "$2" "$fx" "$own" && return 1
   MUT_OPEN="$2" MUT_TARGET="$1"; : > "$TIERS_D/verdict"
+}
+mut_fixture_known() { # <title> <site> → a --fixture title no head_ of this run had is a FAIL, every tier, and gates its block:
+  # a retitled section would otherwise leave the block running, ungated, behind its red fixture (review of T021)
+  grep -qxF -- "$1" "$TIERS_D/fx.titles" && return 0
+  bad "the mutation check at $2 names a fixture no head_ before it has: '$1' (suite-tiers FR-005)"
+  printf '%s\n' "$1" >> "$TIERS_D/fx.failed"
 }
 mut_gated() { # <target> <label> <fixture title> <1: given by --fixture> → 0 when a failed fixture gates the block,
   # reported "not run" (FR-005, FR-006)
@@ -147,10 +158,19 @@ tiers_section_asserts() { # <file> <head_ line> → 0 when that section holds an
   body="$(sed -n "$(($2 + 1)),\$p" "$1" | sed -e '/^[[:space:]]*head_[[:space:]]/,$d' -e '/^[[:space:]]*#/d')"
   grep -qE '(^|[;&|({[:space:]])ok[[:space:]]+"' <<<"$body"
 }
-mut_end() { # close the open block: an empty verdict is caught; its first line names anything else
+tiers_verdict() { # → the line that decides the block, nothing when no judge fired: the first judgement, whatever was
+  # skipped before it; a judge that fired with an empty message still decides
+  local v
+  [ -s "$TIERS_D/verdict" ] || return 0
+  if ! v="$(grep -vE '^(#skip .*)?$' "$TIERS_D/verdict")"; then
+    if grep -q '^$' "$TIERS_D/verdict"; then v="(the judge gave no message)"; else v="$(cat "$TIERS_D/verdict")"; fi
+  fi
+  printf '%s\n' "${v%%$'\n'*}"
+}
+mut_end() { # close the open block: an empty verdict is caught; the line that decides it names anything else
   if [ -z "$MUT_OPEN" ]; then bad "mut_end with no open mutation block (suite-tiers D14)"; return 0; fi
   local v l="$MUT_OPEN" t="$MUT_TARGET"; MUT_OPEN="" MUT_TARGET=""
-  v="$(cat "$TIERS_D/verdict")"; v="${v%%$'\n'*}"
+  v="$(tiers_verdict)"
   case "$v" in
     "") mut_result caught "$l" "$t" ;;
     "#noapply "*) mut_result noapply "$l" "$t" "${v#\#noapply }" ;;
@@ -257,8 +277,15 @@ tiers_list_main() { # --list: the static registry; a registration that is not li
 NONLITERAL"*) printf 'tests/smoke.sh --list: a mutation check is not registered literally (NONLITERAL lines above)\n' >&2; return 1 ;; esac
   return 0
 }
+tiers_judgeable() { # → tiers_numbered with each registration's label emptied and trailing comments dropped: words there
+  # judge nothing. A line with a mut_end or a continuation after its ` # ` keeps it (a sed program may hold one)
+  tiers_numbered | sed -E \
+    -e 's/(mut_(run|begin)[[:space:]]+(--fixture[[:space:]]+"[^"]*"[[:space:]]+)?[^[:space:]]+[[:space:]]+)"[^"]*"/\1""/' \
+    -e '/\\$/b' -e '/[[:space:]]#[[:space:]].*mut_end/b' \
+    -e 's/[[:space:]]#[[:space:]].*$//'
+}
 tiers_spans() { # → each mut_begin…mut_end span joined onto one line, and each mut_run with its continuations
-  tiers_numbered | sed -nE \
+  tiers_judgeable | sed -nE \
     -e '/[;&|({:[:space:]]mut_begin[[:space:]]/{' -e ':a' -e '/[;&|({:[:space:]]mut_end([^A-Za-z0-9_]|$)/!{' -e 'N' -e 'ba' -e '}' \
     -e 's/\n[^:]*:[0-9]+:/ ; /g' -e 'p' -e 'd' -e '}' \
     -e '/[;&|({:[:space:]]mut_run[[:space:]]/{' -e ':b' -e '/\\$/{' -e 'N' -e 'bb' -e '}' \
@@ -267,10 +294,11 @@ tiers_spans() { # → each mut_begin…mut_end span joined onto one line, and ea
 tiers_judge_re() { local r=bad h; for h in $MUT_HELPERS; do r="$r|$h"; done; printf '%s' "$r"; }   # bad|helper…
 tiers_judge_check() { # D15: every block has a judge — `bad` in command position, or a helper named by mut_helper
   local re sites s
-  re="$(tiers_judge_re)"
+  re="$(tiers_judge_re)"; re="${re#bad}"; re="${re#|}"
   # a judge follows a separator or keyword, or — the helper of mut_run — the closing quote of a label and a space; an opening
-  # quote ("bad … label) or a no-op `: bad` is no judge (review F1)
-  sites="$(tiers_spans | grep -vE "(([;&|({]|then|do|else)[[:space:]]*|\"[[:space:]]+)($re)([[:space:]]|;|$)" | cut -d: -f1,2)"
+  # quote ("bad … label) or a no-op `: bad` is no judge (review F1), nor is the word bad inside a message: the call has a
+  # quoted or expanded argument (review of T021)
+  sites="$(tiers_spans | grep -vE "(([;&|({]|then|do|else)[[:space:]]*|\"[[:space:]]+)(bad[[:space:]]+[\"'\$]|(${re:-no_mut_helper})([[:space:]]|;|$))" | cut -d: -f1,2)"
   for s in $sites; do bad "the mutation block at $s has no judge: no bad in command position and no mut_helper call (suite-tiers D15)"; done
 }
 tiers_helper_check() { # every call of a mut_helper name sits in a block; a listed helper must itself judge

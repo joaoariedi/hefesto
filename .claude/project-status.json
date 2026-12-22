@@ -13,7 +13,7 @@
     "specs": false
   },
   "orchestrate": {
-    "plan_review": "human",
+    "plan_review": "agent",
     "plan_first": true,
     "tiers": {
       "implement": "opus",
@@ -33,7 +33,9 @@
         "Bash(gh pr view *)",
         "Bash(bash tests/smoke.sh*)",
         "Bash(node --test*)",
-        "Bash(bash -n *)"
+        "Bash(bash -n *)",
+        "Bash(jq *)",
+        "Bash(bash tests/smoke-*.sh*)"
       ],
       "verify": [
         "Read",
@@ -54,6 +56,14 @@
       "api.github.com"
     ],
     "decider": "ariedi",
-    "plan_review_rounds": 3
+    "plan_review_rounds": 3,
+    "merge_by": "auto"
+  },
+  "branches": {
+    "integration": "dev",
+    "environments": [
+      "dev",
+      "main"
+    ]
   }
 }

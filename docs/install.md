@@ -144,6 +144,12 @@ for the OS sandbox below, the boundary the hooks cannot be.
 
 #### Turn on the sandbox
 
+`block-destructive-commands.sh` has a bypass, the `CLAUDE_ALLOW_DESTRUCTIVE=1` prefix, honoured only in a person's interactive session, never a headless worker or a stage lane.
+A worker could type it from injected text, so there the prefix is ignored, and the denial does not mention it.
+The floor is refused in every session, with or without the prefix: `rm -rf /`, the home folder, a
+repository root or an ancestor of one; a forced push (lease included) to a protected branch; `mkfs`; and `dd `
+onto a device. The person runs those in a terminal outside Claude Code.
+
 The hooks are string matchers. `block-destructive-commands.sh` denies `git push --force` in every
 spelling it can see — but Claude Code's own documentation says a Bash deny rule *"isn't a security
 boundary"*: `sh -c "git push --force"` and `/usr/bin/git reset --hard` compose around any pattern.
@@ -440,7 +446,9 @@ For the short path — install, one lane or four, a new or a running project —
    `human:plan-approval`: only `ledger.sh unblock <id> --reviewed-by-human --by <name>` clears it (refused in a
    launched worker; recorded with the RFC's hash), nothing replaces that block, and leaving `plan-review`
    needs the approval on record. Every plan-review round is logged in `plan-review.md` beside `plan.md` (round,
-   verdict, whether it needs a decision, the reviewer's suggested changes); a `human:plan-review` question
+   verdict, whether it needs a decision, a `required:` and an `optional:` line listing the numbered changes —
+   `[OPTIONAL]` ones optional, every unmarked one required — and the reviewer's suggested changes); a round needs a
+   decision only for a change that begins with `[DECISION]`, never one that quotes it mid-line; a `human:plan-review` question
    carries its round index and open findings, and your answer or revision notes restart the round count. An RFC that changes after approval stops the build and re-blocks the item
    until a person aligns the plan, re-pins (`ledger.sh record <id> --rfc --by orchestrator`, delegated, step 8d) and approves again. Set the
    project up once with `hooks/hefesto-setup.sh` (`--lanes` for four lanes), in a terminal. It writes
@@ -459,7 +467,11 @@ For the short path — install, one lane or four, a new or a running project —
      (`--strict` keeps 8.0's every-command-asks);
    - the trusted project folder, the context gauge;
    - with `--lanes`: `crossSessionInbound: "accept"`, `HEFESTO_LANES` and the lane map (`HEFESTO_LANE_MAP`, from
-     `orchestrate.lanes`, `orchestrate.lane_prefix` or the folder name).
+     `orchestrate.lanes`, `orchestrate.lane_prefix` or the folder name), and the build lanes' repo lists
+     (`HEFESTO_LANE_REPOS`). `orchestrate.lanes.build` is a name, a list of up to 8 names, or a map of up to 8
+     names to the repositories each one builds — `{"proj-builder": ["app"], "proj-ops": ["ops"]}` — on an external
+     board; a repository in no list goes to every build lane. The lanes read the pinned copy, never the config:
+     run the setup again after editing the names or the lists (`--check` reports a change since setup).
 
    **The forge, for the workers.** `hefesto-setup.sh` also sets the HTTPS push rewrite and the forge's hosts, for the
    project and each repository of an external board's `repos` map — a terminal is the one place outside the sandbox
@@ -629,6 +641,22 @@ For the short path — install, one lane or four, a new or a running project —
      every command of the scope is a `read`, a `test`, a granted `reversible` pattern or a granted `channel`.
      A train or merge scope, or a command that names the final branch, an environment, `main`/`master` or a
      protected branch, is kind 3; an irreversible scope or a command outside those tables is kind 4.
+     **The plan-review cap answer** (`plan-cap`, HEF-84): a `human:plan-review` block at the review's round cap whose
+     last round asked for no decision, answered with exactly one of two fixed texts, never other text:
+     `apply the last round's changes and approve` (`apply-and-approve`), or
+     `approve the revision as it stands` (`approve-as-is`, only when every required change is already in `plan.md`). The answer row records the answer's id and the
+     round it relied on (`cap_round`: segment, round, cap, the log's sha256); the planner then applies the round's
+     changes (for `apply-and-approve`), appends `## Reviewed <date> — approved at the plan-review cap by the
+     orchestrator (round N)` and goes on to the tasks, with no further review round. `plan_review: "human"` still asks
+     your plan approval, and the merge form shows the cap approval. Under `merge_by: auto` there is no merge form:
+     the cap approval is then in the entry's `answers[]` row (`ledger.sh show <id>`) and in the orchestrator's brief.
+     The grant pins this delegation (`plan_cap` in the preview), so a grant signed before it is stale once: the
+     orchestrator asks the grant form again.
+   - **What stays yours** at the plan-review cap: a plan whose last round asked for a decision (`decision: yes`,
+     `NEEDS_DISCUSSION`, or a `[DECISION]` in its findings); every plan of a `vulnerability` or `incident` item;
+     every capped plan whose question or `spec.md` carries a `NEEDS CLARIFICATION` marker, a `[DECISION]` or a
+     `{kind: …}` tag other than `none`; and a block that is not the cap's (below the cap, a `person review` segment,
+     a builder's block).
    - **HEF-28's standing read-only grants are this.** A read is a row of the fixed table, with its own options only:
      `journalctl`, `systemctl status`, `docker ps|logs`, `docker inspect --format` with a fixed literal, `kubectl
      get|describe` with `-n`, `-o`, `-l` only (never a secret), `curl -I` to a granted host, `dig` of a

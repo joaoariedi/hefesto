@@ -227,7 +227,7 @@ if mut_begin hooks/session-launch-rework.sh "one copy of the plain-ref class cha
 [ "$x_fail" -eq 0 ] && ok "feat+x, user@fix, a=b, x,y, p%20 move with one row; a\$(id);b, x|y, a#b, 'a b', -x, +x, =x block; rework takes the feat+x entry and its launch prints the rework prompt; the class copies compare equal (merge-forward-fixes/FR-006 merge-forward-fixes/FR-013)"
 
 # --- defects 5 and 6: the two mutation checks that could not fail, moved here and proven live (FR-007–FR-009) -----------
-head_ "Merge forward fixes: the URL-shape and D13 builder-claim mutation checks catch their mutants and report a sham (merge-forward-fixes FR-007 FR-008 FR-009)"
+head_ "Merge forward fixes: the URL-shape and D13 builder-claim mutation checks catch their mutants and report a sham (merge-forward-fixes/FR-007 merge-forward-fixes/FR-008 merge-forward-fixes/FR-009)"
 mut_fixture_of smoke-forward-fixes.sh
 x_fail=0
 FW_URL_MUT='s#\[\[ "\$u" =~ \$HEF_PR_URL_RE \]\] && return 0#return 0#'

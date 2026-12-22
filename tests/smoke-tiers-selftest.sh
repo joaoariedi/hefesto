@@ -71,13 +71,16 @@ EOF
     f) printf '%s\n' 'head_ "open"' 'if mut_begin tgt/a.sh "forgets mut_end"; then [ 1 = 1 ] || bad "x"; fi' 'head_ "next"' ;;
     g) printf '%s\n' 'head_ "no judge"' 'if mut_begin tgt/a.sh "judges nothing"; then' '  : nothing' '  mut_end; fi' \
          'if mut_begin tgt/a.sh "judge only in a comment"; then' '  # [ 1 = 1 ] || bad "x"' '  mut_end; fi' \
-         'if mut_begin tgt/a.sh "bad words in the label: a no-op judge"; then' '  : bad "a no-op"' '  mut_end; fi' ;;
+         'if mut_begin tgt/a.sh "bad words in the label: a no-op judge"; then' '  : bad "a no-op"' '  mut_end; fi' \
+         'if mut_begin tgt/a.sh "the guard, else bad "; then' '  true' '  mut_end; fi' \
+         'if mut_begin tgt/a.sh "judge only in a trailing comment"; then' '  true   # was: [ 1 = 1 ] || bad "x"' '  mut_end; fi' \
+         'if mut_begin tgt/a.sh "judge only in a message"; then' '  echo "nothing here; bad luck" >/dev/null' '  mut_end; fi' ;;
     *) st_part_more "$1" ;;
   esac
 }
 st_part_more() { # <id> → the parts of st_part from h on (one function would pass the 50-line limit)
   case "$1" in
-    h) printf '%s\n' 'head_ "stray"' 'ok "#9 mutant caught: ungated"' ;;
+    h) printf '%s\n' 'head_ "stray"' 'ok "#9 mutant caught: ungated"' 'ok "mutant killed: ungated too"' ;;
     i) printf '%s\n' 'st_hi() { [ "$1" = ok ] || bad "x"; }' 'mut_helper st_hi' 'head_ "twice"' \
          'for st_i in 1 2; do mut_run tgt/a.sh "in a loop" st_hi ok; done' ;;
     j) printf '%s\n' 'st_hj() { [ "$1" = ok ] || bad "x"; }' 'mut_helper st_hj' 'head_ "unreached"' \
@@ -95,6 +98,11 @@ st_part_more() { # <id> → the parts of st_part from h on (one function would p
     r) printf '%s\n' 'head_ "unrelated"' 'bad "unrelated red"' 'head_ "healthy, its ok printed last"' '[ 1 = 1 ] || bad "never"' \
          'if mut_begin tgt/a.sh "behind its own green fixture"; then [ 1 = 1 ] || bad "never"; mut_end; fi' 'ok "healthy holds"' ;;
     s) printf '%s\n' 'head_ "a fixture file that does not exist"' 'mut_fixture_of smoke-none.sh' 'ok "s"' ;;
+    t) printf '%s\n' 'head_ "real fixture"' 'bad "real fixture is red"' 'head_ "later"' 'ok "later ok"' \
+         'if mut_begin --fixture "real fixture, retitled" tgt/a.sh "behind a stale title"; then [ 1 = 1 ] || bad "never"; mut_end; fi' ;;
+    u) printf '%s\n' 'head_ "verdict order"' 'ok "u"' \
+         'if mut_begin tgt/a.sh "skip then survive"; then mut_skip "one probe of several"; bad "a real survivor"; mut_end; fi' \
+         'if mut_begin tgt/b.sh "an empty message"; then bad ""; mut_end; fi' ;;
     z) printf '%s\n' 'head_ "a part the branch adds"' 'if mut_begin tgt/a.sh "in a new part"; then [ 1 = 1 ] || bad "never"; mut_end; fi' ;;
   esac
 }
@@ -175,11 +183,20 @@ c_lateok() { # suite-tiers/FR-005 (US3 edge): a section printing its ok after it
   [ "$st_rc" = 1 ] && st_has "mutant caught: behind its own green fixture" && ! st_has "mutant not run" && st_clean
 }
 c_nofxfile() { st_red nofxfile "mut_fixture_of names no file under tests/: 'smoke-none.sh'"; }   # suite-tiers/FR-005
+c_badtitle() { # suite-tiers/FR-005, FR-006: a --fixture title no section has is a FAIL in every tier, and its block never runs
+  st_red badtitle "names a fixture no head_ before it has: 'real fixture, retitled'" || return 1
+  st_red badtitle "mutant not run: behind a stale title" --mutants && ! st_has "mutant caught"
+}
+c_verdict() { # suite-tiers/FR-014: a survivor after a skip, or judged with an empty message, reads survived
+  st_red verdict "mutant survived: skip then survive" --mutants && st_has "mutant survived: an empty message"
+}
 c_sham() { st_red sham "mutant survived: sham no-op mutant" --mutants; }          # D12, D13: a judged no-op survives
 c_noapply() { st_red noapply "mutant did not apply: no apply" --mutants && st_has "mutant did not apply: legacy text"; }
 c_open() { st_red open "was still open" --mutants; }                              # D14
-c_nojudge() { st_red nojudge "has no judge" && [ "$(grep -c 'has no judge' <<<"$st_out")" = 3 ]; }   # D15, D3a
-c_stray() { st_red stray "outside a registered mutation block (suite-tiers D16)"; }   # D16, behaviour tier
+c_nojudge() { st_red nojudge "has no judge" && [ "$(grep -c 'has no judge' <<<"$st_out")" = 6 ]; }   # D15, D3a
+c_stray() { # D16, behaviour tier: either wording
+  st_red stray "outside a registered mutation block (suite-tiers D16)" && [ "$(grep -c 'suite-tiers D16' <<<"$st_out")" = 2 ]
+}
 c_twice() { st_red twice "registered twice" --mutants; }                          # D3
 c_unreached() { st_red unreached "listed but this run never registered" --mutants; }   # D3
 c_unlisted() { st_red unlisted "is not listed" --mutants; }                       # D3
@@ -277,6 +294,7 @@ tiers_selftest() { # the behaviour cases against the real library, each its own 
   st_repo stray h; st_repo twice i; st_repo unreached j; st_repo notarget k; st_repo helper l; st_repo nonlit m
   st_repo cnf a n; st_repo unlisted o; st_repo redsec p
   st_repo splitfx p q; st_repo lateok r; st_repo nofxfile s
+  st_repo badtitle t; st_repo verdict u
   local c
   for c in "c_behaviour:the behaviour tier prints behaviour and runs no block (suite-tiers/FR-001 suite-tiers/FR-019)" \
     "c_mutants:--mutants runs every block, behaviour ok counted not printed; caught and skipped counted (suite-tiers/FR-002 suite-tiers/FR-014)" \
@@ -289,12 +307,14 @@ tiers_selftest() { # the behaviour cases against the real library, each its own 
     "c_splitfx:a section that names its fixture's file is not run when a fixture there failed (suite-tiers/FR-005 suite-tiers/FR-006)" \
     "c_lateok:a section printing its ok after its blocks runs them behind an unrelated red section (suite-tiers/FR-005)" \
     "c_nofxfile:mut_fixture_of naming a file that does not exist is a FAIL in every tier (suite-tiers/FR-005)" \
+    "c_badtitle:a --fixture title no section has is a FAIL in every tier, its block not run (suite-tiers/FR-005 suite-tiers/FR-006)" \
+    "c_verdict:a survivor after a skip, or judged with an empty message, reads survived (suite-tiers/FR-014)" \
     "c_scope:--changed counts untracked files, new parts and commits since the merge-base, from origin/main by default (suite-tiers/FR-010)" \
     "c_gitfail:git failing to list the changes exits 2, never a run that selects nothing (suite-tiers/FR-011)" \
     "c_sham:a judged no-op mutant and a verdict raised in a subshell read survived (suite-tiers/FR-002)" \
     "c_noapply:mut_not_applied, and a helper's legacy not-applied verdict text, read not applied (suite-tiers/FR-014)" \
     "c_open:a block left open is a FAIL (suite-tiers/FR-005)" \
-    "c_nojudge:a block with no judge, one judged only in a comment, or only by bad words in its label or a no-op, is a FAIL in the behaviour tier (suite-tiers/FR-012)" \
+    "c_nojudge:a block with no judge, one judged only in a comment, a message, a no-op or by words in its label, is a FAIL in the behaviour tier (suite-tiers/FR-012)" \
     "c_stray:a mutant result printed outside a block is a FAIL in the behaviour tier (suite-tiers/FR-001)" \
     "c_twice:a block registered twice is a FAIL (suite-tiers/FR-012)" \
     "c_unreached:a listed block a full run never registers is a FAIL (suite-tiers/FR-012)" \

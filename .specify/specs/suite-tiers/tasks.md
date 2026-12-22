@@ -120,7 +120,7 @@
 
 ## Orchestrator note (2026-12-22): merge dev forward
 
-- [ ] T021 [FR-001] Merge `origin/dev` into this branch (a merge commit, never a rebase). Since this branch was cut, dev
+- [x] T021 (the two tiers run side by side in place of one `--all`; result in inventory.md) [FR-001] Merge `origin/dev` into this branch (a merge commit, never a rebase). Since this branch was cut, dev
   gained HEF-75 (destructive floor) and HEF-84 (cap delegation) with new mutation checks written in the old, untiered
   form: conflicts in `tests/smoke.sh` (11 hunks), `tests/smoke-plan-review.sh` (2) and
   `tests/smoke-autonomy-security.sh` (1), plus new files such as `tests/smoke-prwatch-security.sh`. Keep both sides:

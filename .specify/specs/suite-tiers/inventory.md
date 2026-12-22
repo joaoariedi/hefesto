@@ -1553,5 +1553,30 @@ docs). The commit after it adds one behaviour line (the Lanes v3 section's own `
 mutants (each git-failure guard of `--changed` on its own): 659 = 787 − 173 + 45 behaviour lines, 984 listed. The six
 new behaviour lines are the self-test cases `c_splitfx`, `c_lateok`, `c_nofxfile`, `c_scope`, `c_gitfail` and that `ok`.
 
-**Not covered here — `dev` moved on:** parts merged to `dev` after this branch's base (HEF-40, HEF-75, HEF-82, HEF-84)
-hold mutants that are not registered; the merge must register each of them (the suite fails until it does, D16).
+## Merge of `dev` (T021, HEF-40, HEF-75, HEF-82, HEF-84)
+
+Every mutant `dev` gained after this branch's base is a registered block: 984 + 201 = 1185. The code review of the
+merge added seven library mutants (the two blocking gaps it found in the guards, and the verdict rule), so `--list` is
+**1192** = 926 inventory + 201 from `dev` + 56 tier-library + 9 docs.
+
+| file | dev's mutants | counted in dev's source as |
+|---|---|---|
+| tests/smoke-destructive-security-mut.sh | 62 | its own total ("62 of 62") |
+| tests/smoke-autonomy-plancap-security.sh | 47 | 1 grant preview + 5 record/stage + 34 admission rules + 7 texts |
+| tests/smoke-next-priority.sh | 36 | its ok lines: 8 + 11 + 4 + 5 + 1 + 7 |
+| tests/smoke-prwatch-security.sh | 17 | M1..M13, with M3 ×2, M6b, M7a/b, M10a/b |
+| tests/smoke-next-priority-security.sh | 16 | its ok lines: 6 + 4 + 6 |
+| tests/smoke-plan-review.sh | 10 | 7 `pr_mut` + 3 `pr_mdmut` calls |
+| tests/smoke-autonomy-plancap-launch-security.sh | 8 | 8 `pcl_mut` calls |
+| tests/smoke-github-board.sh | 5 | its ok line: 5 |
+
+- Four mutants of this branch that `dev` retargeted keep `dev`'s program: the forgery check (×2), the plan-review arm
+  (HEF-180) and the gate on `answer`; so does the HTML-comment strip of `pr-watch.sh`.
+- One mutant moved within its section: "a failed trust read answered trusted" (`tests/smoke-github-board.sh`) now runs
+  before `np_gb_reg`, which rewrites issue 50. After it, `np_gb_steer` is red on the real hook too, so the mutant was
+  caught whatever it did.
+- Result on the merged tree (Linux, the two tiers run side by side): behaviour 695 ok, 0 fail; `--mutants` 1191
+  caught, 0 survived, 0 not applied, 0 not run, 1 skipped (the POSIX-mode `DG_PRE` reset, equivalent on this bash),
+  registered 1192 of 1192 listed. `--all` as one pass was not repeated after the merge.
+- Platform-dependent mutants that `dev` printed as "not run" or "skip" lines are now `mut_skip`: M6b, M12, M13 and the
+  POSIX-mode `DG_PRE` reset.

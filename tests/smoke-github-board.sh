@@ -441,4 +441,54 @@ grep -qF 'status-board.sh --list todo' "$gb_or" || { bad "hef.orchestrate.md mus
 grep -qF -- '--incident --body-file' "$gb_sh" && ! grep -qF 'append the person' "$gb_sh" || { bad "hef.ship.md: a bug fix's description goes in with --body-file, never appended to the board afterwards (FR-008)"; x_fail=1; }
 [ "$x_fail" -eq 0 ] && ok "hef.orchestrate.md adopts a GitHub Project as a lane board (config, --check) and registers --list todo; hef.ship.md passes a bug fix's description with --body-file (FR-001, FR-008, FR-011)"
 
+# --- next-priority (HEF-40): an issue's steering — title P<n>, body priority:/owner:, the trust read first ------------
+# next-priority/FR-001 next-priority/FR-002 next-priority/FR-003 next-priority/FR-018 (SC-012, SC-014)
+head_ "GitHub Project board: an issue's steering is read once, and an untrusted issue never steers (next-priority FR-001, FR-002, FR-018)"
+x_fail=0
+# no orchestrate.lanes: the lane map is lane_prefix's default, so app-builder is a build lane (the folder is "app")
+gb_issue 50 "Steer me [P2]" $'priority: P1\nowner: app-builder\n' MEMBER alice
+gb_issue 51 "Fix the parser [P3]" 'No lines.' MEMBER alice
+gb_issue 52 "[P0] Outsider steering" $'priority: urgent\nowner: app-builder\nowner: other\n' NONE mallory
+np_gb_steer() { # the trusted, the title-token and the untrusted reads (next-priority/FR-001 next-priority/FR-018)
+  rm -f "$gb_fx/issue-50.reads"
+  gb_ok "--item-steer: the body line beats the title token, the owner line read, trusted (next-priority/FR-001)" \
+    '{"priority":1,"column":null,"index":null,"owner":"app-builder","owners":["app-builder"],"trusted":true,"why":""}' --item-steer BC-50
+  [ "$(cat "$gb_fx/issue-50.reads" 2>/dev/null)" = 1 ] || { bad "--item-steer makes exactly ONE issue query (next-priority/FR-018 cost clause) — got $(cat "$gb_fx/issue-50.reads" 2>/dev/null)"; x_fail=1; }
+  gb_ok "--item-priority: the title's [P3] token when no body line (next-priority/FR-001, SC-012)" 3 --item-priority BC-51
+  gb_ok "--item-position: empty at exit 0 on a github board (next-priority/FR-002, SC-012)" "" --item-position BC-51
+  gb_ok "an untrusted issue's text is not parsed: no refusal for priority: urgent or two owner: lines (next-priority/FR-018)" \
+    '{"priority":null,"column":null,"index":null,"owner":null,"owners":[],"trusted":false,"why":"author mallory is NONE, not in orchestrate.trusted_associations"}' --item-steer BC-52
+  # FR-018's last clause (review F18): a trust read that cannot be made (the collaborator check answers HTTP 500) refuses
+  gb_issue 53 "Edited by boom [P1]" $'priority: P1\n' MEMBER alice boom
+  gb_no "a trust read that cannot be made refuses with no JSON, never trusted (next-priority/FR-018)" 'could not check whether boom is a collaborator' --item-steer BC-53
+}
+np_gb_steer
+mut_run hooks/board-steer.sh "the gh_issue_q pre-read in item_steer removed (next-priority/FR-018)" gb_mut "the gh_issue_q pre-read in item_steer removed (next-priority/FR-018)" 's/^  \[ "\$SOURCE" != github-project \] || gh_issue_q "\$1"/  :/' board-steer.sh np_gb_steer
+mut_run hooks/board-steer.sh "the text parsed before the trust read (next-priority/FR-018)" gb_mut "the text parsed before the trust read (next-priority/FR-018)" 's/^  if \[ "\$(jq -r .trusted <<<"\$tr")" = true \]; then/  if true; then/' board-steer.sh np_gb_steer
+# before np_gb_reg, which rewrites issue 50: after it np_gb_steer is red on the real hook too, and this proves nothing
+mut_run hooks/board-steer.sh "a failed trust read answered trusted (next-priority/FR-018)" gb_mut "a failed trust read answered trusted (next-priority/FR-018)" 's/^    0) echo /    0|1|2) echo /' board-steer.sh np_gb_steer
+np_gb_reg() { # register: a trusted issue steers; an untrusted one keeps the entry's values and says why (SC-014)
+  rm -f "$gb_ld/BC-50.json" "$gb_ld/BC-52.json" "$gb_ld/BC-52.intake.md"
+  gb_issue 50 "Steer me [P2]" $'priority: P1\nowner: app-builder\n' MEMBER alice
+  gb_lg register BC-50 --ref todo#BC-50 >/dev/null 2>"$gb_t/err"
+  jq -e '.priority == 1 and .lane_affinity == "app-builder" and .board_pos == null' "$gb_ld/BC-50.json" >/dev/null 2>&1 \
+    || { bad "a trusted issue's priority: and owner: lines are recorded at registration (next-priority/FR-004) — $(head -c 300 "$gb_ld/BC-50.json" 2>/dev/null) $(head -c 200 "$gb_t/err")"; x_fail=1; }
+  gb_issue 50 "Steer me [P0]" $'priority: P0\n' NONE mallory   # the issue now fails the trust read
+  local o; o="$(gb_lg register BC-50 --ref todo#BC-50 2>&1)"
+  { jq -e '.priority == 1 and .lane_affinity == "app-builder"' "$gb_ld/BC-50.json" >/dev/null 2>&1 && grep -qF 'steering not applied: author mallory is NONE' <<<"$o"; } \
+    || { bad "an untrusted issue leaves an existing entry's priority and lane as they were, and says why (next-priority/FR-018, SC-014) — $o / $(head -c 300 "$gb_ld/BC-50.json")"; x_fail=1; }
+  gb_issue 50 "Steer me [P0]" $'priority: P0\n' MEMBER alice boom   # the trust read cannot be made (review F18)
+  local s rc; s="$({ sha256sum 2>/dev/null || shasum -a 256; } < "$gb_ld/BC-50.json")"
+  o="$(gb_lg register BC-50 --ref todo#BC-50 2>&1)"; rc=$?
+  { [ "$rc" -ne 0 ] && [ "$s" = "$({ sha256sum 2>/dev/null || shasum -a 256; } < "$gb_ld/BC-50.json")" ]; } \
+    || { bad "a trust read that cannot be made refuses register, the entry byte-identical (next-priority/FR-018) — rc $rc $o"; x_fail=1; }
+  o="$(gb_lg register BC-52 --ref todo#BC-52 2>&1)"
+  { jq -e '.blocked_on.kind == "human:intake" and .priority == null and .lane_affinity == null' "$gb_ld/BC-52.json" >/dev/null 2>&1 && grep -qF 'steering not applied' <<<"$o"; } \
+    || { bad "a new untrusted item is registered born-blocked human:intake with no steering, no refusal (next-priority/FR-018) — $o / $(head -c 300 "$gb_ld/BC-52.json" 2>/dev/null)"; x_fail=1; }
+}
+np_gb_reg
+mut_run hooks/ledger-priority.sh "the trust check in steer_apply_trust dropped (next-priority/FR-018, SC-014)" gb_mut "the trust check in steer_apply_trust dropped (next-priority/FR-018, SC-014)" 's/if .trusted then . else .priority/if true then . else .priority/' ledger-priority.sh np_gb_reg
+mut_run hooks/board-steer.sh "a failed trust read answered trusted, at register (next-priority/FR-018)" gb_mut "a failed trust read answered trusted, at register (next-priority/FR-018)" 's/^    0) echo /    0|1|2) echo /' board-steer.sh np_gb_reg
+[ "$x_fail" -eq 0 ] && ok "github-project steering: body line and title token read in one issue query, no position, an untrusted issue neither steers nor refuses, a trust read that cannot be made refuses (next-priority/FR-001, next-priority/FR-002, next-priority/FR-018)"
+
 rm -rf -- "${gb_t:?}"
