@@ -930,6 +930,13 @@ through commands, never by parsing ledger files or column files. Most of it exis
 - Until this ships, the UI joins the board read with `ledger.sh list` by id for the blocked kind and the PR. Once it
   ships, the UI reads one source and drops the join.
 
+**Added by the owner's decision of 2026-12-22 (the pipeline UI's decision cards):**
+- `ledger.sh decisions --json` also carries each decision's evidence (the question text, bounded) and its options
+  (label and description, the recommended one first), so a card shows them without reading ledger files.
+- A read meant for a browser carries no signature form and no ledger path: a decision row names where it is answered
+  (the orchestrator session, as a form), never the `--reviewed-by-human` command. The exact command stays in the
+  orchestrator's own read.
+
 **Done when:**
 - A board with glyph categories and P-levels round-trips through `--json` with every item's category and priority.
 - `decisions --json` lists a plan approval, a merge and a pending action, each with its kind and its command.
@@ -952,7 +959,8 @@ This item tracks the work on the framework's board; the code lives in the UI's o
 - **The board,** grouped by category and ordered by priority, per column. Category and priority are mandatory on
   every card; an item without them is shown as "not triaged". Filters by category, priority, repo and blocked kind.
 - **Pending decisions,** as cards from `ledger.sh decisions --json`: the kind (1–4), the evidence, the options, and
-  the command to copy. No button runs a person-only command.
+  where to answer it (the orchestrator session, as a form). No signature form or ledger path reaches the browser,
+  and no button runs a person-only command (owner decision 2026-12-22, replacing "the command to copy").
 - **The office:** each stage a desk with its worker, a person's gate as an arch, the item moving from the board to
   the base branch. Live from the run stream, with replay of a finished run.
 - **A live run:** the narrated event stream, cost, what the run could not check (HEF-71), the verdicts.
