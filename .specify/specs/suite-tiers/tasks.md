@@ -117,3 +117,14 @@
   rewording: lizard reads `rw_vres` (`tests/smoke-rework.sh:84`) as 314 lines and `bad` (`tests/smoke-tiers.sh:74`)
   as 74 — an apostrophe in a comment or an unbalanced quote nearby skews its parse (known trap); reword until lizard
   reports the real size. Then rerun the behaviour tier and the tier self-test.
+
+## Orchestrator note (2026-12-22): merge dev forward
+
+- [ ] T021 [FR-001] Merge `origin/dev` into this branch (a merge commit, never a rebase). Since this branch was cut, dev
+  gained HEF-75 (destructive floor) and HEF-84 (cap delegation) with new mutation checks written in the old, untiered
+  form: conflicts in `tests/smoke.sh` (11 hunks), `tests/smoke-plan-review.sh` (2) and
+  `tests/smoke-autonomy-security.sh` (1), plus new files such as `tests/smoke-prwatch-security.sh`. Keep both sides:
+  dev's new behaviour checks stay in the behaviour tier, and each of dev's new mutation checks moves into a registered
+  mutation block with its target, like the rest. Then `--list` grows by exactly dev's new mutants; record the new
+  count in inventory.md, and run the behaviour tier, `--all` and the tier self-test (0 failed, 0 survived, 0 not run).
+  CHANGELOG `[Unreleased]`: keep every entry from both sides.
