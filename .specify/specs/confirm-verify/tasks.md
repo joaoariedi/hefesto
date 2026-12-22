@@ -80,3 +80,16 @@ porcelain command whose result the repository's configuration or refs can change
   — 2026-12-22: both functions split into named steps, the highest hand count is 9. Still open: `lizard` is refused in the
   headless build session, and a reviewer reported it misparsing `findings_refused_block` and `confirm_check_json` in this
   file. Measure it outside the session before ticking this.
+
+## Parked (owner decision 2026-12-22, after verify round 4)
+
+Verify round 4 (head ef05bff): verify, quality and scan PASS, suite 895 passed / 0 failed; review FAIL with 5 reproduced
+blockers — `hooks/session-launch-confirm.sh:69` (input-and-security: `vm_files_are` takes working files for those of
+HEAD), `hooks/session-launch-confirm.sh:126` (state-and-lifecycle: the working-files test runs once, before the claim),
+`commands/hef.review.md:258` (spec-deviation: a reproduction that never ran to an answer), `hooks/ledger-verify-mode.sh:126`
+(spec-deviation: FR-002, D4 and SC-005 say a full-route review), and one more in the ledger's verdict row.
+
+Blockers per review round: 5, 3, 5 — not converging; each round found another way a narrower review reviews less than
+it should. Spend $383. The owner parked the item: the branch and PR #267 (draft) stay; no build or verify is launched.
+A smaller redesign can come back as its own item, for example a confirm round only for the lenses that are not about
+security, with the security lens always run in full.
