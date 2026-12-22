@@ -6224,6 +6224,8 @@ if mut_begin hooks/session-start-context.sh "--lanes marker check removed"; then
   mv "$L3F" "$l3_t/sl.bak"; jq 'del(.env.HEFESTO_LANES)' "$l3_t/sl.bak" > "$L3F"
   grep -qF 'hefesto lane' <<<"$(L3_SS="$l3_md/session-start-context.sh" l3_ss repo-builder default)" || bad "mutation survived: the --lanes marker check removed, yet a project without it still gave no lane"; l3_restore session-start-context.sh; mv "$l3_t/sl.bak" "$L3F"
   mut_end; fi
+# the section's own ok: l3_fail runs on into later sections, whose ok says nothing about this fixture (suite-tiers/FR-005)
+[ "$l3_fail" -eq 0 ] && ok "lanes v3: the setup, lane-name and session-start checks of this section hold"
 
 head_ "Lane guard (security)"
 # lanes-interactive FR-002/FR-011 and review rounds 1–3: every refusal path of hooks/lane-guard.sh, as hook JSON in →
@@ -7879,7 +7881,10 @@ mut_run tests/smoke-tiers.sh "FR-010: untracked files not counted" tiers_selftes
 mut_run tests/smoke-tiers.sh "FR-010: changes counted from the ref, not the merge-base" tiers_selftest_mut 's/merge-base "\$1" HEAD 2>/rev-parse --verify "$1^{commit}" 2>/' c_scope
 mut_run tests/smoke-tiers.sh "FR-010: the default base is HEAD" tiers_selftest_mut 's/SMOKE_CHANGED=origin\/main/SMOKE_CHANGED=HEAD/' c_scope
 mut_run tests/smoke-tiers.sh "FR-010: a new part selects none of its blocks" tiers_selftest_mut 's/then printf .%s:1-999999999. "\$f"; return 0; fi/then return 0; fi/' c_scope
-mut_run tests/smoke-tiers.sh "FR-011: a git failure reads as no change" tiers_selftest_mut 's/ || tiers_git_failed$//' c_gitfail
+mut_run tests/smoke-tiers.sh "FR-011: a failed git diff reads as no change" tiers_selftest_mut 's/^\(  changed=.*\) || tiers_git_failed$/\1/' c_gitfail
+mut_run tests/smoke-tiers.sh "FR-011: a failed git ls-files reads as no new file" tiers_selftest_mut 's/^\(  new=.*\) || tiers_git_failed$/\1/' c_gitfail
+mut_run tests/smoke-tiers.sh "FR-011: a failed hunk read not passed on" tiers_selftest_mut 's/^\(  hunks=.*\) || return 2$/\1/' c_gitfail
+mut_run tests/smoke-tiers.sh "FR-011: a failed hunk read ignored" tiers_selftest_mut 's/^\(      hit=.*\) || tiers_git_failed$/\1/' c_gitfail
 mut_run tests/smoke-tiers.sh "FR-009: an empty --for path accepted" tiers_selftest_mut 's/\[ -n "\$1" ] || tiers_usage "--for: an empty path/true || tiers_usage "--for: an empty path/' c_refuse
 mut_run tests/smoke-tiers.sh "FR-010: the diff read in the caller's colours" tiers_selftest_mut 's/diff -U0 --no-color --no-ext-diff/diff -U0/' c_changed
 mut_run tests/smoke-tiers.sh "D15: an opening quote or a no-op colon read as a judge" tiers_selftest_mut 's/|\\"\[\[:space:]]+)(/|[\\":][[:space:]]*)(/' c_nojudge

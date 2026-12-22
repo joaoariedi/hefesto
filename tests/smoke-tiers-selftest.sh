@@ -229,10 +229,20 @@ c_scope() { # suite-tiers/FR-010: which changes count — untracked files, since
   st_part z > "$ST/chg/tests/smoke-z.sh"
   st_selects 2 --changed HEAD && st_has "in a new part"                  # a new part is one changed section
 }
+st_fakegit() { # FakeGit: $ST/fakegit/git fails when its arguments hold $ST_GIT_FAIL, and is the real git otherwise
+  mkdir -p "$ST/fakegit"
+  printf '#!/bin/bash\ncase " $* " in *" $ST_GIT_FAIL "*) echo "fakegit: refused" >&2; exit 128 ;; esac\nexec "%s" "$@"\n' \
+    "$(command -v git)" > "$ST/fakegit/git"
+  chmod +x "$ST/fakegit/git"
+}
 c_gitfail() { # suite-tiers/FR-011: git failing after the merge-base resolved is exit 2, never "nothing changed"
+  local call
   st_repo chg a b; st_git init -q && st_git add -A && st_git commit -qm init || return 1
-  st_edit tgt/b.sh 's/b/B/'; printf 'garbage' > "$ST/chg/.git/index"
-  st_run chg --changed HEAD; [ "$st_rc" = 2 ] && st_has "could not list the changes" && ! st_has "behaviour one" && st_clean
+  st_edit tests/smoke-a.sh '7s/1 = 1/2 = 2/'; st_fakegit
+  for call in --name-only ls-files -U0; do   # one failing call at a time, so each guard is proven on its own
+    ST_GIT_FAIL="$call" PATH="$ST/fakegit:$PATH" st_run chg --changed HEAD
+    [ "$st_rc" = 2 ] && st_has "could not list the changes" && ! st_has "behaviour one" && st_clean || return 1
+  done
 }
 c_cnf() { # suite-tiers/FR-019: the undefined-command FAIL, the cleanup and the exit code hold in every tier
   local f

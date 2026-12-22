@@ -1546,3 +1546,12 @@ more mutants (four tier-library: the mutation-only gate, an empty `--for` path, 
 rule; one docs: the header's registration forms). `--all`: behaviour 653 ok (= 787 − 173 + 39), 0 fail; mutants 973
 caught (= 926 + 38 tier-library + 9 docs), 0 survived, 0 not applied, 0 not run, 0 skipped, registered 973 of 973
 listed; `1626 passed, 0 failed`, exit 0.
+
+**After the second review round (2026-12-22):** on b8b4764, the two tiers run side by side: behaviour 658 ok, 0 fail;
+`--mutants` 981 caught, 0 survived, 0 not applied, 0 not run, registered 981 of 981 listed (926 + 46 tier-library + 9
+docs). The commit after it adds one behaviour line (the Lanes v3 section's own `ok`, `tests/smoke.sh`) and three
+mutants (each git-failure guard of `--changed` on its own): 659 = 787 − 173 + 45 behaviour lines, 984 listed. The six
+new behaviour lines are the self-test cases `c_splitfx`, `c_lateok`, `c_nofxfile`, `c_scope`, `c_gitfail` and that `ok`.
+
+**Not covered here — `dev` moved on:** parts merged to `dev` after this branch's base (HEF-40, HEF-75, HEF-82, HEF-84)
+hold mutants that are not registered; the merge must register each of them (the suite fails until it does, D16).
