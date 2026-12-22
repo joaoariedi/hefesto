@@ -117,7 +117,9 @@ o="$(cd "$am_w" && CLAUDE_CODE_SESSION_ID=sid-am-deploy-0001 bash "$REPO/hooks/l
   && { bad "--verified-head must be refused from a lane session — it is the launcher's own record (FR-004, NR-004)"; x_fail=1; }
 grep -qF "launcher" <<<"$o" || { bad "the lane refusal of --verified-head must name the launcher — got: $(head -c 200 <<<"$o")"; x_fail=1; }
 jq -e --arg h "$am_h1" '.pr.verified_head == $h' "$am_ld/HEF-1.json" >/dev/null 2>&1 || { bad "a refused --verified-head must leave the recorded one"; x_fail=1; }
-[ "$x_fail" -eq 0 ] && ok "record --verified-head: through .prs[-1], survives record --pr of the same PR, 40-hex only, refused in a worker and from a lane session (HEF-30 FR-004)"
+# confirm-verify FR-014 (D10): the head records which kind of verify passed it (smoke-automerge-vmode.sh, M14 included)
+. "$REPO/tests/smoke-automerge-vmode.sh"; am_vm_record_check
+[ "$x_fail" -eq 0 ] && ok "record --verified-head: through .prs[-1], survives record --pr of the same PR, 40-hex only, refused in a worker and from a lane session; it records verified_mode from the newest verify round (confirm), full with none (pre-feature), cleared by none; M14 caught (HEF-30 FR-004, confirm-verify/FR-014)"
 
 # --- FR-001, FR-002, FR-003: merge-by and merge-auto ------------------------------------------------------------------
 head_ "merge-auto: merge-by resolves auto only with a matching grant; merge-auto preview/grant/revoke/show (HEF-30 FR-001..FR-003)"
@@ -302,6 +304,7 @@ am_mc="$(jq -r .mergeCommit.oid "$am_t/pr.json")"
 jq -e --arg m "$am_mc" '.phase == "merged" and .blocked_on == null and .pr.merge_sha == $m and .pr.merged.via == "commit"
   and any(.events[]; .kind == "auto-merged" and (.note | contains("into dev"))) and all(.events[]; .kind != "auto-merge-skipped")' "$am_ld/HEF-12.json" >/dev/null 2>&1 \
   || { bad "a merged PR must be stamped, advanced to merged, with an auto-merged event and no human:merge ever (FR-006, SC-001) — got $(jq -c '{phase, blocked_on, pr, events}' "$am_ld/HEF-12.json" | head -c 500)"; x_fail=1; }
+am_vm_merged_check   # confirm-verify FR-014: the merged event says full (pre-feature head) or confirm (smoke-automerge-vmode.sh)
 am_entry HEF-13 19 feat13; am_pr 19 feat13 "$(am_sha feat13)"; touch "$am_t/refuse"
 am_case "GitHub refuses the merge (SC-008)" HEF-13 3 ci "gh pr merge refused" tried
 jq -e '.phase == "pr" and .pr.merge_sha == null' "$am_ld/HEF-13.json" >/dev/null 2>&1 || { bad "a refused merge must record nothing as merged (FR-008)"; x_fail=1; }
@@ -350,7 +353,7 @@ aml() { (cd "$am_w" && PATH="$am_cb:$PATH" CLAUDE_CONFIG_DIR="$am_t/ccfg" HEFEST
 git -C "$am_w" worktree add -q "$am_w/.claude/worktrees/HEF-16" feat16 2>/dev/null
 am_entry HEF-16 22 feat16 '.phase = "verify" | .verdicts = [] | .route = "fix" | del(.pr.verified_head) | del(.prs[0].verified_head)'
 jq --arg wt "$am_w/.claude/worktrees/HEF-16" '.worktree = $wt' "$am_ld/HEF-16.json" > "$am_t/e.json" && mv "$am_t/e.json" "$am_ld/HEF-16.json"
-printf '{"session_id":"v1","total_cost_usd":0,"structured_output":{"summary":"ok","verdicts":[%s]}}\n' \
+printf '{"session_id":"v1","total_cost_usd":0,"structured_output":{"summary":"ok","mode":"full","verdicts":[%s]}}\n' \
   '{"gate":"verify","verdict":"PASS"},{"gate":"review","verdict":"PASS"},{"gate":"quality","verdict":"PASS"},{"gate":"scan","verdict":"PASS"}' > "$am_t/result.json"
 o="$(aml verify HEF-16 2>&1)" || { bad "session-launch verify under auto must pass — got: $(tail -c 300 <<<"$o")"; x_fail=1; }
 jq -e --arg h "$(am_sha feat16)" '.phase == "pr" and .blocked_on == null and .pr.verified_head == $h' "$am_ld/HEF-16.json" >/dev/null 2>&1 \
@@ -477,7 +480,7 @@ git -C "$am_w" worktree add -q "$am_w/.claude/worktrees/HEF-23" feat10 2>/dev/nu
 # verified at the head by an EARLIER run (am_entry's default): a run that does not pass every gate must clear it
 am_entry HEF-23 29 feat10 '.phase = "verify" | .verdicts = [] | .route = "fix"'
 jq --arg wt "$am_w/.claude/worktrees/HEF-23" '.worktree = $wt' "$am_ld/HEF-23.json" > "$am_t/e.json" && mv "$am_t/e.json" "$am_ld/HEF-23.json"
-printf '{"session_id":"v2","total_cost_usd":0,"structured_output":{"summary":"ok","verdicts":[%s]}}\n' \
+printf '{"session_id":"v2","total_cost_usd":0,"structured_output":{"summary":"ok","mode":"full","verdicts":[%s]}}\n' \
   '{"gate":"verify","verdict":"PASS"},{"gate":"review","verdict":"PASS"},{"gate":"quality","verdict":"PASS"},{"gate":"scan","verdict":"SKIPPED","evidence":"no scanner"}' > "$am_t/result.json"
 o="$(aml verify HEF-23 2>&1)" || { bad "session-launch verify with a SKIPPED gate must pass — got: $(tail -c 300 <<<"$o")"; x_fail=1; }
 jq -e '.phase == "pr" and .pr.verified_head == null and .prs[-1].verified_head == null' "$am_ld/HEF-23.json" >/dev/null 2>&1 \
@@ -502,7 +505,7 @@ am_case "a session's PASS over a later FAIL" HEF-24 2 human:merge "head moved si
 git -C "$am_w" worktree add -q "$am_w/.claude/worktrees/HEF-25" feat13 2>/dev/null
 am_entry HEF-25 31 feat13 '.phase = "verify" | .verdicts = [] | .route = "fix"'
 jq --arg wt "$am_w/.claude/worktrees/HEF-25" '.worktree = $wt' "$am_ld/HEF-25.json" > "$am_t/e.json" && mv "$am_t/e.json" "$am_ld/HEF-25.json"
-printf '{"session_id":"v3","total_cost_usd":0,"structured_output":{"summary":"ok","verdicts":[%s]}}\n' \
+printf '{"session_id":"v3","total_cost_usd":0,"structured_output":{"summary":"ok","mode":"full","verdicts":[%s]}}\n' \
   '{"gate":"verify","verdict":"PASS"},{"gate":"review","verdict":"PASS"},{"gate":"quality","verdict":"PASS"},{"gate":"scan","verdict":"PASS"},{"gate":"scan","verdict":"SKIPPED"}' > "$am_t/result.json"
 rm -f "$am_t/refuse"; o="$(aml verify HEF-25 2>&1)" || { bad "session-launch verify with scan reported twice must pass — got: $(tail -c 300 <<<"$o")"; x_fail=1; }
 jq -e '.pr.verified_head == null' "$am_ld/HEF-25.json" >/dev/null 2>&1 \
@@ -516,7 +519,7 @@ am_case "a forged PASS over a gate the outcome reported last as SKIPPED" HEF-25 
 head_ "merge-auto: a lane_mode flipped around --prepare/--finish verify and back never merges on a worker grant (HEF-30 FR-004 FR-005 NR-004)"
 x_fail=0; am_cfg auto; am_grant >/dev/null
 am_pass4='{"gate":"verify","verdict":"PASS"},{"gate":"review","verdict":"PASS"},{"gate":"quality","verdict":"PASS"},{"gate":"scan","verdict":"PASS"}'
-printf '{"summary":"ok","verdicts":[%s]}\n' "$am_pass4" > "$am_t/out.json"
+printf '{"summary":"ok","mode":"full","verdicts":[%s]}\n' "$am_pass4" > "$am_t/out.json"
 am_mk() { # am_mk <id> <PR n> <branch> — at verify in its own worktree, no verdicts, no verified head
   git -C "$am_w" worktree add -q "$am_w/.claude/worktrees/$1" "$3" 2>/dev/null
   am_entry "$1" "$2" "$3" '.phase = "verify" | .verdicts = [] | .route = "fix" | del(.pr.verified_head) | del(.prs[0].verified_head)'
@@ -556,7 +559,7 @@ done; git -C "$am_w" checkout -q dev
 # worker run: a stand-in verifier that reports four PASS while a commit lands in its worktree
 am_mk HEF-29 35 feat18; cp "$am_cb/claude" "$am_t/claude.orig"
 printf '#!/bin/bash\ngit -C %q -c user.email=t@t -c user.name=t commit -q --allow-empty -m unreviewed\ncat %q/result.json\n' "$am_w/.claude/worktrees/HEF-29" "$am_t" > "$am_cb/claude"
-printf '{"session_id":"v4","total_cost_usd":0,"structured_output":{"summary":"ok","verdicts":[%s]}}\n' "$am_pass4" > "$am_t/result.json"
+printf '{"session_id":"v4","total_cost_usd":0,"structured_output":{"summary":"ok","mode":"full","verdicts":[%s]}}\n' "$am_pass4" > "$am_t/result.json"
 o="$(aml verify HEF-29 2>&1)" || { bad "session-launch verify with a commit during the run must still pass — got: $(tail -c 300 <<<"$o")"; x_fail=1; }
 cp "$am_t/claude.orig" "$am_cb/claude"
 jq -e '.phase == "pr" and .pr.verified_head == null' "$am_ld/HEF-29.json" >/dev/null 2>&1 \

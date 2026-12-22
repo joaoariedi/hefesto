@@ -73,7 +73,7 @@ ts_calls() { touch "$ts_t/claude.calls"; wc -l < "$ts_t/claude.calls" | tr -d ' 
 ts_tev() { jq -r '[.verdicts[] | select(.gate == "tests")][-1].evidence // ""' "$ts_ld/$1.json"; }   # the latest tests evidence
 ts_left() { local f; for f in "$XDG_CACHE_HOME"/hefesto/runs/*/"$1".*.child "$XDG_CACHE_HOME"/hefesto/runs/*/"$1".*.tests; do [ ! -e "$f" ] || echo "$f"; done; }   # per-run files left behind
 ts_waitf() { local i=0; while [ ! -e "$1" ] && [ "$i" -lt "$2" ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$1" ]; }   # <file> <tenths>
-jq -nc '{session_id: "ts", total_cost_usd: 0, structured_output: {summary: "VERIFIER", verdicts: [{gate: "verify", verdict: "PASS"}, {gate: "review", verdict: "PASS"}, {gate: "quality", verdict: "PASS"}, {gate: "scan", verdict: "PASS"}]}}' > "$ts_t/result.json"
+jq -nc '{session_id: "ts", total_cost_usd: 0, structured_output: {summary: "VERIFIER", mode: "full", verdicts: [{gate: "verify", verdict: "PASS"}, {gate: "review", verdict: "PASS"}, {gate: "quality", verdict: "PASS"}, {gate: "scan", verdict: "PASS"}]}}' > "$ts_t/result.json"
 ts_mkmut() { rm -rf "$ts_t/mut"; mkdir -p "$ts_t/mut"; local f; for f in "$REPO"/hooks/*; do ln -s "$f" "$ts_t/mut/$(basename "$f")"; done; TS_SL="$ts_t/mut/session-launch.sh"; }
 ts_mut() { # ts_mut <hook file> <sed script>: the scratch copy with that file mutated (0), or bad + 1
   ts_mkmut; rm -f "$ts_t/mut/$1"; sed "$2" "$REPO/hooks/$1" > "$ts_t/mut/$1"; chmod +x "$ts_t/mut/$1"
@@ -277,7 +277,7 @@ fi; ts_unmut
 x_fail=0
 ts_inh_case() { # ts_inh_case <id>: no tests step, a verifier that reports no verdict, launched with TESTS_ONLY=1 inherited
   ts_wt "$1"; ts_cfg '{}'; cp "$ts_t/result.json" "$ts_t/result.keep"
-  jq -nc '{session_id: "ts", total_cost_usd: 0, structured_output: {summary: "VERIFIER", verdicts: []}}' > "$ts_t/result.json"
+  jq -nc '{session_id: "ts", total_cost_usd: 0, structured_output: {summary: "VERIFIER", mode: "full", verdicts: []}}' > "$ts_t/result.json"
   (cd "$ts_w" && ts_env TESTS_ONLY=1 bash "${TS_SL:-$REPO/hooks/session-launch.sh}" verify "$1") >/dev/null 2>&1
   mv "$ts_t/result.keep" "$ts_t/result.json"
 }

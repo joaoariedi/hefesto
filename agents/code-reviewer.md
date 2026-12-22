@@ -112,7 +112,7 @@ likeliest one. Read the spec and the plan in the folder your brief names; read t
 - The recipe is a bash script run with the scratch copy of the worktree as its working directory (cwd-relative
   paths; stdin is `/dev/null`; no network beyond the sandbox's). It prints what shows the defect. It travels as one
   single-quoted argument, so it **never contains a `'`** (use double quotes). Never a line equal to
-  `HEF_REPRO_RECIPE_END` or `HEF_CRC_REPORT_END`, and never a line that starts with three backticks (it would close
+  `HEF_REPRO_RECIPE_END`, `HEF_CRC_REPORT_END` or `HEF_CRC_CONFIRM_END`, and never a line that starts with three backticks (it would close
   the block early; the check refuses it).
 - **`[BLOCKING]` only for a defect that breaks correctness, security or a stated requirement**; everything else is
   `[SUGGESTION]`.
@@ -143,7 +143,10 @@ You did not find anything this round. You receive at most 8 **blocking** candida
    - `UNREPRODUCED — <why no reproduction was possible>` (host state, git denied, a refusal; on exit 3:
      `UNREPRODUCED — the recipe wrote into the worktree: <paths>`). An `UNREPRODUCED` blocker still blocks.
 3. You may fix a recipe that fails for a reason unrelated to the defect (a typo, a wrong path) and run it again; say
-   so. Never edit a file, never add a finding, never write a verdict.
+   so and quote the recipe as run, whole — it replaces the finder's in the report. Never edit a file, never add a finding, never write a verdict.
+4. Quote review-repro.sh's **whole** output after its `exit:` line — never an excerpt you chose: a verify run records
+   it as the blocker's reproduction, in one normalised form (newlines as `⏎`, trailing whitespace trimmed, cut at 600
+   characters with `… (cut)`; the exit as its bare number), and the next confirm round compares its own run with it.
 
 When your brief says reproduction is unavailable in this round (the command's preflight was refused), run no recipe:
 give every candidate `UNREPRODUCED — reproduction unavailable: <the message your brief quotes>`.
@@ -175,6 +178,34 @@ Nothing else: no other heading, no line before the first lens but `Finders:`, in
 no code block that is not a finding's recipe. Under `## Open questions` no line carries a `[BLOCKING]` or
 `[SUGGESTION]` tag — findings live only in lens sections. A finder that returned nothing usable is `silent: <why>`. The verdict and the `BLOCKING <n>:` line are appended
 from the helper's output, never written by an agent.
+
+## Confirm round report
+
+`/hefesto:hef.review --confirm` (a verify run after a rework) spawns a **confirm verifier** — it re-runs each handed
+reproduction's recipe exactly once, in the Verifier role's call shape, and gives each one line
+`C<n> <recipe_sha>: FIXED|STILL_REPRODUCES — exit: <n> — <output>` (`STILL_REPRODUCES` when the recorded defect still
+shows; the output the run's whole output after `exit:`, on ONE line in the normalised form above, never a fenced
+block; a run that printed nothing after `exit:` is written `(no output)`) — and a **changed-lines finder** (the Finder role, all four lenses, only the hunks of the changed files) that
+writes one `reviewed: <file>` line per changed file. The command merges them and writes, in order (the helper
+`code-review-check --confirm` rejects anything else):
+```
+Finders: changed-lines (<tier>) · confirm verifier (<tier>)
+## Confirmations
+C1 <recipe_sha>: FIXED — exit: 0 — <output, ONE line: newlines shown as ⏎, cut at 600; never a fenced block>
+C2 <recipe_sha>: STILL_REPRODUCES — exit: 1 — …
+(or the single line `none — no reproduction handed`)
+## Reviewed
+reviewed: hooks/a.sh
+reviewed: tests/b.sh
+## Lens: all four (changed lines)
+<finding lines and `none` lines exactly as the exhaustive report's lens sections>
+## Open questions
+```
+One `C<n>` line per handed `recipe_sha`, none for a sha not handed; with reproduction unavailable each line is
+`C<n> <recipe_sha>: UNCONFIRMED — exit: - — reproduction unavailable: <why>`. Only a line that starts `reviewed: `
+under `## Reviewed` counts — a `reviewed:` inside a confirmation's output or a recipe reviews nothing. The lens
+section follows the exhaustive report's rules (findings with their recipe blocks, verified the same way, or one
+`none — checked:` line). No verdict and no `BLOCKING` line: the helper computes them.
 
 ## Review Output Format
 

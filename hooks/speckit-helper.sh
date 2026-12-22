@@ -514,7 +514,7 @@ case "$1" in
   code-review-check)   # HEF-58: check the exhaustive round's merged report and decide its verdict (FR-010)
     # shellcheck source=hooks/code-review-lib.sh
     . "$(dirname "$SELF")/code-review-lib.sh" || die "speckit-helper: cannot source $(dirname "$SELF")/code-review-lib.sh"
-    crc_check; exit $?
+    if [ "${2:-}" = --confirm ]; then shift 2; crc_confirm_main "$@"; else crc_check; fi; exit $?   # HEF-76 FR-009
     ;;
   review-route)   # HEF-58: exhaustive round or the single reviewer, from the ledger entry or the spec folder (FR-021)
     shift

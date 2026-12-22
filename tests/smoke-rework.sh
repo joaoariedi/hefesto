@@ -81,8 +81,10 @@ rw_snap() { cksum < "$rw_ld/$1.json" > "$rw_t/snap.ck"; ls -a "$rw_ld" > "$rw_t/
 rw_same() { [ "$(cksum < "$rw_ld/$1.json")" = "$(cat "$rw_t/snap.ck")" ] && [ "$(ls -a "$rw_ld")" = "$(cat "$rw_t/snap.ls")" ]; }   # entry AND folder
 rw_calls() { touch "$rw_t/claude.log"; wc -l < "$rw_t/claude.log" | tr -d ' '; }
 rw_res() { jq -nc --argjson so "$1" '{session_id: "rw", total_cost_usd: 0, structured_output: $so}' > "$rw_t/result.json"; }
-rw_vres() { # rw_vres <review verdict> [evidence] → a verifier's outcome: review as given, verify/quality/scan PASS
-  rw_res "$(jq -nc --arg v "$1" --arg e "${2:-}" '{summary: "VERIFIER-SUMMARY", verdicts: [{gate: "verify", verdict: "PASS"}, {gate: "review", verdict: $v, evidence: $e}, {gate: "quality", verdict: "PASS"}, {gate: "scan", verdict: "PASS"}]}')"
+rw_vres() { # rw_vres <review verdict> [evidence] → a verifier's outcome: review as given, verify/quality/scan PASS; mode full
+  # (confirm-verify FR-001: required), and a review FAIL carries its blocker's reproduction (the fixtures are route full)
+  rw_res "$(jq -nc --arg v "$1" --arg e "${2:-}" '{summary: "VERIFIER-SUMMARY", mode: "full", verdicts: [{gate: "verify", verdict: "PASS"}, {gate: "review", verdict: $v, evidence: $e}, {gate: "quality", verdict: "PASS"}, {gate: "scan", verdict: "PASS"}]}
+    + (if $v == "FAIL" then {findings: [{id: "F1", where: "a.sh:12", recipe: "bash t.sh rw-one", exit: "1", output: "RW-REPRO-OUT"}], findings_total: 1} else {} end)')"
 }
 rw_ires() { rw_res "$(jq -nc --arg o "$1" --argjson u "$2" '{summary: "fixed", route: "fix", outcome: $o, pr_url: $u, blocked_on: null, spec_dir: null}')"; }   # an implement outcome
 rw_mkmut() { rm -rf "$rw_t/mut"; mkdir -p "$rw_t/mut"; local f; for f in "$REPO"/hooks/*; do ln -s "$f" "$rw_t/mut/$(basename "$f")"; done
@@ -110,13 +112,22 @@ rw_b="$rw_ld/RW-1.rework-1.md"
   && grep -qF "Pull request: $rw_url" "$rw_b" && grep -qF "Head the verifier saw: $rw_h1" "$rw_b" && grep -qF '### review — FAIL (verifier session verify-RW-1)' "$rw_b" \
   && grep -qF REVIEW-FINDING-1 "$rw_b" && grep -qF VERIFIER-SUMMARY "$rw_b" && [ ! -e "$rw_ld/RW-1.verify-summary.md" ]; } \
   || { bad "the brief <id>.rework-1.md: hashed in the row, round, PR URL, head, the FAIL gate with its evidence, the verifier's summary; the summary file removed (verify-fix-loop/FR-004) — got: $(head -c 400 "$rw_b" 2>&1)"; x_fail=1; }
+# confirm-verify FR-012: the launcher stored the review FAIL's reproduction, and the brief shows it as data
+{ rw_j RW-1 'any(.verdicts[]; .gate == "review" and .verdict == "FAIL" and .findings == [{id: "F1", where: "a.sh:12", recipe: "bash t.sh rw-one", exit: "1", output: "RW-REPRO-OUT"}] and .findings_total == 1)' \
+  && grep -qF '#### F1 at a.sh:12' "$rw_b" && grep -qF 'bash t.sh rw-one' "$rw_b" && grep -qF 'RW-REPRO-OUT' "$rw_b"; } \
+  || { bad "the review FAIL's findings stored on its verdict row and shown in the brief: id, where, recipe, recorded output (confirm-verify/FR-001 confirm-verify/FR-012) — got: $(jq -c '[.verdicts[] | select(.gate == "review")]' "$rw_ld/RW-1.json" | head -c 300)"; x_fail=1; }
 rw_ires pr "\"$rw_url\""; rw_o="$(rw_sl implement RW-1 2>&1)" || { bad "the rework run reporting pr must pass — got: $(tail -c 400 <<<"$rw_o")"; x_fail=1; }
 rw_j RW-1 --arg u "$rw_url" '.phase == "verify" and .route == "full" and .reworks[0].consumed == true and .pr.url == $u and .blocked_on == null' \
   || { bad "the rework run's pr on the same URL → verify, the row consumed, the entry's route kept (verify-fix-loop/FR-008 verify-fix-loop/FR-010) — got: $(jq -c '{phase, route, reworks, pr}' "$rw_ld/RW-1.json" | head -c 400)"; x_fail=1; }
 for rw_k in 'This is a REWORK' 'rework-brief-begin RW-1' REVIEW-FINDING-1 "git push origin HEAD:b-RW-1" "pr_url $rw_url" '"question":{"type":["string","null"],"maxLength":8000}'; do
   grep -qF -- "$rw_k" "$rw_t/claude.log" || { bad "the rework run's prompt/schema must carry '$rw_k' (verify-fix-loop/FR-008 verify-fix-loop/FR-009)"; x_fail=1; }
 done
-rw_vres PASS APPROVE; rw_sl verify RW-1 >/dev/null 2>&1 && rw_j RW-1 '.phase == "pr" and .blocked_on.kind == "human:merge" and (.reworks | length) == 1' \
+# confirm-verify: the verify after the rework is a confirm round — the verifier re-ran F1's recipe (FIXED) and reviewed
+# the files changed since the reviewed head (none here)
+rw_cres() { rw_res "$(jq -nc --arg s "$(printf '%s' 'bash t.sh rw-one' | sha256sum | cut -c1-64)" '{summary: "VERIFIER-SUMMARY", mode: "confirm",
+  verdicts: [{gate: "verify", verdict: "PASS"}, {gate: "review", verdict: "PASS", evidence: "APPROVE"}, {gate: "quality", verdict: "PASS"}, {gate: "scan", verdict: "PASS"}],
+  confirmations: [{recipe_sha: $s, status: "FIXED", exit: "0", output: "ok"}], reviewed: []}')"; }
+rw_cres; rw_sl verify RW-1 >/dev/null 2>&1 && rw_j RW-1 '.phase == "pr" and .blocked_on.kind == "human:merge" and (.reworks | length) == 1' \
   || { bad "the verifier's all-PASS after the rework → pr + human:merge (SC-001) — got: $(jq -c '{phase, blocked_on}' "$rw_ld/RW-1.json")"; x_fail=1; }
 # mutations: the FAIL routed to today's verdict block; the row never consumed on pr; another PR's URL accepted; the route lost
 rw_moved() { rw_entry "$1" "${2:-.}"; rwl rework "$1" >/dev/null 2>&1 || { bad "fixture: rework $1 must move it — $(rwl rework "$1" 2>&1 | tail -c 300)"; x_fail=1; }; }
@@ -167,6 +178,14 @@ rw_bmut ledger-rework.sh 's/| (if .answers then .answers |= map(.consumed = true
 rw_bmut ledger-rework.sh 's/((.reworks \/\/ \[\]) | map(.consumed = true))/(.reworks \/\/ [])/' "the earlier rows' consumption dropped, yet row 1 was consumed" '.reworks[0].consumed == true'
 rw_bmut ledger-rework.sh 's/select((.at \/\/ "") >= \$t)/select(true)/' "the current-round filter dropped, yet the last round's FAIL stayed out" '!OLD-QUALITY'
 rw_bmut ledger-rework.sh '/^  rework_brief "\$1"/s#sed .s/<!--/<!-.*/g.#cat#' "the brief's <!-- rewrite dropped, yet no <!-- reached it" '!<!--'
+# confirm-verify FR-012 (T018): this round's review FAIL brings its reproductions — whole items within 48 KB, then one
+# line per remaining item and the cut line (12 recipes of 6 000 characters: ≈ 72 KB, past the budget)
+rw_entry RW-K '.verdicts = [{gate: "review", verdict: "FAIL", by: "verify-RW-K", at: "2026-11-10T00:00:06Z", evidence: "EV-K", findings_total: 12,
+  findings: [range(12) | {id: "F\(. + 1)", where: "k\(. + 1).sh:1", recipe: ("k" * 6000), exit: "1", output: "OUT-K\(. + 1)"}]}]'
+rwl rework RW-K >/dev/null 2>&1; rw_bk="$rw_ld/RW-K.rework-1.md"
+{ grep -qF '#### F1 at k1.sh:1' "$rw_bk" && grep -qF OUT-K1 "$rw_bk" && grep -qF -- '- F12 at k12.sh:1' "$rw_bk" && ! grep -qF '#### F12 at' "$rw_bk" \
+  && grep -qE '^… \+[0-9]+ more \(recipes in the ledger\)$' "$rw_bk" && [ "$(wc -c < "$rw_bk" | tr -d ' ')" -le 52000 ]; } \
+  || { bad "the brief's reproduction block: whole items up to 48 KB, then '- F<n> at <where>' and the cut line (confirm-verify/FR-012) — got: $(wc -c < "$rw_bk" 2>&1)"; x_fail=1; }
 [ "$x_fail" -eq 0 ] && ok "the move counts the round since the last reopen, ignores a stale forward row, resets attempts, consumes every earlier answer and row, records --head and the brief's hash; the brief holds this round's latest FAILs only, the summary, every <!-- rewritten; 8 mutations caught (verify-fix-loop/FR-002 verify-fix-loop/FR-004 verify-fix-loop/FR-013 verify-fix-loop/FR-013a verify-fix-loop/FR-016)"
 
 # --- FR-003: every refusal exits non-zero, names what it saw, changes nothing — and is the guard that refused ---------
@@ -298,13 +317,13 @@ head_ "Verify-fix loop: in a lane, verify --finish FAIL reworks, implement --pre
 x_fail=0; rw_cfg '{"lane_mode": "interactive"}'
 rw_h2="$(rw_wt RW-2)"; rw_entry RW-2 '.verdicts = []'
 rw_sl verify RW-2 --prepare --lane repo-builder >/dev/null 2>&1 || { bad "fixture: verify RW-2 --prepare — $(rw_sl verify RW-2 --prepare --lane repo-builder 2>&1 | tail -c 300)"; x_fail=1; }
-printf '%s\n' '{"summary":"LANE-SUMMARY","verdicts":[{"gate":"review","verdict":"FAIL","evidence":"LANE-FINDING"},{"gate":"quality","verdict":"PASS"}]}' > "$rw_t/ov.json"
+printf '%s\n' '{"summary":"LANE-SUMMARY","mode":"full","verdicts":[{"gate":"review","verdict":"FAIL","evidence":"LANE-FINDING"},{"gate":"quality","verdict":"PASS"}],"findings":[{"id":"F1","where":"l.sh:2","recipe":"bash t.sh lane","exit":"1","output":"LANE-REPRO"}],"findings_total":1}' > "$rw_t/ov.json"
 rw_o="$(rw_sl verify RW-2 --finish --lane repo-builder --outcome-file "$rw_t/ov.json" 2>&1)" || { bad "verify --finish with a FAIL must pass — got: $(tail -c 300 <<<"$rw_o")"; x_fail=1; }
 grep -qF 'finished: RW-2 verify → phase implement, blocked_on none' <<<"$rw_o" && rw_j RW-2 --arg h "$rw_h2" '.phase == "implement" and .owner == null and .reworks[0].head_sha == $h
   and any(.verdicts[]; .gate == "review" and .verdict == "FAIL" and .by == "repo-builder:code-reviewer")' \
   || { bad "a lane's verify --finish FAIL reworks under the launcher gate, the head from the prepare record (verify-fix-loop/FR-001 verify-fix-loop/FR-013a) — got: $(tail -c 300 <<<"$rw_o")"; x_fail=1; }
 rw_sl implement RW-2 --prepare --lane repo-builder >/dev/null 2>&1 || { bad "implement RW-2 --prepare on the reworked entry must pass"; x_fail=1; }
-for rw_k in 'This is a REWORK' 'rework-brief-begin RW-2' LANE-FINDING LANE-SUMMARY '"question":{"type":["string","null"],"maxLength":8000}'; do
+for rw_k in 'This is a REWORK' 'rework-brief-begin RW-2' LANE-FINDING LANE-SUMMARY '#### F1 at l.sh:2' LANE-REPRO '"question":{"type":["string","null"],"maxLength":8000}'; do
   grep -qF -- "$rw_k" "$rw_ld/RW-2.prompt.md" 2>/dev/null || { bad "the lane's rework prompt/schema must carry '$rw_k' (verify-fix-loop/FR-008 verify-fix-loop/FR-009)"; x_fail=1; }
 done
 jq -nc --arg u "$rw_url" '{summary: "fixed", route: "fix", outcome: "pr", pr_url: $u, blocked_on: null, spec_dir: null}' > "$rw_t/oi.json"

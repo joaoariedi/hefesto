@@ -44,7 +44,7 @@ printf '{"session_id":"dr","total_cost_usd":0,"structured_output":%s}\n' "\$so"
 EOF
 chmod +x "$dr_t/bin/gh" "$dr_t/bin/claude"
 dr_ld="$(sld "$dr_w")"; mkdir -p "$dr_ld"
-dr_vso() { jq -nc --arg v "$1" '{summary: "VERIFIER", verdicts: [{gate: "verify", verdict: "PASS"}, {gate: "review", verdict: $v, evidence: "EV"}, {gate: "quality", verdict: "PASS"}, {gate: "scan", verdict: "PASS"}]}'; }
+dr_vso() { jq -nc --arg v "$1" '{summary: "VERIFIER", mode: "full", verdicts: [{gate: "verify", verdict: "PASS"}, {gate: "review", verdict: $v, evidence: "EV"}, {gate: "quality", verdict: "PASS"}, {gate: "scan", verdict: "PASS"}]}'; }
 jq -nc --arg u "$dr_url" '{summary: "built", route: "fix", outcome: "pr", pr_url: $u, blocked_on: null, spec_dir: null}' > "$dr_t/def.impl"
 dr_vso PASS > "$dr_t/def.verify"
 jq -nc '{summary: "PLAN-QUESTION", outcome: "blocked", blocked_on: "human:clarify", spec_dir: null}' > "$dr_t/def.plan"

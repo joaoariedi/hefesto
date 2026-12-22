@@ -187,7 +187,7 @@ amx_grant >/dev/null || { bad "the grant restored after T5 must pass"; x_fail=1;
 head_ "merge-auto-per-repo: session-launch verify on an external board blocks human:merge for a person repo only (HEF-65 FR-006)"
 x_fail=0
 # merge-auto-per-repo/FR-006 (T6)
-printf '{"session_id":"x1","total_cost_usd":0,"structured_output":{"summary":"ok","verdicts":[%s]}}\n' \
+printf '{"session_id":"x1","total_cost_usd":0,"structured_output":{"summary":"ok","mode":"full","verdicts":[%s]}}\n' \
   '{"gate":"verify","verdict":"PASS"},{"gate":"review","verdict":"PASS"},{"gate":"quality","verdict":"PASS"},{"gate":"scan","verdict":"PASS"}' > "$am_t/result.json"
 amx_vmk() { # amx_vmk <id> <n> <branch> <repo> — at verify in its own worktree of <repo>, no verdicts
   git -C "$amx_x/$4" worktree add -q "$amx_x/$4/.claude/worktrees/$1" "$3" 2>/dev/null

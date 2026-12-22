@@ -471,7 +471,7 @@ fw_o="$(fw_sl implement HEF-20 2>&1)" || { bad "the merge-forward implement run 
 fw_j HEF-20 '.phase == "verify" and .route == "full" and all(.forwards[]; .consumed == true) and .pr.number == 7' \
   || { bad "outcome pr: phase verify, the entry's route kept, the brief consumed (merge-forward/FR-010 FR-010a) — got: $(jq -c '{phase, route, forwards, pr}' "$fw_ld/HEF-20.json" | head -c 400)"; x_fail=1; }
 grep -qF 'This is a MERGE FORWARD' "$fw_t/claude.log" || { bad "the run must have been given the merge-forward prompt"; x_fail=1; }
-fw_res '{"summary":"ok","verdicts":[{"gate":"verify","verdict":"PASS"},{"gate":"review","verdict":"PASS","evidence":"APPROVE"},{"gate":"quality","verdict":"PASS"},{"gate":"scan","verdict":"PASS"}]}'
+fw_res '{"summary":"ok","mode":"full","verdicts":[{"gate":"verify","verdict":"PASS"},{"gate":"review","verdict":"PASS","evidence":"APPROVE"},{"gate":"quality","verdict":"PASS"},{"gate":"scan","verdict":"PASS"}]}'
 fw_sl verify HEF-20 >/dev/null 2>&1 && fw_j HEF-20 '.phase == "pr" and .blocked_on.kind == "human:merge"' \
   || { bad "after the merge forward the verifier's pass reaches pr + human:merge (merge-forward/FR-011 SC-001) — got: $(jq -c '{phase, blocked_on}' "$fw_ld/HEF-20.json")"; x_fail=1; }
 # the answers given to a merge-forward question are consumed with the brief on pr

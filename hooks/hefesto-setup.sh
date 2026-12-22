@@ -170,6 +170,7 @@ for _s in "${LEDGER_DELEGABLE[@]}"; do LEDGER_SIGN_FLAG+=("$_s --reviewed-by-hum
 LEDGER_ALLOW=(board list next show metrics register publish escalate questions request actions action "op new" direct
   directives directive note lanes deployed record advance handoff block release unblock verdict init where branches spec-roots
   merge-by    # read-only (HEF-30)
+  verify-mode # read-only: the next verify's mode and reason (confirm-verify FR-004, HEF-76)
   reap        # releases dead launchers' claims only, refused inside a worker (single-lane-driver FR-003)
   forward     # mechanical routing, git decides (merge-forward D3); its --past-cap form is a signature above
   "${LEDGER_DELEGABLE[@]}" "autonomy classify")   # HEF-61: the ledger's decider gate is the gate; classify only reads

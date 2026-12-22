@@ -39,6 +39,28 @@ it is what caught the hand-bumped era:
 
 ### Added
 
+- **Confirm verify after a rework (HEF-76).** The first verify of an item is still the full exhaustive review; the
+  verify after a rework is now a **confirm** round. It re-runs every blocker reproduction recorded since the last full
+  round, expects each to stop reproducing, and reviews only the files changed since the last completed review
+  (`/hefesto:hef.review --confirm`, decided by `code-review-check --confirm`). The tier-1 suite, `/hefesto:hef.verify`,
+  `/hefesto:hef.quality` and `/hefesto:hef.scan` run as before. A full review still runs for an `incident` or
+  `vulnerability` item, a `fix`-route item, a ruling, a scan FAIL or high/critical finding, a person's
+  `ledger.sh rework <id> --full --by <name>`, or `orchestrate.verify_mode: full`. The launcher decides the mode, and the
+  launch line names the reason.
+- On a `light`/`full`-route item a review FAIL must record each blocker's reproduction (recipe, `exit:` line, output):
+  `ledger.sh verdict --findings`, the launcher's alone. A FAIL without one is refused and the entry blocks on `verdict`,
+  naming the blockers. The rework brief shows each recipe and its recorded output. Only the launcher's own verdict
+  rows decide the mode, so a session's `verdict … PASS` clears no full reason. More than 32 reproductions, or a changed
+  path over 150 characters or holding a newline, make the round full from the start. So do working files that are not
+  those of the head commit: an uncommitted or untracked change, a file kept through a filter (git-lfs) or a populated
+  submodule — a project using either of the last two keeps full rounds.
+- The launcher re-checks a confirm outcome itself and fails the review if:
+  - a reproduction has no confirmation;
+  - its output is unchanged;
+  - a changed file is missing from `reviewed[]`;
+  - the reported mode is not the launched one.
+- The merge form, `ledger.sh show` and the auto-merge `merged` event say which verify passed the head:
+  `verified: full review` or `verified: confirm (…)`.
 - **`next` follows the board's priorities and the person's order (HEF-40).** `ledger.sh next --stage plan|build`
   hands out the ids the person pinned first (`ledger.sh prioritize <id> [--first] --reviewed-by-human --by <name>`,
   person-only, recorded in `<ledger>/next-up/list.json`), then by priority (a `priority: P<d>` body line, or a

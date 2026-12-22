@@ -32,13 +32,15 @@ usage: ledger.sh <subcommand> …
   init <id> --kind <tasks-repo|github-project> --ref <ref> [--url <u>] [--body-file <f>] [--item-kind feature|incident|vulnerability] [--repo <name>] [--intake-file <f>] [--steer-file <f>]   (--repo: required on an external board; --intake-file: born blocked human:intake; --steer-file: born with its priority, board_pos, lane_affinity)
   claim <id> --session <name> --role <role> [--pid <launcher pid>]   exclusive; implement attempts > 2, plan or verify attempts > 3 → stall (a person's clear starts the count again); releases claims whose lease (<id>.lease, renewed by the launcher) is over 5 min old
   advance <id> <phase>                                  forward-only along the phase enum
-  verdict <id> --gate <g> --verdict <PASS|FAIL|SKIPPED> --by <session> [--evidence <text>]
+  verdict <id> --gate <g> --verdict <PASS|FAIL|SKIPPED> --by <session> [--evidence <text>] [--severity none|low|medium|high|critical]
+    [--findings <file> [--findings-total <n>] | --findings-refused]   a light/full-route review FAIL: its blockers' reproductions, a JSON array of {id, where, recipe, exit, output} ≤ 12 ([] for none); --findings* and --findings-refused: the launcher's; --severity: scan only
   block <id> --kind <kind> [--question <path>] [--cause push-refused|host-denied|credential-helper-missing [--host <h>]]   (--cause/--host: stall only; the reason is rendered from the plugin's fix table)
   unblock <id> [--reviewed-by-human --by <name>] [--merge-sha <sha> <decider>]   human:* kinds need artifact evidence (intake and plan-approval: a person's name; merge: the branch, or the PR's merge commit once the branch is deleted)
     <decider> (HEF-61) is exactly one of: --reviewed-by-human --by <name> [--decision-kind <1-4|name>] (the person, a dialog) or --by orchestrator (delegated: classified, under the autonomy grant)
   run <id> --role <role> --exit <n> --usd <x> [--session-id <s>]   records the run, releases owner
   record <id> [--worktree w] [--branch b] [--route r] [--pr url] [--spec-dir d] [--body-file f] [--item-kind k [--reviewed-by-human --by <name>]] [--rfc <decider>] [--body-from-board] [--spec-root <app|.>]   (--spec-root: the owning app, or . for the top, until spec_dir is recorded; --body-file / --body-from-board re-hash the item, person-only; --rfc pins its RFC; one person form signs --rfc --item-kind)
   record <id> --repo <name> --reviewed-by-human --by <name> [--decision-kind k]   external board: re-file the entry under another board repo, alone and person-only; clears its verified head and withdraws its open merge actions
+  record <id> --verify-mode confirm|full --reason <text> [--base <sha>] | --reviewed-head <sha>   the verify launcher's own: a verify_rounds[] row after its claim; the head a round's review covered
   register <id> --ref <column>#<id> | register --board   route, detect the kind and init in one call; an existing entry's steering (priority, position, owner lane) follows the board, nothing else; --board: the todo/doing/backlog columns in one call (exit 4 = one or more refused)
   prioritize <id> [--first] --reviewed-by-human --by <name> [--decision-kind 2]   the person pins the id into the next-up list (end, or front with --first)
   questions <id>                                        the planner's or builder's open questions (a human:* block but human:merge), delimited as data
@@ -59,7 +61,9 @@ usage: ledger.sh <subcommand> …
   drop <id> --reason-file <f> | fold <id> --into <id2> --reason-file <f> | supersede <id> --with <id2> --reason-file <f>, each with --reviewed-by-human --by <name> [--decision-kind k]   a terminal phase (person-only)
   reopen <id> --reason-file <f> --reviewed-by-human --by <name> [--decision-kind k]   a merged item back to implement for a follow-up PR (person-only)
   forward <id> --verdict conflict|behind [--past-cap --by <name>]   a pr entry whose PR is behind or conflicting back to implement, with a merge-forward brief (--past-cap: person-only)
-  rework <id> [--summary-file <f>] [--head <sha>] [--past-cap --by <name>]   a verify entry whose latest verdicts FAIL back to implement with a rework brief, or at orchestrate.verify_rounds one verdict block (the plain form: the verify launcher's; --past-cap: person-only)
+  rework <id> [--summary-file <f>] [--head <sha>] [--past-cap [--full] --by <name>]   a verify entry whose latest verdicts FAIL back to implement with a rework brief, or at orchestrate.verify_rounds one verdict block (the plain form: the verify launcher's; --past-cap: person-only)
+  rework <id> --full --by <name>                        a person marks the open rework row full: the next verify is a full review, not a confirm round (never a worker's or a lane's)
+  verify-mode <id>                                      read-only: confirm <base sha> (a candidate the launcher checks in the worktree) or full <reason> — the first FR-004 reason, orchestrate.verify_mode (confirm|full) first
   deployed <id> --env <env> --commit <sha>              record that the commit is in that environment; the final env releases a merged item
   handoff <id> --pr <url> [--branch <b>]                a hand-run item into the release queue (run, record, pr, human:merge)
   publish <id>                                          mirror the entry's state to the board (opt-in: orchestrate.publish; external board: + publish_commit commits it)
@@ -142,6 +146,11 @@ else die "ledger: EVAL_GH_BIN=$EVAL_GH_BIN is set but $HERE/lane-lib.sh is missi
 [ -f "$HERE/ledger-rework.sh" ] || die "ledger: $HERE/ledger-rework.sh not found — the plugin install is incomplete (reinstall it)"
 # shellcheck source=hooks/ledger-rework.sh
 . "$HERE/ledger-rework.sh"
+# confirm-verify (HEF-76): verify-mode, verdict --findings*/--severity, record --verify-mode/--reviewed-head; after
+# ledger-rework.sh, whose rework-pairs.sh holds the jq it builds on (REWORK_PAIRS_JQ, VERIFY_RULED_JQ)
+[ -f "$HERE/ledger-verify-mode.sh" ] || die "ledger: $HERE/ledger-verify-mode.sh not found — the plugin install is incomplete (reinstall it)"
+# shellcheck source=hooks/ledger-verify-mode.sh
+. "$HERE/ledger-verify-mode.sh"
 # the hand-out order, the lane filter, the steering refresh and prioritize (next-priority, HEF-40)
 [ -f "$HERE/ledger-priority.sh" ] || die "ledger: $HERE/ledger-priority.sh not found — the plugin install is incomplete (reinstall it)"
 # shellcheck source=hooks/ledger-priority.sh
@@ -463,7 +472,7 @@ caller_gate "$@"
 launcher_gate "$@"
 DIR=$(ledger_dir) || exit 1
 ledger_settle "$DIR" "$(jq -r '.git_common // empty' <<<"$BCTX")" || exit 1
-case "$SUB" in dir|show|where|list|next|metrics|questions|lanes|actions|directives|park|merge-by|-h|--help) ;; *) ledger_mkdir ;; esac
+case "$SUB" in dir|show|where|list|next|metrics|questions|lanes|actions|directives|park|merge-by|verify-mode|-h|--help) ;; *) ledger_mkdir ;; esac
 
 case "$SUB" in
   dir) echo "$DIR" ;;
@@ -624,9 +633,10 @@ case "$SUB" in
     jq --arg p "$TO" '.phase = $p' <<<"$E" | owner_release_on "$TO" | write_entry "$ID" || exit 1; lease_drop_unowned "$ID"; echo "$ID $CUR → $TO" ;;
 
   verdict)
-    ID="${1:-}"; [ -n "$ID" ] || usage; shift; GATE=""; V=""; BY=""; EV=""
+    ID="${1:-}"; [ -n "$ID" ] || usage; shift; GATE=""; V=""; BY=""; EV=""; FF=""; FREF=0; FT=""; SEV=""
     while [ $# -gt 0 ]; do case "$1" in
       --gate) GATE="${2:-}"; shift ;; --verdict) V="${2:-}"; shift ;; --by) BY="${2:-}"; shift ;; --evidence) EV="${2:-}"; shift ;;
+      --findings) FF="${2:-}"; shift ;; --findings-refused) FREF=1 ;; --findings-total) FT="${2:-}"; shift ;; --severity) SEV="${2:-}"; shift ;;   # confirm-verify (HEF-76)
       *) usage ;; esac; shift; done
     in_list "$GATE" "$GATES" || die "ledger verdict $ID: --gate must be one of: $GATES (got '${GATE:-<none>}')"
     in_list "$V" "PASS FAIL SKIPPED" || die "ledger verdict $ID: --verdict must be PASS, FAIL or SKIPPED (got '${V:-<none>}')"
@@ -640,8 +650,11 @@ case "$SUB" in
     fi
     # HEF-30 (code review 2026-11-13): a non-PASS verdict drops the verified head, so a later PASS any session writes
     # over it never re-arms automerge — only the launcher's next all-PASS verify run records a head again
-    jq --arg g "$GATE" --arg v "$V" --arg b "$BY" --arg e "$EV" \
-      '.verdicts += [{gate: $g, verdict: $v, by: $b, at: (now | todate), evidence: (if $e == "" then null else $e end)}] | if $v == "PASS" then . else '"$(am_vh_clear_jq)"' end' <<<"$E" | write_entry "$ID" || exit 1
+    # confirm-verify FR-002/D9 (ledger-verify-mode.sh): every findings refusal before the write; the file is read with
+    # --slurpfile, never --argjson (the 128 KB argument ceiling)
+    vm_severity_ok "$ID" "$GATE" "$SEV"; FP=$(findings_read "$ID" "$E" "$GATE" "$V" "$FF" "$FREF" "$FT") || exit 1
+    jq --arg g "$GATE" --arg v "$V" --arg b "$BY" --arg e "$EV" --slurpfile f "${FP:-/dev/null}" --arg fp "$FP" --arg ft "$FT" --arg s "$SEV" --arg via "$(vm_via)" \
+      '.verdicts += [{gate: $g, verdict: $v, by: $b, at: (now | todate), evidence: (if $e == "" then null else $e end)} + '"$VM_VERDICT_EXTRA_JQ"'] | if $v == "PASS" then . else '"$(am_vh_clear_jq)"' end' <<<"$E" | write_entry "$ID" || exit 1
     echo "$ID $GATE $V by $BY" ;;
 
   block)
@@ -798,6 +811,8 @@ case "$SUB" in
         E=$(jq 'if .forwards then .forwards |= map(.consumed = true) else . end' <<<"$E") || die "ledger record $ID: cannot mark the forwards consumed" ;;
       --rework-consumed) rework_consumed_set ;;   # the implement launcher's, on a rework run's pr: rulings stamped, row closed (HEF-57 FR-010); ledger-rework.sh
       --rework-asked) rework_asked_add "${2:-}"; shift ;;   # the launcher's, after it blocks an open rework row (HEF-57 FR-010); ledger-rework.sh
+      --verify-mode|--reason|--base) vm_round_arg "$1" "${2:-}"; shift ;;   # the verify launcher's, after its claim (HEF-76 FR-005); ledger-verify-mode.sh
+      --reviewed-head) vm_reviewed_head_set "${2:-}"; shift ;;   # the verify launcher's, when the round's review stood (HEF-76 D7); ledger-verify-mode.sh
       --rfc) RFC=1 ;;
       --repo) HAVE_REPO=1; case "${2:-}" in --*) RREPO="" ;; *) RREPO="${2:-}"; [ $# -lt 2 ] || shift ;; esac ;;   # HEF-66: a person's re-file, handed off below before record_decider; an option is never its value (the empty-name refusal names it)
       --rfc-snapshot) am_is_launcher || die "ledger record $ID: --rfc-snapshot is the launcher's own record — only session-launch.sh writes it (HEFESTO_LAUNCHER=1, no session id); re-pin with --rfc and a decider form"   # HEF-61: its ask is gone
@@ -806,6 +821,7 @@ case "$SUB" in
     # HEF-66: the re-file re-reads the entry under the lock and refuses every other option, so E's edits are dropped;
     # its status is the command's (exit $?), never a blanket 0
     [ "$HAVE_REPO" = 0 ] || { repo_refile "$RREPO" ${VARGS[@]+"${VARGS[@]}"}; exit $?; }
+    [ -z "${VM_HAVE:-}" ] || vm_round_add   # HEF-76: the verify round, once every flag of the call is read
     record_decider "$RFC" "$HAVE_KIND" "$RBODY" ${VARGS[@]+"${VARGS[@]}"}   # ledger-lanes.sh (HEF-61): before any write
     [ "$RFC" = 0 ] || rfc_pin
     [ "$HAVE_KIND$HAVE_SIG" = 00 ] || [ "$HAVE_KIND$RFC" = 01 ] || item_kind_set "$HAVE_KIND" "$NEWKIND"   # ledger-automerge.sh: the signed downgrade
@@ -842,6 +858,7 @@ case "$SUB" in
   reopen) reopen_cmd "$@" ;;   # US2 — person-only; ledger-lifecycle.sh
   forward) forward_cmd "$@" ;;   # merge-forward — git decides; --past-cap person-only; ledger-lifecycle.sh
   rework) rework_cmd "$@" ;;     # verify-fix-loop (HEF-57) — the verify launcher's; --past-cap person-only; ledger-rework.sh
+  verify-mode) verify_mode_cmd "$@" ;;   # confirm-verify (HEF-76) — read-only, the FR-004 rule; ledger-verify-mode.sh
   merge-by) merge_by_cmd "$@" ;;        # HEF-30; ledger-automerge.sh
   merge-auto) merge_auto_cmd "$@" ;;    # grant/revoke person-only, in the ask rules
   autonomy) autonomy_cmd "$@" ;;        # HEF-61; ledger-autonomy.sh — grant/revoke person-only

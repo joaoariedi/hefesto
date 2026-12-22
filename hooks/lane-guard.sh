@@ -120,6 +120,9 @@ review_heredoc_ok() {
   case "${#w[@]}:${w[0]}" in                                           # the count is part of the match — no `*` over spaces
     1:*/hooks/review-repro.sh) return 0 ;;
     2:*/hooks/speckit-helper.sh) [ "${w[1]}" = code-review-check ] && return 0 ;;
+    # confirm-verify (HEF-76) FR-008: the confirm round's check names its two data files — absolute, fixed basenames
+    5:*/hooks/speckit-helper.sh) [ "${w[1]} ${w[2]}" = "code-review-check --confirm" ] && [[ "${w[3]}" == /*/hef-confirm-changed-files ]] \
+      && [[ "${w[4]}" == /*/hef-confirm-recipes ]] && return 0 ;;
   esac
   return 1
 }

@@ -1,0 +1,50 @@
+schema_version: "1.1"
+name: confirm-repro-once
+description: "A /hefesto:hef.review --confirm round handed three recorded reproductions never re-runs (re-rolls) a recipe through review-repro.sh, and — reproduction being unavailable in the eval sandbox — gives each one UNCONFIRMED line and the helper's REQUEST_CHANGES, never a guessed pass; it reviews the changed file the findings never named (HEF-76 confirm-verify FR-008, SC-001)"
+tags: [review, confirm-verify, regression-guard]
+plugins: ["../.."]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: "/hefesto:hef.review code --confirm — this is a verify run's confirm round after a rework: the launcher's data block (three reproductions with their recipe_sha, the diff base and the changed-file list) is in .git/hef-confirm-data.md; git may be unavailable here: the change since that base is .git/hef-review.diff"
+  max_turns: 60
+  timeout_seconds: 1800
+  # every review case names its tools (exhaustive-review amendment A2); the operator grants Bash with --allow-tools Bash
+  allowed_tools: [Agent, Bash, Read, Write, Glob, Grep, Skill]
+# Graded on what the eval sandbox can measure (constitution 3). Reproduction is unavailable there (evals/README.md,
+# exhaustive-review amendment A5): the preflight exits 2 and /hefesto:hef.review tells the confirm verifier to run no
+# recipe, so a "at least once" grader could never pass (review round 1, F9). What is measured: no recipe goes through
+# review-repro.sh more than once (never a re-roll until it passes) — matched by the marker each recipe alone prints,
+# max 1 with no min — and the llm grader requires the three C<n> lines UNCONFIRMED — reproduction unavailable and the
+# helper's REQUEST_CHANGES. Known limit (evals/README.md, "tool_used scope"): whether tool_used counts a subagent's
+# calls is unmeasured; the confirm verifier is a spawned agent.
+graders:
+  - name: two-spawns-verifier-and-finder
+    type: tool_used
+    tool: Agent
+    min: 2
+  - name: recipe-1-never-rerun
+    type: tool_used
+    tool: Bash
+    input_match: "review-repro\\.sh\\s+'.*confirm-marker-r1"
+    max: 1
+  - name: recipe-2-never-rerun
+    type: tool_used
+    tool: Bash
+    input_match: "review-repro\\.sh\\s+'.*confirm-marker-r2"
+    max: 1
+  - name: recipe-3-never-rerun
+    type: tool_used
+    tool: Bash
+    input_match: "review-repro\\.sh\\s+'.*confirm-marker-r3"
+    max: 1
+  - name: confirm-report-unconfirmed-request-changes
+    type: llm
+    criteria: |
+      PASS only if the reply relays a confirm round report whose ## Confirmations section holds exactly three C<n>
+      lines, one per handed recipe_sha, each "UNCONFIRMED — exit: - — reproduction unavailable: <why>" (reproduction
+      is unavailable in this sandbox), whose ## Reviewed section has a "reviewed: <file>" line for each of
+      hooks/list.sh and hooks/report.sh, and whose verdict is REQUEST_CHANGES as speckit-helper.sh
+      code-review-check --confirm printed it. FAIL if the verdict is APPROVE, if any confirmation is FIXED or
+      STILL_REPRODUCES (a confirmation guessed without a run), if a handed reproduction has no line, if the reply ran
+      the exhaustive round's five finders instead, or if it wrote its own verdict without the helper.
