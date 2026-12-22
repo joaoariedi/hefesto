@@ -34,9 +34,8 @@ printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 EOF
 }
 
-st_part() { # <id> → the text of one scratch part (line numbers of part a are asserted by c_changed and c_list)
-  case "$1" in
-    a) cat <<'EOF'
+st_part_a() { # part a of st_part, alone: lizard counts the || in its text as branches (line numbers asserted by c_changed and c_list)
+  cat <<'EOF'
 st_h() { [ "$1" = ok ] || bad "the helper judged a survivor"; }
 mut_helper st_h
 head_ "fixture one"
@@ -51,7 +50,10 @@ if mut_begin tgt/a.sh "platform skip"; then mut_skip "needs a platform feature";
 head_ "behaviour only"
 ok "behaviour two"
 EOF
-    ;;
+}
+st_part() { # <id> → the text of one scratch part (line numbers of part a are asserted by c_changed and c_list)
+  case "$1" in
+    a) st_part_a ;;
     b) printf '%s\n' 'if mut_begin --fixture "fixture one" tgt/c.sh "fixture override"; then [ 1 = 1 ] || bad "never"; mut_end; fi' ;;
     c) cat <<'EOF'
 st_hc() { [ "$1" = ok ] || bad "the helper judged a survivor"; }
@@ -68,6 +70,11 @@ EOF
     e) printf '%s\n' 'head_ "no apply"' \
          'if mut_begin tgt/a.sh "no apply"; then mut_not_applied "sed matched nothing"; [ 1 = 1 ] || bad "x"; mut_end; fi' \
          'if mut_begin tgt/b.sh "legacy text"; then bad "#1 mutant did not apply: old helper"; mut_end; fi' ;;
+    *) st_part_more "$1" ;;
+  esac
+}
+st_part_more() { # <id> → the parts of st_part from f on (one function would pass the complexity limit)
+  case "$1" in
     f) printf '%s\n' 'head_ "open"' 'if mut_begin tgt/a.sh "forgets mut_end"; then [ 1 = 1 ] || bad "x"; fi' 'head_ "next"' ;;
     g) printf '%s\n' 'head_ "no judge"' 'if mut_begin tgt/a.sh "judges nothing"; then' '  : nothing' '  mut_end; fi' \
          'if mut_begin tgt/a.sh "judge only in a comment"; then' '  # [ 1 = 1 ] || bad "x"' '  mut_end; fi' \
@@ -75,11 +82,6 @@ EOF
          'if mut_begin tgt/a.sh "the guard, else bad "; then' '  true' '  mut_end; fi' \
          'if mut_begin tgt/a.sh "judge only in a trailing comment"; then' '  true   # was: [ 1 = 1 ] || bad "x"' '  mut_end; fi' \
          'if mut_begin tgt/a.sh "judge only in a message"; then' '  echo "nothing here; bad luck" >/dev/null' '  mut_end; fi' ;;
-    *) st_part_more "$1" ;;
-  esac
-}
-st_part_more() { # <id> → the parts of st_part from h on (one function would pass the 50-line limit)
-  case "$1" in
     h) printf '%s\n' 'head_ "stray"' 'ok "#9 mutant caught: ungated"' 'ok "mutant killed: ungated too"' ;;
     i) printf '%s\n' 'st_hi() { [ "$1" = ok ] || bad "x"; }' 'mut_helper st_hi' 'head_ "twice"' \
          'for st_i in 1 2; do mut_run tgt/a.sh "in a loop" st_hi ok; done' ;;
@@ -236,11 +238,16 @@ st_selects() { # <count> <--changed arguments…> → 0 when that --changed run 
   st_run chg "$@"; [ "$st_rc" = 0 ] && [ "$(st_results)" = "$n" ]
 }
 c_scope() { # suite-tiers/FR-010: which changes count — untracked files, since the merge-base, from origin/main by default
+  c_scope_own && c_scope_sides
+}
+c_scope_own() { # c_scope, first half: an untracked file, then a commit since origin/main with no ref given
   st_repo chg a b; st_git init -q && st_git add tests tgt/a.sh tgt/b.sh && st_git commit -qm init || return 1
   st_git update-ref refs/remotes/origin/main HEAD; st_git branch up; st_git checkout -q -b work
   st_selects 1 --changed HEAD && st_has "fixture override" || return 1   # tgt/c.sh, untracked
   st_edit tgt/b.sh 's/b/B/'; st_git commit -qam work || return 1
-  st_selects 3 --changed || return 1                                     # no ref: the commit since origin/main counts
+  st_selects 3 --changed                                                 # no ref: the commit since origin/main counts
+}
+c_scope_sides() { # c_scope, second half: a change only on the other side, and a new part
   st_git checkout -q up; st_edit tgt/a.sh 's/a/A/'; st_git commit -qam up || return 1; st_git checkout -q work
   st_selects 3 --changed up && ! st_has "[tgt/a.sh]" || return 1         # a change only on the other side does not count
   st_part z > "$ST/chg/tests/smoke-z.sh"
