@@ -168,13 +168,13 @@ confirm_data_block() { # → the rule line and the nonce-fenced data block (FR-0
 }
 
 confirm_chain_and_data() { # FR-007, before the claim: a confirm round swaps the review token and appends the data block;
-  # over a budget it is a full round (the full prompt, FR-001's instruction) — decided before the claim, so recorded as such
+  # over a budget it is a full round (the full prompt, FR-001’s instruction) — decided before the claim, so recorded as such
   local base="$PROMPT" blk rc=0
   if [ "$VMODE" = confirm ]; then
     blk="$(confirm_data_block)" || rc=$?
     case "$rc" in 0) ;; 2) vm_full "the reproductions exceed the confirm budget (48 KB)" ;; *) exit 1 ;; esac
   fi
-  # a dry run names the mode it would record — on stderr, after the command line (its first line stays the launch's)
+  # a dry run names the mode it would record — on stderr, after the command line (its first line stays the launch’s)
   [ "$DRY" != 1 ] || trap 'echo "session-launch verify $ID: $VMODE — $VREASON (a dry run records nothing)" >&2' EXIT
   if [ "$VMODE" = confirm ]; then
     PROMPT="${base/"$VM_REVIEW_FULL"/$VM_REVIEW_CONFIRM}"$'\n\n'"$blk"
@@ -184,7 +184,7 @@ confirm_chain_and_data() { # FR-007, before the claim: a confirm round swaps the
   PROMPT="$base"$'\n\n'"$VM_FULL_RULE"
 }
 
-verify_mode_record() { # FR-005, after the claim only (run and --prepare): the round's row and <ledger dir>/<id>.changed-files
+verify_mode_record() { # FR-005, after the claim only (run and --prepare): the round’s row and <ledger dir>/<id>.changed-files
   [ "$ROLE" = verify ] && [ "$DRY" != 1 ] || return 0
   vm_mode_write && return 0
   [ "$MODE" = run ] || return 1   # --prepare undoes its own claim
@@ -201,7 +201,7 @@ vm_mode_write() {
   echo "session-launch verify $ID: $VMODE — $VREASON" >&2
 }
 
-vm_check_files_write() { # F3: <the worktree's absolute git dir>/hef-confirm-changed-files and …/hef-confirm-recipes — readable by
+vm_check_files_write() { # F3: <the worktree’s absolute git dir>/hef-confirm-changed-files and …/hef-confirm-recipes — readable by
   # the verifier, outside the tree; removed then created exclusively (noclobber), never written through a link
   # …/hef-confirm-changes.diff (rework round 2): the changed lines, from the same vm_diff as the list
   local c="$VGD/hef-confirm-changed-files" r="$VGD/hef-confirm-recipes" d="$VGD/hef-confirm-changes.diff"
@@ -210,7 +210,7 @@ vm_check_files_write() { # F3: <the worktree's absolute git dir>/hef-confirm-cha
   (set -C; printf '%s\n' "$VCF" | sed '/^$/d' > "$c" && jq -r '.[].recipe_sha' <<<"$VREPROS" > "$r" && vm_diff "$VBASE" "$VHEAD" -U3 > "$d")
 }
 
-vm_prepare_json() { # → the prepare record's {vmode, vbase, vcf_sha} (data model); {} for every role but verify
+vm_prepare_json() { # → the prepare record’s {vmode, vbase, vcf_sha} (data model); {} for every role but verify
   [ "$ROLE" = verify ] || { echo '{}'; return 0; }
   local c=""; [ "$VMODE" != confirm ] || c="$(rw_sha256 "$("$LEDGER" dir)/$ID.changed-files")"
   jq -nc --arg m "$VMODE" --arg b "$VBASE" --arg c "$c" '{vmode: $m, vbase: $b, vcf_sha: $c}'
@@ -227,7 +227,7 @@ verify_prepare_check() { # --finish, before any write: the prepare record agains
 
 vm_finish_cap() { if [ "$ROLE" = verify ]; then echo "$VM_FINISH_VERIFY"; else echo "$VM_FINISH_OTHER"; fi; }   # plan: 96 KB for verify only
 
-verify_schema() { # the verify outcome schema (FR-001, FR-015; plan "Size budgets"): the four gates, mutate and the entry's own kind gate
+verify_schema() { # the verify outcome schema (FR-001, FR-015; plan "Size budgets"): the four gates, mutate and the entry’s own kind gate
   local ge='"verify","review","quality","scan","mutate"'; [ -z "$KIND_GATE" ] || ge="$ge,\"$ITEM_KIND\""
   printf '%s' '{"type":"object","required":["summary","verdicts","mode"],"properties":{"summary":{"type":"string","maxLength":2000},"mode":{"enum":["full","confirm"]},"verdicts":{"type":"array","items":{"type":"object","required":["gate","verdict"],"properties":{"gate":{"enum":['"$ge"']},"verdict":{"enum":["PASS","FAIL","SKIPPED"]},"evidence":{"type":"string","maxLength":500},"severity":{"enum":["none","low","medium","high","critical"]}}}},"findings":{"type":"array","maxItems":12,"items":{"type":"object","required":["id","where","recipe","exit","output"],"properties":{"id":{"type":"string","maxLength":32},"where":{"type":"string","maxLength":200},"recipe":{"type":"string","maxLength":1200},"exit":{"type":"string","maxLength":16},"output":{"type":"string","maxLength":610}}}},"findings_total":{"type":"integer","minimum":0},"confirmations":{"type":"array","maxItems":32,"items":{"type":"object","required":["recipe_sha","status","exit","output"],"properties":{"recipe_sha":{"type":"string","maxLength":64},"status":{"enum":["FIXED","STILL_REPRODUCES"]},"exit":{"type":"string","maxLength":16},"output":{"type":"string","maxLength":610}}}},"reviewed":{"type":"array","maxItems":120,"items":{"type":"string","maxLength":150}}}}'
 }
@@ -263,8 +263,8 @@ review_verdict_write() { # $1 verdict, $2 evidence[, $3 synth] → the review ro
   HEFESTO_LAUNCHER=1 "$LEDGER" verdict "$ID" --gate review --verdict FAIL --by "$NAME" --evidence "$2" --findings-refused >/dev/null
 }
 
-findings_file_write() { # [$1 synth] → <ledger dir>/<id>.findings: the outcome's findings[] ([] for a synthesized FAIL). Never
-  # *.json (review round 2, R3): list, next, metrics and claim's busy check read every top-level *.json as an entry
+findings_file_write() { # [$1 synth] → <ledger dir>/<id>.findings: the outcome’s findings[] ([] for a synthesized FAIL). Never
+  # *.json (review round 2, R3): list, next, metrics and claim’s busy check read every top-level *.json as an entry
   local f; f="$("$LEDGER" dir)/$ID.findings" || return 1
   rm -f -- "$f" || return 1
   if [ -n "${1:-}" ]; then (set -C; printf '[]\n' > "$f"); else (set -C; jq -c '.findings // []' <<<"$SO" > "$f"); fi || return 1
@@ -273,7 +273,7 @@ findings_file_write() { # [$1 synth] → <ledger dir>/<id>.findings: the outcome
 
 findings_refused_block() { # FR-003: blocked on verdict with a question naming the blockers without a reproduction (≤ 10, then
   # "… +k more"); no rework is routed and the verified head is none (FAIL is set). Review round 3, G4: an item is named by
-  # the ledger's own rule (VM_ITEM_BAD_JQ, each item alone) — exit "-", "exit: 1", a blank recipe or output included
+  # the ledger’s own rule (VM_ITEM_BAD_JQ, each item alone) — exit "-", "exit: 1", a blank recipe or output included
   local q names
   q="$("$LEDGER" dir)/$ID.findings-refused.md" || return 1
   names="$(jq -r '[(.findings // [])[]? | . as $i | select([[$i] | ('"$VM_ITEM_BAD_JQ"')] | length > 0)
@@ -288,16 +288,16 @@ findings_refused_block() { # FR-003: blocked on verdict with a question naming t
 }
 
 confirm_transcribe_guard() { # Sketch 5 (FR-010, FR-011): before the verdict loop — rewrites SO; VGUARD clean|blockers|broken
-  # review round 2, R6: whether the worker's OWN review verdict stood is read here, before the guard writes a review FAIL
+  # review round 2, R6: whether the worker’s OWN review verdict stood is read here, before the guard writes a review FAIL
   # into SO — no PASS/FAIL review verdict of its own (none, or SKIPPED) is a synthesized one: no reviewed_head (D7)
   jq -e '[.verdicts[]? | select(.gate == "review" and (.verdict == "PASS" or .verdict == "FAIL"))] | length > 0' <<<"$SO" >/dev/null 2>&1 || VSYNTH=1
   [ "${TESTS_ONLY:-0}" = 0 ] || return 0   # round 3 change 1: a tier-1 FAIL ran no verifier — nothing to confirm, no review row
   local d tmp
   VGUARD=broken; GUARD_TMP=""
-  # round 4 change 2: $E was read before the claim, and verify_mode_record appended this round's row after it — re-read
+  # round 4 change 2: $E was read before the claim, and verify_mode_record appended this round’s row after it — re-read
   E="$("$LEDGER" show "$ID")" || { vm_guard_fail "cannot re-read the entry"; return 0; }
   d="$("$LEDGER" dir)" || { vm_guard_fail "cannot read the ledger folder"; return 0; }
-  # round 4 change 3: RUNDIR is unset on --finish — a launcher-private folder under the ledger's, removed on every exit
+  # round 4 change 3: RUNDIR is unset on --finish — a launcher-private folder under the ledger’s, removed on every exit
   tmp="$(mktemp -d "${RUNDIR:-$d}/.guard.XXXXXX" 2>/dev/null)" || { vm_guard_fail "no temp folder"; return 0; }
   GUARD_TMP="$tmp"; [ -n "${RUNDIR:-}" ] || trap 'rm -rf -- "${GUARD_TMP:-}"' EXIT
   vm_guard_run "$tmp" "$d"
@@ -334,8 +334,8 @@ vm_guard_confirm_step() { # $1 the temp folder, $2 the changed-file list → bad
 vm_guard_settle() { # $1 the temp folder: what the steps found → VGUARD; any finding rewrites SO as a review FAIL
   jq -e 'type == "array" and all(.[]; type == "string")' <<<"$bad" >/dev/null 2>&1 || { vm_guard_fail "the findings are not a list"; return; }
   [ "$bad" != "[]" ] || { VGUARD=clean; return 0; }
-  # rework round 2: a finding's kind is a flag its own step sets, never read back from the findings' text — that text holds
-  # each recipe's first line, and `grep -c "launched " log` was taken for a mode mismatch, its blocker dropped
+  # rework round 2: a finding’s kind is a flag its own step sets, never read back from the text of the findings — that text holds
+  # each recipe’s first line, and `grep -c "launched " log` was taken for a mode mismatch, its blocker dropped
   VGUARD=blockers; [ "$mismatch$incomplete" = 00 ] || VGUARD=broken
   # rework round 1: a mode mismatch is a synthesized FAIL carrying no blocker (D4) — kept findings would let the next
   # verify confirm on them, and the full review that a scan FAIL or extra blockers forced would never stand
@@ -350,7 +350,7 @@ vm_guard_fail() { # $1 why — fails closed: gate review FAIL "confirm guard err
   return 1
 }
 
-confirm_check_json() { # $1 SO file, $2 reproductions file, $3 changed-files file, $4 the mode step's findings → {bad, open, incomplete}
+confirm_check_json() { # $1 SO file, $2 reproductions file, $3 changed-files file, $4 the mode step’s findings → {bad, open, incomplete}
   # (FR-010): no confirmation → UNCONFIRMED; STILL_REPRODUCES, or the same exit and output as recorded → STILL_REPRODUCES;
   # a changed file missing from reviewed[] → INCOMPLETE. Every input is a file (the 128 KB argument ceiling). Review round
   # 3: a confirmation whose exit is no bare number (`-`: never run) is none (G2); two for one recipe_sha are none either —
@@ -371,7 +371,7 @@ confirm_check_json() { # $1 SO file, $2 reproductions file, $3 changed-files fil
 }
 
 confirm_fail_review() { # $1 the evidence, [$2 the open reproductions' file[, $3 synth]] → SO: gate review FAIL ($1 cut at 500),
-  # findings = the open recorded ones, then the worker's new ones, de-duplicated by recipe (first kept), the first 12
+  # findings = the open recorded ones, then the worker’s new ones, de-duplicated by recipe (first kept), the first 12
   # (Approach 7); synth → none at all, findings_total 0 (D4: the next round falls to "review FAIL recorded no reproduction")
   local of="${2:-}" so sy=false
   [ -z "${3:-}" ] || sy=true
@@ -387,7 +387,7 @@ confirm_fail_review() { # $1 the evidence, [$2 the open reproductions' file[, $3
   SO="$so"
 }
 
-verify_reviewed_head_record() { # D7: reviewed_head on this round's row — only when the worker's own review verdict stood
+verify_reviewed_head_record() { # D7: reviewed_head on this round’s row — only when the worker’s own review verdict stood
   [ "${TESTS_ONLY:-0}" = 0 ] && [ "$VSYNTH" = 0 ] && [ "$FREFUSED" = 0 ] && [ -n "${VH0:-}" ] || return 0
   case "$VGUARD" in clean|blockers) ;; *) return 0 ;; esac   # broken (mismatch, INCOMPLETE, guard error): the base stays
   HEFESTO_LAUNCHER=1 "$LEDGER" record "$ID" --reviewed-head "$VH0" >/dev/null \
