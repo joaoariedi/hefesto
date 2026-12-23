@@ -258,17 +258,20 @@ wt_base() {
     BASE="origin/$INTEG"; git -C "$TOP" rev-parse -q --verify "$BASE^{commit}" >/dev/null 2>&1 || BASE=HEAD
     return 0
   fi
-  local def err rc=0 why
+  local def err rc=0 why url
   def="$(git -C "$TOP" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)"; def="${def#origin/}"
   # a board may declare the default branch itself: "never cut from main" would then contradict the sentence
   if [ "$def" = "$INTEG" ]; then def="this checkout's older copy of it"; else def="the default branch${def:+ $def}"; fi
   why="session-launch $ROLE $ID: branches.integration is $INTEG, but origin/$INTEG"
+  # no origin is a person's to fix, exit 1 — and git would read the word as a folder of the checkout
+  url="$(git -C "$TOP" config remote.origin.url 2>/dev/null)"
+  [ -n "$url" ] || "$1" "$why cannot be fetched (the repository has no remote named origin) — a new worktree is never cut from $def instead; add the remote and re-run"
   err="$(git -C "$TOP" ls-remote --exit-code --upload-pack=git-upload-pack origin "refs/heads/$INTEG" 2>&1 >/dev/null)" || rc=$?
   [ "$rc" != 2 ] || "$1" "$why does not exist — a new worktree is never cut from $def instead; push $INTEG or fix the branches block"
-  [ -z "$(git -C "$TOP" config remote.origin.url 2>/dev/null)" ] || WT_RC=75   # no origin at all is a person's to fix: exit 1
+  WT_RC=75
   # the explicit refspec: a single-branch clone's own never fetches $INTEG
   { [ "$rc" = 0 ] && err="$(git -C "$TOP" "${GIT_FETCH_SAFE[@]}" -q origin "+refs/heads/$INTEG:refs/remotes/origin/$INTEG" 2>&1)"; } \
-    || "$1" "$why cannot be fetched ($(wt_errline "$err")$(wt_ssh_note)) — a new worktree is never cut from $def instead; reach the remote and re-run"
+    || "$1" "$why cannot be fetched ($(wt_errline "$err")$(wt_ssh_note "$url")) — a new worktree is never cut from $def instead; reach the remote and re-run"
   WT_RC=""
   BASE="refs/remotes/origin/$INTEG"
 }
@@ -276,7 +279,8 @@ wt_base() {
 wt_errline() { printf '%s\n' "$1" | grep -vi '^warning:' | head -1 | LC_ALL=C tr -d '\000-\037\177' | head -c 200; }
 # the launcher pins core.sshCommand=ssh (a config key a sandboxed session can write runs a program): a repository that
 # reaches its remote only through its own is told so, now that the fetch is required
-wt_ssh_note() {
+wt_ssh_note() { # $1 the remote's url: nothing for one ssh does not serve
+  case "$1" in ssh://*|*+ssh://*) ;; *://*|/*|.*) return 0 ;; esac
   local set_to; set_to="$(git -C "$TOP" config --get-all core.sshCommand 2>/dev/null | grep -vx ssh)"
   [ -z "$set_to" ] || printf '; your git config sets core.sshCommand, which the launcher never runs — use ~/.ssh/config or GIT_SSH_COMMAND'
 }
@@ -284,8 +288,9 @@ wt_ssh_note() {
 # wt_add <fail-fn> [checked] → the item's worktree on worktree-$ID: an existing branch checked out as it is, never re-based,
 # else a new one from wt_base (moved from --prepare, which has made interactive lanes' worktrees this way since 9.0)
 wt_add() {
-  local err at held
+  local err
   WT_RC=""   # never the environment's
+  WT_AT=""   # the base of a branch THIS call makes (wt_drop_branch)
   # a worktree folder deleted by hand is still registered, and `worktree add` then refuses its path: drop that one entry
   # (git refuses a locked one, so another launch's half-made worktree is safe); the branch stays
   [ -e "$WT" ] || [ -L "$WT" ] || git -C "$TOP" worktree remove "$WT" >/dev/null 2>&1
@@ -296,14 +301,18 @@ wt_add() {
   # checked: wt_check fetched the base moments ago. Asking the remote again here, after the claim, would record a failed
   # run for an outage — and exit 75 means nothing was recorded
   { [ "${2:-}" = checked ] && [ -n "$BASE" ]; } || wt_base "$1"
-  at="$(git -C "$TOP" rev-parse "$BASE^{commit}" 2>/dev/null)"
+  WT_AT="$(git -C "$TOP" rev-parse "$BASE^{commit}" 2>/dev/null)"
   # --no-track: with origin/<integration> as upstream, a bare `git push` under push.default=upstream would target it
   err="$(git -C "$TOP" worktree add -q ${BR_CONF:+--no-track} -b "worktree-$ID" "$WT" "$BASE" 2>&1)" && return 0
-  # `add -b` makes the branch before the path: a retry must not reuse it at an old base. Only while it is still at the
-  # base this call cut and no worktree has it checked out: a concurrent launch's branch, often at the same base, survives.
-  held="$(git -C "$TOP" worktree list --porcelain 2>/dev/null)"
-  [ -z "$at" ] || grep -qxF "branch refs/heads/worktree-$ID" <<<"$held" || git -C "$TOP" update-ref -d "refs/heads/worktree-$ID" "$at" 2>/dev/null
+  wt_drop_branch
   "$1" "session-launch $ROLE $ID: cannot create the worktree $WT from $BASE ($(wt_errline "$err"))"
+}
+# `add -b` makes the branch before the path: after a failed or stopped add, a retry must not reuse it at an old base. Only
+# while it is still at the base this call cut and no worktree has it checked out: a concurrent launch's branch, often at
+# the same base, survives.
+wt_drop_branch() {
+  local held; held="$(git -C "$TOP" worktree list --porcelain 2>/dev/null)"
+  [ -z "$WT_AT" ] || grep -qxF "branch refs/heads/worktree-$ID" <<<"$held" || git -C "$TOP" update-ref -d "refs/heads/worktree-$ID" "$WT_AT" 2>/dev/null
 }
 
 # A headless run on a board with a branches block (HEF-87): the remote is checked before the claim, the worktree made
@@ -323,9 +332,10 @@ wt_precheck() {
   BASE=""; case "$ROLE" in implement|plan) ;; *) return 0 ;; esac
   [ -z "$BR_CONF" ] || [ -e "$WT" ] || [ -L "$WT" ] || wt_check
 }
-# the trap: a launcher stopped during the checkout releases its claim (session-launch.sh sets the run's own, later)
+# the trap: a launcher stopped during the checkout releases its claim, and drops the branch when the stop took git down
+# with it (a process group: Ctrl-C, a stopped scope). session-launch.sh sets the run's own trap later.
 wt_make() {
-  trap 'WT_RC=143; wt_undo "session-launch $ROLE $ID: stopped while its worktree was made"' TERM INT HUP
+  WT_AT=""; trap 'wt_drop_branch; WT_RC=143; wt_undo "session-launch $ROLE $ID: stopped while its worktree was made"' TERM INT HUP
   wt_add wt_undo checked; cd "$WT" || wt_undo "session-launch $ROLE $ID: cannot enter the new worktree $WT"
 }
 

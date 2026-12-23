@@ -5,7 +5,7 @@
 # `branches` block the launcher cuts it from origin/<integration> as the remote has it now, or refuses and creates
 # nothing; with no block `claude -w` keeps the default branch; an existing worktree or branch is used as it is.
 # Every assertion reads git state, the fake claude's cwd and -w, or the ledger — never text a model could produce
-# (constitution 3). Mutants M1..M17 are plan.md's table, M18..M37
+# (constitution 3). Mutants M1..M17 are plan.md's table, M18..M41
 # the quality gate's and the code review's; each runs on a mirror of hooks/ and is checked with cmp first.
 #
 # SOURCED by tests/smoke.sh, never run on its own. tests/smoke.sh keeps launches attached and the memory ample.
@@ -40,7 +40,8 @@ printf '{"session_id":"s","total_cost_usd":0,"structured_output":{"summary":"a q
 CLEOF
 # FakeSshUnreachable: wb_ssh never leaves the machine; its error is hostile — a warning first, an escape, 300 digits when
 # <bin>/long exists, a second line
-printf '#!/bin/sh\nexec >&2; printf "Warning: added\\n\\033[31mssh: no route "; [ ! -e "%s/long" ] || printf %%0300d 0; printf "\\nFORGED-LINE\\n"; exit 255\n' "$wb_bin" > "$wb_bin/ssh"
+# (its stdout stays open until it exits: closed early, git's own "fatal:" would race these lines)
+printf '#!/bin/sh\n{ printf "Warning: added\\n\\033[31mssh: no route "; [ ! -e "%s/long" ] || printf %%0300d 0; printf "\\nFORGED-LINE\\n"; } >&2; exit 255\n' "$wb_bin" > "$wb_bin/ssh"
 chmod +x "$wb_bin/claude" "$wb_bin/ssh"
 
 wb_fx() { # wb_fx <"$WB_DEV" or ""> [clone args…] → a fresh remote WB_R and clone WB_W, HEF-1 registered, WB_WT its worktree path
@@ -116,9 +117,9 @@ wb_missing() { # SC-004 worktree-integration-base/FR-005: dev deleted on the rem
   wb_nothing SC-004
 }
 wb_unreachable() { # SC-005 worktree-integration-base/FR-004
-  wb_fx "$WB_DEV"; git -C "$WB_W" remote set-url origin "$wb_t/gone.git"; wb_sl implement HEF-1
+  wb_fx "$WB_DEV"; git -C "$WB_W" remote set-url origin "$wb_t/gone.git"; git -C "$WB_W" config core.sshCommand my-ssh; wb_sl implement HEF-1
   { [ "$WB_RC" = 75 ] && wb_said 'origin/dev cannot be fetched (fatal: ' && wb_said 'the default branch main'; } || wb_bad "SC-005: an unreachable remote exits 75 naming dev, main and git's error — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
-  wb_nothing SC-005; ! wb_said core.sshCommand || wb_bad "SC-005: core.sshCommand is named only when the config sets it"
+  wb_nothing SC-005; ! wb_said core.sshCommand || wb_bad "SC-005: core.sshCommand has no part in a remote ssh does not serve"
   # plan round 4, change 6: an outage is 75, a configuration error (no origin at all) is 1
   wb_fx "$WB_DEV"; git -C "$WB_W" remote remove origin; wb_sl implement HEF-1
   { [ "$WB_RC" = 1 ] && wb_said 'cannot be fetched'; } || wb_bad "SC-005: a configured board with no origin exits 1 — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
@@ -164,6 +165,19 @@ wb_prepare() { # SC-012 worktree-integration-base/FR-002 worktree-integration-ba
   wb_fx "$WB_DEV"; git -C "$WB_W" remote set-url origin "$wb_t/gone.git"; wb_sl implement HEF-1 --prepare --lane b1
   { [ "$WB_RC" = 75 ] && wb_said 'origin/dev cannot be fetched'; } || wb_bad "SC-012: an offline --prepare exits 75 — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
   wb_nothing "SC-012 offline"
+  # an existing worktree needs no base: offline, --prepare enters it (FR-007)
+  git -C "$WB_W" worktree add -q --no-track -b other "$WB_WT" origin/main 2>/dev/null; wb_sl implement HEF-1 --prepare --lane b1
+  { [ "$WB_RC" = 0 ] && [ "$(wb_head)" = "$(git -C "$WB_W" rev-parse origin/main)" ]; } || wb_bad "SC-012: --prepare on an existing worktree asks no remote — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
+  # an add that fails after the claim goes through undo: the claim released, the run recorded, no branch
+  wb_fx "$WB_DEV"; : > "$WB_W/.claude/worktrees"; wb_sl implement HEF-1 --prepare --lane b1
+  { [ "$WB_RC" = 1 ] && jq -e '.owner == null and .runs[-1].note == "prepare failed"' "$WB_E" >/dev/null && ! wb_has_branch; } || wb_bad "SC-012: a failed --prepare add releases its claim — rc $WB_RC, $(jq -c '{owner, runs}' "$WB_E")"
+}
+wb_group() { # worktree-integration-base/FR-006: the stop takes git down too, after `add -b` made the branch (a process group)
+  wb_fx "$WB_DEV"; local g; g="$(command -v git)"; mkdir -p "$wb_t/group"
+  printf '#!/bin/bash\ncase " $* " in *" worktree add -q "*" -b "*) "%s" -C "%s" branch -q --no-track worktree-HEF-1 refs/remotes/origin/dev; kill -TERM "$(jq -r .owner.pid "%s")"; exit 143 ;; esac\nexec "%s" "$@"\n' "$g" "$WB_W" "$WB_E" "$g" > "$wb_t/group/git"
+  chmod +x "$wb_t/group/git"; PATH="$wb_t/group:$PATH" wb_sl implement HEF-1
+  { [ "$WB_RC" = 143 ] && jq -e '.owner == null' "$WB_E" >/dev/null; } || wb_bad "group: exit 143 and the claim released — rc $WB_RC, $(jq -c .owner "$WB_E")"
+  wb_no_worktree group; wb_push_dev later; wb_sl implement HEF-1; [ "$(wb_head)" = "$(wb_dev)" ] || wb_bad "group: the next launch starts from the newer dev — got '$(wb_head)'"
 }
 wb_stopped() { # worktree-integration-base/FR-006: a launcher stopped while its worktree is made releases its claim
   wb_fx "$WB_DEV"; local g; g="$(command -v git)"; mkdir -p "$wb_t/stop"
@@ -221,6 +235,8 @@ wb_ssh() { # worktree-integration-base/FR-004: a remote reachable only through c
   { wb_said '[31mssh: no route' && ! wb_said $'\033' && ! wb_said FORGED-LINE && ! wb_said 'Warning: added'; } || wb_bad "ssh: the relayed error must be the first error line, sanitised — $(head -c 700 <<<"$WB_O" | od -c | head -30)"
   : > "$wb_bin/long"; wb_sl implement HEF-1; rm -f "$wb_bin/long"
   { wb_said 'no route 000' && ! grep -q '0\{200\}' <<<"$WB_O"; } || wb_bad "ssh: the relayed error must be cut at 200 — $(head -c 700 <<<"$WB_O")"
+  git -C "$WB_W" config --unset core.sshCommand; wb_sl implement HEF-1
+  { [ "$WB_RC" = 75 ] && ! wb_said core.sshCommand; } || wb_bad "ssh: core.sshCommand is named only when the config sets it — rc $WB_RC: $(head -c 400 <<<"$WB_O")"
   wb_nothing ssh; GIT_SSH_COMMAND="$wb_t/myssh" wb_sl implement HEF-1; wb_ran_in_wt "ssh (GIT_SSH_COMMAND)"
 }
 wb_rc() { # worktree-integration-base/FR-006: the exit code is never the environment's WT_RC
@@ -266,7 +282,7 @@ wb_dry() { # SC-010 worktree-integration-base/FR-008
 
 head_ "worktree-integration-base: a new item worktree starts from origin/<integration> (HEF-87 FR-001..FR-008)"
 x_fail=0
-for wb_c in wb_base wb_moved wb_single wb_unconfigured wb_missing wb_unreachable wb_locked wb_no_default wb_busy wb_prepare wb_claimed wb_add_fails wb_raced wb_raced_old wb_stopped wb_once wb_pin_env wb_rc wb_gated wb_existing wb_branch_only wb_unregistered wb_pinned wb_ssh wb_app wb_dry; do "$wb_c"; done
+for wb_c in wb_base wb_moved wb_single wb_unconfigured wb_missing wb_unreachable wb_locked wb_no_default wb_busy wb_prepare wb_claimed wb_add_fails wb_raced wb_raced_old wb_stopped wb_group wb_once wb_pin_env wb_rc wb_gated wb_existing wb_branch_only wb_unregistered wb_pinned wb_ssh wb_app wb_dry; do "$wb_c"; done
 [ "$x_fail" -eq 0 ] && ok "a configured board's new worktree is cut from dev as the remote has it (headless, --prepare, a single-branch clone); a missing or unfetchable dev refuses with both names and creates nothing; the check follows the human gate and the worktree the claim; existing worktrees and branches are unmoved; no branches block keeps claude -w (worktree-integration-base/FR-001..FR-008)"
 
 # SC-008, SC-009 (worktree-integration-base/FR-009)
@@ -310,22 +326,26 @@ wb_killed "M18 a branch another worktree holds deleted" $WB_LI 's/ || grep -qxF 
 wb_killed "M19 the worktree made before the claim" $WB_S '/|| wt_make/d; s/^CLERR=/[ -z "$WT_NEW" ] || wt_make; CLERR=/' wb_claimed
 wb_killed "M20 ls-remote runs the repository's uploadpack" $WB_LI 's/ --upload-pack=git-upload-pack origin "refs/ origin "refs/' wb_pinned
 wb_killed "M21 a stale registration kept" $WB_LI 's/^  \[ -e "\$WT" \] || \[ -L "\$WT" \] || git .*/  :/' wb_unregistered
-wb_killed "M22 no word on core.sshCommand" $WB_LI 's/\$(wt_ssh_note))/)/' wb_ssh
+wb_killed "M22 no word on core.sshCommand" $WB_LI 's/\$(wt_ssh_note "\$url"))/)/' wb_ssh
 wb_killed "M23 WT_RC taken from the environment" $WB_LI 's/^  WT_RC=""   # never.*/  :/' wb_rc
 wb_killed "M24 the item branch tracks dev" $WB_LI 's/ \${BR_CONF:+--no-track}//' wb_base
 wb_killed "M25 an app item from HEAD" $WB_LI 's|^  BASE="refs/remotes/origin/\$INTEG"|  BASE=HEAD|' wb_app
 wb_killed "M26 RFC_PIN taken from the environment" $WB_S 's/ RFC_PIN=""; APP_NEW/ APP_NEW/' wb_pin_env
 wb_killed "M27 git's error relayed raw" $WB_LI 's/^wt_errline() {.*/wt_errline() { printf "%s" "$1"; }/' wb_ssh
-wb_killed "M28 core.sshCommand always named" $WB_LI 's/^  \[ -z "\$set_to" \] || printf/  printf/' wb_unreachable
+wb_killed "M28 core.sshCommand always named" $WB_LI 's/^  \[ -z "\$set_to" \] || printf/  printf/' wb_ssh
 wb_killed "M29 the remote asked again after the claim" $WB_LI 's/wt_add wt_undo checked/wt_add wt_undo/' wb_once
-wb_killed "M30 no origin read as an outage" $WB_LI 's/^  \[ -z "\$(git -C "\$TOP" config remote.origin.url .*/  WT_RC=75/' wb_unreachable
-wb_killed "M31 a branch at another commit deleted" $WB_LI 's/ "\$at" 2>/ 2>/' wb_raced_old
-wb_killed "M32 --prepare asks the remote after its claim" $WB_S 's/^  wt_precheck; /  BASE=""; /' wb_prepare
-wb_killed "M33 a stopped launcher keeps its claim" $WB_LI '/^  trap .WT_RC=143/d' wb_stopped
+wb_killed "M30 no origin read as an outage" $WB_LI 's/^  \[ -n "\$url" \] || "\$1" .*/  :/' wb_unreachable
+wb_killed "M31 a branch at another commit deleted" $WB_LI 's/ "\$WT_AT" 2>/ 2>/' wb_raced_old
+wb_killed "M32 --prepare asks the remote after its claim" $WB_S 's/^  fi; wt_precheck.*/  fi; BASE=""/' wb_prepare
+wb_killed "M33 a stopped launcher keeps its claim" $WB_LI 's/^  WT_AT=""; trap .*/  :/' wb_stopped
 wb_killed "M34 every line of git's error relayed" $WB_LI 's/ | head -1 | LC_ALL/ | LC_ALL/' wb_ssh
 wb_killed "M35 a warning taken for the error" $WB_LI "s/ | grep -vi '^warning:'//" wb_ssh
 wb_killed "M36 a refusal leaves the RFC pin file" $WB_LI 's/^wt_refuse() { rm -f [^;]*;/wt_refuse() {/' wb_pin_env
 wb_killed "M37 the unconfigured base always HEAD" $WB_LI 's|^    BASE="origin/\$INTEG"; git .*|    BASE=HEAD|' wb_unconfigured
-[ "$wb_mc" -eq 37 ] || wb_bad "worktree-base: $wb_mc of 37 mutants ran"
+wb_killed "M38 a failed --prepare add keeps its claim" $WB_S 's/else wt_add undo checked; fi/else wt_add die checked; fi/' wb_prepare
+wb_killed "M39 --prepare asks the remote for an existing worktree" $WB_LI 's/ || \[ -e "\$WT" \] || \[ -L "\$WT" \] || wt_check/ || wt_check/' wb_prepare
+wb_killed "M40 a stop leaves the half-made branch" $WB_LI "s/trap 'wt_drop_branch; /trap '/" wb_group
+wb_killed "M41 core.sshCommand blamed for any remote" $WB_LI 's/^  case "\$1" in ssh:.*/  :/' wb_unreachable
+[ "$wb_mc" -eq 41 ] || wb_bad "worktree-base: $wb_mc of 41 mutants ran"
 [ "$x_fail" -eq 0 ] && ok "worktree-base mutations: $wb_mc caught — the base, the fetch, ls-remote, both refusals, nothing created, reuse first, the configured switch, no git work in a dry run, check before and create after the claim, the claim released, the gate first (worktree-integration-base/FR-010)"
 rm -rf -- "${wb_t:?}"
