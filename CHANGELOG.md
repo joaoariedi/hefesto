@@ -37,6 +37,22 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+### Fixed
+
+- **A new item worktree starts from the integration branch, not the default branch (HEF-87).** On a board with a
+  `branches` block, a headless `plan` or `implement` launch no longer uses `claude -w`, which cut every item from the
+  last release on `main`: the launcher makes the worktree itself, after its claim, from
+  `origin/<branches.integration>` as the remote has it at launch. A missing or unfetchable integration branch
+  refuses the launch, naming both branches, and creates nothing; `--prepare` and app items no longer fall back to
+  `HEAD` there. An item whose worktree folder was deleted by hand is checked out again from its kept branch. The
+  single-lane driver now relays why a launch exited 75. With no `branches` block a new worktree starts where it did,
+  and an existing worktree or `worktree-<id>` branch is used as it is.
+
+  **Behaviour change, on a board with a `branches` block:** a new item cannot start offline. A remote that needs a
+  `core.sshCommand` must be reached through `~/.ssh/config` or `GIT_SSH_COMMAND` (the launcher never runs that key; the
+  refusal says so). A `filter.*.smudge` or `filter.*.process` in the clone's own config (git-crypt, a `--local`
+  git-lfs) refuses a new worktree, as it already does for merge checks: move it to the global git config.
+
 ## [11.1.0] - 2026-12-23
 
 **The board's priority now decides what runs next, a builder hears the person's answers, the orchestrator settles a mechanical plan-review cap, and two security fixes close the destructive-command prefix to non-person sessions and treat CI logs as untrusted data.**
@@ -72,18 +88,6 @@ it is what caught the hand-bumped era:
 
 ### Fixed
 
-- **A new item worktree starts from the integration branch, not the default branch (HEF-87).** On a board with a
-  `branches` block, a headless `plan` or `implement` launch no longer uses `claude -w`, which cut every item from the
-  last release on `main`: the launcher makes the worktree itself, after its claim, from
-  `origin/<branches.integration>` as the remote has it at launch. A missing or unfetchable integration branch
-  refuses the launch, naming both branches, and creates nothing; `--prepare` and app items no longer fall back to
-  `HEAD` there. **Behaviour change:** a configured board cannot start a new item offline, and
-  a remote that needs a `core.sshCommand` must be reached through `~/.ssh/config` or `GIT_SSH_COMMAND` (the launcher
-  never runs that key; the refusal says so). A `filter.*.smudge` or `filter.*.process` in the clone's own config
-  (git-crypt, a `--local` git-lfs) refuses a new worktree there, as it already does for merge checks: move it to the
-  global git config. An item whose worktree folder was deleted by hand is checked out again
-  from its kept branch. The single-lane driver now relays why a launch exited 75. With no `branches` block
-  nothing changes, and an existing worktree or `worktree-<id>` branch is used as it is.
 - **A quoted `[DECISION]` no longer blocks a plan-review round** (HEF-84; `hooks/plan-review-lib.sh`): the round
   helper set `decision: yes` on any `[DECISION]` substring of the findings, so a change that only quoted the prefix
   blocked the item on a decision nobody asked for. It now counts only a numbered change whose text begins with
