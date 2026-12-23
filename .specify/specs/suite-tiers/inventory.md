@@ -1591,3 +1591,16 @@ it ran (F2); a block opened in a subshell that never reaches `mut_end` is a FAIL
 "FR-017 an item case missing" now targets `evals/review-replay-hef-31/case.yaml` (F1). `--changed origin/dev` (which
 selects every block on this branch): behaviour 700 ok, 0 fail; mutants 1209 caught, 0 survived, 0 not applied, 0 not
 run, 1 skipped, registered 1210 of 1210 listed; `1910 passed, 0 failed`, exit 0.
+
+## Merge of `dev` (T022: HEF-86, the 11.1.0 release; 2026-12-23)
+
+`dev` gained 47 mutants, each now a registered block with its own target, so `--list` is 1210 + 47 = **1257**: 43 in
+`tests/smoke-lane-questions.sh`, 2 in `tests/smoke-autonomy-review.sh`, 1 in `tests/smoke-forward-fixes.sh`, 1 in
+`tests/smoke-rework-ruling.sh`. Its behaviour checks add four `ok` lines (one per part): 704 = 700 + 4. `lq_hmut` reads
+its label from the open block, so a registration states it once.
+
+Result on the merged tree (Linux, the two tiers run side by side): behaviour 704 ok, 0 fail; `--mutants` 1256 caught, 0
+survived, 0 not applied, 0 not run, 1 skipped (the POSIX-mode `DG_PRE` reset), registered 1257 of 1257 listed. The
+mutation tier counted 703 behaviour `ok`: SC-018's driver timing printed its non-gating WARN (356 s, five reviewers
+sharing the machine; 94 s in the behaviour run). `lizard` on the four merged parts reports only
+`lq_board` (CCN 12), unchanged from `dev`; the commit hook's delta gate passed on the merge.

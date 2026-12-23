@@ -131,7 +131,7 @@
 
 ## Orchestrator note (2026-12-23, after the 11.1.0 release): merge dev forward once more, before the full review
 
-- [ ] T022 [FR-001] Merge `origin/dev` into this branch (a merge commit, never a rebase). dev gained HEF-86 (a builder
+- [x] T022 (the two tiers run side by side in place of one `--all`; result in inventory.md) [FR-001] Merge `origin/dev` into this branch (a merge commit, never a rebase). dev gained HEF-86 (a builder
   gets the person's answers), 11.1.0's release commit and a CHANGELOG guard fix. Conflicts:
   `tests/smoke-autonomy-review.sh`, `tests/smoke-forward-fixes.sh`, `tests/smoke-lane-questions.sh`. Keep both sides:
   dev's behaviour checks stay in the behaviour tier, and each new or changed mutation check goes into a registered
