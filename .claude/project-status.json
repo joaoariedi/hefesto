@@ -35,7 +35,8 @@
         "Bash(node --test*)",
         "Bash(bash -n *)",
         "Bash(jq *)",
-        "Bash(bash tests/smoke-*.sh*)"
+        "Bash(bash tests/smoke-*.sh*)",
+        "Bash(lizard *)"
       ],
       "verify": [
         "Read",
