@@ -128,3 +128,13 @@
   mutation block with its target, like the rest. Then `--list` grows by exactly dev's new mutants; record the new
   count in inventory.md, and run the behaviour tier, `--all` and the tier self-test (0 failed, 0 survived, 0 not run).
   CHANGELOG `[Unreleased]`: keep every entry from both sides.
+
+## Orchestrator note (2026-12-23, after the 11.1.0 release): merge dev forward once more, before the full review
+
+- [ ] T022 [FR-001] Merge `origin/dev` into this branch (a merge commit, never a rebase). dev gained HEF-86 (a builder
+  gets the person's answers), 11.1.0's release commit and a CHANGELOG guard fix. Conflicts:
+  `tests/smoke-autonomy-review.sh`, `tests/smoke-forward-fixes.sh`, `tests/smoke-lane-questions.sh`. Keep both sides:
+  dev's behaviour checks stay in the behaviour tier, and each new or changed mutation check goes into a registered
+  block with its target, as T021 did. `--list` grows by exactly dev's new mutants; record the count in inventory.md.
+  Run the behaviour tier, `--all` and the self-test (0 failed, 0 survived, 0 not run), and `lizard -C 10 -L 50 -w` on
+  the changed files (you may run lizard). CHANGELOG: this item's entry belongs under `[Unreleased]`, not `[11.1.0]`.
