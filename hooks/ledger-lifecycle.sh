@@ -176,6 +176,8 @@ reopen_cmd() {   # reopen <id> --reason-file <f> --reviewed-by-human --by <name>
   pr_stamp_merged "${via%% *}" "$sha" "$([ "$ver" = unverified ] && echo true || echo false)" <<<"$e" \
     | jq --argjson dz "$dz" --arg h "$(hef_sha256 < "$dst")" '.phase = "implement" | .owner = null | .attempts = 0 | .role_attempts = {} | .blocked_on = null
       | .followups = ((.followups // []) + [{sha256: $h, at: (now | todate)} + $dz])
+      # an answer or note of the merged round never steers the follow-up, now that a build run reads them (HEF-86 FR-009)
+      | (if .answers then .answers |= map(.consumed = true) else . end) | (if .revisions then .revisions |= map(.consumed = true) else . end)
       | .events = ((.events // []) + [{kind: "reopen", at: (now | todate), note: "for a follow-up PR", reason_sha256: $h} + $dz])' \
     | write_entry "$id" || exit 1
   rm -f "$DIR/$id.lease"; echo "$id merged → implement (reopened; the closing PR is stamped ${via%% *})"

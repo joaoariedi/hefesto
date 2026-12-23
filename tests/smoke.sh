@@ -6227,17 +6227,19 @@ l3_o="$(l3s implement LT-1 --dry-run 2>&1)"
 { grep -qF 'person-followups-begin LT-1' <<<"$l3_o" && grep -qF 'extend the spec, plan and tasks for it' <<<"$l3_o" && ! grep -qF 'Do not re-spec or re-plan' <<<"$l3_o"; } \
   || { bad "a reopened item with tasks.md must get the follow-up and no 'do not re-plan': $(head -c 300 <<<"$l3_o")"; l3_fail=1; }
 cp "$l3_t/lt1.fu" "$(sld "$l3_t")/LT-1.json"
-# a red CI or a conflict leaves the follow-up for the next run; a person block or a PR uses it up — and only it
-l3set LT-1 '.attempts = 0 | .answers = [{sha256: "x", by: "Ana", kind: "human:clarify", at: "2026-10-29T00:00:00Z"}]'
+# a red CI or a conflict leaves the follow-up for the next run; a person block or a PR uses it up. The answer the run
+# read is consumed on any block, ci too — the plan run's rule (builder-answers/FR-004, HEF-86: this pinned the bug)
+printf 'Keep the column order.\n' > "$(sld "$l3_t")/LT-1.answers-1.md"
+l3set LT-1 ".attempts = 0 | .answers = [{path: \"$(sld "$l3_t")/LT-1.answers-1.md\", sha256: \"$(sha256sum < "$(sld "$l3_t")/LT-1.answers-1.md" | cut -c1-64)\", by: \"Ana\", kind: \"human:clarify\", at: \"2026-10-29T00:00:00Z\"}]"
 printf '{"session_id":"f0","total_cost_usd":0.5,"structured_output":{"summary":"ci red","route":"light","outcome":"blocked","blocked_on":"ci"}}\n' > "$l3_res"
 : > "$l3_log"; l3s implement LT-1 >/dev/null 2>&1
-l3j LT-1 '(.followups[0].consumed // false) == false' || { bad "an implement run blocked on ci must leave the follow-up unconsumed"; l3_fail=1; }
-l3set LT-1 '.blocked_on = null | .phase = "implement" | .attempts = 0'
+l3j LT-1 '(.followups[0].consumed // false) == false and .answers[0].consumed == true' || { bad "builder-answers/FR-004 an implement run blocked on ci must leave the follow-up unconsumed and consume the answer it read: $(jq -c '{followups, answers}' "$(sld "$l3_t")/LT-1.json")"; l3_fail=1; }
+l3set LT-1 '.blocked_on = null | .phase = "implement" | .attempts = 0 | .answers[0].consumed = false'
 printf '{"session_id":"f1","total_cost_usd":0.5,"structured_output":{"summary":"asked","route":"light","outcome":"blocked","blocked_on":"human:clarify"}}\n' > "$l3_res"
 : > "$l3_log"; l3_o="$(l3s implement LT-1 2>&1)"
-{ grep -qF 'person-followups-begin LT-1' "$l3_log" && l3j LT-1 '.followups[0].consumed == true and (.answers[0].consumed // false) == false'; } \
-  || { bad "an implement run blocked on a person must consume the follow-up and nothing else: $(jq -c '{followups, answers}' "$(sld "$l3_t")/LT-1.json") — $(tail -c 300 <<<"$l3_o")"; l3_fail=1; }
-cp "$l3_t/lt1.bak" "$(sld "$l3_t")/LT-1.json"; rm -f "$(sld "$l3_t")/LT-1.followup-1.md"
+{ grep -qF 'person-followups-begin LT-1' "$l3_log" && l3j LT-1 '.followups[0].consumed == true and .answers[0].consumed == true'; } \
+  || { bad "builder-answers/FR-004 an implement run blocked on a person must consume the follow-up and the answer it read: $(jq -c '{followups, answers}' "$(sld "$l3_t")/LT-1.json") — $(tail -c 300 <<<"$l3_o")"; l3_fail=1; }
+cp "$l3_t/lt1.bak" "$(sld "$l3_t")/LT-1.json"; rm -f "$(sld "$l3_t")/LT-1.followup-1.md" "$(sld "$l3_t")/LT-1.answers-1.md"
 # issue #126: a cache of the workers' own, writable in their sandbox — never the person's ~/.cache/go-build
 l3_o="$(l3s implement LT-1 --dry-run 2>&1)"; l3_wc="$SMOKE_XDG/hefesto/worker-cache/$(basename "$l3_t")-$(printf '%s' "$l3_t" | cksum | cut -d' ' -f1)"
 { grep -qF "\"filesystem\":{\"allowWrite\":[\"$l3_wc\"]}" <<<"$l3_o" && grep -qF "XDG_CACHE_HOME=$l3_wc " <<<"$l3_o" && grep -qF "GOCACHE=$l3_wc/go-build " <<<"$l3_o" \

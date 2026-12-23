@@ -348,6 +348,7 @@ case "$ROLE" in
     # leaves it for the next run — a reopened item cannot be reopened again to re-record it (code review of 9.1.1)
     case "$(jq -r '.outcome + " " + (.blocked_on // "")' <<<"$SO")" in
       "pr "*|"blocked human:"*) "$LEDGER" record "$ID" --followups-consumed >/dev/null || exit 1 ;; esac
+    implement_text_consume || exit 1   # HEF-86 FR-004: a plain run's answers and notes (session-launch-forward.sh)
     case "$(jq -r '.outcome' <<<"$SO")" in
       pr)      implement_pr_consume || exit 1   # merge-forward FR-010, HEF-57 FR-010: on pr only (session-launch-forward.sh)
                "$LEDGER" advance "$ID" verify >/dev/null || exit 1 ;;
@@ -466,6 +467,8 @@ case "$ROLE" in
     fi
     # merge-forward FR-009: an open forward row → the merge-forward prompt instead; HEF-57 FR-008: else an open rework row → the rework prompt (D8: forward wins)
     FWP="$(forward_prompt)" || exit 1; RWP=""; [ -n "$FWP" ] || { RWP="$(rework_prompt)" || exit 1; }
+    # HEF-86: what a person or the orchestrator answered since the last run (before the claim); the two arms carry their own
+    TXTBLK=""; [ -n "$FWP$RWP" ] || TXTBLK="$(builder_text_as_data)" || exit 1
     if [ -n "$FWP" ]; then PROMPT="$FWP"
     elif [ -n "$RWP" ]; then PROMPT="$RWP"
     elif [ -n "$SPEC_DIR" ] && [ -f "$SPEC_DIR/tasks.md" ]; then
@@ -475,6 +478,7 @@ case "$ROLE" in
       read -r -d '' PROMPT <<EOF || true
 Board item $ID for this repository was planned by a separate session: the spec, the reviewed plan and the task list are at $SPEC_DIR on this branch. ${REPLAN}Run /hefesto:hef.implement (hefesto:workflow for a large task list), then /hefesto:hef.verify, /hefesto:hef.quality, /hefesto:hef.review (code mode) and /hefesto:hef.pr; stop at the first human gate. ${KIND_RULE}${APP_RULE}${PR_BASE_RULE}Never merge, approve, or push to a protected branch ($PROT); the PR is the handoff. ${FORGE_INFRA_RULE}When you stop, fill the structured output: summary (what was done, ≤2000 chars), route "full", outcome (pr | blocked | failed), pr_url, blocked_on, spec_dir ($SPEC_DIR).
 $FUBLK
+$TXTBLK
 EOF
     else
       ITEM="$(item_as_data)" || exit 1
@@ -483,6 +487,7 @@ Board item $ID for this repository. Run /hefesto:hef.agent on it: size the work,
 
 $ITEM
 $FUBLK
+$TXTBLK
 EOF
     fi
     SCHEMA='{"type":"object","required":["summary","route","outcome"],"properties":{"summary":{"type":"string","maxLength":2000},"route":{"enum":["fix","light","full"]},"outcome":{"enum":["pr","blocked","failed"]},"pr_url":{"type":["string","null"]},"blocked_on":{"enum":["human:clarify","human:plan-review","human:merge","ci","conflict",null]},"spec_dir":{"type":["string","null"]},"infra_cause":{"enum":["push-refused","host-denied","credential-helper-missing",null]},"infra_host":{"type":["string","null"],"maxLength":253}}}'

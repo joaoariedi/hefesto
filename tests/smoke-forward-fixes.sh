@@ -214,8 +214,18 @@ fw_chk_d13_claim() { # $1 entry id, $2 sed script on session-launch.sh — a run
 fw_live() { # fw_live <label> <check fn> <entry id> <sham sed> — the check, run on a sham that changes nothing, must report one survivor (FR-009)
   local n=0 saved; saved="$(declare -f fw_survived)"; fw_survived() { n=$((n + 1)); }; "$2" "$3" "$4"; eval "$saved"
   [ "$n" = 1 ] || { bad "$1: the check cannot report a survivor — the sham mutant was not reported (merge-forward-fixes/FR-009)"; x_fail=1; }; }
+# builder-answers/FR-005 (HEF-86): a merge-forward run that ends blocked keeps its pending answer — consumed on pr only
+fw_fwhold() { # fw_fwhold <id> → 0 when a forwarded run with a pending answer, blocked again, leaves the answer pending
+  fw_ready "$1" "feat${1#HEF-}"; printf 'Keep the base side.\n' > "$fw_ld/$1.answers-1.md"
+  fw_put "$1" ".answers = [{path: \"$fw_ld/$1.answers-1.md\", sha256: \"$(sha256sum < "$fw_ld/$1.answers-1.md" | cut -c1-64)\", by: \"Ana\", kind: \"human:clarify\", at: \"2026-12-22T00:00:00Z\"}]"
+  fw_impl blocked null '"human:clarify"' 'FW-HOLD-Q: two-sided conflict again'; fw_sl implement "$1" >/dev/null 2>&1
+  fw_j "$1" '.blocked_on.kind == "human:clarify" and (.answers[0].consumed // false) == false'
+}
+fw_fwhold HEF-140 || { bad "builder-answers/FR-005 a merge-forward run ending blocked must keep its pending answer — got: $(jq -c '{blocked_on, answers}' "$fw_ld/HEF-140.json" | head -c 300)"; x_fail=1; }
+fw_mut_sl session-launch-forward.sh 's/^  \[ -z "\${FWR:-}\${RWR:-}" ] || return 0/  [ -z "${RWR:-}" ] || return 0/' \
+  && { fw_fwhold HEF-141 && fw_survived "builder-answers/FR-005 FWR dropped from the consume guard, yet the merge-forward answer stayed pending"; }; fw_unmut
 fw_chk_url_shape HEF-120 "$FW_URL_MUT"
 fw_live "url shape" fw_chk_url_shape HEF-122 's/^FORWARD_CAP=3$/FORWARD_CAP=3 # sham/'
 fw_chk_d13_claim HEF-121 "$FW_D13_MUT"
 fw_live "D13 builder claim" fw_chk_d13_claim HEF-123 "$FW_D13_SHAM"
-[ "$x_fail" -eq 0 ] && ok "the URL-shape check (output captured before matching) and the D13 check (the builder's claim asserted) catch their real mutants, and each reports its sham mutant as survived (merge-forward-fixes/FR-007 merge-forward-fixes/FR-008 merge-forward-fixes/FR-009)"
+[ "$x_fail" -eq 0 ] && ok "the URL-shape check (output captured before matching) and the D13 check (the builder's claim asserted) catch their real mutants, and each reports its sham mutant as survived; a merge-forward run that ends blocked keeps its pending answer, the FWR-guard mutation caught (merge-forward-fixes/FR-007 merge-forward-fixes/FR-008 merge-forward-fixes/FR-009 builder-answers/FR-005)"

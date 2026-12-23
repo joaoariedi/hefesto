@@ -117,6 +117,14 @@ implement_pr_consume() { # the `pr)` consume before advance verify — FWR: the 
   return 0
 }
 
+implement_text_consume() { # a plain run that read the pending answers and notes: consumed on pr and on any block (HEF-86 FR-004)
+  # the plan run's rule, and before the outcome switch so a new block's answer is the next one pending; the caller has
+  # returned on an infrastructure stall already, and failed falls through: both leave them for the next run
+  [ -z "${FWR:-}${RWR:-}" ] || return 0   # merge forward and rework consume on pr only: the ruling pairs need them (FR-005)
+  case "$(jq -r '.outcome' <<<"$SO")" in pr|blocked) "$LEDGER" record "$ID" --person-text-consumed >/dev/null || return 1 ;; esac
+  return 0
+}
+
 implement_block_question() { # $1 the blocked kind — the implement `blocked)` tail for every implement run (plan Sketch 5a)
   local qf; qf="$(implement_question_file "$1")"   # fires on any human:* block (#184)
   # HEF-57 FR-010: a rework dispute is blocked only with its question — or not at all: an answer to a block with no
