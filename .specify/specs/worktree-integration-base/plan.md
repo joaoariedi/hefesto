@@ -339,3 +339,5 @@ No code: a documentation sentence.
    source it. It must go red on today's tree.
 2. Implement Sketch 1, then Sketch 2, and run the part, then each mutant.
 3. Update `docs/hooks.md` and `CHANGELOG.md`, then run tier 1 of `tests/smoke.sh`.
+
+## Reviewed 2026-12-23 — approved by the person

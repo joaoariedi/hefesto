@@ -139,3 +139,13 @@ not exist it must refuse, and create nothing.
   origin <integration>`, then a fetch of it), and `git worktree add` runs after the claim, releasing the claim if it
   fails. A launch refused by the human gate, the memory floor or a busy claim leaves no worktree, as
   `hooks/launch-item.sh:42-43` (HEF-25) requires. Recorded as D6.
+
+### Session 2026-12-23 (owner, at the plan-review cap)
+- Q: Approve plan.md as it stands after round 4, or revise further?
+  → A: Approved as it stands, round 4's six changes included (the `--pid` on `wt_undo`'s release, SC-015 pushing a new
+  commit first, the ref-guarded branch cleanup, `WT_NEW` initialised and the RFC pin removed on refusal, the two risk
+  rows, exit codes 75 and 1). T001 records whether `git worktree add -b` leaves a branch behind on failure.
+- Q: Is the app-folder arm (`app_enter`) in scope?
+  → A: No, it stays out of scope (FR-006); it is filed as its own board item after HEF-87.
+- Note: plan review and verify run on Opus until Fable's limit resets on 2026-12-28 (owner decision; a setting,
+  reported here, not changed by this run).

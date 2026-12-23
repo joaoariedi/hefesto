@@ -43,3 +43,5 @@ decision: no
 4. Initialise `WT_NEW=""` at `:281` next to `APP_CWD=""`; `wt_check` refuses through a fail-fn that `rm -f "${RFC_PIN:-}"` before `die`.
 5. Risk table: (a) every post-claim step runs from `$WT`, `repo_config` reads the worktree's tracked `project-status.json` (app-arm precedent); (b) up to three remote round trips per configured launch.
 6. State each refusal's exit code — recommended 75 for "cannot be fetched" (transient), 1 for "does not exist" (config error); SC-005/SC-004 assert them.
+
+## Segment — person answer — 2026-12-23 — cap 3
