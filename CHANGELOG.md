@@ -37,6 +37,10 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+## [11.1.0] - 2026-12-23
+
+**The board's priority now decides what runs next, a builder hears the person's answers, the orchestrator settles a mechanical plan-review cap, and two security fixes close the destructive-command prefix to non-person sessions and treat CI logs as untrusted data.**
+
 ### Added
 
 - **`next` follows the board's priorities and the person's order (HEF-40).** `ledger.sh next --stage plan|build`
@@ -148,7 +152,6 @@ it is what caught the hand-bumped era:
 - **The autonomy grant goes stale once** (HEF-84): the preview now pins the plan-review cap answer (`plan_cap`), so a
   grant signed before this change no longer matches and every `--by orchestrator` form is refused until the person
   grants again — the orchestrator asks the grant form on its next pass (`ledger.sh autonomy preview`, then `grant`).
-
 
 ## [11.0.0] - 2026-12-12
 
