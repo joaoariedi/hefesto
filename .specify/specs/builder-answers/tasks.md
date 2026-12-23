@@ -43,9 +43,12 @@ catches it; use `--dry-run` for a mutant of prompt text; BSD-safe `sed` only.
 
 ## Orchestrator note (2026-12-23, before verify): merge dev forward, and the lizard delta
 
-- [ ] Merge `origin/dev` into this branch (a merge commit, never a rebase). This worktree was cut from `main` at the
+- [x] Merge `origin/dev` into this branch (a merge commit, never a rebase). This worktree was cut from `main` at the
   11.0.0 release (a983da4), not from `dev`: it lacks 70 commits, among them HEF-40 (priority in `next`) and HEF-84 (cap
   delegation), which change the same hooks. Conflicts: `hooks/launch-item.sh`, `hooks/ledger-lanes.sh`, `docs/hooks.md`,
   `CHANGELOG.md`. Keep both sides; CHANGELOG `[Unreleased]` keeps every entry. Then run the full suite.
-- [ ] `lizard -C 10 -L 50 -w tests/smoke-lane-questions.sh` (you may run lizard now): `lq_case_rules` reads as 90
+- [x] `lizard -C 10 -L 50 -w tests/smoke-lane-questions.sh` (you may run lizard now): `lq_case_rules` reads as 90
   lines. Split it if real; if lizard misparses quoted text, move that text into a fixture under `tests/fixtures/`.
+  Done: a misparse, not length — lizard reads the apostrophe in a `#` comment (`the person's rule`) as an open string,
+  so the next seven functions folded into one; the comment is reworded, no fixture needed. `lq_board` (CCN 12) predates
+  this branch. The full suite could not run in this headless session (test runs need approval): run it before merge.

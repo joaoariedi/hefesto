@@ -145,7 +145,7 @@ lq_case_trip() { # builder-answers/FR-001 FR-003 FR-004 FR-006 SC-001: blocked â
     || { bad "builder-answers/FR-004 SC-001 a build run ending pr must consume the answer (rc=$lq_rc): $(jq -c .answers "$(lq_ld "$t")/HEF-1.json")"; x_fail=1; }
   return 0
 }
-lq_case_rules() { # builder-answers/FR-001 FR-003: the person's rule, every clause, on the hef.agent prompt (a dry run)
+lq_case_rules() { # builder-answers/FR-001 FR-003: the rule for the person, every clause, on the hef.agent prompt (a dry run)
   local t; t="$(lq_board)"; lq_put "$t" HEF-1 answers 'Use the second layout.'
   lq_dry "$t" HEF-1
   [ "$lq_rc" = 0 ] || { bad "builder-answers/FR-001 a dry run with a pending answer must pass (rc=$lq_rc): $(head -c 300 <<<"$lq_p")"; x_fail=1; }

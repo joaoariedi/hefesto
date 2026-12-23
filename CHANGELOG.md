@@ -37,8 +37,41 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+### Added
+
+- **`next` follows the board's priorities and the person's order (HEF-40).** `ledger.sh next --stage plan|build`
+  hands out the ids the person pinned first (`ledger.sh prioritize <id> [--first] --reviewed-by-human --by <name>`,
+  person-only, recorded in `<ledger>/next-up/list.json`), then by priority (a `priority: P<d>` body line, or a
+  `P<d>` token in the heading), then the board column (`doing`, `todo`, `backlog`) and the place in it, then age.
+  `--stage deploy` keeps its order. `next --all` prints the whole order.
+- **Build lanes take their own repositories' items.** `orchestrate.lanes.build` also accepts
+  `{"<lane>": ["<repo>", …]}`; `next --stage build --lane <lane>` offers a lane only its repositories' items, and an
+  item's `owner: <lane>` line sends it to that lane. A builder lane that passes no `--lane` is filtered as itself.
+  This is routing, not enforcement.
+- **`register` keeps an entry's steering current.** An existing entry's priority, board position and owner lane
+  follow the board (nothing else; `.updated` is kept, so a reorder never counts as today's work), and
+  `ledger.sh register --board` registers and refreshes the whole board in one call (exit 4 when an id was refused).
+  On a GitHub board, an issue that fails the intake trust read never steers.
+- **The orchestrator clears a mechanical plan-review cap** (HEF-84; `hooks/ledger-plancap.sh`, `hooks/ledger.sh`,
+  `hooks/ledger-autonomy.sh`, `hooks/ledger-lanes.sh`, `hooks/launch-item.sh`, `hooks/session-launch.sh`,
+  `commands/hef.orchestrate.md`, `docs/install.md`, `docs/hooks.md`). A `human:plan-review` block at the round cap
+  whose last round asked for no decision is answered `--by orchestrator` with exactly one of two fixed texts —
+  `apply the last round's changes and approve` or `approve the revision as it stands` — never free text. A decision in
+  the round, a `NEEDS CLARIFICATION` marker, a `[DECISION]` or non-`none` `{kind: …}` tag, a `vulnerability` or
+  `incident` item, a block below the cap or in a `person review` segment, and a second cap answer on the same log stay
+  the person's. `answer` now stages the text outside the ledger folder and classifies it before placing it; the row
+  records `cap_answer` and `cap_round` (segment, round, cap, the log's sha256), and the plan launcher turns it into a
+  fixed instruction checked against the log. The merge form shows the cap approval.
+- **`required:` and `optional:` per plan-review round** (HEF-84; `hooks/plan-review-lib.sh`, `commands/hef.review.md`):
+  the reviewer marks a change the plan is sound without `[OPTIONAL]`; the round helper logs which numbered changes are
+  required and which optional (unmarked = required), and refuses findings that forge either line.
+
 ### Fixed
 
+- **A quoted `[DECISION]` no longer blocks a plan-review round** (HEF-84; `hooks/plan-review-lib.sh`): the round
+  helper set `decision: yes` on any `[DECISION]` substring of the findings, so a change that only quoted the prefix
+  blocked the item on a decision nobody asked for. It now counts only a numbered change whose text begins with
+  `[DECISION]` (after list, quote or emphasis markup).
 - **A build run that stops on a question now gets the person's answer (HEF-86).** `ledger.sh answer` recorded the
   answer and cleared the block, but only a plan run read it, so the next build run asked the same question again. Both
   plain implement prompts (the planned one and `/hefesto:hef.agent`) now carry every pending answer and change note,
@@ -52,6 +85,57 @@ it is what caught the hand-bumped era:
   used. **Upgrading:** an entry answered before this release whose answer file is gone or changed refuses its next build
   launch; restore the file, or run `ledger.sh record <id> --person-text-consumed` (it marks every pending answer and note
   of the item used) and answer again when the builder asks.
+
+### Security
+
+- **The `CLAUDE_ALLOW_DESTRUCTIVE=1` prefix is honoured only in a person's interactive session (HEF-75).**
+  `block-destructive-commands.sh` reads the session kind from its own environment (`HEFESTO_WORKER`) and hefesto's
+  session record, never from the command text. In a headless worker or a stage lane (`plan`, `build`, `deploy`),
+  which could type the prefix from injected text, the prefix is ignored, and the denial no longer names it: it
+  points to the safer form, or says to stop and report the command.
+- **A floor no session lifts (HEF-75).** These commands are refused in every session, with or without the prefix.
+  The person runs them in a terminal outside Claude Code:
+  - a recursive `rm` of `/`, the home folder, a repository root (the main checkout too, from a worktree), or an
+    ancestor of one;
+  - a forced push (`-f`, `--force`, `--force-with-lease`, `+refspec`, `--all`, `--mirror`) to a protected branch:
+    `main`, `master`, and what `ledger.sh branches` protects, in the pushed repository and its main checkout. A
+    branch model that cannot be read refuses every forced push;
+  - `mkfs`, and `dd` onto a device under `/dev/`.
+- **Behaviour change:** a `--force-with-lease` push to a protected branch is no longer allowed from a session
+  (spec D4). A lease to an unprotected branch still passes.
+- The hook's reading of a command no longer loses live text: a backslash-newline continues the line, a here-string
+  (`<<<`) is not a heredoc, a `<<-` terminator may be tab-indented, and quoted spans are read in one pass, so the
+  apostrophe of a quoted `"don't"` no longer hides the commands after it. A quoted path with a space stays one word.
+- **Behaviour change: text the hook cannot read reliably fails closed (HEF-75 amendment A1).** A command that
+  mentions a floor command (a recursive `rm`, `mkfs`, `dd`, or a forced or mirror `git push`) inside a heredoc, a
+  quote over several lines, a backslash-newline, an escaped quote, `$( )`, a backtick, `eval` or `sh -c` is refused as
+  a floor command in every session. This includes a heredoc commit message that names such a command: commit it with
+  `git commit -F <file>`, or run it outside Claude Code. Every command the previous hook refused is still refused, and
+  an internal failure (an unset `HOME`, unreadable input) now refuses instead of letting the command through, on
+  macOS `/bin/bash` 3.2 too: that bash ends its exit handler with status 0 after such an error, so the hook allows a
+  command only through an explicit allow path and refuses any other way out.
+- **Behaviour change:** `git push --mirror` is refused with or without `-f` (it overwrites every remote branch).
+- **Behaviour change:** `rm -rf ./*` is now denied like `rm -rf .`, `./` and `*` (with the prefix, a person's
+  interactive session may still run it); it was not caught before.
+- **A CI log is untrusted data by mechanism, not only by prose (HEF-82).** `pr-watch.sh failed-log` prints the
+  log's path, then the tail of the log stripped of HTML comments inside one per-call nonce block, as comment bodies
+  already were; the raw log stays on disk as evidence, and a log cut at an unclosed `<!--` gets a fixed note that
+  makes the check doubtful. `<pr>` and `--run` must be digits and `--tail` a positive integer (exit 2 otherwise).
+  A check's `name`/`url` in `checks` and every gh error line the helper relays are limited to a safe charset.
+  `strip_html_comments` now streams (a 200 000-line log: 98 s → 0.06 s on gawk) and `threads` keeps exiting 0 on
+  an unclosed comment. `/hefesto:hef.babysit` says the worker never opens the raw log and treats CI labels as
+  doubtful.
+
+### Upgrading
+
+- After upgrading, rerun `hefesto-setup.sh --lanes` in every lanes project: it pins the repo lists
+  (`HEFESTO_LANE_REPOS`), and builder lanes stop with a message naming that command until then
+  (`hefesto-setup.sh --check` reports the missing key).
+- A `priority:` body line that is not `P0`–`P9` (`priority: high`) now refuses that item's registration until it is
+  edited.
+- **The autonomy grant goes stale once** (HEF-84): the preview now pins the plan-review cap answer (`plan_cap`), so a
+  grant signed before this change no longer matches and every `--by orchestrator` form is refused until the person
+  grants again — the orchestrator asks the grant form on its next pass (`ledger.sh autonomy preview`, then `grant`).
 
 ## [11.0.0] - 2026-12-12
 

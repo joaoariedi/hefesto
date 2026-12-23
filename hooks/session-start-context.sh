@@ -105,11 +105,11 @@ if [ -f "$HERE/ledger.sh" ]; then
   BCFG="$(jq -r '.config // empty' <<<"$BCTX" 2>/dev/null)"; [ -z "$BCFG" ] || PCFG="$BCFG"
 fi
 # The session record (FR-001), for every session in a set-up project — written here, outside the sandbox, and read
-# by lane-guard.sh on each tool call. Records older than 30 days are pruned.
+# by lane-guard.sh on each tool call. Records older than 30 days are pruned, except a lane's.
 if [ -n "$SET_TOP" ] && valid_sid "$SID"; then
   SDIR="$(hef_cache)/sessions"
   if mkdir -p "$SDIR" 2>/dev/null; then
-    find "$SDIR" -name '*.json' -mtime +30 -exec rm -f {} + 2>/dev/null
+    prune_session_records "$SDIR"   # a lane's record is kept (lane-lib.sh says why)
     jq -n --arg title "$TITLE" --arg role "$LANE" --argjson lanes "$LANES_ON" --arg worker "${HEFESTO_WORKER:-}" \
       --arg top "$SET_TOP" --arg board "$(jq -r '.env.HEFESTO_TRUSTED_BOARD // empty' <<<"$SETS")" --arg ledger "$LDIR" \
       --argjson excl "$( { printf '%s\n' "$SETS"; for sf in "$SET_TOP/.claude/settings.json" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; do

@@ -922,6 +922,21 @@ through commands, never by parsing ledger files or column files. Most of it exis
   board file) and keeps running, so a UI follows the pipeline without polling every file. Every read output carries
   the time of its data.
 
+**Added by the owner's decision of 2026-12-21 (the pipeline UI's board view, planned before this item ships):**
+- `status-board.sh --json` carries, at the top level, the `subjects` (id, label, dispatch rank) and the `columns` in
+  board order, and on each item its blocked kind and its PR. A sub-subject may carry its own dispatch rank; without
+  one it takes its parent subject's rank (the category guide works Bugs and Data integrity together, though Data
+  integrity sits inside Security).
+- Until this ships, the UI joins the board read with `ledger.sh list` by id for the blocked kind and the PR. Once it
+  ships, the UI reads one source and drops the join.
+
+**Added by the owner's decision of 2026-12-22 (the pipeline UI's decision cards):**
+- `ledger.sh decisions --json` also carries each decision's evidence (the question text, bounded) and its options
+  (label and description, the recommended one first), so a card shows them without reading ledger files.
+- A read meant for a browser carries no signature form and no ledger path: a decision row names where it is answered
+  (the orchestrator session, as a form), never the `--reviewed-by-human` command. The exact command stays in the
+  orchestrator's own read.
+
 **Done when:**
 - A board with glyph categories and P-levels round-trips through `--json` with every item's category and priority.
 - `decisions --json` lists a plan approval, a merge and a pending action, each with its kind and its command.
@@ -944,12 +959,18 @@ This item tracks the work on the framework's board; the code lives in the UI's o
 - **The board,** grouped by category and ordered by priority, per column. Category and priority are mandatory on
   every card; an item without them is shown as "not triaged". Filters by category, priority, repo and blocked kind.
 - **Pending decisions,** as cards from `ledger.sh decisions --json`: the kind (1–4), the evidence, the options, and
-  the command to copy. No button runs a person-only command.
+  where to answer it (the orchestrator session, as a form). No signature form or ledger path reaches the browser,
+  and no button runs a person-only command (owner decision 2026-12-22, replacing "the command to copy").
 - **The office:** each stage a desk with its worker, a person's gate as an arch, the item moving from the board to
   the base branch. Live from the run stream, with replay of a finished run.
 - **A live run:** the narrated event stream, cost, what the run could not check (HEF-71), the verdicts.
 - **Spend and flow:** from `ledger.sh metrics --json`.
 - **Voice input** for free-text answers, transcribed locally.
+
+**Order (owner decision 2026-12-14, report 21):** built in parallel with the queue, not after it. Work starts against
+a fixture ledger and the read commands that exist today (`ledger.sh list`, `show`, `metrics --json`, `actions`,
+`lanes`, the run's event file); HEF-73's new commands are adopted as they land. This replaces the sequence agreed on
+2026-12-12.
 
 **Later, each its own item:** signing from the browser; spoken status and a sound on a pending decision; a city view
 of the repository and its documents.
@@ -1120,6 +1141,12 @@ Owner decision 2026-12-12 (kind: improvement; after HEF-79). From report 20, sec
 - A rule whose example fails is reported with the example, and setup refuses to finish.
 - The suite's existing cases for these rules read the same table.
 
+**Added 2026-12-14:** the doctor and setup also detect permission rules written by an older version. One repository
+kept rules from two major versions back, pointing at plugin paths that no longer ran, so no signature command matched
+an ask rule and no dialog appeared; the person had to type each signature. The rules carry the version that wrote
+them; `/hefesto:hef.doctor` and the session-start hook say when it differs from the installed one and name the fix
+(re-run setup). Done when: rules stamped with an older version are reported with that message; a mutant for it.
+
 **Done when:**
 - Breaking one rule's pattern makes its own example fail at setup.
 - A person-only signature form is among the must-ask examples for every lane.
@@ -1141,4 +1168,138 @@ Owner decision 2026-12-12 (kind: feature; after HEF-80). From report 20, section
 - A merged fixture entry with three refused calls yields a proposal naming them.
 - A rejected proposal is not offered again.
 - The pass has no write access outside the inbox.
+- Each rule has a mutant that is caught.
+
+## HEF-82 — a CI log is untrusted data by mechanism: the failed-log output is delimited like a review comment
+
+Owner decision 2026-12-12 (kind: security; built right after HEF-75). `hooks/pr-watch.sh` strips HTML comments from
+review and issue comments and wraps each in per-call nonce delimiters before a model reads it. `failed-log` does
+neither: it prints the tail of `gh run view --log-failed` raw. Only the prose of `commands/hef.babysit.md` says a CI
+log is data. A pull request from a fork, a test name or a dependency's output can put any text into a log, and the
+babysitter reads that text to write a fix.
+
+**Change:**
+- `pr-watch.sh failed-log` passes its tail through the same path as a comment body: HTML comments stripped, the
+  text wrapped in the per-call nonce delimiters with a label naming the run, and the header fields outside the
+  delimiters limited to the safe charset.
+- The log file's path is still printed first, outside the delimiters.
+- Any other place a worker is handed CI output (the checks fallback, a status context's description) goes through the
+  same path.
+- `commands/hef.babysit.md` says the delimiters are there and keeps its rule for what is doubtful inside them.
+
+**Done when:**
+- A fake CI log holding an HTML comment and a line that imitates the closing delimiter comes out with the comment
+  gone and inside one delimited block whose nonce the log's text could not have known.
+- The path line stays outside the block.
+- Each rule has a mutant that is caught, in a `*security*` test part.
+
+## HEF-83 — a reviewer from another vendor: one of the code review's finders may run on a declared foreign provider
+
+Owner decision 2026-12-12 (kind: feature; after HEF-76). The code review's finders and its verifier run on one
+vendor, on a tier that differs from the builder's. When a limit forces verify onto the builder's tier, the review is
+not independent (HEF-70 flags it). Planning already accepts foreign readers through `--via`, for providers the person
+declared under `providers` in the board config.
+
+**Change:**
+- `/hefesto:hef.review` in code mode and the verify stage accept `--via <provider>`, and a board may set
+  `orchestrate.review_via`. One finder lens then runs on that provider; the others and the verifier stay as they are.
+- A foreign finder's findings are data. They enter the same list the verifier works through, and a blocker counts
+  only when the verifier reproduces it, as for every finder.
+- Egress is the person's decision and is bounded: the provider receives the diff and the spec's requirement table,
+  never the repository, the ledger, the environment or a credential. It runs where planning's `--via` runs (never
+  inside a launched worker or a sandboxed shell), so on a board whose verify is a headless worker the foreign pass is
+  a separate step the orchestrator runs before the verdict.
+- With no provider declared, or the provider absent or failing, the review runs as today and says the foreign pass
+  did not run. It is never a reason for a FAIL.
+- Each verdict records which vendor and tier produced each finder's findings.
+
+**For the plan to bring to the owner (architecture and security choices):** what exactly leaves the machine; whether
+the foreign pass may run unattended under the autonomy grant; and which lens goes to the foreign provider.
+
+**Done when:**
+- With a fake provider declared, one lens's findings come from it and a reproduced one blocks; an unreproduced one
+  does not.
+- With the provider failing, the review completes and records that the foreign pass did not run.
+- The payload sent holds nothing outside the diff and the requirement table.
+- Each rule has a mutant that is caught, with the egress checks in a `*security*` test part.
+
+## HEF-84 — at the plan-review cap, a decision with nothing but mechanical changes open is the orchestrator's
+
+Owner decision 2026-12-14 (kind: improvement, autonomy). Plan review reached its round cap on nearly every recent
+item. Each time the last round's open changes were mechanical (a missing test row, a mutant, a wording fix), the
+answer was "apply the fixes, then approve", and it still went to the person: the autonomy classifier treats the cap's
+block as the person's call whatever is open ("the plan-review gate's block (its round cap) is the person's call").
+
+**Change:**
+- The plan-review round helper records, per round, whether the reviewer asked for a decision (`decision: yes|no`,
+  already written to `plan-review.md`) and which changes are required and which optional.
+- At the cap, when the last round's `decision` is `no` and the question carries no clarification marker and no
+  security or architecture tag, the classifier admits `answer <id> --by orchestrator` with exactly one of two fixed
+  answers: apply the last round's changes and approve, or approve the revision as it stands when the changes are
+  already applied. Any other text, or a `decision: yes` round, stays the person's.
+- The delegated answer is recorded with the round it relied on, and the merge moment shows that the plan was approved
+  at the cap by the orchestrator.
+- `docs/` says what stays the person's: any plan whose last round asked for a decision, and every plan of a
+  `vulnerability` or `incident` item.
+
+**Done when:**
+- A capped plan whose last round has `decision: no` is cleared by the orchestrator's fixed answer under the grant.
+- The same with `decision: yes`, with a clarification marker, or on a `vulnerability` item is refused and asked.
+- A free-text delegated answer is refused.
+- Each rule has a mutant that is caught, in a `*security*` test part.
+
+## HEF-85 — the suite in two tiers: behaviour checks fast, mutation checks on their own
+
+Owner decision 2026-12-16 (kind: improvement; first item of the week of 2026-12-21, before HEF-62). The full suite takes
+about 25 minutes locally, about 30–40 on Linux CI and 50–70 on macOS CI. Every builder, every verify and every CI run
+pays for all of it, even for a one-file change. Measured on a macOS CI run on 2026-12-16 (63.6 min, 292 sections): lines
+that name a mutant or a mutation took 37.7 min, 59% of the run. No single section dominates: the slowest (the
+single-lane driver end to end) took 7.2 min, and the 15 slowest together 49%.
+
+**Change:**
+- `tests/smoke.sh` runs the behaviour checks only. `tests/smoke.sh --mutants` runs the mutation checks. `--all` runs
+  both, as today. Every mutation check moves behind the flag; none is dropped.
+- A mutation check runs only when its own behaviour fixture passed in the same run, so a red behaviour check is never
+  hidden behind a wall of mutant noise.
+- `tests/smoke.sh --mutants --for <path>…` runs only the mutation checks that mutate the named hooks. Each mutation
+  check declares the hook it mutates (it already names it in its `sed` target), and the selection reads that.
+- CI runs the two tiers as parallel jobs on both platforms, both required. Nothing is checked less often than today.
+- The verify stage and the orchestrator's own checks run the behaviour tier plus `--mutants --for` the hooks the
+  branch changed. The builder's in-session run does the same.
+- `docs/` and the test-writing guidance say where a new mutation check goes and how it names its hook.
+
+**Done when:**
+- The behaviour tier finishes in under half of today's time on the same machine, with every behaviour check still
+  present (the count of ok lines outside mutation checks is unchanged).
+- `--mutants` runs every mutation check that `--all` ran before the split (the same count).
+- `--mutants --for hooks/pr-watch.sh` runs only pr-watch's mutants.
+- A mutation check whose behaviour fixture failed is reported as not run, not as a survivor.
+- CI on a PR shows the two tiers as separate required jobs.
+- Each rule has a mutant that is caught.
+
+## HEF-86 — a person's answer to a builder's question never reaches the builder
+
+Owner decision 2026-12-21 (kind: bug; next after HEF-85, before HEF-62). Found on HEF-85: its builder stopped at a `human:clarify` question, the person
+answered it with `ledger.sh answer --reviewed-by-human`, and the next build run asked the same question again for
+$0.95 and stopped. The answer was recorded and the block cleared, but the answer stayed unconsumed: the launcher
+passes recorded answers and notes into the prompt of a `plan` run only (`hooks/session-launch.sh`, the `ANSBLK`
+block). An `implement` run never sees them, while `ledger.sh answer` still says "the planner resumes with the answers
+on its next pass" for a block raised by a builder. The orchestrator worked around it on HEF-85 by writing the answer
+into the spec as an owner amendment and asking the person to sign a second answer.
+
+**Change:**
+- The launcher passes an entry's unconsumed answers and notes to an `implement` run too, with the same
+  person-text-as-data wrapping the plan run uses, and marks them consumed when the run ends with an outcome that read
+  them (the same rule as the plan run).
+- The builder's prompt says what to do with an answer: record it in the spec's Clarifications (an owner amendment
+  when it changes a requirement or a success criterion), then continue from the task that stopped.
+- `ledger.sh answer` names the role that will read the answer (the builder for a block a build raised), instead of
+  always "the planner".
+- A delegated (orchestrator) answer reaches the builder under the same rules that already bound it for the planner.
+
+**Done when:**
+- A build run blocked on `human:clarify`, then answered, gets the answer in its next prompt, and the answer is marked
+  consumed after that run.
+- A build run started with no pending answer has no answers block in its prompt.
+- `ledger.sh answer` on a block raised by a build run says the builder resumes with it.
 - Each rule has a mutant that is caught.
