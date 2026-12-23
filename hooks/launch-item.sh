@@ -283,13 +283,15 @@ wt_add() {
   local at; at="$(git -C "$TOP" rev-parse "$BASE^{commit}" 2>/dev/null)"
   git -C "$TOP" worktree add -q -b "worktree-$ID" "$WT" "$BASE" >/dev/null 2>&1 && return 0
   # `add -b` makes the branch before the path: a retry must not reuse it at an old base. Only while it is still at the
-  # base this call cut, so a concurrent launch's branch survives.
-  [ -z "$at" ] || git -C "$TOP" update-ref -d "refs/heads/worktree-$ID" "$at" 2>/dev/null
+  # base this call cut and no worktree has it checked out: a concurrent launch's branch, often at the same base, survives.
+  local held; held="$(git -C "$TOP" worktree list --porcelain 2>/dev/null)"
+  [ -z "$at" ] || grep -qxF "branch refs/heads/worktree-$ID" <<<"$held" || git -C "$TOP" update-ref -d "refs/heads/worktree-$ID" "$at" 2>/dev/null
   "$1" "session-launch $ROLE $ID: cannot create the worktree $WT from $BASE"
 }
 
 # A headless run on a board with a branches block (HEF-87): the remote is checked before the claim, the worktree made
 # after it — a launch refused by the gate, the memory floor or a busy claim writes nothing (HEF-25 B1).
+# shellcheck disable=SC2034  # WT_NEW is read by session-launch.sh, which sources this file
 wt_enter() { cd "$TOP" || die "session-launch: cannot enter $TOP"; APP_CWD="$WT"; WT_NEW=1; }   # no git work: a dry run stops after it
 wt_check() { git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" >/dev/null 2>&1 || wt_base wt_refuse; }
 wt_refuse() { rm -f "${RFC_PIN:-}"; echo "$1" >&2; exit "${WT_RC:-1}"; }

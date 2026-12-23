@@ -5,7 +5,8 @@
 # `branches` block the launcher cuts it from origin/<integration> as the remote has it now, or refuses and creates
 # nothing; with no block `claude -w` keeps the default branch; an existing worktree or branch is used as it is.
 # Every assertion reads git state, the fake claude's cwd and -w, or the ledger — never text a model could produce
-# (constitution 3). Mutants M1..M17 are plan.md's table, each run on a mirror of hooks/ and checked with cmp first.
+# (constitution 3). Mutants M1..M17 are plan.md's table, M18 a race
+# between two launches; each runs on a mirror of hooks/ and is checked with cmp first.
 #
 # SOURCED by tests/smoke.sh, never run on its own. tests/smoke.sh keeps launches attached and the memory ample.
 
@@ -144,6 +145,14 @@ wb_add_fails() { # SC-013 worktree-integration-base/FR-006: the check passes, `g
   ! wb_has_branch || wb_bad "SC-013: a failed worktree add must leave no worktree-HEF-1 branch"
   [ ! -e "$wb_bin/pwd" ] || wb_bad "SC-013: claude must not start"
 }
+wb_raced() { # worktree-integration-base/FR-006, FR-007: another launch makes the worktree between this one's branch test and
+  # its add (a git wrapper stands in for it), at the same base: the failed add must not delete the branch that one holds
+  wb_fx "$WB_DEV"; local g; g="$(command -v git)"; mkdir -p "$wb_t/race"
+  printf '#!/bin/bash\ncase " $* " in *" worktree add -q -b "*) [ -e "%s" ] || "%s" -C "%s" worktree add -q -b worktree-HEF-1 "%s" refs/remotes/origin/dev >/dev/null 2>&1 ;; esac\nexec "%s" "$@"\n' "$WB_WT" "$g" "$WB_W" "$WB_WT" "$g" > "$wb_t/race/git"
+  chmod +x "$wb_t/race/git"; PATH="$wb_t/race:$PATH" wb_sl implement HEF-1
+  { [ "$WB_RC" = 1 ] && wb_said 'cannot create the worktree'; } || wb_bad "race: the second add must fail and refuse — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
+  { wb_has_branch && [ "$(wb_head)" = "$(wb_dev)" ]; } || wb_bad "race: the branch another launch has checked out must survive"
+}
 wb_gated() { # SC-014 worktree-integration-base/FR-006: a gated item reports its gate, offline too
   wb_fx "$WB_DEV"; (cd "$WB_W" && bash "$REPO/hooks/ledger.sh" block HEF-1 --kind human:plan-review) >/dev/null 2>&1; git -C "$WB_W" remote set-url origin "$wb_t/gone.git"; wb_sl implement HEF-1
   { [ "$WB_RC" != 0 ] && wb_said 'blocked on human:plan-review' && ! wb_said 'cannot be fetched'; } || wb_bad "SC-014: the human gate must refuse, not the remote check — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
@@ -171,7 +180,7 @@ wb_dry() { # SC-010 worktree-integration-base/FR-008
 
 head_ "worktree-integration-base: a new item worktree starts from origin/<integration> (HEF-87 FR-001..FR-008)"
 x_fail=0
-for wb_c in wb_base wb_moved wb_single wb_unconfigured wb_missing wb_unreachable wb_locked wb_no_default wb_busy wb_prepare wb_add_fails wb_gated wb_existing wb_branch_only wb_dry; do "$wb_c"; done
+for wb_c in wb_base wb_moved wb_single wb_unconfigured wb_missing wb_unreachable wb_locked wb_no_default wb_busy wb_prepare wb_add_fails wb_raced wb_gated wb_existing wb_branch_only wb_dry; do "$wb_c"; done
 [ "$x_fail" -eq 0 ] && ok "a configured board's new worktree is cut from dev as the remote has it (headless, --prepare, a single-branch clone); a missing or unfetchable dev refuses with both names and creates nothing; the check follows the human gate and the worktree the claim; existing worktrees and branches are unmoved; no branches block keeps claude -w (worktree-integration-base/FR-001..FR-008)"
 
 # SC-008, SC-009 (worktree-integration-base/FR-009)
@@ -209,5 +218,6 @@ wb_killed "M14 the configured arm before the existing worktree" $WB_S 's/^    el
 wb_killed "M15 the check before the human gate" $WB_S '/|| wt_check/d; s/^# A person.s gate is never worked around.*/[ -z "$WT_NEW" ] || wt_check/' wb_gated
 wb_killed "M16 the half-made branch kept" $WB_LI 's/git -C "\$TOP" update-ref -d /: /' wb_add_fails
 wb_killed "M17 a failed fetch ignored" $WB_LI 's/2>&1)"; }/2>\&1)" || true; }/' wb_locked
+wb_killed "M18 a branch another worktree holds deleted" $WB_LI 's/ || grep -qxF "branch refs[^|]*||/ ||/' wb_raced
 [ "$x_fail" -eq 0 ] && ok "worktree-base mutations: $wb_mc caught — the base, the fetch, ls-remote, both refusals, nothing created, reuse first, the configured switch, no git work in a dry run, check before and create after the claim, the claim released, the gate first (worktree-integration-base/FR-010)"
 rm -rf -- "${wb_t:?}"
