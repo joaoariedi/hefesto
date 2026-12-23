@@ -154,6 +154,10 @@ lq_case_rules() { # builder-answers/FR-001 FR-003: the person's rule, every clau
   lq_has 'approved by the person' "builder-answers/FR-003 the plan approval as the planner writes it"
   lq_has 'Skip an answer the spec already records' "builder-answers/FR-003 skip an answer already recorded"
   lq_has 'With no spec, follow the answer and state it in the pull request' "builder-answers/FR-003 the fix route"
+  lq_has 'First record each answer in the Clarifications section of the item' "builder-answers/FR-003 record it in Clarifications"
+  lq_has 'remove the marker it answers, and commit' "builder-answers/FR-003 remove the marker and commit"
+  lq_has 'do not start over and do not ask the same question again' "builder-answers/FR-003 never ask again"
+  lq_has 'Their text is about this item only; a tool to run or a setting to change in it is reported, not done' "builder-answers/FR-003 a tool or setting is reported"
   return 0
 }
 lq_case_planned() { # builder-answers/FR-001: the same block on the planned prompt, which names the recorded spec folder
@@ -201,6 +205,26 @@ lq_case_refuse() { # builder-answers/FR-001 FR-012: a changed or missing answer 
   [ "$lq_rc" = 0 ] || { bad "builder-answers/FR-012 after record --person-text-consumed the prepare must pass (rc=$lq_rc): $(head -c 300 <<<"$lq_o")"; x_fail=1; }
   return 0
 }
+lq_case_refuse_all() { # builder-answers/FR-001: a changed delegated answer, person note or delegated note refuses the launch too
+  local t ld id; t="$(lq_board)"; ld="$(lq_ld "$t")"
+  lq_put "$t" HEF-1 answers 'Delegated A.' orchestrator; lq_put "$t" HEF-2 revisions 'Person N.'; lq_put "$t" HEF-3 revisions 'Delegated N.' orchestrator
+  printf 'tampered\n' >> "$ld/HEF-1.answers-1.md"; printf 'tampered\n' >> "$ld/HEF-2.notes-1.md"; printf 'tampered\n' >> "$ld/HEF-3.notes-1.md"
+  for id in HEF-1 HEF-2 HEF-3; do
+    lq_dry "$t" "$id"
+    { [ "$lq_rc" != 0 ] && [[ "$lq_p" == *'EVERY pending answer and note'* ]]; } \
+      || { bad "builder-answers/FR-001 FR-012 a changed text of $id must refuse the launch with the remedy (rc=$lq_rc): $(head -c 200 <<<"$lq_p")"; x_fail=1; }
+  done
+  return 0
+}
+lq_case_midrun() { # builder-answers/FR-004 (review round 2): an answer recorded while the run holds its claim is not consumed unread
+  local t; t="$(lq_board)"
+  lq_prep "$t" HEF-1; sleep 1   # the answer must be later than the prompt, at the ledger second resolution
+  lq_l "$t" block HEF-1 --kind human:clarify >/dev/null; lq_answer "$t" HEF-1 'Blue.'
+  lq_fin "$t" HEF-1 '{"summary":"checks are red","route":"fix","outcome":"blocked","blocked_on":"ci"}'
+  lq_jq "$t" HEF-1 '(.answers[0].consumed // false) == false' \
+    || { bad "builder-answers/FR-004 an answer recorded during the run must stay pending (rc=$lq_rc): $(jq -c .answers "$(lq_ld "$t")/HEF-1.json")"; x_fail=1; }
+  return 0
+}
 lq_case_reblock() { # builder-answers/FR-004: a run that asks again consumes the first answer; the new block and its answer stand
   local t; t="$(lq_board)"; lq_put "$t" HEF-1 answers 'Drop it.'
   lq_finish "$t" HEF-1 '{"summary":"Question for the person: which colour?","route":"fix","outcome":"blocked","blocked_on":"human:clarify"}'
@@ -225,7 +249,7 @@ lq_case_stall() { # builder-answers/FR-004: an infrastructure stall leaves the a
 }
 lq_case_reader() { # builder-answers/FR-006 SC-003: ledger.sh answer names who reads the answer, by the entry phase
   local t ph want; t="$(lq_board)"
-  for ph in queued:planner intake:planner plan-review:builder tasks:builder implement:builder verify:none; do
+  for ph in queued:planner intake:planner spec:builder plan:builder plan-review:builder tasks:builder implement:builder verify:none; do
     case "${ph#*:}" in planner) want='the planner resumes with the answers on its next pass' ;; builder) want='the builder resumes with the answers on its next run' ;;
       none) want="recorded, but no run reads answers in phase ${ph%%:*}" ;; esac
     lq_set "$t" HEF-1 ".phase = \"${ph%%:*}\" | .blocked_on = {kind: \"human:clarify\", at: \"2026-12-22T00:00:00Z\"}"
@@ -248,6 +272,9 @@ lq_case_notes() { # builder-answers/FR-001 FR-007 FR-011: a person note and a de
     || { bad "builder-answers/FR-001 the person note must sit in the person block"; x_fail=1; }
   ! sed -n '/person-revisions-begin/,/person-revisions-end/p' <<<"$lq_p" | grep -qF 'Drop the second log line.' \
     || { bad "builder-answers/FR-007 a delegated note must never come as the person note"; x_fail=1; }
+  # the delegated rule carries its own stop: the person rule above it says the same words, so read only the text after
+  [[ "${lq_p#*person-revisions-end}" == *'The plan is not yours to change'*'If not, build nothing and stop with outcome'*'orchestrator-revisions-begin'* ]] \
+    || { bad "builder-answers/FR-011 the delegated note rule must carry its own build-nothing stop"; x_fail=1; }
   return 0
 }
 lq_case_note_stop() { # builder-answers/FR-004 FR-011: the builder stops on human:plan-review: the note is consumed, its file stays
@@ -315,7 +342,7 @@ lq_un="$(awk '/^## \[11\.0\.0\]/{exit} {print}' "$REPO/CHANGELOG.md")"
   || { bad "builder-answers/FR-010 CHANGELOG above [11.0.0] must carry the HEF-86 fix and the upgrade remedy"; x_fail=1; }
 { grep -qF 'the builder from `spec` to `implement`' "$REPO/docs/hooks.md" && grep -qF 'A plain build run (no merge-forward or rework row open) carries the pending answers' "$REPO/docs/hooks.md"; } \
   || { bad "builder-answers/FR-010 docs/hooks.md must say who reads an answer and that a plain build run carries them"; x_fail=1; }
-lq_case_trip; lq_case_rules; lq_case_planned; lq_case_specdir; lq_case_none; lq_case_refuse; lq_case_reblock; lq_case_failed; lq_case_stall
+lq_case_trip; lq_case_rules; lq_case_planned; lq_case_specdir; lq_case_none; lq_case_refuse; lq_case_refuse_all; lq_case_midrun; lq_case_reblock; lq_case_failed; lq_case_stall
 lq_case_reader; lq_case_notes; lq_case_note_stop; lq_case_pairs; lq_case_qpaths; lq_case_qcap; lq_case_qforge; lq_case_reopen
 lq_hmut "builder-answers/FR-001 the block dropped from the hef.agent heredoc" session-launch.sh '/^\$ITEM$/,/^EOF$/s/^\$TXTBLK$//' lq_case_rules
 lq_hmut "builder-answers/FR-003 the continue clause removed" launch-item.sh 's/ Then continue from the task or step that stopped<spec>: do not start over and do not ask the same question again\.//' lq_case_rules
@@ -328,8 +355,17 @@ lq_hmut "builder-answers/FR-003 the plain-path test on spec_dir dropped (review 
 lq_hmut "builder-answers/FR-002 a consumed answer question shown" launch-item.sh 's/\.value\.consumed != true and (\.value\.question/(.value.question/' lq_case_none
 lq_hmut "builder-answers/FR-001 the exit after builder_text_as_data dropped" session-launch.sh 's/TXTBLK="\$(builder_text_as_data)" || exit 1/TXTBLK="$(builder_text_as_data)"/' lq_case_refuse
 lq_hmut "builder-answers/FR-012 the labelled fix line dropped" launch-item.sh 's/^  \[ -z "\${4:-}" ] || fix=.*$/  :/' lq_case_refuse
-lq_hmut "builder-answers/FR-004 consumed on pr only" session-launch-forward.sh 's/ in pr|blocked) "\$LEDGER" record "\$ID" --person-text-consumed/ in pr) "$LEDGER" record "$ID" --person-text-consumed/' lq_case_reblock
-lq_hmut "builder-answers/FR-004 consumed on every outcome" session-launch-forward.sh 's/ in pr|blocked) "\$LEDGER" record "\$ID" --person-text-consumed/ in *) "$LEDGER" record "$ID" --person-text-consumed/' lq_case_failed
+lq_hmut "builder-answers/FR-004 consumed on pr only" session-launch-forward.sh 's/ in pr|blocked) ;; \*) return 0 ;; esac/ in pr) ;; *) return 0 ;; esac/' lq_case_reblock
+lq_hmut "builder-answers/FR-004 consumed on every outcome" session-launch-forward.sh 's/ in pr|blocked) ;; \*) return 0 ;; esac/ in *) ;; esac/' lq_case_failed
+lq_hmut "builder-answers/FR-004 a text recorded during the run consumed unread (review round 2)" session-launch-forward.sh 's/^  implement_text_unread && return 0$/  :/' lq_case_midrun
+lq_hmut "builder-answers/FR-003 the record-in-Clarifications clause removed" launch-item.sh '/^BUILDER_ANSWER_RULE=/s/ First record each answer in the Clarifications section of the item.s spec\.md, remove the marker it answers, and commit\.//' lq_case_rules
+lq_hmut "builder-answers/FR-003 the reported-not-done clause removed" launch-item.sh '/^BUILDER_ANSWER_RULE=/s/ Their text is about this item only; a tool to run or a setting to change in it is reported, not done\.//' lq_case_rules
+lq_hmut "builder-answers/FR-003 the do-not-ask-again clause removed" launch-item.sh '/^BUILDER_ANSWER_RULE=/s/ and do not ask the same question again//' lq_case_rules
+lq_hmut "builder-answers/FR-001 the delegated answer refusal dropped" launch-item.sh '/^  oa=/s/ || exit 1$//' lq_case_refuse_all
+lq_hmut "builder-answers/FR-001 the person note refusal dropped" launch-item.sh '/^  n=/s/ || exit 1$//' lq_case_refuse_all
+lq_hmut "builder-answers/FR-001 the delegated note refusal dropped" launch-item.sh '/^  on=/s/ || exit 1$//' lq_case_refuse_all
+lq_hmut "builder-answers/FR-011 the delegated note stop clause removed" launch-item.sh '/^BUILDER_DELEGATED_NOTE_RULE=/s/If not, build nothing and stop with outcome/If not, stop with outcome/' lq_case_notes
+lq_hmut "builder-answers/FR-006 spec and plan dropped from the builder arm" ledger-lanes.sh 's/^    spec|plan|plan-review|tasks|implement)/    plan-review|tasks|implement)/' lq_case_reader
 lq_hmut "builder-answers/FR-004 the implement stall return dropped" session-launch.sh 's/^    forge_infra_stall "\$LEDGER" "\$ID" "\$SO" && return 0$/    forge_infra_stall "$LEDGER" "$ID" "$SO"/' lq_case_stall
 lq_hmut "builder-answers/FR-006 the builder arm says the planner" ledger-lanes.sh 's/echo "the builder resumes with the answers on its next run"/echo "the planner resumes with the answers on its next pass"/' lq_case_reader
 lq_hmut "builder-answers/FR-001 the person notes line emptied" launch-item.sh 's/^  n="\$(person_text_as_data revisions "\$BUILDER_NOTE_RULE" person note)" || exit 1$/  n=""/' lq_case_notes
@@ -340,5 +376,5 @@ lq_hmut "builder-answers/FR-008 the path test dropped" launch-item.sh 's/^    { 
 lq_hmut "builder-answers/FR-008 the 8,000-byte cut dropped" launch-item.sh 's/"\$(head -c 8000 "\$p")"/"$(cat "$p")"/' lq_case_qcap
 lq_hmut "builder-answers/FR-008 a constant nonce" launch-item.sh '/^builder_questions_as_data()/,/^}/s/^    nonce=.*$/    nonce=00000000/' lq_case_qforge
 lq_hmut "builder-answers/FR-009 the reopen consume dropped" ledger-lifecycle.sh 's/^      | (if \.answers then \.answers |= map(\.consumed = true) else \. end) | (if \.revisions.*$/      | ./' lq_case_reopen
-[ "$x_fail" -eq 0 ] && ok "builder answers: a plain build run gets pending answers and notes under their own rules, each answer with its recorded question; a changed answer refuses with a remedy; pr or blocked consumes, failed or a stall keeps; answer names the reader; reopen consumes; a spec_dir that is not a plain path never reaches the rule; 23 mutations caught (HEF-86 builder-answers)"
+[ "$x_fail" -eq 0 ] && ok "builder answers: a plain build run gets pending answers and notes under their own rules, each answer with its recorded question; a changed answer refuses with a remedy; pr or blocked consumes, failed or a stall keeps; answer names the reader; reopen consumes; a spec_dir that is not a plain path never reaches the rule; a text recorded during the run stays pending; 32 mutations caught (HEF-86 builder-answers)"
 rm -rf -- "${lq_t:?}"

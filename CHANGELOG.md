@@ -45,8 +45,8 @@ it is what caught the hand-bumped era:
   re-hashed and delimited as data, each decider under its own rule, and each answer beside the question it replies to.
   The builder records an answer in the spec's Clarifications (an owner amendment when it changes a requirement) and
   continues from where it stopped; a change note the plan does not reflect yet stops it on `human:plan-review`, since the
-  plan is not the builder's to change. They are consumed when the run ends `pr` or `blocked`; `failed` and an
-  infrastructure stall keep them. Merge-forward and rework runs keep their own rule. `answer` now says who reads the
+  plan is not the builder's to change. They are consumed when the run ends `pr` or `blocked`; `failed`, an
+  infrastructure stall, or an answer recorded while the run was under way keeps them. Merge-forward and rework runs keep their own rule. `answer` now says who reads the
   answer (the planner, the builder, or no run in that phase), and `reopen` marks the merged round's answers and notes
   used. **Upgrading:** an entry answered before this release whose answer file is gone or changed refuses its next build
   launch; restore the file, or run `ledger.sh record <id> --person-text-consumed` (it marks every pending answer and note

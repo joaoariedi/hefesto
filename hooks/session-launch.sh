@@ -468,7 +468,8 @@ case "$ROLE" in
     # merge-forward FR-009: an open forward row → the merge-forward prompt instead; HEF-57 FR-008: else an open rework row → the rework prompt (D8: forward wins)
     FWP="$(forward_prompt)" || exit 1; RWP=""; [ -n "$FWP" ] || { RWP="$(rework_prompt)" || exit 1; }
     # HEF-86: what a person or the orchestrator answered since the last run (before the claim); the two arms carry their own
-    TXTBLK=""; [ -n "$FWP$RWP" ] || TXTBLK="$(builder_text_as_data)" || exit 1
+    # shellcheck disable=SC2034  # TXT_AT is read by implement_text_unread (session-launch-forward.sh)
+    TXT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; TXTBLK=""; [ -n "$FWP$RWP" ] || TXTBLK="$(builder_text_as_data)" || exit 1
     if [ -n "$FWP" ]; then PROMPT="$FWP"
     elif [ -n "$RWP" ]; then PROMPT="$RWP"
     elif [ -n "$SPEC_DIR" ] && [ -f "$SPEC_DIR/tasks.md" ]; then
