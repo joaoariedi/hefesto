@@ -468,8 +468,8 @@ case "$ROLE" in
     # merge-forward FR-009: an open forward row → the merge-forward prompt instead; HEF-57 FR-008: else an open rework row → the rework prompt (D8: forward wins)
     FWP="$(forward_prompt)" || exit 1; RWP=""; [ -n "$FWP" ] || { RWP="$(rework_prompt)" || exit 1; }
     # HEF-86: what a person or the orchestrator answered since the last run (before the claim); the two arms carry their own
-    # shellcheck disable=SC2034  # TXT_AT is read by implement_text_unread (session-launch-forward.sh)
-    TXT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; TXTBLK=""; [ -n "$FWP$RWP" ] || TXTBLK="$(builder_text_as_data)" || exit 1
+    # TXT_N: the rows this prompt carries, the only ones its finish consumes (implement_text_consume)
+    TXT_N="$(text_snapshot_n)"; TXTBLK=""; [ -n "$FWP$RWP" ] || TXTBLK="$(builder_text_as_data)" || exit 1
     if [ -n "$FWP" ]; then PROMPT="$FWP"
     elif [ -n "$RWP" ]; then PROMPT="$RWP"
     elif [ -n "$SPEC_DIR" ] && [ -f "$SPEC_DIR/tasks.md" ]; then
@@ -647,8 +647,8 @@ if [ "$MODE" = prepare ]; then
     printf '%s\n' "$PROMPT"
   } > "$LDP/$ID.prompt.md" || undo "session-launch $ROLE $ID --prepare: cannot write the prompt"
   # head: the worktree's commit when the lane starts, read back by --finish (VH0) — HEF-30 code review 2026-11-13
-  jq -n --arg role "$ROLE" --arg lane "$LANE" --argjson schema "$SCHEMA" --arg pr "${PR_MODE:-}" --arg h "$(git -C "$WT" rev-parse HEAD 2>/dev/null)" \
-    '{role: $role, lane: $lane, schema: $schema, pr_mode: $pr, head: $h, at: (now | todate)}' > "$LDP/$ID.prepare" || undo "session-launch $ROLE $ID --prepare: cannot write the record"
+  jq -n --arg role "$ROLE" --arg lane "$LANE" --argjson schema "$SCHEMA" --arg pr "${PR_MODE:-}" --arg h "$(git -C "$WT" rev-parse HEAD 2>/dev/null)" --arg tn "${TXT_N:-}" \
+    '{role: $role, lane: $lane, schema: $schema, pr_mode: $pr, head: $h, at: (now | todate)} + (if $tn == "" then {} else {txt_n: $tn} end)' > "$LDP/$ID.prepare" || undo "session-launch $ROLE $ID --prepare: cannot write the record"   # txt_n: HEF-86
   echo "worktree: $WT"
   [ -z "$APPDIR" ] || echo "app: $WT/$APPDIR"   # #172 FR-014: the lane works from this folder
   echo "prompt: $LDP/$ID.prompt.md"

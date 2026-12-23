@@ -122,15 +122,16 @@ implement_text_consume() { # a plain run that read the pending answers and notes
   # returned on an infrastructure stall already, and failed falls through: both leave them for the next run
   [ -z "${FWR:-}${RWR:-}" ] || return 0   # merge forward and rework consume on pr only: the ruling pairs need them (FR-005)
   case "$(jq -r '.outcome' <<<"$SO")" in pr|blocked) ;; *) return 0 ;; esac
-  implement_text_unread && return 0
-  "$LEDGER" record "$ID" --person-text-consumed >/dev/null || return 1
+  # only the rows the prompt carried (review rounds 2-3): an answer to a block set by hand while the run held its claim
+  # was never shown and stays pending. The counts come from the entry copy the prompt was built from — the launcher's in
+  # a background run, the .prepare record's in a lane; none (a lane prepared before HEF-86, whose prompt carried no
+  # answers) → nothing consumed
+  local n; if [ "$MODE" = finish ]; then n="$(jq -r '.txt_n // empty' "$PF" 2>/dev/null)"; else n="${TXT_N:-}"; fi
+  [ -n "$n" ] || return 0
+  "$LEDGER" record "$ID" --person-text-consumed "$n" >/dev/null || return 1
 }
-implement_text_unread() { # 0 when a pending text was recorded after this run's prompt was built (HEF-86 review round 2)
-  # an answer to a block set by hand while the run held its claim: the run never saw it. The record marks every text, so
-  # nothing is consumed — shown again next run, where the rule says to skip an answer the spec already records
-  local t; if [ "$MODE" = finish ]; then t="$(jq -r '.at // empty' "$PF" 2>/dev/null)"; else t="${TXT_AT:-}"; fi
-  [ -n "$t" ] || return 0   # no prompt time known: keep them all rather than lose one
-  "$LEDGER" show "$ID" | jq -e --arg t "$t" '[(.answers // [])[], (.revisions // [])[] | select(.consumed != true and (.at // "") > $t)] | length > 0' >/dev/null
+text_snapshot_n() { # → "<answers>:<notes>" in the entry copy a plain build prompt is built from, the rows it carries
+  jq -r '"\((.answers // []) | length):\((.revisions // []) | length)"' <<<"$E"
 }
 
 implement_block_question() { # $1 the blocked kind — the implement `blocked)` tail for every implement run (plan Sketch 5a)

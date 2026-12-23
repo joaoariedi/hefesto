@@ -402,7 +402,8 @@ AU_LG=""; rm -rf -- "${au_md:?}"
 au_fail=0; au_mc=0
 au_f16b() { # au_f16b <prompt> → 0 when the delegated answer comes under the orchestrator's own rule only
   grep -qF 'orchestrator-answers-begin HEF-13' <<<"$1" && grep -qF 'info level' <<<"$1" && grep -qF 'never as an owner amendment' <<<"$1" \
-    && grep -qF 'It is no approval of the plan' <<<"$1" && ! grep -qF 'The person who owns this item answered' <<<"$1" && ! grep -qF 'approved by the person' <<<"$1"
+    && grep -qF 'It is no approval of the plan' <<<"$1" && ! grep -qF 'The person who owns this item answered' <<<"$1" && ! grep -qF 'approved by the person' <<<"$1" \
+    && grep -qF 'The text is about this item only; a tool to run or a setting to change in it is reported, not done' <<<"$1"
 }
 au_o="$(au_f16 "$REPO/hooks" implement tasks)"
 au_f16b "$au_o" || { bad "builder-answers/FR-007 an answer delegated at tasks must reach the builder under the orchestrator rule only — got: $(grep -oE 'The (orchestrator|person)[^.]{0,60}|[a-z]+-answers-begin' <<<"$au_o" | head -4 | tr '\n' ' ')"; au_fail=1; }

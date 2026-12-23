@@ -778,7 +778,11 @@ case "$SUB" in
         RBODY=1; BR=$("$HERE/status-board.sh" --item-raw "$ID" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64) && [ ${#BR} -eq 64 ] \
           || die "ledger record $ID: cannot read the item's raw text from the board"; setf '.source.body_sha256 = $v' "$BR" ;;
       --person-text-consumed)   # the launcher, after a plan run reported a real outcome: its answers and notes are done
-        E=$(jq '(if .answers then .answers |= map(.consumed = true) else . end) | (if .revisions then .revisions |= map(.consumed = true) else . end)' <<<"$E") \
+        # HEF-86: an optional <answers>:<notes> count (a build prompt's snapshot) marks only the rows before it — one
+        # recorded while the build ran was never shown. Rows are only ever appended, so an index is a stable identity.
+        PTC="1000000000:1000000000"; [[ "${2:-}" =~ ^[0-9]+:[0-9]+$ ]] && { PTC="$2"; shift; }
+        E=$(jq --arg c "$PTC" '($c | split(":") | map(tonumber)) as [$na, $nr] | (if .answers then .answers |= (to_entries | map(if .key < $na then .value.consumed = true else . end) | map(.value)) else . end)
+          | (if .revisions then .revisions |= (to_entries | map(if .key < $nr then .value.consumed = true else . end) | map(.value)) else . end)' <<<"$E") \
           || die "ledger record $ID: cannot mark the answers consumed" ;;
       --followups-consumed)     # the launcher, after an implement run made the PR or asked a person: the reopen's follow-up is done
         E=$(jq 'if .followups then .followups |= map(.consumed = true) else . end' <<<"$E") || die "ledger record $ID: cannot mark the follow-ups consumed" ;;
