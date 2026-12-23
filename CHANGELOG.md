@@ -76,7 +76,7 @@ it is what caught the hand-bumped era:
   `HEAD` there. **Behaviour change:** a configured board cannot start a new item offline, and
   a remote that needs a `core.sshCommand` must be reached through `~/.ssh/config` or `GIT_SSH_COMMAND` (the launcher
   never runs that key; the refusal says so). An item whose worktree folder was deleted by hand is checked out again
-  from its kept branch. With no `branches` block
+  from its kept branch. The single-lane driver now relays why a launch exited 75. With no `branches` block
   nothing changes, and an existing worktree or `worktree-<id>` branch is used as it is.
 - **A quoted `[DECISION]` no longer blocks a plan-review round** (HEF-84; `hooks/plan-review-lib.sh`): the round
   helper set `decision: yes` on any `[DECISION]` substring of the findings, so a change that only quoted the prefix

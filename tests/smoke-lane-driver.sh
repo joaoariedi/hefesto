@@ -377,6 +377,12 @@ dr_g5="$(dr_gap 'DR-[WX]a')"; [ "$dr_g5" -ge 5 ] || { bad "SC-003: no pass start
 { [ "$DR_RC" = 0 ] && grep -qx '⏸ DR-Wa · human:clarify' "$dr_t/out" && grep -qx '⏸ DR-Xa · human:clarify' "$dr_t/out" && [ "$(dr_n 'session-launch.sh implement DR-Wa')" = 2 ] \
   && [ "$(dr_n 'session-launch.sh verify DR-Xa')" = 1 ] && dr_j DR-Wa '[.runs[].role] == ["implement"]'; } \
   || { bad "SC-003/SC-017: the next pass with room launches the busy item (N+1 = 2 launches over one interval); the one a person blocked leaves the set and the driver stops with ⏸ (single-lane-driver/FR-006) — $(dr_why)"; x_fail=1; }
+# worktree-integration-base/FR-004 (HEF-87): a 75 can also be a remote nobody will fix unread — its reason is relayed, sanitised
+dr_why75() { grep -qF "lane-driver: implement DR-W$1 stderr | session-launch implement DR-W$1: busy: memory" "$dr_t/out.err"; }
+dr_why75 a || { bad "a 75 relays the launcher's reason on stderr (worktree-integration-base/FR-004) — $(dr_why)"; x_fail=1; }
+if dr_mut lane-driver.sh 's/^        \[ -z "\$err" \] || relay_err .*/        :/'; then
+  dr_busy e; sleep 1; dr_stop; { [ "$DR_BUSY" = 0 ] && ! dr_why75 e; } && dr_kill || dr_survived "the relay on 75 removed, yet the reason reached stderr"
+fi; dr_hk
 if dr_mut lane-driver.sh 's/^    75) busy_add/    75x) busy_add/'; then
   dr_busy b; [ "$DR_BUSY" = 0 ] && dr_survived "75 treated as a failure, yet both items were kept busy" || dr_kill; dr_stop
 fi; dr_hk
@@ -477,8 +483,8 @@ fi; dr_hk; rm -f "$dr_t/sleep.impl"
 [ "$x_fail" -eq 0 ] && ok "B3: a pass taken while a child of the driver lives leaves the trace in place over 1000 lines; the next quiet pass or the exit trims it to 1000, chmod 600; the dropped-guard mutation caught (single-lane-driver/FR-011)"
 
 dr_reap
-[ "$dr_caught" -eq 26 ] && ok "lane-driver.sh: 26 of 26 mutations caught (single-lane-driver/FR-001 single-lane-driver/FR-013)" \
-  || bad "lane-driver.sh: $dr_caught of 26 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-001 single-lane-driver/FR-013)"
+[ "$dr_caught" -eq 27 ] && ok "lane-driver.sh: 27 of 27 mutations caught (single-lane-driver/FR-001 single-lane-driver/FR-013)" \
+  || bad "lane-driver.sh: $dr_caught of 27 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-001 single-lane-driver/FR-013)"
 unset -f dr_g dr_vso dr_cfg dr_entry dr_wt dr_vent dr_put dr_j dr_clean dr_trace dr_hk dr_mut dr_bg dr_reap dr_waitpid dr_run dr_waitf dr_waitl dr_stop dr_n \
   dr_atl dr_poll dr_until dr_dead dr_lock_fresh dr_no_child dr_mtime dr_gap \
   dr_survived dr_kill dr_why dr_blk dr_ago dr_sc002 dr_sc009 dr_sc010 dr_sc010s dr_sc014 dr_gate_open dr_gate_close dr_sc019 dr_cap dr_sc020 dr_taken dr_busy dr_static dr_chd dr_refused3 dr_noledger dr_race dr_forge dr_ino dr_trim dr_po_calls

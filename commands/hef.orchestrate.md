@@ -402,7 +402,8 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
    **Exit 75 is busy, not a failure**: the host was short of memory (`orchestrate.min_free_mb`, default 4096 MiB,
    or memory pressure over 50 %), `orchestrate.max_concurrent_runs` runs were already going, or the repository's
    stage limit was reached (claim's "the repository is busy with <id>": one planner, `orchestrate.max_builders`
-   builders). Nothing was claimed
+   builders), or a new item's integration branch cannot be fetched ("cannot be fetched": quote that line to the
+   person, it names the fix). Nothing was claimed
    or recorded: report it in one line ("busy — next pass") and skip that stage until the next pass. A verifier
    refused with 75 is relaunched by the "phase verify, no owner" rule above, so only after its 10-minute window —
    in single-lane mode by the driver instead, on a later pass.

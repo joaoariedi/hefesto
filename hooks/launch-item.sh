@@ -259,11 +259,13 @@ wt_base() {
     return 0
   fi
   local def err rc=0 why
-  def="$(git -C "$TOP" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)"; def="the default branch${def:+ ${def#origin/}}"
+  def="$(git -C "$TOP" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)"; def="${def#origin/}"
+  # a board may declare the default branch itself: "never cut from main" would then contradict the sentence
+  if [ "$def" = "$INTEG" ]; then def="this checkout's older copy of it"; else def="the default branch${def:+ $def}"; fi
   why="session-launch $ROLE $ID: branches.integration is $INTEG, but origin/$INTEG"
   err="$(git -C "$TOP" ls-remote --exit-code --upload-pack=git-upload-pack origin "refs/heads/$INTEG" 2>&1 >/dev/null)" || rc=$?
   [ "$rc" != 2 ] || "$1" "$why does not exist — a new worktree is never cut from $def instead; push $INTEG or fix the branches block"
-  WT_RC=75
+  [ -z "$(git -C "$TOP" config remote.origin.url 2>/dev/null)" ] || WT_RC=75   # no origin at all is a person's to fix: exit 1
   # the explicit refspec: a single-branch clone's own never fetches $INTEG
   { [ "$rc" = 0 ] && err="$(git -C "$TOP" "${GIT_FETCH_SAFE[@]}" -q origin "+refs/heads/$INTEG:refs/remotes/origin/$INTEG" 2>&1)"; } \
     || "$1" "$why cannot be fetched ($(wt_errline "$err")$(wt_ssh_note)) — a new worktree is never cut from $def instead; reach the remote and re-run"
@@ -278,7 +280,7 @@ wt_ssh_note() {
   [ -z "$set_to" ] || printf '; your git config sets core.sshCommand, which the launcher never runs — use ~/.ssh/config or GIT_SSH_COMMAND'
 }
 
-# wt_add <fail-fn> → the item's worktree on worktree-$ID: an existing branch checked out as it is, never re-based,
+# wt_add <fail-fn> [checked] → the item's worktree on worktree-$ID: an existing branch checked out as it is, never re-based,
 # else a new one from wt_base (moved from --prepare, which has made interactive lanes' worktrees this way since 9.0)
 wt_add() {
   WT_RC=""   # never the environment's
@@ -289,7 +291,9 @@ wt_add() {
     git -C "$TOP" worktree add -q "$WT" "worktree-$ID" >/dev/null 2>&1 || "$1" "session-launch $ROLE $ID: cannot add the worktree $WT on worktree-$ID"
     return 0
   fi
-  wt_base "$1"
+  # checked: wt_check fetched the base moments ago. Asking the remote again here, after the claim, would record a failed
+  # run for an outage — and exit 75 means nothing was recorded
+  { [ "${2:-}" = checked ] && [ -n "$BASE" ]; } || wt_base "$1"
   local at; at="$(git -C "$TOP" rev-parse "$BASE^{commit}" 2>/dev/null)"
   # --no-track: with origin/<integration> as upstream, a bare `git push` under push.default=upstream would target it
   git -C "$TOP" worktree add -q ${BR_CONF:+--no-track} -b "worktree-$ID" "$WT" "$BASE" >/dev/null 2>&1 && return 0
@@ -303,7 +307,7 @@ wt_add() {
 # A headless run on a board with a branches block (HEF-87): the remote is checked before the claim, the worktree made
 # after it — a launch refused by the gate, the memory floor or a busy claim writes nothing (HEF-25 B1).
 # shellcheck disable=SC2034  # WT_NEW is read by session-launch.sh, which sources this file
-wt_enter() { cd "$TOP" || die "session-launch: cannot enter $TOP"; APP_CWD="$WT"; WT_NEW=1; }   # no git work: a dry run stops after it
+wt_enter() { cd "$TOP" || die "session-launch: cannot enter $TOP"; APP_CWD="$WT"; BASE=""; WT_NEW=1; }   # no git work: a dry run stops after it
 wt_check() { git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" >/dev/null 2>&1 || wt_base wt_refuse; }
 wt_refuse() { rm -f "${RFC_PIN:-}"; echo "$1" >&2; exit "${WT_RC:-1}"; }
 # --pid: a launcher's claim is released only by its own pid (ledger.sh run)
@@ -311,7 +315,7 @@ wt_undo() {
   HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 1 --usd 0 --session-id none --pid "$$" --note "worktree failed" >/dev/null 2>&1
   echo "$1" >&2; exit "${WT_RC:-1}"
 }
-wt_make() { wt_add wt_undo; cd "$WT" || wt_undo "session-launch $ROLE $ID: cannot enter the new worktree $WT"; }
+wt_make() { wt_add wt_undo checked; cd "$WT" || wt_undo "session-launch $ROLE $ID: cannot enter the new worktree $WT"; }
 
 # Moved from session-launch.sh before HEF-31 (the 500-code-line limit); they read its globals at call time.
 inside_writable() { # $1 path → 0 when it lies strictly inside $2, or in a temp folder

@@ -4,9 +4,9 @@
 # ledger. The evidence behind every line is in reports/17-multi-agent-session-orchestration.md §5b;
 # the plan and deploy roles are report 18 addendum A2 (feature stage-roles).
 #
-#   session-launch.sh plan      <id> [--dry-run]   planner: claude -p -w <id> … /hefesto:hef.spec → /hefesto:hef.plan →
+#   session-launch.sh plan      <id> [--dry-run]   planner: claude -p [-w <id>] …/hefesto:hef.spec → /hefesto:hef.plan →
 #                                                  /hefesto:hef.review → /hefesto:hef.tasks, writes under .specify/ only
-#   session-launch.sh implement <id> [--dry-run]   worker: claude -p -w <id> … /hefesto:hef.agent on the item, or
+#   session-launch.sh implement <id> [--dry-run]   worker: claude -p [-w <id>] …/hefesto:hef.agent on the item, or
 #                                                  /hefesto:hef.implement onward when a plan stage ran first
 #   session-launch.sh verify    <id> [--dry-run]   verifier: a SEPARATE process on the recorded
 #                                                  worktree, read-only, never sees the author's transcript
@@ -278,8 +278,9 @@ if [ "$LANE_MODE" = 1 ] && [ -n "$WORKTREE" ]; then
 fi
 WT="$TOP/.claude/worktrees/$ID"
 # monorepo-spec-roots (#172): an app's item works in its app folder. No spec_roots: APPDIR is empty, and every line
-# below is as in 9.2.0 (tests/fixtures/launch-920.txt).
-APPDIR=""; APP_CWD=""; WT_NEW=""; APP_NEW=""; case "$ROLE" in plan|implement|verify) app_dir ;; esac
+# below is as in 9.2.0 (tests/fixtures/launch-920.txt). RFC_PIN: every refusal removes that file, so it is never the
+# environment's (HEF-87 review); only the plan arm sets it.
+APPDIR=""; APP_CWD=""; WT_NEW=""; RFC_PIN=""; APP_NEW=""; case "$ROLE" in plan|implement|verify) app_dir ;; esac
 WHERE_RULE="run every command from this worktree's root — never cd into a subfolder"; APP_RULE=""
 if [ -n "$APPDIR" ]; then
   WHERE_RULE="run every command from the app folder $APPDIR/ of this worktree (its own .specify/) — never cd out of it"
