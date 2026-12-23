@@ -1580,3 +1580,13 @@ merge added seven library mutants (the two blocking gaps it found in the guards,
   registered 1192 of 1192 listed. `--all` as one pass was not repeated after the merge.
 - Platform-dependent mutants that `dev` printed as "not run" or "skip" lines are now `mut_skip`: M6b, M12, M13 and the
   POSIX-mode `DG_PRE` reset.
+
+## Verify rework round 2 (2026-12-23)
+
+The later `dev` merges and rework 1 brought `--list` to 1204 on 4f6ffbb (the 1192 above is stale). The review's three
+reproduced blockers add three tier-library mutants and three behaviour lines (self-test cases `c_opensub`, `c_latered`,
+`c_dirtarget`): a block's result is held until its section closes and reads "not run" when its fixture went red after
+it ran (F2); a block opened in a subshell that never reaches `mut_end` is a FAIL (F3); a folder target is a FAIL, and
+"FR-017 an item case missing" now targets `evals/review-replay-hef-31/case.yaml` (F1). `--changed origin/dev` (which
+selects every block on this branch): behaviour 699 ok, 0 fail; mutants 1206 caught, 0 survived, 0 not applied, 0 not
+run, 1 skipped, registered 1207 of 1207 listed; `1906 passed, 0 failed`, exit 0.

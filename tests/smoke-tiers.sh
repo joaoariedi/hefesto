@@ -6,7 +6,9 @@
 # registered block — `mut_run <target> "<label>" <cmd…>` or `if mut_begin <target> "<label>"; then …; mut_end; fi` —
 # written literally at its call site, so a static scan of the call sites IS the registry (--list, the registry check).
 # The behaviour tier skips every block; the mutation tier runs the fixtures silently and every block; a block whose
-# fixture (the section since the last head_) already failed is reported "not run", never caught nor survived.
+# fixture (the section since the last head_) already failed is reported "not run", never caught nor survived. A block's
+# result waits until its section closes (the next head_, or the end of the run): a section usually prints its fixture's
+# own check after its blocks, so a fixture that goes red after a block ran turns that block "not run" too (review F2).
 #
 # Verdicts, fixture failures, registrations and results go through files under $SMOKE_TMP/tiers (D13): a `bad` raised
 # in a ( … ) subshell inside a block still makes its mutant survive, and a block wholly inside a subshell is still
@@ -17,7 +19,7 @@
 # SOURCED by tests/smoke.sh before SMOKE_TMP exists (tiers_parse refuses before anything is created); needs REPO.
 
 SMOKE_TIER=behaviour SMOKE_FOR="" SMOKE_FOR_SET=0 SMOKE_CHANGED="" SMOKE_SECTIONS=""
-MUT_OPEN="" MUT_TARGET="" MUT_SITE="" FX_TITLE="" MUT_HELPERS="" TIERS_D="" TIERS_FX_T0=$SECONDS
+MUT_OPEN="" MUT_TARGET="" MUT_FX="" MUT_SITE="" FX_TITLE="" MUT_HELPERS="" TIERS_D="" TIERS_FX_T0=$SECONDS
 # FX_N: behaviour assertions since the last head_; FX_FILE, FX_LINE: where it was called; FX_OF: the file named by
 # mut_fixture_of, if any. A block whose section asserts nothing itself re-runs the fixture of an earlier section, so a
 # failed fixture anywhere earlier in the declared file (or in its own) gates it (review F4).
@@ -58,7 +60,7 @@ tiers_for_valid() { # --for was given → it goes with --mutants and names a pat
 tiers_init() { # after SMOKE_TMP exists: the tier files of the run, made before any test can chmod a folder read-only
   TIERS_D="$SMOKE_TMP/tiers"; mkdir -p "$TIERS_D"
   : > "$TIERS_D/verdict"; : > "$TIERS_D/fx.failed"; : > "$TIERS_D/fx.files"; : > "$TIERS_D/fx.titles"
-  : > "$TIERS_D/reg"; : > "$TIERS_D/results"
+  : > "$TIERS_D/reg"; : > "$TIERS_D/results"; : > "$TIERS_D/open"; : > "$TIERS_D/pending"
 }
 
 # --- the result vocabulary ---------------------------------------------------------------------------------------
@@ -83,6 +85,7 @@ bad() { # inside a block: the verdict of the mutant; outside: a FAIL that also m
 }
 head_() { # the fixture boundary (D2): a fixture passed when no behaviour bad happened since its head_
   mut_open_check "head_ \"$1\""
+  tiers_flush
   if [ "${SMOKE_TIMES:-0}" = 1 ] && [ -n "$FX_TITLE" ]; then
     printf '  \033[2mtime %ss  %s\033[0m\n' $((SECONDS - TIERS_FX_T0)) "$FX_TITLE"
   fi
@@ -90,9 +93,12 @@ head_() { # the fixture boundary (D2): a fixture passed when no behaviour bad ha
   [ -z "$TIERS_D" ] || printf '%s\n' "$1" >> "$TIERS_D/fx.titles"
   [ "$SMOKE_TIER" = mutants ] || printf '\n\033[1m%s\033[0m\n' "$1"
 }
-mut_open_check() { # <where> → a block still open is a FAIL, and is closed (D14)
-  [ -n "$MUT_OPEN" ] || return 0
-  local l="$MUT_OPEN" t="$MUT_TARGET"; MUT_OPEN="" MUT_TARGET=""
+mut_open_check() { # <where> → a block still open is a FAIL, and is closed (D14). A block opened in a ( … ) that never
+  # reached mut_end left no variable behind, so mut_begin also writes a marker file that only mut_end empties (review F3)
+  local l="$MUT_OPEN" t="$MUT_TARGET"
+  if [ -z "$l" ] && [ -n "$TIERS_D" ] && [ -s "$TIERS_D/open" ]; then IFS=$'\037' read -r l t < "$TIERS_D/open"; fi
+  [ -n "$l$t" ] || return 0
+  MUT_OPEN="" MUT_TARGET=""; [ -z "$TIERS_D" ] || : > "$TIERS_D/open"
   bad "mutation block '$l' [$t] was still open at $1 — mut_end was missed on some path (suite-tiers D14)"
 }
 mut_result() { # <kind> <label> <target> [<detail>] → one counted, printed result (D10)
@@ -104,6 +110,17 @@ mut_result() { # <kind> <label> <target> [<detail>] → one counted, printed res
     notrun)   printf '  \033[31mFAIL\033[0m mutant not run: %s [%s] — %s\n' "$2" "$3" "$4" ;;
     skipped)  printf '  \033[33mskip\033[0m mutant skipped: %s [%s] — %s\n' "$2" "$3" "$4" ;;
   esac
+}
+tiers_pend() { printf '%s\037%s\037%s\037%s\037%s\n' "$1" "$2" "$3" "$MUT_FX" "${4:-}" >> "$TIERS_D/pending"; }   # mut_end's result, held
+tiers_flush() { # the section closed: each held result is printed and counted, or reads "not run" when the block's fixture
+  # went red after the block ran (FR-005, FR-006; review F2). Through a file, so a block in a ( … ) is held too (D13)
+  [ -n "$TIERS_D" ] && [ -s "$TIERS_D/pending" ] || return 0
+  local k l t fx d
+  while IFS=$'\037' read -r k l t fx d; do
+    if grep -qxF -- "$fx" "$TIERS_D/fx.failed"; then mut_result notrun "$l" "$t" "its fixture \"$fx\" went red after the block ran"
+    else mut_result "$k" "$l" "$t" "$d"; fi
+  done < "$TIERS_D/pending"
+  : > "$TIERS_D/pending"
 }
 
 # --- the gate -----------------------------------------------------------------------------------------------------
@@ -119,11 +136,15 @@ mut_begin() { # [--fixture <title>] <target> <label> → 0 run the block now (th
   if [ -z "${1:-}" ] || [ ! -e "$REPO/$1" ]; then   # FR-013, every tier
     bad "the mutation check '${2:-}' at $site declares no existing target '${1:-}' (suite-tiers FR-013)"; return 1
   fi
+  if [ -d "$REPO/$1" ]; then   # --for and --changed match a target by whole path, so a change inside a folder never selects it (review F1)
+    bad "the mutation check '${2:-}' at $site declares the folder '$1': name the file whose guard it tests (suite-tiers FR-007, FR-013)"; return 1
+  fi
   printf '%s\n' "$site" >> "$TIERS_D/reg"
   [ "$SMOKE_TIER" = behaviour ] && return 1
   tiers_selected "$1" "$site" || return 1
   [ -s "$TIERS_D/fx.failed" ] && mut_gated "$1" "$2" "$fx" "$own" && return 1
-  MUT_OPEN="$2" MUT_TARGET="$1"; : > "$TIERS_D/verdict"
+  MUT_OPEN="$2" MUT_TARGET="$1" MUT_FX="$fx"; : > "$TIERS_D/verdict"
+  printf '%s\037%s\n' "$2" "$1" > "$TIERS_D/open"
 }
 mut_fixture_known() { # <title> <site> → a --fixture title no head_ of this run had is a FAIL, every tier, and gates its block:
   # a retitled section would otherwise leave the block running, ungated, behind its red fixture (review of T021)
@@ -167,16 +188,17 @@ tiers_verdict() { # → the line that decides the block, nothing when no judge f
   fi
   printf '%s\n' "${v%%$'\n'*}"
 }
-mut_end() { # close the open block: an empty verdict is caught; the line that decides it names anything else
+mut_end() { # close the open block: an empty verdict is caught; the line that decides it names anything else. The result
+  # is held until the section closes (tiers_flush)
   if [ -z "$MUT_OPEN" ]; then bad "mut_end with no open mutation block (suite-tiers D14)"; return 0; fi
-  local v l="$MUT_OPEN" t="$MUT_TARGET"; MUT_OPEN="" MUT_TARGET=""
+  local v l="$MUT_OPEN" t="$MUT_TARGET"; MUT_OPEN="" MUT_TARGET=""; : > "$TIERS_D/open"
   v="$(tiers_verdict)"
   case "$v" in
-    "") mut_result caught "$l" "$t" ;;
-    "#noapply "*) mut_result noapply "$l" "$t" "${v#\#noapply }" ;;
-    "#skip "*) mut_result skipped "$l" "$t" "${v#\#skip }" ;;
-    *"did not apply"*) mut_result noapply "$l" "$t" "$v" ;;
-    *) mut_result survived "$l" "$t" "$v" ;;
+    "") tiers_pend caught "$l" "$t" ;;
+    "#noapply "*) tiers_pend noapply "$l" "$t" "${v#\#noapply }" ;;
+    "#skip "*) tiers_pend skipped "$l" "$t" "${v#\#skip }" ;;
+    *"did not apply"*) tiers_pend noapply "$l" "$t" "$v" ;;
+    *) tiers_pend survived "$l" "$t" "$v" ;;
   esac
 }
 mut_run() { # [--fixture <title>] <target> <label> <command…> → one block around one command; closes on every path
@@ -384,6 +406,7 @@ tiers_count() { grep -c "^$1$(printf '\t')" "$TIERS_D/results"; }   # <kind> →
 tiers_finish() { # the static checks, the registry check, the per-tier summary; mutant results join PASS/FAIL here
   local bp bf c s a r k reg lst
   mut_open_check "the end of the run"
+  tiers_flush
   tiers_nonliteral_check; tiers_judge_check; tiers_helper_check; tiers_registry_check
   bp=$PASS bf=$FAIL
   c=$(tiers_count caught) s=$(tiers_count survived) a=$(tiers_count noapply) r=$(tiers_count notrun) k=$(tiers_count skipped)

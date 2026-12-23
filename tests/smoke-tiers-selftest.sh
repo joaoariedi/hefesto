@@ -106,6 +106,17 @@ st_part_more() { # <id> → the parts of st_part from f on (one function would p
     v) printf '%s\n' 'st_hw() { echo "a bad $1" >/dev/null; }' 'mut_helper st_hw st_nodef' 'head_ "helper checks"' 'ok "v"' \
          'mut_run tgt/a.sh "judged by a helper that never judges" st_hw ok' ;;
     z) printf '%s\n' 'head_ "a part the branch adds"' 'if mut_begin tgt/a.sh "in a new part"; then [ 1 = 1 ] || bad "never"; mut_end; fi' ;;
+    *) st_part_review "$1" ;;
+  esac
+}
+st_part_review() { # <id> → the parts of the HEF-85 review round 2 (F1–F3)
+  case "$1" in
+    w) printf '%s\n' 'head_ "fixture red after its block"' \
+         'if mut_begin tgt/a.sh "ran before its fixture went red"; then [ 1 = 1 ] || bad "never"; mut_end; fi' \
+         'bad "the fixture check, printed after its blocks, is red"' 'head_ "next section"' ;;
+    x) printf '%s\n' 'head_ "open in a subshell"' \
+         '( if mut_begin tgt/a.sh "opened in a subshell, never closed"; then [ 1 = 1 ] || bad "x"; exit 0; mut_end; fi )' 'ok "x"' ;;
+    y) printf '%s\n' 'head_ "a folder target"' 'if mut_begin tgt "a folder"; then [ 1 = 1 ] || bad "x"; mut_end; fi' ;;
   esac
 }
 
@@ -203,6 +214,12 @@ c_badtitle() { # suite-tiers/FR-005, FR-006: a --fixture title no section has is
 c_verdict() { # suite-tiers/FR-014: a survivor after a skip, or judged with an empty message, reads survived
   st_red verdict "mutant survived: skip then survive" --mutants && st_has "mutant survived: an empty message"
 }
+c_latered() { # suite-tiers/FR-005, FR-006 (review F2): a block run before its fixture's own check went red is "not run"
+  st_red latered "mutant not run: ran before its fixture went red [tgt/a.sh] — its fixture \"fixture red after its block\" went red" --mutants \
+    && ! st_has "mutant caught" && st_line "0 passed, 2 failed"
+}
+c_opensub() { st_red opensub "mutation block 'opened in a subshell, never closed' [tgt/a.sh] was still open" --mutants; }   # D14, review F3
+c_dirtarget() { st_red_every dirtarget "declares the folder 'tgt'"; }   # suite-tiers/FR-013, FR-007 (review F1), every tier
 c_sham() { st_red sham "mutant survived: sham no-op mutant" --mutants; }          # D12, D13: a judged no-op survives
 c_noapply() { st_red noapply "mutant did not apply: no apply" --mutants && st_has "mutant did not apply: legacy text"; }
 c_open() { st_red open "was still open" --mutants; }                              # D14
@@ -313,7 +330,7 @@ tiers_selftest() { # the behaviour cases against the real library, each its own 
   st_repo stray h; st_repo twice i; st_repo unreached j; st_repo notarget k; st_repo helper l; st_repo nonlit m
   st_repo cnf a n; st_repo unlisted o; st_repo redsec p
   st_repo splitfx p q; st_repo lateok r; st_repo nofxfile s
-  st_repo badtitle t; st_repo verdict u; st_repo helpercheck v
+  st_repo badtitle t; st_repo verdict u; st_repo helpercheck v; st_repo latered w; st_repo opensub x; st_repo dirtarget y
   local c
   for c in "c_behaviour:the behaviour tier prints behaviour and runs no block (suite-tiers/FR-001 suite-tiers/FR-019)" \
     "c_mutants:--mutants runs every block, behaviour ok counted not printed; caught and skipped counted (suite-tiers/FR-002 suite-tiers/FR-014)" \
@@ -333,6 +350,9 @@ tiers_selftest() { # the behaviour cases against the real library, each its own 
     "c_sham:a judged no-op mutant and a verdict raised in a subshell read survived (suite-tiers/FR-002)" \
     "c_noapply:mut_not_applied, and a helper's legacy not-applied verdict text, read not applied (suite-tiers/FR-014)" \
     "c_open:a block left open is a FAIL (suite-tiers/FR-005)" \
+    "c_opensub:a block opened in a subshell that never reaches mut_end is a FAIL (suite-tiers/FR-005)" \
+    "c_latered:a block run before its fixture's own check went red is reported not run (suite-tiers/FR-005 suite-tiers/FR-006)" \
+    "c_dirtarget:a block declaring a folder as its target is a FAIL in every tier (suite-tiers/FR-013 suite-tiers/FR-007)" \
     "c_nojudge:a block with no judge, one judged only in a comment, a message, a no-op or by words in its label, is a FAIL in the behaviour tier (suite-tiers/FR-012)" \
     "c_stray:a mutant result printed outside a block is a FAIL in the behaviour tier (suite-tiers/FR-001)" \
     "c_twice:a block registered twice is a FAIL (suite-tiers/FR-012)" \

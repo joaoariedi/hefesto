@@ -7888,8 +7888,11 @@ mut_run tests/smoke-tiers.sh "FR-013: a missing target accepted" tiers_selftest_
 mut_run tests/smoke-tiers.sh "FR-013: a non-literal registration accepted" tiers_selftest_mut 's/grep .\^NONLITERAL. | cut -f2/true/' c_nonlit
 mut_run tests/smoke-tiers.sh "D9a: mut_run records its own frame as the call site" tiers_selftest_mut 's/^  MUT_SITE="tests\/\${BASH_SOURCE\[1]##\*\/}:\${BASH_LINENO\[0]}"$/  MUT_SITE=""/' c_mutants
 mut_run tests/smoke-tiers.sh "D13: a verdict raised in a subshell lost" tiers_selftest_mut 's/then printf .%s.n. "\$1" >> "\$TIERS_D\/verdict"; return 0/then TIERS_V=1; return 0/' c_sham
-mut_run tests/smoke-tiers.sh "D13: a result counted only in the main shell" tiers_selftest_mut 's/^  printf .%s.t%s.t%s.n. "\$1"/  [ "$BASH_SUBSHELL" = 0 ] \&\& &/' c_mutants
-mut_run tests/smoke-tiers.sh "D14: an open block not caught" tiers_selftest_mut 's/^  \[ -n "\$MUT_OPEN" ] || return 0$/  return 0/' c_open
+mut_run tests/smoke-tiers.sh "D13: a result counted only in the main shell" tiers_selftest_mut 's/^tiers_pend() { printf /tiers_pend() { [ "$BASH_SUBSHELL" = 0 ] \&\& printf /' c_mutants
+mut_run tests/smoke-tiers.sh "D14: an open block not caught" tiers_selftest_mut 's/^  \[ -n "\$l\$t" ] || return 0$/  return 0/' c_open
+mut_run tests/smoke-tiers.sh "D14: a block opened in a subshell and never closed not caught" tiers_selftest_mut 's/^  if \[ -z "\$l" ] && \[ -n "\$TIERS_D" ] && \[ -s "\$TIERS_D\/open" ]; then/  if false; then/' c_opensub
+mut_run tests/smoke-tiers.sh "FR-005: a fixture red after its block leaves the block caught" tiers_selftest_mut 's/if grep -qxF -- "\$fx" "\$TIERS_D\/fx.failed"; then/if false; then/' c_latered
+mut_run tests/smoke-tiers.sh "FR-013: a folder target accepted" tiers_selftest_mut 's/^  if \[ -d "\$REPO\/\$1" ]; then/  if false; then/' c_dirtarget
 mut_run tests/smoke-tiers.sh "D15: a block with no judge accepted" tiers_selftest_mut 's/for s in \$sites; do bad/for s in; do bad/' c_nojudge
 mut_run tests/smoke-tiers.sh "D16: a mutant result outside a block accepted" tiers_selftest_mut 's/if tiers_is_result "\$1"; then bad "\$1"; return 0; fi/:/' c_stray
 mut_run tests/smoke-tiers.sh "D3: a mutant helper outside a block accepted" tiers_selftest_mut 's/for s in \$hits; do bad/for s in; do bad/' c_helper

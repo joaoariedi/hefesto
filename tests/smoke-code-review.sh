@@ -459,7 +459,7 @@ mut_run evals/review-replay-d22-3/case.yaml "FR-016 A5 a review-repro.sh match b
 mut_run evals/review-replay-d25-1/case.yaml "FR-016 the llm grader dropped" cr_rmut "FR-016 the llm grader dropped" review-replay-d25-1 '/type: llm/,$d' case.yaml
 mut_run evals/review-control-hef-25/case.yaml "FR-017 a control's Agent minimum lowered" cr_rmut "FR-017 a control's Agent minimum lowered" review-control-hef-25 's/min: 6/min: 1/' case.yaml
 mut_run evals/review-replay-d22-1/scaffold.sh "FR-016 a short SHA in a scaffold" cr_rmut "FR-016 a short SHA in a scaffold" review-replay-d22-1 's/ad63db844a79aeb2c94c0f7a3046cda55f416af2/ad63db8/' scaffold.sh
-mut_run evals/review-replay-hef-31 "FR-017 an item case missing" cr_rmut "FR-017 an item case missing" review-replay-hef-31 '' ''
+mut_run evals/review-replay-hef-31/case.yaml "FR-017 an item case missing" cr_rmut "FR-017 an item case missing" review-replay-hef-31 '' ''
 
 # exhaustive-review/FR-018: evals/README.md has a results row for every replay and control case, `not yet measured`
 # until a person runs it, and the controls' table records the blockers on the merged head

@@ -59,10 +59,12 @@ file that makes it true.
 
   Inside a block a `bad` is the mutant's verdict (it survived); a helper that judges by itself is declared with
   `mut_helper <name>`. Five results: **caught**, **survived**, **did not apply** (`mut_not_applied "<why>"`), **not
-  run** (its fixture failed earlier in the run — the fixture's own FAIL is the cause), **skipped**
+  run** (its fixture failed earlier in the run, or later in its own section after the block ran — the fixture's own
+  FAIL is the cause; a block's result prints when its section closes), **skipped**
   (`mut_skip "<precondition>"`, a platform without it); only caught and skipped are green. The suite fails a block
-  with no judge, a mutant result printed outside a block, a registration `--list` cannot read, a target that does not
-  exist, and — in a full `--mutants`/`--all` run — a listed block never registered or registered twice.
+  with no judge, a block left open (in a subshell too), a mutant result printed outside a block, a registration
+  `--list` cannot read, a target that does not exist or is a folder, and — in a full `--mutants`/`--all` run — a
+  listed block never registered or registered twice.
 - **Never name an adopting project** in this repository — examples, fixtures and docs use neutral names, as the
   [case study](case-study-sdlc.md) does ("one production adopter").
 
