@@ -620,7 +620,7 @@ if [ "$MODE" = prepare ]; then
     die "session-launch $ROLE $ID --prepare: blocked on $EBK — the person clears it first, in the orchestrator"
   fi
   # HEF-27 FR-010: the launcher marker per call, never exported (the claude worker would inherit it)
-  HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$LANE" --role "$ROLE" --mode interactive >/dev/null || { rm -f "${RFC_PIN:-}"; exit 1; }
+  wt_precheck; HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$LANE" --role "$ROLE" --mode interactive >/dev/null || { rm -f "${RFC_PIN:-}"; exit 1; }
   # the RFC pin, recorded after the claim here too (HEF-25 verify: the prepare path had lost it)
   undo() { HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 1 --usd 0 --session-id in-lane --note "prepare failed" >/dev/null 2>&1; die "$1"; }; rfc_pin_record || undo "session-launch $ROLE $ID --prepare: cannot record the RFC pin"
   [ -z "$APP_NEW" ] || "$LEDGER" record "$ID" --spec-root "$APP_NEW" >/dev/null || undo "session-launch $ROLE $ID --prepare: cannot record the app"
@@ -632,7 +632,7 @@ if [ "$MODE" = prepare ]; then
     implement|plan)
       if [ -e "$WT" ] || [ -L "$WT" ]; then
         [ "$LANE_MODE" = 0 ] || { [ ! -L "$WT" ] && wt_branch "$WT" >/dev/null; } || undo "session-launch $ROLE $ID --prepare: $WT is not a worktree of this repository (a symlink, or its git pointer was changed) — remove it and run again"
-      else wt_add undo; fi   # launch-item.sh
+      else wt_add undo checked; fi   # launch-item.sh
       [ -z "$APPDIR" ] || app_check "$WT" undo
       if [ "$LANE_MODE" = 1 ]; then BR="$(wt_branch "$WT")" || undo "session-launch $ROLE $ID --prepare: the worktree's branch is not usable"
       else BR="$(git -C "$WT" branch --show-current 2>/dev/null)"; fi

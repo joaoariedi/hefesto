@@ -272,7 +272,8 @@ wt_base() {
   WT_RC=""
   BASE="refs/remotes/origin/$INTEG"
 }
-wt_errline() { printf '%s\n' "$1" | head -1 | LC_ALL=C tr -d '\000-\037\177' | head -c 200; }   # git's first error line, safe to print
+# git's first error line (an ssh or git warning is not the error), safe to print
+wt_errline() { printf '%s\n' "$1" | grep -vi '^warning:' | head -1 | LC_ALL=C tr -d '\000-\037\177' | head -c 200; }
 # the launcher pins core.sshCommand=ssh (a config key a sandboxed session can write runs a program): a repository that
 # reaches its remote only through its own is told so, now that the fetch is required
 wt_ssh_note() {
@@ -283,25 +284,26 @@ wt_ssh_note() {
 # wt_add <fail-fn> [checked] → the item's worktree on worktree-$ID: an existing branch checked out as it is, never re-based,
 # else a new one from wt_base (moved from --prepare, which has made interactive lanes' worktrees this way since 9.0)
 wt_add() {
+  local err at held
   WT_RC=""   # never the environment's
   # a worktree folder deleted by hand is still registered, and `worktree add` then refuses its path: drop that one entry
   # (git refuses a locked one, so another launch's half-made worktree is safe); the branch stays
   [ -e "$WT" ] || [ -L "$WT" ] || git -C "$TOP" worktree remove "$WT" >/dev/null 2>&1
   if git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" >/dev/null 2>&1; then
-    git -C "$TOP" worktree add -q "$WT" "worktree-$ID" >/dev/null 2>&1 || "$1" "session-launch $ROLE $ID: cannot add the worktree $WT on worktree-$ID"
+    err="$(git -C "$TOP" worktree add -q "$WT" "worktree-$ID" 2>&1)" || "$1" "session-launch $ROLE $ID: cannot add the worktree $WT on worktree-$ID ($(wt_errline "$err"))"
     return 0
   fi
   # checked: wt_check fetched the base moments ago. Asking the remote again here, after the claim, would record a failed
   # run for an outage — and exit 75 means nothing was recorded
   { [ "${2:-}" = checked ] && [ -n "$BASE" ]; } || wt_base "$1"
-  local at; at="$(git -C "$TOP" rev-parse "$BASE^{commit}" 2>/dev/null)"
+  at="$(git -C "$TOP" rev-parse "$BASE^{commit}" 2>/dev/null)"
   # --no-track: with origin/<integration> as upstream, a bare `git push` under push.default=upstream would target it
-  git -C "$TOP" worktree add -q ${BR_CONF:+--no-track} -b "worktree-$ID" "$WT" "$BASE" >/dev/null 2>&1 && return 0
+  err="$(git -C "$TOP" worktree add -q ${BR_CONF:+--no-track} -b "worktree-$ID" "$WT" "$BASE" 2>&1)" && return 0
   # `add -b` makes the branch before the path: a retry must not reuse it at an old base. Only while it is still at the
   # base this call cut and no worktree has it checked out: a concurrent launch's branch, often at the same base, survives.
-  local held; held="$(git -C "$TOP" worktree list --porcelain 2>/dev/null)"
+  held="$(git -C "$TOP" worktree list --porcelain 2>/dev/null)"
   [ -z "$at" ] || grep -qxF "branch refs/heads/worktree-$ID" <<<"$held" || git -C "$TOP" update-ref -d "refs/heads/worktree-$ID" "$at" 2>/dev/null
-  "$1" "session-launch $ROLE $ID: cannot create the worktree $WT from $BASE"
+  "$1" "session-launch $ROLE $ID: cannot create the worktree $WT from $BASE ($(wt_errline "$err"))"
 }
 
 # A headless run on a board with a branches block (HEF-87): the remote is checked before the claim, the worktree made
@@ -315,7 +317,17 @@ wt_undo() {
   HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 1 --usd 0 --session-id none --pid "$$" --note "worktree failed" >/dev/null 2>&1
   echo "$1" >&2; exit "${WT_RC:-1}"
 }
-wt_make() { wt_add wt_undo checked; cd "$WT" || wt_undo "session-launch $ROLE $ID: cannot enter the new worktree $WT"; }
+# --prepare asks the remote before its claim too: refused after it, three offline tries would stall the item. An existing
+# worktree needs no base. BASE is emptied first: `wt_add … checked` trusts it.
+wt_precheck() {
+  BASE=""; case "$ROLE" in implement|plan) ;; *) return 0 ;; esac
+  [ -z "$BR_CONF" ] || [ -e "$WT" ] || [ -L "$WT" ] || wt_check
+}
+# the trap: a launcher stopped during the checkout releases its claim (session-launch.sh sets the run's own, later)
+wt_make() {
+  trap 'WT_RC=143; wt_undo "session-launch $ROLE $ID: stopped while its worktree was made"' TERM INT HUP
+  wt_add wt_undo checked; cd "$WT" || wt_undo "session-launch $ROLE $ID: cannot enter the new worktree $WT"
+}
 
 # Moved from session-launch.sh before HEF-31 (the 500-code-line limit); they read its globals at call time.
 inside_writable() { # $1 path → 0 when it lies strictly inside $2, or in a temp folder

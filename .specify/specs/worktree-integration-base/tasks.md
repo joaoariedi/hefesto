@@ -31,5 +31,18 @@ Every test in the new part cites its requirement as `worktree-integration-base/F
 - [x] T015 [P] [US1] [FR-006] Add one HEF-87 entry under `[Unreleased]` → `### Fixed` `CHANGELOG.md` owns: CHANGELOG.md
 - [x] T016 [US1] [US2] [US3] [US4] Run the new part, its mutation loop, and tier 1 of `tests/smoke.sh`; confirm SC-008 (≤ 500 code lines) and that `launch-920.txt` is unchanged; run `graphify update .` `tests/smoke.sh`
 
+## Implementation notes — where the build differs from plan.md (quality gate and code review, 2026-12-23)
+The spec's requirements are unchanged; each point below was a reproduced defect of the plan's mechanism.
+- The base is read once, before the claim; `wt_make` uses it (plan: read again after the claim). An outage between the
+  two recorded a failed run while exiting 75, which means "nothing recorded".
+- `--prepare` runs the same check before its claim (plan and FR-006: refused through `undo`, after it). Three offline
+  tries stalled the item. A failure after the claim still goes through `undo`.
+- `wt_add` drops the stale registration of a worktree folder deleted by hand, so its branch is checked out again (US4).
+- A configured board with no `origin` at all exits 1, not 75. The item branch does not track `origin/<integration>`.
+- The refusal names a `core.sshCommand` the launcher never runs; `hooks/lane-driver.sh` relays why a launch exited 75, and
+  `commands/hef.orchestrate.md` lists the new cause.
+- Not done, follow-up item: `app_enter` still checks before the human gate and exits 1 on an outage (FR-006, out of scope).
+- `graphify update .` (T016) was refused in the headless session: run it by hand.
+
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
