@@ -37,6 +37,16 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+### Changed
+
+- **This repository's suite runs in two tiers (HEF-85; `docs/contributing.md`).** `tests/smoke.sh` alone now runs the
+  behaviour checks only; `--mutants` runs the mutation checks, `--all` both (what a release runs), and `--changed` a
+  branch's own check. CI runs the tiers as parallel jobs. Nothing changes for an installed plugin.
+
+## [11.1.0] - 2026-12-23
+
+**The board's priority now decides what runs next, a builder hears the person's answers, the orchestrator settles a mechanical plan-review cap, and two security fixes close the destructive-command prefix to non-person sessions and treat CI logs as untrusted data.**
+
 ### Added
 
 - **`next` follows the board's priorities and the person's order (HEF-40).** `ledger.sh next --stage plan|build`
@@ -66,18 +76,25 @@ it is what caught the hand-bumped era:
   the reviewer marks a change the plan is sound without `[OPTIONAL]`; the round helper logs which numbered changes are
   required and which optional (unmarked = required), and refuses findings that forge either line.
 
-### Changed
-
-- **This repository's suite runs in two tiers (HEF-85; `docs/contributing.md`).** `tests/smoke.sh` alone now runs the
-  behaviour checks only; `--mutants` runs the mutation checks, `--all` both (what a release runs), and `--changed` a
-  branch's own check. CI runs the tiers as parallel jobs. Nothing changes for an installed plugin.
-
 ### Fixed
 
 - **A quoted `[DECISION]` no longer blocks a plan-review round** (HEF-84; `hooks/plan-review-lib.sh`): the round
   helper set `decision: yes` on any `[DECISION]` substring of the findings, so a change that only quoted the prefix
   blocked the item on a decision nobody asked for. It now counts only a numbered change whose text begins with
   `[DECISION]` (after list, quote or emphasis markup).
+- **A build run that stops on a question now gets the person's answer (HEF-86).** `ledger.sh answer` recorded the
+  answer and cleared the block, but only a plan run read it, so the next build run asked the same question again. Both
+  plain implement prompts (the planned one and `/hefesto:hef.agent`) now carry every pending answer and change note,
+  re-hashed and delimited as data, each decider under its own rule, and each answer beside the question it replies to.
+  The builder records an answer in the spec's Clarifications (an owner amendment when it changes a requirement) and
+  continues from where it stopped; a change note the plan does not reflect yet stops it on `human:plan-review`, since the
+  plan is not the builder's to change. The ones the prompt carried are consumed when the run ends `pr` or `blocked`;
+  `failed`, an infrastructure stall, and an answer recorded while the run was under way stay pending
+  (`record --person-text-consumed` takes an optional `<answers>:<notes>` count for this). Merge-forward and rework runs keep their own rule. `answer` now says who reads the
+  answer (the planner, the builder, or no run in that phase), and `reopen` marks the merged round's answers and notes
+  used. **Upgrading:** an entry answered before this release whose answer file is gone or changed refuses its next build
+  launch; restore the file, or run `ledger.sh record <id> --person-text-consumed` (it marks every pending answer and note
+  of the item used) and answer again when the builder asks.
 
 ### Security
 
@@ -129,7 +146,6 @@ it is what caught the hand-bumped era:
 - **The autonomy grant goes stale once** (HEF-84): the preview now pins the plan-review cap answer (`plan_cap`), so a
   grant signed before this change no longer matches and every `--by orchestrator` form is refused until the person
   grants again — the orchestrator asks the grant form on its next pass (`ledger.sh autonomy preview`, then `grant`).
-
 
 ## [11.0.0] - 2026-12-12
 

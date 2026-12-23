@@ -207,8 +207,18 @@ answer_item() { # $1 file|-
     '(.blocked_on.question_path // null) as $q | (if $dz.decider == "orchestrator" then . else .role_attempts = {} | .attempts = 0 end)
      | .blocked_on = null | .answers = ((.answers // []) + [{path: $p, sha256: $s, by: $by, kind: $k, question: $q,
        question_sha256: (if $qs == "" then null else $qs end), at: (now | todate)} + $dz + $cx])' <<<"$E" | write_entry "$ID" || exit 1
-  echo "$ID answered by $RBY ($k cleared) — the planner resumes with the answers on its next pass"
+  # a cap answer (HEF-84) is read by the plan launcher's plan_cap_block alone, whatever the phase
+  local rp; rp="$(jq -r '.phase // ""' <<<"$E")"; [ "${AU_CLASS:-}" != plan-cap ] || rp=queued
+  echo "$ID answered by $RBY ($k cleared) — $(answer_reader_line "$rp")"
   lanes_echo_text "$dst"
+}
+answer_reader_line() { # $1 phase → who reads the answer next (HEF-86 FR-006): a plan run starts at queued or intake
+  # only, and a build run raises its block at implement — so from spec on the next run that reads answers is a build
+  case "$1" in
+    queued|intake) echo "the planner resumes with the answers on its next pass" ;;
+    spec|plan|plan-review|tasks|implement) echo "the builder resumes with the answers on its next run" ;;
+    *) echo "recorded, but no run reads answers in phase $1" ;;
+  esac
 }
 revise_item() { # $1 file|-
   local k ph n dst

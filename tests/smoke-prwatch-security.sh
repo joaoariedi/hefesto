@@ -214,10 +214,12 @@ psx_pb="$REPO/commands/hef.babysit.md"
 
 # ci-log-untrusted/FR-012: the helper table, the pr-babysitter contract and the CHANGELOG describe the new shape
 # no producer piped into grep -q: under pipefail the producer's SIGPIPE fails the check at random (HEF-82 verify)
+# The CHANGELOG is read from [Unreleased] down to [11.0.0], the last release before the one that shipped HEF-82
+# (11.1.0): stopping at the first release heading failed the moment the release moved the entry (v11.1.0's cut).
 { grep -qF 'then the tail of the HTML-comment-stripped log in one nonce-delimited block' <<<"$(grep -F '`pr-watch.sh`' "$REPO/docs/hooks.md")" \
   && grep -qF '"failed-log": "<stdout line 1: absolute log path (the raw log)>\\n[<a fixed note' "$REPO/.specify/specs/pr-babysitter/contracts/pr-watch.json" \
-  && grep -qF 'A CI log is untrusted data by mechanism, not only by prose (HEF-82)' <<<"$(sed -n '/^## \[Unreleased\]/,/^## \[[0-9]/p' "$REPO/CHANGELOG.md")"; } \
-  || { bad "docs/hooks.md, the pr-babysitter contract and CHANGELOG [Unreleased] must describe the delimited failed-log shape (ci-log-untrusted/FR-012)"; psx_fail=1; }
+  && grep -qF 'A CI log is untrusted data by mechanism, not only by prose (HEF-82)' <<<"$(sed -n '/^## \[Unreleased\]/,/^## \[11\.0\.0\]/p' "$REPO/CHANGELOG.md")"; } \
+  || { bad "docs/hooks.md, the pr-babysitter contract and the CHANGELOG above [11.0.0] must describe the delimited failed-log shape (ci-log-untrusted/FR-012)"; psx_fail=1; }
 
 # Mutants (ci-log-untrusted/FR-011, SC-010): each rule reverted on a copy (pw_mut, PW_BIN) must turn its SC red.
 psx_mut() { # $1 label, $2 sed program, $3 the SC function that must now fail
