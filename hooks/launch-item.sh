@@ -290,17 +290,18 @@ wt_ssh_note() { # $1 the remote's url: nothing for one ssh does not serve
 # pinned key covers it. One in the clone's config refuses, as for the merge check worktree (HEF-67, checkwt_filters_found
 # in ledger-recipes.sh); the person's global config is left alone. Not seen: one under an [includeIf "gitdir:…"].
 wt_filters() {
-  local k; k="$(git -C "$TOP" config --show-scope --includes --get-regexp '^filter\..*\.(smudge|process)$' 2>/dev/null \
-    | grep -aE '^(local|worktree)[[:space:]]' | head -n 1 | cut -f2 | cut -d' ' -f1)"
+  local out rc=0 k; WT_RC=""   # the first step of every checked launch: never the environment's
+  out="$(git -C "$TOP" config --show-scope --includes --get-regexp '^filter\..*\.(smudge|process)$' 2>&1)" || rc=$?
+  [ "$rc" -le 1 ] || "$1" "session-launch $ROLE $ID: cannot read the clone's git config for filter programs ($(wt_errline "$out"))"   # 1: none
+  k="$(LC_ALL=C grep -aE '^(local|worktree)[[:space:]]' <<<"$out" | head -n 1 | LC_ALL=C cut -f2 | LC_ALL=C cut -d' ' -f1)"
   [ -n "$k" ] || return 0
-  WT_RC=""; "$1" "session-launch $ROLE $ID: the clone's own config defines $(wt_errline "$k"), a program the checkout of a new worktree would run outside the sandbox — move it to your global git config (git config --global) or remove it"
+  "$1" "session-launch $ROLE $ID: the clone's own config defines $(wt_errline "$k"), a program the checkout of a new worktree would run outside the sandbox — move it to your global git config (git config --global) or remove it"
 }
 
 # wt_add <fail-fn> [checked] → the item's worktree on worktree-$ID: an existing branch checked out as it is, never re-based,
 # else a new one from wt_base (moved from --prepare, which has made interactive lanes' worktrees this way since 9.0)
 wt_add() {
   local err
-  WT_RC=""   # never the environment's
   WT_AT=""   # the base of a branch THIS call makes (wt_drop_branch)
   [ -z "${BR_CONF:-}" ] || [ "${2:-}" = checked ] || wt_filters "$1"   # checked: wt_check asked already
   # a worktree folder deleted by hand is still registered, and `worktree add` then refuses its path: drop that one entry

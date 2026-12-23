@@ -5,7 +5,7 @@
 # `branches` block the launcher cuts it from origin/<integration> as the remote has it now, or refuses and creates
 # nothing; with no block `claude -w` keeps the default branch; an existing worktree or branch is used as it is.
 # Every assertion reads git state, the fake claude's cwd and -w, or the ledger — never text a model could produce
-# (constitution 3). Mutants M1..M17 are plan.md's table, M18..M44
+# (constitution 3). Mutants M1..M17 are plan.md's table, M18..M46
 # the quality gate's and the code review's; each runs on a mirror of hooks/ and is checked with cmp first.
 #
 # SOURCED by tests/smoke.sh, never run on its own. tests/smoke.sh keeps launches attached and the memory ample.
@@ -251,7 +251,10 @@ wb_app() { # US1 worktree-integration-base/FR-002, FR-005: an app item (app_ente
   jq '.spec_root = "backend"' "$WB_E" > "$wb_t/e.tmp" && mv "$wb_t/e.tmp" "$WB_E"
   wb_sl implement HEF-1
   { [ "$WB_RC" = 0 ] && [ "$(cat "$wb_bin/pwd" 2>/dev/null)" = "$WB_WT/backend" ] && [ "$(wb_head)" = "$(wb_dev)" ]; } || wb_bad "app: an app item starts in backend/ of a worktree at dev — rc $WB_RC, cwd '$(cat "$wb_bin/pwd" 2>/dev/null)': $(head -c 300 <<<"$WB_O")"
-  git -C "$WB_W" worktree remove --force "$WB_WT"; git -C "$WB_W" update-ref -d refs/heads/worktree-HEF-1; git -C "$WB_R" update-ref -d refs/heads/dev; wb_sl implement HEF-1
+  git -C "$WB_W" worktree remove --force "$WB_WT"; git -C "$WB_W" update-ref -d refs/heads/worktree-HEF-1
+  git -C "$WB_W" config filter.x.smudge cat; wb_sl implement HEF-1; git -C "$WB_W" config --unset filter.x.smudge
+  { [ "$WB_RC" = 1 ] && wb_said 'filter.x.smudge' && [ ! -e "$WB_WT" ]; } || wb_bad "app: a smudge in the clone's config refuses an app item too — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
+  git -C "$WB_R" update-ref -d refs/heads/dev; wb_sl implement HEF-1
   { [ "$WB_RC" = 1 ] && wb_said 'origin/dev does not exist' && [ ! -e "$wb_bin/pwd" ]; } || wb_bad "app: with dev missing an app item is refused — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
   wb_no_worktree app
 }
@@ -265,6 +268,11 @@ wb_filter() { # worktree-integration-base/FR-006: the launcher's own checkout ru
   done
   git -C "$WB_W" config --unset filter.x.smudge; git config --global filter.x.smudge cat; wb_sl implement HEF-1; git config --global --unset filter.x.smudge
   wb_ran_in_wt "filter (the person's global config is left alone)"
+  # a config that cannot be read is not "no filter" (a git too old for --show-scope)
+  local g; g="$(command -v git)"; mkdir -p "$wb_t/oldgit"; wb_fx "$WB_DEV"
+  printf '#!/bin/bash\ncase " $* " in *" --show-scope "*) echo "error: unknown option" >&2; exit 129 ;; esac\nexec "%s" "$@"\n' "$g" > "$wb_t/oldgit/git"; chmod +x "$wb_t/oldgit/git"
+  PATH="$wb_t/oldgit:$PATH" wb_sl implement HEF-1; { [ "$WB_RC" = 1 ] && wb_said "cannot read the clone's git config"; } || wb_bad "filter: an unreadable config refuses — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
+  wb_nothing "filter (unreadable)"
 }
 wb_submodule() { # worktree-integration-base/FR-002: a submodule that cannot be reached does not refuse a branch that can
   wb_fx "$WB_DEV"; git clone -q "$WB_W" "$WB_W/../s" 2>/dev/null; git -C "$WB_W" -c protocol.file.allow=always submodule --quiet add "file://$WB_W/../s" sub 2>/dev/null
@@ -343,7 +351,7 @@ wb_killed "M19 the worktree made before the claim" $WB_S '/|| wt_make/d; s/^CLER
 wb_killed "M20 ls-remote runs the repository's uploadpack" $WB_LI 's/ --upload-pack=git-upload-pack origin "refs/ origin "refs/' wb_pinned
 wb_killed "M21 a stale registration kept" $WB_LI 's/^  \[ -e "\$WT" \] || \[ -L "\$WT" \] || git .*/  :/' wb_unregistered
 wb_killed "M22 no word on core.sshCommand" $WB_LI 's/\$(wt_ssh_note "\$url"))/)/' wb_ssh
-wb_killed "M23 WT_RC taken from the environment" $WB_LI 's/^  WT_RC=""   # never.*/  :/' wb_rc
+wb_killed "M23 WT_RC taken from the environment" $WB_LI 's/^  local out rc=0 k; WT_RC="".*/  local out rc=0 k/' wb_rc
 wb_killed "M24 the item branch tracks dev" $WB_LI 's/ \${BR_CONF:+--no-track}//' wb_base
 wb_killed "M25 an app item from HEAD" $WB_LI 's|^  BASE="refs/remotes/origin/\$INTEG"|  BASE=HEAD|' wb_app
 wb_killed "M26 RFC_PIN taken from the environment" $WB_S 's/ RFC_PIN=""; APP_NEW/ APP_NEW/' wb_pin_env
@@ -363,8 +371,10 @@ wb_killed "M39 --prepare asks the remote for an existing worktree" $WB_LI 's/ ||
 wb_killed "M40 a stop leaves the half-made branch" $WB_LI "s/trap 'wt_drop_branch; /trap '/" wb_group
 wb_killed "M41 core.sshCommand blamed for any remote" $WB_LI 's/^  case "\$1" in ssh:.*/  :/' wb_unreachable
 wb_killed "M42 the checkout runs the clone's filter program" $WB_LI 's/^wt_check() { wt_filters wt_refuse; /wt_check() { /' wb_filter
-wb_killed "M43 the person's global filter refused too" $WB_LI "s/ *| grep -aE '^(local|worktree).*head -n 1 /| head -n 1 /" wb_filter
+wb_killed "M43 the person's global filter refused too" $WB_LI 's/\^(local|worktree)\[\[:space:\]\]/^/' wb_filter
 wb_killed "M44 submodules fetched with the base" $WB_LI 's/ --no-recurse-submodules//' wb_submodule
-[ "$wb_mc" -eq 44 ] || wb_bad "worktree-base: $wb_mc of 44 mutants ran"
+wb_killed "M45 an unreadable config read as no filter" $WB_LI 's/^  \[ "\$rc" -le 1 \] || "\$1" .*/  :/' wb_filter
+wb_killed "M46 an app item's checkout runs the filter" $WB_LI 's/^  \[ -z "\${BR_CONF:-}" \] || \[ "\${2:-}" = checked \] || wt_filters.*/  :/' wb_app
+[ "$wb_mc" -eq 46 ] || wb_bad "worktree-base: $wb_mc of 46 mutants ran"
 [ "$x_fail" -eq 0 ] && ok "worktree-base mutations: $wb_mc caught — the base, the fetch, ls-remote, both refusals, nothing created, reuse first, the configured switch, no git work in a dry run, check before and create after the claim, the claim released, the gate first (worktree-integration-base/FR-010)"
 rm -rf -- "${wb_t:?}"
