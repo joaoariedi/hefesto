@@ -269,14 +269,15 @@ wt_base() {
   err="$(git -C "$TOP" ls-remote --exit-code --upload-pack=git-upload-pack origin "refs/heads/$INTEG" 2>&1 >/dev/null)" || rc=$?
   [ "$rc" != 2 ] || "$1" "$why does not exist — a new worktree is never cut from $def instead; push $INTEG or fix the branches block"
   WT_RC=75
-  # the explicit refspec: a single-branch clone's own never fetches $INTEG
-  { [ "$rc" = 0 ] && err="$(git -C "$TOP" "${GIT_FETCH_SAFE[@]}" -q origin "+refs/heads/$INTEG:refs/remotes/origin/$INTEG" 2>&1)"; } \
+  # the explicit refspec: a single-branch clone's own never fetches $INTEG. No submodules: one that cannot be reached
+  # would fail the fetch of a branch that arrived
+  { [ "$rc" = 0 ] && err="$(git -C "$TOP" "${GIT_FETCH_SAFE[@]}" --no-recurse-submodules -q origin "+refs/heads/$INTEG:refs/remotes/origin/$INTEG" 2>&1)"; } \
     || "$1" "$why cannot be fetched ($(wt_errline "$err")$(wt_ssh_note "$url")) — a new worktree is never cut from $def instead; reach the remote and re-run"
   WT_RC=""
   BASE="refs/remotes/origin/$INTEG"
 }
 # git's first error line (an ssh or git warning is not the error), safe to print
-wt_errline() { printf '%s\n' "$1" | grep -vi '^warning:' | head -1 | LC_ALL=C tr -d '\000-\037\177' | head -c 200; }
+wt_errline() { printf '%s\n' "$1" | LC_ALL=C grep -avi '^[* ]*warning:' | head -1 | LC_ALL=C tr -d '\000-\037\177' | head -c 200; }
 # the launcher pins core.sshCommand=ssh (a config key a sandboxed session can write runs a program): a repository that
 # reaches its remote only through its own is told so, now that the fetch is required
 wt_ssh_note() { # $1 the remote's url: nothing for one ssh does not serve
@@ -285,12 +286,23 @@ wt_ssh_note() { # $1 the remote's url: nothing for one ssh does not serve
   [ -z "$set_to" ] || printf '; your git config sets core.sshCommand, which the launcher never runs — use ~/.ssh/config or GIT_SSH_COMMAND'
 }
 
+# wt_filters <fail-fn>: the launcher's own checkout runs outside the sandbox, and a filter driver's name is free, so no
+# pinned key covers it. One in the clone's config refuses, as for the merge check worktree (HEF-67, checkwt_filters_found
+# in ledger-recipes.sh); the person's global config is left alone. Not seen: one under an [includeIf "gitdir:…"].
+wt_filters() {
+  local k; k="$(git -C "$TOP" config --show-scope --includes --get-regexp '^filter\..*\.(smudge|process)$' 2>/dev/null \
+    | grep -aE '^(local|worktree)[[:space:]]' | head -n 1 | cut -f2 | cut -d' ' -f1)"
+  [ -n "$k" ] || return 0
+  WT_RC=""; "$1" "session-launch $ROLE $ID: the clone's own config defines $(wt_errline "$k"), a program the checkout of a new worktree would run outside the sandbox — move it to your global git config (git config --global) or remove it"
+}
+
 # wt_add <fail-fn> [checked] → the item's worktree on worktree-$ID: an existing branch checked out as it is, never re-based,
 # else a new one from wt_base (moved from --prepare, which has made interactive lanes' worktrees this way since 9.0)
 wt_add() {
   local err
   WT_RC=""   # never the environment's
   WT_AT=""   # the base of a branch THIS call makes (wt_drop_branch)
+  [ -z "${BR_CONF:-}" ] || [ "${2:-}" = checked ] || wt_filters "$1"   # checked: wt_check asked already
   # a worktree folder deleted by hand is still registered, and `worktree add` then refuses its path: drop that one entry
   # (git refuses a locked one, so another launch's half-made worktree is safe); the branch stays
   [ -e "$WT" ] || [ -L "$WT" ] || git -C "$TOP" worktree remove "$WT" >/dev/null 2>&1
@@ -319,7 +331,7 @@ wt_drop_branch() {
 # after it — a launch refused by the gate, the memory floor or a busy claim writes nothing (HEF-25 B1).
 # shellcheck disable=SC2034  # WT_NEW is read by session-launch.sh, which sources this file
 wt_enter() { cd "$TOP" || die "session-launch: cannot enter $TOP"; APP_CWD="$WT"; BASE=""; WT_NEW=1; }   # no git work: a dry run stops after it
-wt_check() { git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" >/dev/null 2>&1 || wt_base wt_refuse; }
+wt_check() { wt_filters wt_refuse; git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" >/dev/null 2>&1 || wt_base wt_refuse; }
 wt_refuse() { rm -f "${RFC_PIN:-}"; echo "$1" >&2; exit "${WT_RC:-1}"; }
 # --pid: a launcher's claim is released only by its own pid (ledger.sh run)
 wt_undo() {
@@ -335,7 +347,7 @@ wt_precheck() {
 # the trap: a launcher stopped during the checkout releases its claim, and drops the branch when the stop took git down
 # with it (a process group: Ctrl-C, a stopped scope). session-launch.sh sets the run's own trap later.
 wt_make() {
-  WT_AT=""; trap 'wt_drop_branch; WT_RC=143; wt_undo "session-launch $ROLE $ID: stopped while its worktree was made"' TERM INT HUP
+  WT_AT=""; trap 'wt_drop_branch; WT_RC=143; wt_undo "session-launch $ROLE $ID: stopped before its session started"' TERM INT HUP
   wt_add wt_undo checked; cd "$WT" || wt_undo "session-launch $ROLE $ID: cannot enter the new worktree $WT"
 }
 

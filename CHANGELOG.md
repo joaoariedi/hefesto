@@ -71,11 +71,13 @@ it is what caught the hand-bumped era:
 - **A new item worktree starts from the integration branch, not the default branch (HEF-87).** On a board with a
   `branches` block, a headless `plan` or `implement` launch no longer uses `claude -w`, which cut every item from the
   last release on `main`: the launcher makes the worktree itself, after its claim, from
-  `origin/<branches.integration>` as the remote has it at that moment. A missing or unfetchable integration branch
+  `origin/<branches.integration>` as the remote has it at launch. A missing or unfetchable integration branch
   refuses the launch, naming both branches, and creates nothing; `--prepare` and app items no longer fall back to
   `HEAD` there. **Behaviour change:** a configured board cannot start a new item offline, and
   a remote that needs a `core.sshCommand` must be reached through `~/.ssh/config` or `GIT_SSH_COMMAND` (the launcher
-  never runs that key; the refusal says so). An item whose worktree folder was deleted by hand is checked out again
+  never runs that key; the refusal says so). A `filter.*.smudge` or `filter.*.process` in the clone's own config
+  (git-crypt, a `--local` git-lfs) refuses a new worktree there, as it already does for merge checks: move it to the
+  global git config. An item whose worktree folder was deleted by hand is checked out again
   from its kept branch. The single-lane driver now relays why a launch exited 75. With no `branches` block
   nothing changes, and an existing worktree or `worktree-<id>` branch is used as it is.
 - **A quoted `[DECISION]` no longer blocks a plan-review round** (HEF-84; `hooks/plan-review-lib.sh`): the round

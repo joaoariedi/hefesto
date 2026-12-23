@@ -564,7 +564,8 @@ never contain it.
    - `deploy`: `${CLAUDE_PLUGIN_ROOT}/hooks/session-launch.sh deploy <id>` — one babysitter pass; on a PR a
      person already merged it records the merge and launches nothing
    A launch that exits 75 is busy (short of memory, `orchestrate.max_concurrent_runs` runs at once, or the
-   repository's stage limit — "the repository is busy with <id>"): nothing
+   repository's stage limit — "the repository is busy with <id>" — or an integration branch that "cannot be
+   fetched": quote that line): nothing
    was claimed — report it as "busy — next pass", never as a failure, and ring back `done busy <id>`. Any
    other non-zero exit is reported with its stderr; the ledger already holds the state. A
    **changed since claim** refusal (someone edited the item after it was registered) and **blocked_on:

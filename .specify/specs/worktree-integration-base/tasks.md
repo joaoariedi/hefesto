@@ -41,6 +41,9 @@ The spec's requirements are unchanged; each point below was a reproduced defect 
 - A configured board with no `origin` at all exits 1, not 75. The item branch does not track `origin/<integration>`.
 - The refusal names a `core.sshCommand` the launcher never runs; `hooks/lane-driver.sh` relays why a launch exited 75, and
   `commands/hef.orchestrate.md` lists the new cause.
+- **For the owner:** on a configured board a smudge or process filter in the clone's own config refuses a new worktree
+  (HEF-67's rule for merge checks), because that checkout is now the launcher's, outside the sandbox. A repository that
+  uses git-crypt or a `--local` git-lfs must move the filter to the global git config.
 - Not done, follow-up item: `app_enter` still checks before the human gate and exits 1 on an outage (FR-006, out of scope).
 - `graphify update .` (T016) was refused in the headless session: run it by hand.
 
