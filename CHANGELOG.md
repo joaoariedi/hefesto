@@ -137,6 +137,7 @@ it is what caught the hand-bumped era:
   grant signed before this change no longer matches and every `--by orchestrator` form is refused until the person
   grants again — the orchestrator asks the grant form on its next pass (`ledger.sh autonomy preview`, then `grant`).
 
+
 ## [11.0.0] - 2026-12-12
 
 **Merge checks now judge the pull request's own code, auto-merge is granted per repo, and a person can re-file an entry registered under the wrong repo.**
