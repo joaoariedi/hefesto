@@ -112,7 +112,10 @@ builder_text_as_data() { # → the pending questions, answers and notes for a pl
   # spec_dir is the earlier run's own report (record_worktree), not the person's words: it is named in the person's rule
   # only as a plain path, never as free text outside the delimited data (HEF-86 review F1). The class also keeps out
   # the & that bash 5.2's patsub_replacement would expand in the substitution below (review F2).
-  [ -z "${SPEC_DIR:-}" ] || ! [[ "$SPEC_DIR" =~ $safe ]] || sp=" (the spec folder recorded for this item is $SPEC_DIR: go on from it)"
+  # A path class still admits a hyphenated sentence (exhaustive review F1, 2026-12-23), so the folder is named only where
+  # the planned prompt names it already — a tasks.md in it — and the rule adds no text the base prompt does not carry.
+  [ -z "${SPEC_DIR:-}" ] || ! [[ "$SPEC_DIR" =~ $safe ]] || [ ! -f "$SPEC_DIR/tasks.md" ] \
+    || sp=" (the spec folder recorded for this item is $SPEC_DIR: go on from it)"
   ra="${BUILDER_ANSWER_RULE//<spec>/$sp}"; rd="${BUILDER_DELEGATED_ANSWER_RULE//<spec>/$sp}"
   a="$(person_text_as_data answers "$ra" person answer)" || exit 1
   oa="$(person_text_as_data answers "$rd" orchestrator answer)" || exit 1

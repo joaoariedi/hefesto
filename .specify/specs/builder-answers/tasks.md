@@ -52,3 +52,12 @@ catches it; use `--dry-run` for a mutant of prompt text; BSD-safe `sed` only.
   Done: a misparse, not length — lizard reads the apostrophe in a `#` comment (`the person's rule`) as an open string,
   so the next seven functions folded into one; the comment is reworded, no fixture needed. `lq_board` (CCN 12) predates
   this branch. The full suite could not run in this headless session (test runs need approval): run it before merge.
+
+## Exhaustive code review (2026-12-23, after the dev merge): two reproduced blockers
+
+- [x] F1 `hooks/launch-item.sh` — a hyphenated sentence passes the plain-path class, so `spec_dir` could still reach the
+  rule as readable text. The rule now names the folder only when it holds a `tasks.md`, where the planned prompt names it
+  already; `lq_case_specdir` covers both arms, with a mutant for each test.
+- [x] F10 `tests/smoke-lane-questions.sh` — the `txt_n` shape guard had no test. `lq_case_txtn` forges an option as
+  `txt_n` and expects nothing consumed, with its mutant. `tests/smoke-lane-questions.sh` ran green in a scratch copy
+  (`review-repro.sh`) with all 43 of its mutants caught; the whole `tests/smoke.sh` exceeds that runner's time limit.
