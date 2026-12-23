@@ -49,3 +49,15 @@ The spec's requirements are unchanged; each point below was a reproduced defect 
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
+
+## Orchestrator note (2026-12-23, after the build): one more pass, once HEF-85 is on dev
+
+Do not start before `origin/dev` holds HEF-85 (the suite in two tiers: `tests/smoke-tiers.sh` exists there).
+- [ ] Merge `origin/dev` into this branch (a merge commit, never a rebase). Conflicts expected in `CHANGELOG.md`,
+  `tests/smoke-lane-driver.sh` and `tests/smoke.sh`. Keep both sides; every mutation check of this item, the new part
+  `tests/smoke-worktree-base.sh` included, moves into a registered mutation block with its target, as HEF-85's docs say.
+  Run the behaviour tier and `tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not run.
+- [ ] The lizard delta (`lizard -C 10 -L 50 -w`, compared with `origin/dev`): `wb_ssh` and `wb_app` in
+  `tests/smoke-worktree-base.sh` have CCN 11 — split each. `dr_waitl` (`tests/smoke-lane-driver.sh:95`) and
+  `wb_ran_in_wt` are misparses: an apostrophe in a comment. Use a typographic apostrophe there.
+- Run ONE self-review round over the merge, fix only what it reproduces, then push.
