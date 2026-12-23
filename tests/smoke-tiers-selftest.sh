@@ -117,6 +117,16 @@ st_part_review() { # <id> → the parts of the HEF-85 review round 2 (F1–F3)
     x) printf '%s\n' 'head_ "open in a subshell"' \
          '( if mut_begin tgt/a.sh "opened in a subshell, never closed"; then [ 1 = 1 ] || bad "x"; exit 0; mut_end; fi )' 'ok "x"' ;;
     y) printf '%s\n' 'head_ "a folder target"' 'if mut_begin tgt "a folder"; then [ 1 = 1 ] || bad "x"; mut_end; fi' ;;
+    x2) printf '%s\n' 'head_ "green one"' 'ok "one"' 'head_ "two subshells"' 'ok "two"' \
+          '( if mut_begin tgt/a.sh "left open in a subshell"; then [ 1 = 1 ] || bad "x"; exit 0; mut_end; fi )' \
+          '( if mut_begin --fixture "green one" tgt/b.sh "the next block, in a subshell"; then [ 1 = 1 ] || bad "x"; mut_end; fi )' ;;
+    y2) printf '%s\n' 'head_ "paths spelled another way"' \
+          'if mut_begin ./tgt/a.sh "dot-slash"; then [ 1 = 1 ] || bad "x"; mut_end; fi' \
+          'if mut_begin tgt//b.sh "double slash"; then [ 1 = 1 ] || bad "x"; mut_end; fi' \
+          'if mut_begin tgt/../tgt/c.sh "dot-dot"; then [ 1 = 1 ] || bad "x"; mut_end; fi' ;;
+    w2) printf '%s\n' 'head_ "same title"' 'ok "first holds"' \
+          'if mut_begin tgt/a.sh "green before a same-titled red section"; then [ 1 = 1 ] || bad "never"; mut_end; fi' \
+          'head_ "same title"' 'bad "the second section of that title is red"' ;;
   esac
 }
 
@@ -218,11 +228,22 @@ c_latered() { # suite-tiers/FR-005, FR-006 (review F2): a block run before its f
   st_red latered "mutant not run: ran before its fixture went red [tgt/a.sh] — its fixture \"fixture red after its block\" went red" --mutants \
     && ! st_has "mutant caught" && st_line "0 passed, 2 failed"
 }
-c_opensub() { st_red opensub "mutation block 'opened in a subshell, never closed' [tgt/a.sh] was still open" --mutants; }   # D14, review F3
-c_dirtarget() { st_red_every dirtarget "declares the folder 'tgt'"; }   # suite-tiers/FR-013, FR-007 (review F1), every tier
+c_opensub() { # D14 (review F3): found at the end of the run, once; found by a block in the next subshell, still counted
+  st_red opensub "mutation block 'opened in a subshell, never closed' [tgt/a.sh] was still open" --mutants \
+    && [ "$(grep -c 'was still open' <<<"$st_out")" = 1 ] || return 1
+  st_red opensub2 "mutation block 'left open in a subshell' [tgt/a.sh] was still open at mut_begin" --mutants
+}
+c_dirtarget() { # suite-tiers/FR-013, FR-007 (review F1), every tier: a folder, or a path spelled another way than git's
+  st_red_every dirtarget "declares the folder 'tgt'" || return 1
+  st_red_every pathspell "declares './tgt/a.sh', not a repository-relative path" \
+    && st_has "declares 'tgt//b.sh', not" && st_has "declares 'tgt/../tgt/c.sh', not"
+}
+c_flushhead() { # suite-tiers/FR-005: a block's result is settled when its section closes, not by a later same-titled one
+  st_red flushhead "mutant caught: green before a same-titled red section" --mutants && ! st_has "mutant not run"
+}
 c_sham() { st_red sham "mutant survived: sham no-op mutant" --mutants; }          # D12, D13: a judged no-op survives
 c_noapply() { st_red noapply "mutant did not apply: no apply" --mutants && st_has "mutant did not apply: legacy text"; }
-c_open() { st_red open "was still open" --mutants; }                              # D14
+c_open() { st_red open "was still open" --mutants && [ "$(grep -c 'was still open' <<<"$st_out")" = 1 ]; }   # D14, once
 c_nojudge() { st_red nojudge "has no judge" && [ "$(grep -c 'has no judge' <<<"$st_out")" = 8 ]; }   # D15, D3a: 8 of 9
 c_stray() { # D16, behaviour tier: either wording
   st_red stray "outside a registered mutation block (suite-tiers D16)" && [ "$(grep -c 'suite-tiers D16' <<<"$st_out")" = 2 ]
@@ -331,6 +352,7 @@ tiers_selftest() { # the behaviour cases against the real library, each its own 
   st_repo cnf a n; st_repo unlisted o; st_repo redsec p
   st_repo splitfx p q; st_repo lateok r; st_repo nofxfile s
   st_repo badtitle t; st_repo verdict u; st_repo helpercheck v; st_repo latered w; st_repo opensub x; st_repo dirtarget y
+  st_repo opensub2 x2; st_repo pathspell y2; st_repo flushhead w2
   local c
   for c in "c_behaviour:the behaviour tier prints behaviour and runs no block (suite-tiers/FR-001 suite-tiers/FR-019)" \
     "c_mutants:--mutants runs every block, behaviour ok counted not printed; caught and skipped counted (suite-tiers/FR-002 suite-tiers/FR-014)" \
@@ -350,9 +372,10 @@ tiers_selftest() { # the behaviour cases against the real library, each its own 
     "c_sham:a judged no-op mutant and a verdict raised in a subshell read survived (suite-tiers/FR-002)" \
     "c_noapply:mut_not_applied, and a helper's legacy not-applied verdict text, read not applied (suite-tiers/FR-014)" \
     "c_open:a block left open is a FAIL (suite-tiers/FR-005)" \
-    "c_opensub:a block opened in a subshell that never reaches mut_end is a FAIL (suite-tiers/FR-005)" \
+    "c_opensub:a block opened in a subshell that never reaches mut_end is a counted FAIL, wherever it is found (suite-tiers/FR-005)" \
     "c_latered:a block run before its fixture's own check went red is reported not run (suite-tiers/FR-005 suite-tiers/FR-006)" \
-    "c_dirtarget:a block declaring a folder as its target is a FAIL in every tier (suite-tiers/FR-013 suite-tiers/FR-007)" \
+    "c_flushhead:a block's result is settled when its section closes, never by a later section of the same title (suite-tiers/FR-005)" \
+    "c_dirtarget:a block declaring a folder, or a path spelled another way than git's, is a FAIL in every tier (suite-tiers/FR-013 suite-tiers/FR-007)" \
     "c_nojudge:a block with no judge, one judged only in a comment, a message, a no-op or by words in its label, is a FAIL in the behaviour tier (suite-tiers/FR-012)" \
     "c_stray:a mutant result printed outside a block is a FAIL in the behaviour tier (suite-tiers/FR-001)" \
     "c_twice:a block registered twice is a FAIL (suite-tiers/FR-012)" \

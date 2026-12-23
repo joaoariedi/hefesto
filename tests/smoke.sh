@@ -7893,6 +7893,9 @@ mut_run tests/smoke-tiers.sh "D14: an open block not caught" tiers_selftest_mut 
 mut_run tests/smoke-tiers.sh "D14: a block opened in a subshell and never closed not caught" tiers_selftest_mut 's/^  if \[ -z "\$l" ] && \[ -n "\$TIERS_D" ] && \[ -s "\$TIERS_D\/open" ]; then/  if false; then/' c_opensub
 mut_run tests/smoke-tiers.sh "FR-005: a fixture red after its block leaves the block caught" tiers_selftest_mut 's/if grep -qxF -- "\$fx" "\$TIERS_D\/fx.failed"; then/if false; then/' c_latered
 mut_run tests/smoke-tiers.sh "FR-013: a folder target accepted" tiers_selftest_mut 's/^  if \[ -d "\$REPO\/\$1" ]; then/  if false; then/' c_dirtarget
+mut_run tests/smoke-tiers.sh "FR-013: a target spelled another way than git's accepted" tiers_selftest_mut 's/^  case "\/\$1\/" in \*\/\.\/\*|\*\/\.\.\/\*|\*\/\/\*)$/  case "" in x)/' c_dirtarget
+mut_run tests/smoke-tiers.sh "D14: an open block found in a subshell not counted" tiers_selftest_mut 's/^  \[ "\$BASH_SUBSHELL" = 0 ] || \[ -z "\$TIERS_D" ] || printf/  true || printf/' c_opensub
+mut_run tests/smoke-tiers.sh "FR-005: head_ no longer settles its section's results" tiers_selftest_mut '/^  mut_open_check "head_/{n;s/^  tiers_flush$/  :/;}' c_flushhead
 mut_run tests/smoke-tiers.sh "D15: a block with no judge accepted" tiers_selftest_mut 's/for s in \$sites; do bad/for s in; do bad/' c_nojudge
 mut_run tests/smoke-tiers.sh "D16: a mutant result outside a block accepted" tiers_selftest_mut 's/if tiers_is_result "\$1"; then bad "\$1"; return 0; fi/:/' c_stray
 mut_run tests/smoke-tiers.sh "D3: a mutant helper outside a block accepted" tiers_selftest_mut 's/for s in \$hits; do bad/for s in; do bad/' c_helper
@@ -7930,7 +7933,7 @@ mut_run tests/smoke-tiers.sh "FR-014: a judge with an empty message reads caught
 mut_run tests/smoke-tiers.sh "FR-002: a behaviour ok not counted in the mutation tier" tiers_selftest_mut 's/PASS=\$((PASS + 1)); \[ "\$SMOKE_TIER" = mutants ] || printf/[ "$SMOKE_TIER" = mutants ] || PASS=$((PASS + 1)); [ "$SMOKE_TIER" = mutants ] || printf/' c_mutants
 mut_run tests/smoke-tiers.sh "FR-014: a skipped block not added to the totals" tiers_selftest_mut 's/PASS=\$((PASS + c + k))/PASS=$((PASS + c))/' c_mutants
 mut_run tests/smoke-tiers.sh "FR-006: a not-run block not counted as a failure" tiers_selftest_mut 's/FAIL=\$((FAIL + s + a + r))/FAIL=$((FAIL + s + a))/' c_redfx
-mut_run tests/smoke-tiers.sh "FR-013: a missing target accepted outside the behaviour tier" tiers_selftest_mut 's/^  if \[ -z "\${1:-}" ] || \[ ! -e "\$REPO\/\$1" ]; then/  if [ "$SMOKE_TIER" = behaviour ] \&\& { [ -z "${1:-}" ] || [ ! -e "$REPO\/$1" ]; }; then/' c_notarget
+mut_run tests/smoke-tiers.sh "FR-013: a missing target accepted outside the behaviour tier" tiers_selftest_mut 's/^  if \[ -z "\$1" ] || \[ ! -e "\$REPO\/\$1" ]; then/  if [ "$SMOKE_TIER" = behaviour ] \&\& { [ -z "$1" ] || [ ! -e "$REPO\/$1" ]; }; then/' c_notarget
 mut_run tests/smoke-tiers.sh "FR-013: a non-literal registration accepted outside the behaviour tier" tiers_selftest_mut 's/^  for s in \$(tiers_list | grep .\^NONLITERAL./  [ "$SMOKE_TIER" = behaviour ] || return 0; &/' c_nonlit
 mut_run tests/smoke-tiers.sh "FR-005: a missing fixture file accepted outside the behaviour tier" tiers_selftest_mut 's/if \[ ! -f "\$REPO\/tests\/\$1" ]; then/if [ "$SMOKE_TIER" = behaviour ] \&\& [ ! -f "$REPO\/tests\/$1" ]; then/' c_nofxfile
 mut_run tests/smoke-tiers.sh "FR-005: a stale --fixture title silent outside the behaviour tier" tiers_selftest_mut 's/^  bad "the mutation check at \$2 names a fixture/  [ "$SMOKE_TIER" != behaviour ] || &/' c_badtitle

@@ -662,7 +662,7 @@ Note (not a candidate line, not counted): :307-:312 runs a partial lane-guard co
 | 53 | tests/smoke-code-review.sh:454 | evals/review-replay-d25-1/case.yaml | - | hef.review code mode and code-reviewer… | FR-016 the llm grader dropped | x_fail→:458 | N | N |
 | 54 | tests/smoke-code-review.sh:455 | evals/review-control-hef-25/case.yaml | - | hef.review code mode and code-reviewer… | FR-017 a control's Agent minimum lowered | x_fail→:458 | N | N |
 | 55 | tests/smoke-code-review.sh:456 | evals/review-replay-d22-1/scaffold.sh | - | hef.review code mode and code-reviewer… | FR-016 a short SHA in a scaffold | x_fail→:458 | N | N |
-| 56 | tests/smoke-code-review.sh:457 | evals/review-replay-hef-31/ (case dir deleted, no sed) | - | hef.review code mode and code-reviewer… | FR-017 an item case missing (no did-not-apply check in cr_rmut's delete branch) | x_fail→:458 | N | N |
+| 56 | tests/smoke-code-review.sh:457 | evals/review-replay-hef-31/case.yaml (case dir deleted, no sed; also edits scaffold.sh — rework 2: was the folder) | - | hef.review code mode and code-reviewer… | FR-017 an item case missing (no did-not-apply check in cr_rmut's delete branch) | x_fail→:458 | N | N |
 | 57 | tests/smoke-code-review.sh:490 | evals/README.md | - | hef.review code mode and code-reviewer… | FR-018 a control's results row dropped (inline grep -vF, no did-not-apply check) | cr_tmp_rt made :489, rm :496 | N | N |
 | 58 | tests/smoke-code-review.sh:493 | docs/agents.md | - | hef.review code mode and code-reviewer… | FR-020 agents.md loses review-repro.sh's limits (inline sed, no did-not-apply check) | cr_tmp_rt (rm :496) | N | N |
 
@@ -1585,8 +1585,9 @@ merge added seven library mutants (the two blocking gaps it found in the guards,
 
 The later `dev` merges and rework 1 brought `--list` to 1204 on 4f6ffbb (the 1192 above is stale). The review's three
 reproduced blockers add three tier-library mutants and three behaviour lines (self-test cases `c_opensub`, `c_latered`,
-`c_dirtarget`): a block's result is held until its section closes and reads "not run" when its fixture went red after
+`c_dirtarget`; a second pass of the review adds `c_flushhead` and three more mutants: a path spelled another way than
+git's, an open block found in a subshell, and the `head_` flush): a block's result is held until its section closes and reads "not run" when its fixture went red after
 it ran (F2); a block opened in a subshell that never reaches `mut_end` is a FAIL (F3); a folder target is a FAIL, and
 "FR-017 an item case missing" now targets `evals/review-replay-hef-31/case.yaml` (F1). `--changed origin/dev` (which
-selects every block on this branch): behaviour 699 ok, 0 fail; mutants 1206 caught, 0 survived, 0 not applied, 0 not
-run, 1 skipped, registered 1207 of 1207 listed; `1906 passed, 0 failed`, exit 0.
+selects every block on this branch): behaviour 700 ok, 0 fail; mutants 1209 caught, 0 survived, 0 not applied, 0 not
+run, 1 skipped, registered 1210 of 1210 listed; `1910 passed, 0 failed`, exit 0.

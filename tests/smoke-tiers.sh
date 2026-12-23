@@ -61,6 +61,7 @@ tiers_init() { # after SMOKE_TMP exists: the tier files of the run, made before 
   TIERS_D="$SMOKE_TMP/tiers"; mkdir -p "$TIERS_D"
   : > "$TIERS_D/verdict"; : > "$TIERS_D/fx.failed"; : > "$TIERS_D/fx.files"; : > "$TIERS_D/fx.titles"
   : > "$TIERS_D/reg"; : > "$TIERS_D/results"; : > "$TIERS_D/open"; : > "$TIERS_D/pending"
+  : > "$TIERS_D/open.lost"
 }
 
 # --- the result vocabulary ---------------------------------------------------------------------------------------
@@ -100,6 +101,8 @@ mut_open_check() { # <where> → a block still open is a FAIL, and is closed (D1
   [ -n "$l$t" ] || return 0
   MUT_OPEN="" MUT_TARGET=""; [ -z "$TIERS_D" ] || : > "$TIERS_D/open"
   bad "mutation block '$l' [$t] was still open at $1 — mut_end was missed on some path (suite-tiers D14)"
+  # read in a ( … ), the FAIL above dies with the subshell: tiers_finish counts it from this file (rework 2 review)
+  [ "$BASH_SUBSHELL" = 0 ] || [ -z "$TIERS_D" ] || printf '%s\n' "$l" >> "$TIERS_D/open.lost"
 }
 mut_result() { # <kind> <label> <target> [<detail>] → one counted, printed result (D10)
   printf '%s\t%s\t%s\n' "$1" "$3" "$2" >> "$TIERS_D/results"
@@ -133,18 +136,26 @@ mut_begin() { # [--fixture <title>] <target> <label> → 0 run the block now (th
     fx="${2:-}"; own=1; shift 2
     mut_fixture_known "$fx" "$site"
   fi
-  if [ -z "${1:-}" ] || [ ! -e "$REPO/$1" ]; then   # FR-013, every tier
-    bad "the mutation check '${2:-}' at $site declares no existing target '${1:-}' (suite-tiers FR-013)"; return 1
-  fi
-  if [ -d "$REPO/$1" ]; then   # --for and --changed match a target by whole path, so a change inside a folder never selects it (review F1)
-    bad "the mutation check '${2:-}' at $site declares the folder '$1': name the file whose guard it tests (suite-tiers FR-007, FR-013)"; return 1
-  fi
+  mut_target_ok "${1:-}" "${2:-}" "$site" || return 1
   printf '%s\n' "$site" >> "$TIERS_D/reg"
   [ "$SMOKE_TIER" = behaviour ] && return 1
   tiers_selected "$1" "$site" || return 1
   [ -s "$TIERS_D/fx.failed" ] && mut_gated "$1" "$2" "$fx" "$own" && return 1
   MUT_OPEN="$2" MUT_TARGET="$1" MUT_FX="$fx"; : > "$TIERS_D/verdict"
   printf '%s\037%s\n' "$2" "$1" > "$TIERS_D/open"
+}
+mut_target_ok() { # <target> <label> <site> → 0 when the target is an existing file, spelled as git prints it; a FAIL in
+  # every tier otherwise. --for and --changed match a target by whole path, so a folder or a path spelled another way
+  # (./x, a//b, a/../b) is never selected by a change to its file (FR-007, FR-013; review F1 and its rework)
+  if [ -z "$1" ] || [ ! -e "$REPO/$1" ]; then
+    bad "the mutation check '$2' at $3 declares no existing target '$1' (suite-tiers FR-013)"; return 1
+  fi
+  case "/$1/" in */./*|*/../*|*//*)
+    bad "the mutation check '$2' at $3 declares '$1', not a repository-relative path as git prints it (suite-tiers FR-007, FR-013)"; return 1 ;;
+  esac
+  if [ -d "$REPO/$1" ]; then
+    bad "the mutation check '$2' at $3 declares the folder '$1': name the file whose guard it tests (suite-tiers FR-007, FR-013)"; return 1
+  fi
 }
 mut_fixture_known() { # <title> <site> → a --fixture title no head_ of this run had is a FAIL, every tier, and gates its block:
   # a retitled section would otherwise leave the block running, ungated, behind its red fixture (review of T021)
@@ -407,6 +418,7 @@ tiers_finish() { # the static checks, the registry check, the per-tier summary; 
   local bp bf c s a r k reg lst
   mut_open_check "the end of the run"
   tiers_flush
+  FAIL=$((FAIL + $(grep -c . "$TIERS_D/open.lost")))   # open blocks found inside a subshell, whose FAIL died there
   tiers_nonliteral_check; tiers_judge_check; tiers_helper_check; tiers_registry_check
   bp=$PASS bf=$FAIL
   c=$(tiers_count caught) s=$(tiers_count survived) a=$(tiers_count noapply) r=$(tiers_count notrun) k=$(tiers_count skipped)

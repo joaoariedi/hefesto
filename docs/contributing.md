@@ -63,7 +63,7 @@ file that makes it true.
   FAIL is the cause; a block's result prints when its section closes), **skipped**
   (`mut_skip "<precondition>"`, a platform without it); only caught and skipped are green. The suite fails a block
   with no judge, a block left open (in a subshell too), a mutant result printed outside a block, a registration
-  `--list` cannot read, a target that does not exist or is a folder, and — in a full `--mutants`/`--all` run — a
+  `--list` cannot read, a target that does not exist, is a folder or is not spelled as git prints it, and — in a full `--mutants`/`--all` run — a
   listed block never registered or registered twice.
 - **Never name an adopting project** in this repository — examples, fixtures and docs use neutral names, as the
   [case study](case-study-sdlc.md) does ("one production adopter").
