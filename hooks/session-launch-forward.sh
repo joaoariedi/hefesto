@@ -126,8 +126,8 @@ implement_text_consume() { # a plain run that read the pending answers and notes
   # was never shown and stays pending. The counts come from the entry copy the prompt was built from — the launcher's in
   # a background run, the .prepare record's in a lane; none (a lane prepared before HEF-86, whose prompt carried no
   # answers) → nothing consumed
-  local n; if [ "$MODE" = finish ]; then n="$(jq -r '.txt_n // empty' "$PF" 2>/dev/null)"; else n="${TXT_N:-}"; fi
-  [ -n "$n" ] || return 0
+  local n re='^[0-9]+:[0-9]+$'; if [ "$MODE" = finish ]; then n="$(jq -r '.txt_n // empty' "$PF" 2>/dev/null)"; else n="${TXT_N:-}"; fi
+  [[ "$n" =~ $re ]] || return 0   # never another record option read back from the file (review round 4)
   "$LEDGER" record "$ID" --person-text-consumed "$n" >/dev/null || return 1
 }
 text_snapshot_n() { # → "<answers>:<notes>" in the entry copy a plain build prompt is built from, the rows it carries

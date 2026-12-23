@@ -23,7 +23,9 @@ lq_l() { local t="$1"; shift; (cd "$t" && lq_env bash "${LQ_HOOKS:-$REPO/hooks}/
 lq_sl() { local t="$1"; shift; (cd "$t" && unset XDG_CACHE_HOME && lq_env bash "${LQ_HOOKS:-$REPO/hooks}/session-launch.sh" "$@" 2>&1); }
 lq_hmut() { # label file sed-expr test-fn — a mutant of hooks/<file>, run from a folder of links to every hook, must turn test-fn red
   local md h red; md="$(mktemp -d "$lq_t/mut.XXXXXX")"; for h in "$REPO"/hooks/*.sh; do ln -s "$h" "$md/$(basename "$h")"; done
-  rm "$md/$2"; sed "$3" "$REPO/hooks/$2" > "$md/$2"
+  # executable, as rr_mut makes it: the launcher runs "$LEDGER" directly, and a mode-644 ledger.sh copy failed every
+  # case whatever the mutation (HEF-86 review round 4)
+  rm "$md/$2"; sed "$3" "$REPO/hooks/$2" > "$md/$2"; chmod +x "$md/$2"
   if cmp -s "$REPO/hooks/$2" "$md/$2"; then bad "mutant did not apply to $2: $1"; x_fail=1; rm -rf "$md"; return; fi
   red="$(x_fail=0; LQ_HOOKS="$md" "$4" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
   [ "$red" = 1 ] || { bad "mutant survived: $1"; x_fail=1; }
@@ -223,12 +225,14 @@ lq_case_refuse_all() { # builder-answers/FR-001: a changed delegated answer, per
   return 0
 }
 lq_case_midrun() { # builder-answers/FR-004 (review rounds 2-3): the answer the run read is consumed; one recorded during it is not
-  local t; t="$(lq_board)"; lq_put "$t" HEF-1 answers 'Drop it.'
+  local t; t="$(lq_board)"; lq_put "$t" HEF-1 answers 'Drop it.'; lq_put "$t" HEF-1 revisions 'Rename the flag to strict.'
   lq_prep "$t" HEF-1
   lq_l "$t" block HEF-1 --kind human:clarify >/dev/null; lq_answer "$t" HEF-1 'Blue.'
+  lq_put "$t" HEF-1 revisions 'A note that arrived during the run.'   # a hand edit: revise is refused at implement
   lq_fin "$t" HEF-1 '{"summary":"checks are red","route":"fix","outcome":"blocked","blocked_on":"ci"}'
-  lq_jq "$t" HEF-1 '.answers[0].consumed == true and (.answers[1].consumed // false) == false' \
-    || { bad "builder-answers/FR-004 the read answer consumed, the one recorded during the run pending (rc=$lq_rc): $(jq -c .answers "$(lq_ld "$t")/HEF-1.json")"; x_fail=1; }
+  lq_jq "$t" HEF-1 '.answers[0].consumed == true and (.answers[1].consumed // false) == false
+    and .revisions[0].consumed == true and (.revisions[1].consumed // false) == false' \
+    || { bad "builder-answers/FR-004 the read texts consumed, the ones recorded during the run pending (rc=$lq_rc): $(jq -c '{answers, revisions}' "$(lq_ld "$t")/HEF-1.json")"; x_fail=1; }
   return 0
 }
 lq_case_oldprep() { # builder-answers/FR-004: a lane prepared before HEF-86 (no txt_n: its prompt carried no answer) consumes none
@@ -279,6 +283,11 @@ lq_case_notes() { # builder-answers/FR-001 FR-007 FR-011: a person note and a de
   lq_has 'person-revisions-begin HEF-1' "builder-answers/FR-001 the person note block"
   lq_has 'The plan is not yours to change' "builder-answers/FR-011 the note rule"
   lq_has 'If not, build nothing and stop with outcome "blocked", blocked_on "human:plan-review"' "builder-answers/FR-011 the stop"
+  # the person rule only: the text before the person block (the delegated rule after it says the same words)
+  [[ "${lq_p%%person-revisions-begin*}" == *'If spec.md, plan.md and tasks.md already reflect these notes, continue.'* ]] \
+    || { bad "builder-answers/FR-011 the person note rule must say to continue when the plan reflects the notes"; x_fail=1; }
+  [[ "${lq_p%%person-revisions-begin*}" == *'and a summary that quotes the notes (shortened when long, with their number) and says what the plan lacks'* ]] \
+    || { bad "builder-answers/FR-011 the person note rule stop must quote the notes"; x_fail=1; }
   lq_has 'orchestrator-revisions-begin HEF-1' "builder-answers/FR-007 the delegated note block"
   lq_has 'The orchestrator asked for the changes to the plan below' "builder-answers/FR-007 the delegated note rule"
   sed -n '/person-revisions-begin/,/person-revisions-end/p' <<<"$lq_p" | grep -qF 'Rename the flag to strict.' \
@@ -375,7 +384,10 @@ lq_hmut "builder-answers/FR-004 consumed on pr only" session-launch-forward.sh '
 lq_hmut "builder-answers/FR-004 consumed on every outcome" session-launch-forward.sh 's/ in pr|blocked) ;; \*) return 0 ;; esac/ in *) ;; esac/' lq_case_failed
 lq_hmut "builder-answers/FR-004 the prompt snapshot not passed: a text recorded during the run consumed unread" session-launch-forward.sh 's/--person-text-consumed "\$n" >/--person-text-consumed >/' lq_case_midrun
 lq_hmut "builder-answers/FR-004 the ledger ignores the answers count" ledger.sh 's/if \.key < \$na then/if true then/' lq_case_midrun
-lq_hmut "builder-answers/FR-004 no snapshot consumes all" session-launch-forward.sh 's/^  \[ -n "\$n" ] || return 0$/  [ -n "$n" ] || n=9999:9999/' lq_case_oldprep
+lq_hmut "builder-answers/FR-004 no snapshot consumes all" session-launch-forward.sh 's/^  \[\[ "\$n" =~ \$re ]] || return 0 /  [[ "$n" =~ $re ]] || n=9999:9999 /' lq_case_oldprep
+lq_hmut "builder-answers/FR-004 the ledger ignores the notes count" ledger.sh 's/if \.key < \$nr then/if true then/' lq_case_midrun
+lq_hmut "builder-answers/FR-011 the already-reflected clause removed" launch-item.sh '/^BUILDER_NOTE_RULE=/s/ If spec\.md, plan\.md and tasks\.md already reflect these notes, continue\.//' lq_case_notes
+lq_hmut "builder-answers/FR-011 the summary-quotes-the-notes clause removed" launch-item.sh '/^BUILDER_NOTE_RULE=/s/, and a summary that quotes the notes (shortened when long, with their number) and says what the plan lacks//' lq_case_notes
 lq_hmut "builder-answers/FR-008 the ledger-folder and item anchors dropped from the path test" launch-item.sh 's|s="\${p#"\$ld/\$ID.question-"}"|s="${p##*.question-}"|' lq_case_qpaths
 lq_hmut "builder-answers/FR-003 the update-that-row clause removed" launch-item.sh '/^BUILDER_ANSWER_RULE=/s/ and update that row and the tasks it touches//' lq_case_rules
 lq_hmut "builder-answers/FR-003 the never-retry clause removed" launch-item.sh '/^BUILDER_ANSWER_RULE=/s/; never retry it\./. /' lq_case_rules
@@ -398,5 +410,5 @@ lq_hmut "builder-answers/FR-008 the path test dropped" launch-item.sh 's/^    { 
 lq_hmut "builder-answers/FR-008 the 8,000-byte cut dropped" launch-item.sh 's/"\$(head -c 8000 "\$p")"/"$(cat "$p")"/' lq_case_qcap
 lq_hmut "builder-answers/FR-008 a constant nonce" launch-item.sh '/^builder_questions_as_data()/,/^}/s/^    nonce=.*$/    nonce=00000000/' lq_case_qforge
 lq_hmut "builder-answers/FR-009 the reopen consume dropped" ledger-lifecycle.sh 's/^      | (if \.answers then \.answers |= map(\.consumed = true) else \. end) | (if \.revisions.*$/      | ./' lq_case_reopen
-[ "$x_fail" -eq 0 ] && ok "builder answers: a plain build run gets pending answers and notes under their own rules, each answer with its recorded question; a changed answer refuses with a remedy; pr or blocked consumes, failed or a stall keeps; answer names the reader; reopen consumes; a spec_dir that is not a plain path never reaches the rule; only the texts the prompt carried are consumed; 38 mutations caught (HEF-86 builder-answers)"
+[ "$x_fail" -eq 0 ] && ok "builder answers: a plain build run gets pending answers and notes under their own rules, each answer with its recorded question; a changed answer refuses with a remedy; pr or blocked consumes, failed or a stall keeps; answer names the reader; reopen consumes; a spec_dir that is not a plain path never reaches the rule; only the texts the prompt carried are consumed; 41 mutations caught (HEF-86 builder-answers)"
 rm -rf -- "${lq_t:?}"
