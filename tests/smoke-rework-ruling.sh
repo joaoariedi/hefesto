@@ -323,6 +323,19 @@ rr_un="$(awk '/^## \[9\.4\.4\]/{exit} {print}' "$REPO/CHANGELOG.md")"   # captur
 grep -qF 'verify_rounds' <<<"$rr_un" && grep -qF 'HEF-57' <<<"$rr_un" || { bad "CHANGELOG above [9.4.4] must carry the HEF-57 verify-fix loop entry (verify-fix-loop/FR-015)"; x_fail=1; }
 [ "$x_fail" -eq 0 ] && ok "verify-fix docs: the orchestrator's verdict row split (Another round / Re-verify / Later; Retry without a question), ledger.sh usage, hooks.md rows, quickstarts EN + pt-BR, install, architecture, CHANGELOG (verify-fix-loop/FR-014 verify-fix-loop/FR-015)"
 
+# --- builder-answers/FR-005 (HEF-86): a rework run blocked again keeps its answer pending — the ruling pairs need it ------
+x_fail=0
+rr_rwhold() { # a disputed rework, its answer, then a second rework run that disputes again: the first answer stays pending
+  rr_wt RR-H >/dev/null 2>&1; rr_moved RR-H; rr_ask RR-H dispute 'H-DISPUTE-1' 'H-RULING-1'
+  rr_ires blocked null '"human:clarify"' 'H-DISPUTE-2: still wrong'; rr_sl implement RR-H >/dev/null 2>&1
+  rr_j RR-H '.blocked_on.kind == "human:clarify" and (.answers | length) == 1 and (.answers[0].consumed // false) == false'
+}
+rr_rwhold || { bad "builder-answers/FR-005 a rework run ending blocked must keep its pending answer for the ruling — got: $(jq -c '{blocked_on, answers}' "$rr_ld/RR-H.json" | head -c 300)"; x_fail=1; }
+rm -f "$rr_ld"/RR-H.*; git -C "$rr_w" worktree remove --force "$rr_w/.claude/worktrees/RR-H" >/dev/null 2>&1; git -C "$rr_w" branch -D b-RR-H >/dev/null 2>&1
+rr_mut session-launch-forward.sh 's/^  \[ -z "\${FWR:-}\${RWR:-}" ] || return 0/  [ -z "${FWR:-}" ] || return 0/' \
+  && { rr_rwhold && rr_survived "builder-answers/FR-005 RWR dropped from the consume guard, yet the rework answer stayed pending"; }; rr_unmut
+[ "$x_fail" -eq 0 ] && ok "builder-answers/FR-005: a rework run that ends blocked keeps the pending answer its ruling pairs on; RWR-guard mutation caught (HEF-86)"
+
 # --- cleanup: the fixture, its ledger, its run folder, the grant -------------------------------------------------------
 rm -rf -- "${XDG_CACHE_HOME:-$HOME/.cache}/hefesto/runs/$(printf '%s' "$rr_ld" | cksum | cut -d' ' -f1)" "$HOME/.cache/hefesto/approvals/$(basename "$rr_ld")" "${rr_ld:?}" "${rr_t:?}"
 unset -f rr rrl rrn rrw rrs rr_sl rr_dry rr_mut rr_unmut rr_ask rr_pl rr_gfix rr_gcase rr_gmut rr_mfix rr_pmut rr_chg rr_nw rr_ruled rr_p12 rr_moved rr_entry rr_wt
