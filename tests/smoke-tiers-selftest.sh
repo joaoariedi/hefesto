@@ -73,18 +73,13 @@ EOF
     *) st_part_more "$1" ;;
   esac
 }
+st_part_g() { # part g of st_part: its text is data in tests/fixtures/tiers-part-g.txt, which lizard would parse as code
+  cat "$REPO/tests/fixtures/tiers-part-g.txt"
+}
 st_part_more() { # <id> → the parts of st_part from f on (one function would pass the complexity limit)
   case "$1" in
     f) printf '%s\n' 'head_ "open"' 'if mut_begin tgt/a.sh "forgets mut_end"; then [ 1 = 1 ] || bad "x"; fi' 'head_ "next"' ;;
-    g) printf '%s\n' 'head_ "no judge"' 'if mut_begin tgt/a.sh "judges nothing"; then' '  : nothing' '  mut_end; fi' \
-         'if mut_begin tgt/a.sh "judge only in a comment"; then' '  # [ 1 = 1 ] || bad "x"' '  mut_end; fi' \
-         'if mut_begin tgt/a.sh "bad words in the label: a no-op judge"; then' '  : bad "a no-op"' '  mut_end; fi' \
-         'if mut_begin tgt/a.sh "the guard, else bad "; then' '  true' '  mut_end; fi' \
-         'if mut_begin tgt/a.sh "judge only in a trailing comment"; then' '  true   # was: [ 1 = 1 ] || bad "x"' '  mut_end; fi' \
-         'if mut_begin tgt/a.sh "judge only in a message"; then' '  echo "nothing here; bad luck" >/dev/null' '  mut_end; fi' \
-         'if mut_begin tgt/a.sh "judge only in a comment naming mut_end"; then' '  true   # was: [ 1 = 1 ] || bad "x", then mut_end' '  mut_end; fi' \
-         'if mut_begin tgt/a.sh "judge only in a comment ending in a backslash"; then' '  true   # was: bad "x" \' '  mut_end; fi' \
-         'if mut_begin tgt/a.sh "a quoted hash before its judge"; then' '  echo "a # b" >/dev/null; [ 1 = 1 ] || bad "x"' '  mut_end; fi' ;;
+    g) st_part_g ;;
     h) printf '%s\n' 'head_ "stray"' 'ok "#9 mutant caught: ungated"' 'ok "mutant killed: ungated too"' ;;
     i) printf '%s\n' 'st_hi() { [ "$1" = ok ] || bad "x"; }' 'mut_helper st_hi' 'head_ "twice"' \
          'for st_i in 1 2; do mut_run tgt/a.sh "in a loop" st_hi ok; done' ;;
