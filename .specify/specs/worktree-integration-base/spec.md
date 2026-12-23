@@ -86,7 +86,7 @@ not exist it must refuse, and create nothing.
 | FR-003 | On an unconfigured board, the headless path keeps `-w <id>` from `$TOP`, `wt_add` keeps its `origin/$INTEG` → `HEAD` fallback, and the dry-run output is byte-identical | P1 | US2 |
 | FR-004 | On a configured board, a failed `git fetch origin` refuses the launch, naming the integration branch and the default branch | P1 | US3 |
 | FR-005 | On a configured board, an integration branch absent from the remote (`git ls-remote`, never a stale tracking ref) refuses the launch with both names | P1 | US3 |
-| FR-006 | A refusal under FR-004/FR-005 creates no worktree directory, no `worktree-<id>` branch and no `git worktree` entry. A headless refusal makes no ledger claim, and a `--prepare` refusal goes through `undo`. A headless run creates the worktree only after its claim, so a launch refused by the gate, the memory floor or the claim leaves none (D6) | P1 | US3 |
+| FR-006 | A refusal under FR-004/FR-005 creates no worktree directory, no `worktree-<id>` branch and no `git worktree` entry. A headless refusal makes no ledger claim, and a `--prepare` refusal goes through `undo`. A headless run with no app folder creates the worktree only after its claim, so a launch refused by the gate, the memory floor or the claim leaves none (D6). A `git worktree add` that fails leaves no `worktree-<id>` branch it just made. Out of scope: the app arm (`app_enter`, before the gate and the claim) keeps its placement and becomes strict only through `wt_add`. A refused app launch may still leave a worktree, and offline it may report the remote before its human gate (a follow-up item) | P1 | US3 |
 | FR-007 | An existing item worktree is entered as it is: no fetch-and-reset, no rebase, no `-w`. An existing `worktree-<id>` branch is checked out without being moved | P1 | US4 |
 | FR-008 | `--dry-run` on a configured board prints the command line with no `-w`, preceded by `# cwd: <top>/.claude/worktrees/<id>`. It fetches nothing and creates nothing | P2 | US1 |
 | FR-009 | `docs/hooks.md` states where a new worktree starts, configured and unconfigured, the refusal, and the reuse rule | P2 | US5 |
@@ -110,6 +110,10 @@ not exist it must refuse, and create nothing.
 | SC-012 | FR-002/FR-006 on `--prepare`: base `origin/dev`. With `dev` missing, a refusal that releases the claim | new smoke part |
 | SC-004b | A single-branch clone of `main` still gets `origin/dev` (explicit refspec fetch) | new smoke part |
 | SC-006b | A `worktree-<id>` branch with no directory is checked out unmoved, with `dev` present and with the remote unreachable | new smoke part |
+| SC-013 | FR-006: a `git worktree add` that fails after the claim releases the claim, records a failed run and leaves no branch | new smoke part (`.claude/worktrees` as a regular file) |
+| SC-015 | FR-004: `ls-remote` succeeds but the explicit-refspec fetch fails → "cannot be fetched", nothing created | new smoke part (a `dev.lock` in the clone's tracking refs) |
+| SC-016 | D3: with `origin/HEAD` unset the message says "the default branch" | new smoke part |
+| SC-014 | FR-006: on a configured board, an item blocked on `human:*` with an unreachable remote is refused by the human gate, not by the remote check | new smoke part |
 
 ## Decisions (made from the code, no clarification needed)
 - **D1: the unconfigured path keeps `claude -w`.** The item says "with no `branches` block it keeps today's base, the
@@ -125,7 +129,13 @@ not exist it must refuse, and create nothing.
 - **D5: the logic lives in `hooks/launch-item.sh`**: `session-launch.sh` is at 490 of 500 code lines.
 - **D6: check before the claim, create after it** (plan review round 1). `hooks/launch-item.sh:42-43` records the
   launcher's rule (HEF-25 B1): a launch refused as busy must write nothing. So a headless run checks the remote before
-  its claim and creates the worktree right after it.
+  its claim (after the human gate, plan review round 2) and creates the worktree right after the claim. The owner
+  confirmed this on 2026-12-23 (Clarifications).
 
 ## Clarifications
-_None._ Every open point had an answer in the code or the item (Decisions D1–D5).
+### Session 2026-12-23 (owner, plan review round 1, finding 2)
+- Q: What does a launch refused after the worktree step (human gate, memory floor, busy claim) leave behind?
+  → A: Option (a). The remote integration branch is checked before the claim (`git ls-remote --exit-code --heads
+  origin <integration>`, then a fetch of it), and `git worktree add` runs after the claim, releasing the claim if it
+  fails. A launch refused by the human gate, the memory floor or a busy claim leaves no worktree, as
+  `hooks/launch-item.sh:42-43` (HEF-25) requires. Recorded as D6.
