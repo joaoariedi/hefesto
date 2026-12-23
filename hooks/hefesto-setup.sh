@@ -153,7 +153,7 @@ prefixes=("$CLONE"); for c in ${cfgs[@]+"${cfgs[@]}"}; do prefixes+=("$c/plugins
 # person's standing autonomy grant. The delegable verbs are allowed — the ledger's decider gate classifies their
 # `--by orchestrator` form — and their person's form (--reviewed-by-human) asks. unblock --merge-sha and record --rfc
 # lost their own asks: their person's form asks through `unblock|record * --reviewed-by-human*`.
-LEDGER_SIGN_WHOLE=(drop fold supersede reopen "merge-auto grant" "merge-auto revoke" "autonomy grant" "autonomy revoke")
+LEDGER_SIGN_WHOLE=(drop fold supersede reopen "merge-auto grant" "merge-auto revoke" "autonomy grant" "autonomy revoke" prioritize)   # prioritize: next-priority FR-017
 LEDGER_DELEGABLE=(approve answer revise "op close" "op drop")
 LEDGER_SIGN_FLAG=("unblock --reviewed-by-human" "record --body-file" "record --body-from-board"
   "release --reviewed-by-human" "record --reviewed-by-human" "record --repo" "forward --past-cap" "rework --past-cap")   # it records a person's name → a signature (spec Clarifications
@@ -269,9 +269,9 @@ fi
 # setup is the person accepting the command (session-launch-tests.sh, tests_pin_check). No string, no pin.
 TSHA="$(jq -r '.orchestrate.tests // empty | strings' "$BCFG" 2>/dev/null)"
 [ -z "$TSHA" ] || TSHA="$(printf '%s' "$TSHA" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64)"
-envj="$(jq -nc --arg t "$TOP" --arg b "${BTOP:-}" --argjson lanes "$LANES" --arg m "$LMAP" --arg lc "$LCP" --arg ts "$TSHA" '{HEFESTO_TRUSTED_TOP: $t} + (if $b != "" then {HEFESTO_TRUSTED_BOARD: $b} else {} end)
+envj="$(jq -nc --arg t "$TOP" --arg b "${BTOP:-}" --argjson lanes "$LANES" --arg m "$LMAP" --arg lc "$LCP" --arg ts "$TSHA" --arg lr "$(resolve_lane_repos "$BCFG")" '{HEFESTO_TRUSTED_TOP: $t} + (if $b != "" then {HEFESTO_TRUSTED_BOARD: $b} else {} end)
   + (if $ts != "" then {HEFESTO_TESTS_SHA: $ts} else {} end)
-  + (if $lanes == 1 then {HEFESTO_LANES: "1", HEFESTO_LANE_MAP: $m, HEFESTO_LANE_CACHE: $lc} else {} end)')"
+  + (if $lanes == 1 then {HEFESTO_LANES: "1", HEFESTO_LANE_MAP: $m, HEFESTO_LANE_REPOS: $lr, HEFESTO_LANE_CACHE: $lc} else {} end)')"   # LANE_REPOS: next-priority FR-011
 # What else setup adds (lanes-interactive FR-022, review rounds 2–3), recorded in env.HEFESTO_SETUP_EXTRA so every run
 # can take its previous set out first: gh outside the sandbox (so a merge is decided by the rules) with only its
 # read and PR-opening forms allowed; the project's read-only and unsandboxed command lists; Edit denied on
@@ -476,6 +476,7 @@ if [ "$MODE" = check ]; then
     else
       echo "setup: lanes $(jq -r 'to_entries | group_by(.value) | map("\(.[0].value): \(map(.key) | join(" "))") | join(" · ")' <<<"$now")"
     fi
+    lrc="$(lane_repos_check "$BCFG" "$CUR")"; [ -z "$lrc" ] || miss="${miss:+$miss, }$lrc"   # next-priority FR-011
   fi
   # forge-setup FR-008/FR-009: inside the one missing line, the only line the session-start hook shows (P5). A sandboxed
   # caller sees /dev/null over config.lock, so the lock is reported only to an unsandboxed one, by construction.
@@ -526,13 +527,13 @@ NEW="$(jq -c --argjson r "$RULES" --arg mode "$MODE" '
   | (if $mode == "remove" and ($mk | index(["inbound"])) and .crossSessionInbound == "accept" then del(.crossSessionInbound) else . end)
   | (if $mode == "remove" and ($mk | index(["autoallow"])) then del(.sandbox.autoAllowBashIfSandboxed) else . end)
   | (if $mode == "remove" and ($mk | index(["sandbox"])) then del(.sandbox.enabled, .sandbox.failIfUnavailable) else . end)
-  | (if $mode == "remove" and .env then .env |= (del(.HEFESTO_TRUSTED_TOP, .HEFESTO_TRUSTED_BOARD, .HEFESTO_SETUP_SET, .HEFESTO_LANES, .HEFESTO_LANE_MAP, .HEFESTO_LANE_CACHE, .HEFESTO_SETUP_EXTRA)) else . end)
+  | (if $mode == "remove" and .env then .env |= (del(.HEFESTO_TRUSTED_TOP, .HEFESTO_TRUSTED_BOARD, .HEFESTO_SETUP_SET, .HEFESTO_LANES, .HEFESTO_LANE_MAP, .HEFESTO_LANE_CACHE, .HEFESTO_LANE_REPOS, .HEFESTO_SETUP_EXTRA)) else . end)
   # the tests pin always comes out: --remove leaves none, a re-run writes the current one back from $r.env (or none)
   | (if .env then .env |= del(.HEFESTO_TESTS_SHA) else . end)
   # 9.0: without --strict, sandboxed commands run without a dialog again (7.x behaviour, user decision 2026-10-23):
   # the autoAllowBashIfSandboxed false of an 8.x setup is taken back out; the env lane keys follow the current --lanes.
   | (if $mode != "remove" and $r.strict == 0 and ($mk | index(["autoallow"])) then del(.sandbox.autoAllowBashIfSandboxed) else . end)
-  | (if $mode != "remove" and $r.lanes == 0 and .env then .env |= del(.HEFESTO_LANES, .HEFESTO_LANE_MAP, .HEFESTO_LANE_CACHE) else . end)
+  | (if $mode != "remove" and $r.lanes == 0 and .env then .env |= del(.HEFESTO_LANES, .HEFESTO_LANE_MAP, .HEFESTO_LANE_CACHE, .HEFESTO_LANE_REPOS) else . end)
   | ($mk | map(select(. != "autoallow" or $r.strict == 1))) as $mk
   | (if $mode == "remove" then .
      else .permissions.allow |= addu($r.allow) | .permissions.ask |= addu($r.ask)
