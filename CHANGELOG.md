@@ -73,7 +73,10 @@ it is what caught the hand-bumped era:
   last release on `main`: the launcher makes the worktree itself, after its claim, from
   `origin/<branches.integration>` as the remote has it at that moment. A missing or unfetchable integration branch
   refuses the launch, naming both branches, and creates nothing; `--prepare` and app items no longer fall back to
-  `HEAD` there. **Behaviour change:** a configured board cannot start a new item offline. With no `branches` block
+  `HEAD` there. **Behaviour change:** a configured board cannot start a new item offline, and
+  a remote that needs a `core.sshCommand` must be reached through `~/.ssh/config` or `GIT_SSH_COMMAND` (the launcher
+  never runs that key; the refusal says so). An item whose worktree folder was deleted by hand is checked out again
+  from its kept branch. With no `branches` block
   nothing changes, and an existing worktree or `worktree-<id>` branch is used as it is.
 - **A quoted `[DECISION]` no longer blocks a plan-review round** (HEF-84; `hooks/plan-review-lib.sh`): the round
   helper set `decision: yes` on any `[DECISION]` substring of the findings, so a change that only quoted the prefix

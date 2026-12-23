@@ -266,22 +266,33 @@ wt_base() {
   WT_RC=75
   # the explicit refspec: a single-branch clone's own never fetches $INTEG
   { [ "$rc" = 0 ] && err="$(git -C "$TOP" "${GIT_FETCH_SAFE[@]}" -q origin "+refs/heads/$INTEG:refs/remotes/origin/$INTEG" 2>&1)"; } \
-    || "$1" "$why cannot be fetched ($(wt_errline "$err")) — a new worktree is never cut from $def instead; reach the remote and re-run"
+    || "$1" "$why cannot be fetched ($(wt_errline "$err")$(wt_ssh_note)) — a new worktree is never cut from $def instead; reach the remote and re-run"
   WT_RC=""
   BASE="refs/remotes/origin/$INTEG"
 }
-wt_errline() { printf '%s\n' "$1" | head -1 | tr -d '\000-\037\177' | head -c 200; }   # git's first error line, safe to print
+wt_errline() { printf '%s\n' "$1" | head -1 | LC_ALL=C tr -d '\000-\037\177' | head -c 200; }   # git's first error line, safe to print
+# the launcher pins core.sshCommand=ssh (a config key a sandboxed session can write runs a program): a repository that
+# reaches its remote only through its own is told so, now that the fetch is required
+wt_ssh_note() {
+  local set_to; set_to="$(git -C "$TOP" config --get-all core.sshCommand 2>/dev/null | grep -vx ssh)"
+  [ -z "$set_to" ] || printf '; your git config sets core.sshCommand, which the launcher never runs — use ~/.ssh/config or GIT_SSH_COMMAND'
+}
 
 # wt_add <fail-fn> → the item's worktree on worktree-$ID: an existing branch checked out as it is, never re-based,
 # else a new one from wt_base (moved from --prepare, which has made interactive lanes' worktrees this way since 9.0)
 wt_add() {
+  WT_RC=""   # never the environment's
+  # a worktree folder deleted by hand is still registered, and `worktree add` then refuses its path: drop that one entry
+  # (git refuses a locked one, so another launch's half-made worktree is safe); the branch stays
+  [ -e "$WT" ] || [ -L "$WT" ] || git -C "$TOP" worktree remove "$WT" >/dev/null 2>&1
   if git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" >/dev/null 2>&1; then
     git -C "$TOP" worktree add -q "$WT" "worktree-$ID" >/dev/null 2>&1 || "$1" "session-launch $ROLE $ID: cannot add the worktree $WT on worktree-$ID"
     return 0
   fi
   wt_base "$1"
   local at; at="$(git -C "$TOP" rev-parse "$BASE^{commit}" 2>/dev/null)"
-  git -C "$TOP" worktree add -q -b "worktree-$ID" "$WT" "$BASE" >/dev/null 2>&1 && return 0
+  # --no-track: with origin/<integration> as upstream, a bare `git push` under push.default=upstream would target it
+  git -C "$TOP" worktree add -q ${BR_CONF:+--no-track} -b "worktree-$ID" "$WT" "$BASE" >/dev/null 2>&1 && return 0
   # `add -b` makes the branch before the path: a retry must not reuse it at an old base. Only while it is still at the
   # base this call cut and no worktree has it checked out: a concurrent launch's branch, often at the same base, survives.
   local held; held="$(git -C "$TOP" worktree list --porcelain 2>/dev/null)"
