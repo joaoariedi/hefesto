@@ -278,11 +278,11 @@ NONLITERAL"*) printf 'tests/smoke.sh --list: a mutation check is not registered 
   return 0
 }
 tiers_judgeable() { # → tiers_numbered with each registration's label emptied and trailing comments dropped: words there
-  # judge nothing. A line with a mut_end or a continuation after its ` # ` keeps it (a sed program may hold one)
+  # judge nothing. A ` #` starts a comment only outside quotes, so a sed program or a message holding one keeps its line;
+  # a comment that names mut_end or ends in a backslash is still a comment (review F1: its `bad` read as a judge)
   tiers_numbered | sed -E \
     -e 's/(mut_(run|begin)[[:space:]]+(--fixture[[:space:]]+"[^"]*"[[:space:]]+)?[^[:space:]]+[[:space:]]+)"[^"]*"/\1""/' \
-    -e '/\\$/b' -e '/[[:space:]]#[[:space:]].*mut_end/b' \
-    -e 's/[[:space:]]#[[:space:]].*$//'
+    -e 's/^(([^'\''"#[:space:]]#*|[[:space:]]|'\''[^'\'']*'\''|"([^"\\]|\\.)*")*)[[:space:]]#.*$/\1/'
 }
 tiers_spans() { # → each mut_begin…mut_end span joined onto one line, and each mut_run with its continuations
   tiers_judgeable | sed -nE \
@@ -301,16 +301,19 @@ tiers_judge_check() { # D15: every block has a judge — `bad` in command positi
   sites="$(tiers_spans | grep -vE "(([;&|({]|then|do|else)[[:space:]]*|\"[[:space:]]+)(bad[[:space:]]+[\"'\$]|(${re:-no_mut_helper})([[:space:]]|;|$))" | cut -d: -f1,2)"
   for s in $sites; do bad "the mutation block at $s has no judge: no bad in command position and no mut_helper call (suite-tiers D15)"; done
 }
+tiers_judges_in() { # <ERE of the helpers> <text> → 0 when the text calls bad (with an argument) or a helper in command
+  # position — the judge check's rule, so the word bad in a helper's message is no judge (review F6)
+  grep -qE "(^|[;&|({]|then|do|else)[[:space:]]*(bad[[:space:]]+[\"'\$]|(${1:-no_mut_helper})([[:space:]]|;|\$))" <<<"$2"
+}
 tiers_helper_check() { # every call of a mut_helper name sits in a block; a listed helper must itself judge
   local h re hits s
   [ -n "${MUT_HELPERS// /}" ] || return 0
-  re="$(tiers_judge_re)"
+  re="$(tiers_judge_re)"; re="${re#bad|}"
   for h in $MUT_HELPERS; do
     declare -F "$h" >/dev/null || { bad "mut_helper '$h' is defined nowhere (suite-tiers D15)"; continue; }
-    grep -qE "(^|[^A-Za-z0-9_])($re)([^A-Za-z0-9_]|$)" <<<"$(declare -f "$h" | sed 1,2d)" \
+    tiers_judges_in "$re" "$(declare -f "$h" | sed 1,2d)" \
       || bad "mut_helper '$h' never calls bad: a block judged by it could not survive (suite-tiers D15)"
   done
-  re="${re#bad|}"
   hits="$(tiers_numbered | sed -E \
       -e ':c' -e '/\\$/{' -e 'N' -e 'bc' -e '}' \
       -e '/[;&|({:[:space:]]mut_begin[[:space:]].*mut_end([^A-Za-z0-9_]|$)/d' \
@@ -340,15 +343,28 @@ tiers_registry_check() { # D3: a full --mutants/--all run registered exactly the
 
 # --- the shape checks (D18, FR-015) --------------------------------------------------------------------------------
 tiers_line() { grep -nE "$1" "$2" | head -1 | cut -d: -f1; }   # <ERE> <file> → the first matching line number
-tiers_wired() { # <smoke.sh> → 0 when the tiers are wired: parse before SMOKE_TMP, init after, finish before the
-  # totals; then the fixture of the self-test: head_ "tier machinery self-test" → tiers_selftest → its mut_run lines
-  local f="$1" p t i c r h s b m
-  p=$(tiers_line '^tiers_parse ' "$f"); t=$(tiers_line '^SMOKE_TMP=' "$f"); i=$(tiers_line '^tiers_init' "$f")
-  c=$(tiers_line '^tiers_finish' "$f"); r=$(grep -nF "printf '\\n%s passed" "$f" | head -1 | cut -d: -f1)
-  h=$(tiers_line '^head_ "tier machinery self-test' "$f"); s=$(tiers_line '^tiers_selftest([[:space:]]|$)' "$f")
-  b=$(tiers_line '^mut_run tests/smoke-tiers\.sh ' "$f"); m=$(grep -nE '^mut_run tests/smoke-tiers\.sh ' "$f" | tail -1 | cut -d: -f1)
-  [ -n "$p" ] && [ -n "$t" ] && [ -n "$i" ] && [ -n "$c" ] && [ -n "$r" ] && [ -n "$h" ] && [ -n "$s" ] && [ -n "$b" ] || return 1
-  [ "$p" -lt "$t" ] && [ "$t" -lt "$i" ] && [ "$c" -lt "$r" ] && [ "$h" -lt "$s" ] && [ "$s" -lt "$b" ] || return 1
+tiers_ascending() { # <n>… → 0 when every argument is a number and each is less than the next
+  local prev="" n
+  for n in "$@"; do
+    case "$n" in ""|*[!0-9]*) return 1 ;; esac
+    [ -z "$prev" ] || [ "$prev" -lt "$n" ] || return 1
+    prev=$n
+  done
+}
+tiers_wired() { # <smoke.sh> → 0 when the tiers are wired (the run order, then the self-test's fixture, D18/D17)
+  tiers_wired_run "$1" && tiers_wired_selftest "$1"
+}
+tiers_wired_run() { # <smoke.sh> → 0 when parse comes before SMOKE_TMP, init after it, and finish before the totals
+  local f="$1"
+  tiers_ascending "$(tiers_line '^tiers_parse ' "$f")" "$(tiers_line '^SMOKE_TMP=' "$f")" "$(tiers_line '^tiers_init' "$f")" \
+    && tiers_ascending "$(tiers_line '^tiers_finish' "$f")" "$(grep -nF "printf '\\n%s passed" "$f" | head -1 | cut -d: -f1)"
+}
+tiers_wired_selftest() { # <smoke.sh> → 0 when head_ "tier machinery self-test" → tiers_selftest → its mut_run lines, no
+  # head_ in between (D17)
+  local f="$1" h m
+  h=$(tiers_line '^head_ "tier machinery self-test' "$f"); m=$(grep -nE '^mut_run tests/smoke-tiers\.sh ' "$f" | tail -1 | cut -d: -f1)
+  tiers_ascending "$h" "$(tiers_line '^tiers_selftest([[:space:]]|$)' "$f")" "$(tiers_line '^mut_run tests/smoke-tiers\.sh ' "$f")" \
+    || return 1
   [ -z "$(sed -n "$((h + 1)),${m}p" "$f" | grep -E '^[[:space:]]*head_[[:space:]]')" ]
 }
 tiers_ci_check() { # <smoke.yml> → 0 when CI runs four jobs: the two behaviour jobs (names kept) and two on --mutants

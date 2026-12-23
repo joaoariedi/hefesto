@@ -7917,12 +7917,24 @@ mut_run tests/smoke-tiers.sh "FR-009: an empty --for path accepted" tiers_selfte
 mut_run tests/smoke-tiers.sh "FR-010: the diff read in the caller's colours" tiers_selftest_mut 's/diff -U0 --no-color --no-ext-diff/diff -U0/' c_changed
 mut_run tests/smoke-tiers.sh "D15: an opening quote or a no-op colon read as a judge" tiers_selftest_mut 's/|\\"\[\[:space:]]+)(/|[\\":][[:space:]]*)(/' c_nojudge
 mut_run tests/smoke-tiers.sh "D15: words of the label read as a judge" tiers_selftest_mut 's/)"\[^"]\*"\/\\1""\//)"[^"]*"\/\&\//' c_nojudge
-mut_run tests/smoke-tiers.sh "D15: a trailing comment read as a judge" tiers_selftest_mut '/^    -e .s\/\[\[:space:]]#\[\[:space:]]\.\*\$\/\/.$/s/#/@/' c_nojudge
+mut_run tests/smoke-tiers.sh "D15: a trailing comment read as a judge" tiers_selftest_mut '/^    -e .s\/\^((/s/]#\.\*\$/]@.*$/' c_nojudge
+mut_run tests/smoke-tiers.sh "D15: a hash inside quotes read as a comment" tiers_selftest_mut '/^    -e .s\/\^((/s/\[\^.....#\[:space:]]/[^#[:space:]]/' c_nojudge
 mut_run tests/smoke-tiers.sh "D15: the word bad in a message read as a judge" tiers_selftest_mut 's/(bad\[\[:space:]]+\[[^]]*]|/(bad[[:space:]]+|/' c_nojudge
 mut_run tests/smoke-tiers.sh "D16: the killed wording not read as a result" tiers_selftest_mut 's/\*"mutant killed"\*|//' c_stray
 mut_run tests/smoke-tiers.sh "FR-005: a --fixture title no section has accepted" tiers_selftest_mut '/^    mut_fixture_known "\$fx" "\$site"$/d' c_badtitle
 mut_run tests/smoke-tiers.sh "FR-014: a skip hides a later survivor" tiers_selftest_mut 's/^  if ! v="\$(grep -vE .*$/  v="$(cat "$TIERS_D\/verdict")"; if false; then/' c_verdict
 mut_run tests/smoke-tiers.sh "FR-014: a judge with an empty message reads caught" tiers_selftest_mut 's/v="(the judge gave no message)"/v=""/' c_verdict
+mut_run tests/smoke-tiers.sh "FR-002: a behaviour ok not counted in the mutation tier" tiers_selftest_mut 's/PASS=\$((PASS + 1)); \[ "\$SMOKE_TIER" = mutants ] || printf/[ "$SMOKE_TIER" = mutants ] || PASS=$((PASS + 1)); [ "$SMOKE_TIER" = mutants ] || printf/' c_mutants
+mut_run tests/smoke-tiers.sh "FR-014: a skipped block not added to the totals" tiers_selftest_mut 's/PASS=\$((PASS + c + k))/PASS=$((PASS + c))/' c_mutants
+mut_run tests/smoke-tiers.sh "FR-006: a not-run block not counted as a failure" tiers_selftest_mut 's/FAIL=\$((FAIL + s + a + r))/FAIL=$((FAIL + s + a))/' c_redfx
+mut_run tests/smoke-tiers.sh "FR-013: a missing target accepted outside the behaviour tier" tiers_selftest_mut 's/^  if \[ -z "\${1:-}" ] || \[ ! -e "\$REPO\/\$1" ]; then/  if [ "$SMOKE_TIER" = behaviour ] \&\& { [ -z "${1:-}" ] || [ ! -e "$REPO\/$1" ]; }; then/' c_notarget
+mut_run tests/smoke-tiers.sh "FR-013: a non-literal registration accepted outside the behaviour tier" tiers_selftest_mut 's/^  for s in \$(tiers_list | grep .\^NONLITERAL./  [ "$SMOKE_TIER" = behaviour ] || return 0; &/' c_nonlit
+mut_run tests/smoke-tiers.sh "FR-005: a missing fixture file accepted outside the behaviour tier" tiers_selftest_mut 's/if \[ ! -f "\$REPO\/tests\/\$1" ]; then/if [ "$SMOKE_TIER" = behaviour ] \&\& [ ! -f "$REPO\/tests\/$1" ]; then/' c_nofxfile
+mut_run tests/smoke-tiers.sh "FR-005: a stale --fixture title silent outside the behaviour tier" tiers_selftest_mut 's/^  bad "the mutation check at \$2 names a fixture/  [ "$SMOKE_TIER" != behaviour ] || &/' c_badtitle
+mut_run tests/smoke-tiers.sh "FR-010: a multi-line hunk read as its first line" tiers_selftest_mut 's/hi=\$((c + n - 1))/hi=$c/' c_changed
+mut_run tests/smoke-tiers.sh "D15: an undefined helper accepted" tiers_selftest_mut 's/declare -F "\$h" >\/dev\/null || {/true || {/' c_helpercheck
+mut_run tests/smoke-tiers.sh "D15: a helper that never judges accepted" tiers_selftest_mut 's/^      || bad "mut_helper/      || : "mut_helper/' c_helpercheck
+mut_run tests/smoke-tiers.sh "D15: the word bad in a helper's message read as a judge" tiers_selftest_mut 's/"(^|\[;&|({]|then|do|else)\[\[:space:]]\*(bad/"(bad/' c_helpercheck
 
 # 9.3.0: a plugin command resolves only as /hefesto:hef.<name> (code.claude.com/docs/en/plugins/components.md), so a
 # command written for a person to type — or for a session to tell a person — is never the bare /hef.<name>.
