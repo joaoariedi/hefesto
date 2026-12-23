@@ -1303,3 +1303,25 @@ into the spec as an owner amendment and asking the person to sign a second answe
 - A build run started with no pending answer has no answers block in its prompt.
 - `ledger.sh answer` on a block raised by a build run says the builder resumes with it.
 - Each rule has a mutant that is caught.
+
+## HEF-87 — a new worktree starts from main, not from the board's integration branch
+
+Owner decision 2026-12-23 (kind: bug; next after HEF-86). The launcher creates an item's worktree with `claude -w <id>`
+(`hooks/session-launch.sh`, the run's command), and Claude Code bases that worktree on the repository's default
+branch. This repository declares `branches.integration: dev`, but its default branch is `main`, so every item since the
+switch to `dev` started at the 11.0.0 release commit. Each PR then conflicts with `dev`: the CHANGELOG `[Unreleased]`
+section and the test part lists on every item (seven times by 2026-12-21), and hook code on HEF-85 and HEF-86, whose
+merges forward had to move HEF-40's, HEF-75's and HEF-84's changes in by hand.
+
+**Change:**
+- The launcher creates a new worktree itself, on a branch cut from `origin/<branches.integration>` (fetched first),
+  and starts the run inside it; with no `branches` block it keeps today's base, the default branch.
+- It refuses to start, naming both, when the integration branch cannot be fetched or does not exist.
+- An existing worktree is used as it is, never re-based.
+- `docs/hooks.md` says where a new worktree starts.
+
+**Done when:**
+- A board with `branches.integration: dev` and a default branch `main` gets a new worktree whose base is `origin/dev`.
+- A board with no `branches` block gets today's base.
+- A missing integration branch refuses the launch with both names in the message, and creates nothing.
+- Each rule has a mutant that is caught.
