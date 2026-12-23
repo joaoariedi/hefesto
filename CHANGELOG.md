@@ -68,6 +68,13 @@ it is what caught the hand-bumped era:
 
 ### Fixed
 
+- **A new item worktree starts from the integration branch, not the default branch (HEF-87).** On a board with a
+  `branches` block, a headless `plan` or `implement` launch no longer uses `claude -w`, which cut every item from the
+  last release on `main`: the launcher makes the worktree itself, after its claim, from
+  `origin/<branches.integration>` as the remote has it at that moment. A missing or unfetchable integration branch
+  refuses the launch, naming both branches, and creates nothing; `--prepare` and app items no longer fall back to
+  `HEAD` there. **Behaviour change:** a configured board cannot start a new item offline. With no `branches` block
+  nothing changes, and an existing worktree or `worktree-<id>` branch is used as it is.
 - **A quoted `[DECISION]` no longer blocks a plan-review round** (HEF-84; `hooks/plan-review-lib.sh`): the round
   helper set `decision: yes` on any `[DECISION]` substring of the findings, so a change that only quoted the prefix
   blocked the item on a decision nobody asked for. It now counts only a numbered change whose text begins with

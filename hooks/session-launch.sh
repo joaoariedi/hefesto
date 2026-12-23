@@ -260,6 +260,7 @@ esac
 CALLER_PWD="$PWD"; cd "$TOP" || die "session-launch: cannot enter $TOP"
 BM="$("$LEDGER" branches)" || exit 1
 INTEG="$(jq -r .integration <<<"$BM")"; PROT="$(jq -r '.protected | join(", ")' <<<"$BM")"
+BR_CONF="$(jq -r 'if .source == "default" then "" else "1" end' <<<"$BM")"   # HEF-87: a branches block is declared — a new worktree starts from origin/$INTEG (launch-item.sh)
 # The explicit PR base only when a branches block is declared: unconfigured, `gh pr create` keeps the
 # repository's default branch (a `master` trunk has no `main`) — code review B2.
 PR_BASE_RULE=""; "$LEDGER" branches --configured 2>/dev/null && PR_BASE_RULE="Open the PR against $INTEG (gh pr create --base $INTEG). "
@@ -278,7 +279,7 @@ fi
 WT="$TOP/.claude/worktrees/$ID"
 # monorepo-spec-roots (#172): an app's item works in its app folder. No spec_roots: APPDIR is empty, and every line
 # below is as in 9.2.0 (tests/fixtures/launch-920.txt).
-APPDIR=""; APP_CWD=""; APP_NEW=""; case "$ROLE" in plan|implement|verify) app_dir ;; esac
+APPDIR=""; APP_CWD=""; WT_NEW=""; APP_NEW=""; case "$ROLE" in plan|implement|verify) app_dir ;; esac
 WHERE_RULE="run every command from this worktree's root — never cd into a subfolder"; APP_RULE=""
 if [ -n "$APPDIR" ]; then
   WHERE_RULE="run every command from the app folder $APPDIR/ of this worktree (its own .specify/) — never cd out of it"
@@ -670,11 +671,14 @@ CMD=(env "${WORKER_ENV[@]}" HEFESTO_WORKER=1 claude -p "$PROMPT" --name "$NAME" 
 CMD+=(--output-format stream-json --verbose --json-schema "$SCHEMA" --allowedTools "$ALLOWED" --permission-prompts none)
 case "$ROLE" in
   implement|plan)
-    # a retry reuses the worktree; a new one is made by `claude -w` in its cwd — so the entry's repo, explicitly
+    # a retry reuses the worktree. A new one: on a board with a branches block the launcher makes it, after the claim
+    # (HEF-87); with none, `claude -w` makes it in its cwd — so the entry's repo, explicitly
     if [ -n "$APPDIR" ]; then app_enter "$WT"   # #172: the launcher makes the worktree; claude starts in the app folder
     elif [ -e "$WT" ] || [ -L "$WT" ]; then [ "$LANE_MODE" = 0 ] || { [ ! -L "$WT" ] && wt_branch "$WT" >/dev/null; } || die "session-launch $ROLE $ID: $WT is not a worktree of this repository (a symlink, or its git pointer was changed) — remove it and re-run"
-      cd "$WT" || die "session-launch: cannot enter existing worktree $WT"; else cd "$TOP" || die "session-launch: cannot enter $TOP"; CMD+=(-w "$ID")
-      # a new worktree starts from the remote's branch as this checkout last saw it: fetch first, or an item
+      cd "$WT" || die "session-launch: cannot enter existing worktree $WT"
+    elif [ -n "$BR_CONF" ]; then wt_enter   # HEF-87: from origin/<integration>, never the default branch `claude -w` takes
+    else cd "$TOP" || die "session-launch: cannot enter $TOP"; CMD+=(-w "$ID")
+      # `claude -w` starts from the default branch as this checkout last saw it: fetch first, or an item
       # planned after a merge starts from before it (lanes-v3 trial 2026-10-22). Offline: as before.
       [ "$DRY" = 1 ] || git -C "$TOP" "${GIT_FETCH_SAFE[@]}" -q origin 2>/dev/null || true; fi
     if [ "$ROLE" = plan ]; then CMD+=(--permission-mode default); else CMD+=(--permission-mode acceptEdits); fi ;;
@@ -689,9 +693,9 @@ esac
 # --dry-run prints a copy-pasteable line: bare tokens as-is, anything else single-quoted (printf %q
 # would escape commas and parentheses, which is correct for bash but unreadable and unassertable).
 q() { if [[ "$1" =~ ^[A-Za-z0-9_./:=,@+-]+$ ]]; then printf '%s ' "$1"; else printf "'%s' " "${1//\'/\'\\\'\'}"; fi; }
-# External only, a first line `# cwd: <dir>` (a shell comment: the output stays copy-pasteable); in-repo output
-# is byte-identical to before.
-if [ "$DRY" = 1 ]; then { [ "$EXT" = 1 ] || [ -n "$APPDIR" ]; } && echo "# cwd: ${APP_CWD:-$PWD}"; for a in "${CMD[@]}"; do q "$a"; done; echo; exit 0; fi
+# A first line `# cwd: <dir>` (a shell comment: the output stays copy-pasteable) on an external board, for an app's
+# item, and for a worktree the launcher makes (HEF-87); any other in-repo output is byte-identical to before.
+if [ "$DRY" = 1 ]; then { [ "$EXT" = 1 ] || [ -n "${APP_CWD:-}" ]; } && echo "# cwd: ${APP_CWD:-$PWD}"; for a in "${CMD[@]}"; do q "$a"; done; echo; exit 0; fi
 
 # --- run and transcribe (FR-011) -------------------------------------------------------------------
 # A person's gate is never worked around by a launch (code review 2026-10-13): refuse a human:* block before
@@ -700,6 +704,7 @@ EBK="$(jq -r '.blocked_on.kind // empty' <<<"$E")"
 if [[ "$EBK" == human:* ]] && ! { [ "$ROLE" = deploy ] && [ "$EBK" = human:merge ]; }; then
   die "session-launch $ROLE $ID: blocked on $EBK — the person clears it first (it names the command); no session is launched over a human gate"
 fi
+[ -z "$WT_NEW" ] || wt_check   # HEF-87: the remote's integration branch, after the gate and before the claim; creates nothing
 # The run's files live where no sandboxed session can write (~/.cache, not the temp folder): the launcher reads
 # the outcome back from them, and a lane must not be able to swap it (lanes-in-lane review 2026-10-23). The
 # event stream (stream-json) is what run-follow.sh narrates in the stage lane while the run goes on.
@@ -720,6 +725,7 @@ MEMMSG="$(hl_memory_gate "$MIN_FREE" "$MEMINFO" "$PSI")" || { rm -f "${RFC_PIN:-
 # is the per-repository stage limit (max_builders, one planner): both are "try again later" (single-lane-driver US3, FR-006).
 CLERR="$(HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$NAME" --role "$ROLE" --pid "$$" 2>&1 >/dev/null)" && { [ -z "$CLERR" ] || echo "$CLERR" >&2; rfc_pin_record; } || { rm -f "${RFC_PIN:-}"; echo "$CLERR" >&2; case "$CLERR" in *": busy: "*|*": the repository is busy with "*) exit 75 ;; esac; exit 1; }
 [ -z "$APP_NEW" ] || "$LEDGER" record "$ID" --spec-root "$APP_NEW" >/dev/null || exit 1   # #172: after the gate and the claim
+[ -z "$WT_NEW" ] || wt_make   # HEF-87: only once claimed — a launch refused as busy leaves no worktree (HEF-25 B1)
 case "$ROLE:$PHASE" in
   implement:queued|implement:tasks) "$LEDGER" advance "$ID" implement >/dev/null || exit 1 ;;
   plan:queued)                      "$LEDGER" advance "$ID" intake >/dev/null || exit 1 ;;
