@@ -237,10 +237,14 @@ as_untrusted() { # $1 id, stdin the raw text → the comment-stripped block betw
 }
 body_of() { if [ "$SOURCE" = github-project ]; then ghb_text "$1"; else item_body "$1" raw; fi; }   # the raw text, either source
 item_body() { # $1 id, $2 raw|clean
-  local at c f n body
+  local at c f n body e
   at="$(owned_heading "$1" --item)" || exit 1; IFS=$'\t' read -r c f n <<<"$at"
-  body=$(awk -v h="$ITEM_HEADING" -v n="$n" 'NR == n { p = 1; print; next } p && $0 ~ h { exit } p' "$f" 2>/dev/null)
+  body="$(sed -n "$n,\$p" "$f" 2>/dev/null)"
   check_owned "$1" --item "$(col "$c")" "$n" "${body%%$'\n'*}"
+  # The end is the next heading as the lookup's own grep reads item_heading: awk -v rewrites a backslash in it (`^##\s`),
+  # so an awk end rule missed every heading and ran on into the next item (review of HEF-90).
+  e="$(grep -naE -- "$ITEM_HEADING" <<<"$body" | sed -n '2s/:.*//p')"
+  [ -z "$e" ] || body="$(head -n "$((e - 1))" <<<"$body")"
   if [ "$2" = raw ]; then printf '%s\n' "$body"; return 0; fi
   # A per-call nonce on both markers: a body that contains the literal closing marker cannot end
   # the block early and smuggle text out of it (quality gate 2026-09-27, advisory A1).

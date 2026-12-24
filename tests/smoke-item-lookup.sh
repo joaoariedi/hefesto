@@ -199,6 +199,13 @@ il_bytes() { # the item ends at the next item heading, one with no id included; 
   il_raw_is AB-1 $'## 🐞 AB-1 — one\t\n\n- a \\n b\n#### deeper\n'
   il_raw_is AB-4 $'### AB-4 — last\nno newline at the end\n'
 }
+il_escape() { # an item_heading with a backslash: the item ends where the list starts the next one (review of HEF-90)
+  local cfg="$np_w/.claude/project-status.json"
+  il_board $'## (AB-1) one\nbody one\n\n## (AB-2) two\nbody two\n'; cp "$cfg" "$np_t/cfg.bak"
+  jq '.item_heading = "^## \\("' "$np_t/cfg.bak" > "$cfg"
+  il_raw_is AB-1 $'## (AB-1) one\nbody one\n'; il_raw_is AB-2 $'## (AB-2) two\nbody two\n'
+  mv "$np_t/cfg.bak" "$cfg"
+}
 il_same_file() { # item-heading-owner/FR-009
   local cfg="$np_w/.claude/project-status.json" o
   il_board "$IL_ONE"; cp "$cfg" "$np_t/cfg.bak"
@@ -216,8 +223,9 @@ il_done() { # item-heading-owner/FR-010
   o="$(np_sb --locate AB-1 2>&1)"; [ "$o" = "$(printf 'done\t-')" ] || il_red "--locate of a done item (item-heading-owner/FR-010) — got $o"
   o="$(np_sb --item AB-1 2>&1)"; grep -qxF 'body one' <<<"$o" || il_red "--item still prints a done item (item-heading-owner/FR-010) — got $o"
 }
-il_bytes; il_same_file; il_done
-mut_run hooks/status-board.sh "an item runs past the next heading (item-heading-owner/FR-005)" np_killed status-board.sh 's/ p \&\& \$0 ~ h { exit } p/ p/' il_bytes
+il_bytes; il_escape; il_same_file; il_done
+mut_run hooks/status-board.sh "an item runs past the next heading (item-heading-owner/FR-005)" np_killed status-board.sh 's/^  \[ -z "\$e" \] || body=/  true || body=/' il_bytes
+mut_run hooks/status-board.sh "the end of an item found by awk -v again (item-heading-owner/FR-005)" np_killed status-board.sh 's/e="\$(grep -naE -- "\$ITEM_HEADING" <<<"\$body"/e="$(awk -v h="$ITEM_HEADING" "\\$0 ~ h { print NR }" <<<"$body"/' il_escape
 mut_run hooks/status-board.sh "one file under two column keys counted twice (item-heading-owner/FR-009)" np_killed status-board.sh 's/\[ "\$f" -ef "\$s" \] \&\& continue 2/:/' il_same_file
 mut_run hooks/status-board.sh "item_kind answers for a done item (item-heading-owner/FR-010)" np_killed status-board.sh 's/^  \[ "\$c" != .done. \] || die/  true || die/' il_done
 [ "$x_fail" -eq 0 ] && ok "--item-raw keeps its bytes, a file under two column keys counts once, a done item has no kind and takes no marker (item-heading-owner/FR-005, FR-009, FR-010)"
