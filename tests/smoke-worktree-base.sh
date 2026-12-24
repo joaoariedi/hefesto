@@ -5,7 +5,7 @@
 # `branches` block the launcher cuts it from origin/<integration> as the remote has it now, or refuses and creates
 # nothing; with no block `claude -w` keeps the default branch; an existing worktree or branch is used as it is.
 # Every assertion reads git state, the fake claude's cwd and -w, or the ledger — never text a model could produce
-# (constitution 3). Mutants M1..M17 are plan.md's table, M18..M46
+# (constitution 3). Mutants M1..M17 are plan.md's table, M18..M47
 # the quality gate's and the code review's; each is a registered mutation block (suite-tiers) naming the hook it breaks,
 # runs on a mirror of hooks/ and is checked with cmp first.
 #
@@ -18,6 +18,8 @@ if [ -z "${REPO:-}" ] || [ -z "${SMOKE_HOME:-}" ] || [ "$HOME" != "$SMOKE_HOME" 
   return 0 2>/dev/null || exit 1
 fi
 
+# above the fixture and the cases: a change that weakens a case then selects the mutants below (--changed, by section)
+head_ "worktree-integration-base: a new item worktree starts from origin/<integration> (HEF-87 FR-001..FR-008)"
 # --- the fixture: a bare remote (main = 1 commit, dev = main + 1), a clone of it with origin/HEAD → main ---------------
 wb_t="$(cd "$(mktemp -d)" && pwd -P)"; wb_bin="$wb_t/bin"; wb_cfg="$wb_t/cfg"; wb_n=0; mkdir -p "$wb_bin" "$wb_cfg"
 WB_DEV='"branches":{"integration":"dev"},'
@@ -116,6 +118,11 @@ wb_missing() { # SC-004 worktree-integration-base/FR-005: dev deleted on the rem
   wb_sl implement HEF-1
   { [ "$WB_RC" = 1 ] && wb_said 'origin/dev does not exist' && wb_said 'the default branch main'; } || wb_bad "SC-004: a missing integration branch exits 1 naming dev and main — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
   wb_nothing SC-004
+}
+wb_decoy() { # worktree-integration-base/FR-005: dev is gone, a branch literally named refs/heads/dev is not it
+  wb_fx "$WB_DEV"; git -C "$WB_R" update-ref refs/heads/refs/heads/dev main; git -C "$WB_R" update-ref -d refs/heads/dev; wb_sl implement HEF-1
+  { [ "$WB_RC" = 1 ] && wb_said 'origin/dev does not exist'; } || wb_bad "decoy: a branch named refs/heads/dev must not stand in for dev — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
+  wb_nothing decoy
 }
 wb_unreachable() { # SC-005 worktree-integration-base/FR-004
   wb_fx "$WB_DEV"; git -C "$WB_W" remote set-url origin "$wb_t/gone.git"; git -C "$WB_W" config core.sshCommand my-ssh; wb_sl implement HEF-1
@@ -314,9 +321,8 @@ wb_dry() { # SC-010 worktree-integration-base/FR-008
   wb_nothing SC-010
 }
 
-head_ "worktree-integration-base: a new item worktree starts from origin/<integration> (HEF-87 FR-001..FR-008)"
 x_fail=0
-for wb_c in wb_base wb_moved wb_single wb_unconfigured wb_missing wb_unreachable wb_locked wb_no_default wb_busy wb_prepare wb_claimed wb_add_fails wb_raced wb_raced_old wb_stopped wb_group wb_once wb_pin_env wb_rc wb_gated wb_existing wb_branch_only wb_unregistered wb_pinned wb_ssh wb_ssh_env wb_filter wb_submodule wb_app wb_app_refused wb_dry; do "$wb_c"; done
+for wb_c in wb_base wb_moved wb_single wb_unconfigured wb_missing wb_decoy wb_unreachable wb_locked wb_no_default wb_busy wb_prepare wb_claimed wb_add_fails wb_raced wb_raced_old wb_stopped wb_group wb_once wb_pin_env wb_rc wb_gated wb_existing wb_branch_only wb_unregistered wb_pinned wb_ssh wb_ssh_env wb_filter wb_submodule wb_app wb_app_refused wb_dry; do "$wb_c"; done
 [ "$x_fail" -eq 0 ] && ok "a configured board's new worktree is cut from dev as the remote has it (headless, --prepare, a single-branch clone); a missing or unfetchable dev refuses with both names and creates nothing; the check follows the human gate and the worktree the claim; existing worktrees and branches are unmoved; no branches block keeps claude -w (worktree-integration-base/FR-001..FR-008)"
 
 # SC-008, SC-009 (worktree-integration-base/FR-009)
@@ -345,7 +351,7 @@ mut_run hooks/launch-item.sh "M1 the base is HEAD" wb_killed launch-item.sh 's|^
 mut_run hooks/launch-item.sh "M2 the explicit-refspec fetch removed" wb_killed launch-item.sh 's|&& err="\$(git .*2>&1)"; }|; }|' wb_moved
 mut_run hooks/session-launch.sh "M3 the configured arm back to claude -w" wb_killed session-launch.sh 's/elif \[ -n "\$BR_CONF" \]; then wt_enter/elif false; then wt_enter/' wb_base
 mut_run hooks/launch-item.sh "M4 the cannot-be-fetched refusal dropped" wb_killed launch-item.sh 's/|| "\$1" "\$why cannot be fetched/|| true "$why cannot be fetched/' wb_unreachable
-mut_run hooks/launch-item.sh "M5 ls-remote dropped" wb_killed launch-item.sh 's/^  err="\$(git .* ls-remote .*/  err=""/' wb_missing
+mut_run hooks/launch-item.sh "M5 ls-remote dropped" wb_killed launch-item.sh 's/^  err="\$(git .* ls-remote .*/  err=""/; /^  case "\$err"/d' wb_missing
 mut_run hooks/launch-item.sh "M6 a branch made before the refusal" wb_killed launch-item.sh 's/^  \[ "\$rc" != 2 \] ||/  [ "$rc" != 2 ] || git -C "$TOP" branch "worktree-$ID" HEAD; [ "$rc" != 2 ] ||/' wb_missing
 mut_run hooks/launch-item.sh "M7 the existing branch not reused" wb_killed launch-item.sh 's/^  if git .*refs\/heads\/worktree-\$ID.*; then$/  if false; then/' wb_branch_only
 mut_run hooks/session-launch.sh "M8 every board counts as configured" wb_killed session-launch.sh 's/^BR_CONF=.*/BR_CONF=1/' wb_unconfigured
@@ -387,4 +393,5 @@ mut_run hooks/launch-item.sh "M43 the person's global filter refused too" wb_kil
 mut_run hooks/launch-item.sh "M44 submodules fetched with the base" wb_killed launch-item.sh 's/ --no-recurse-submodules//' wb_submodule
 mut_run hooks/launch-item.sh "M45 an unreadable config read as no filter" wb_killed launch-item.sh 's/^  \[ "\$rc" -le 1 \] || "\$1" .*/  :/' wb_filter
 mut_run hooks/launch-item.sh "M46 an app item's checkout runs the filter" wb_killed launch-item.sh 's/^  \[ -z "\${BR_CONF:-}" \] || \[ "\${2:-}" = checked \] || wt_filters.*/  :/' wb_app_refused
+mut_run hooks/launch-item.sh "M47 the tail of a ref name taken for the branch" wb_killed launch-item.sh '/^  case "\$err"/d' wb_decoy
 rm -rf -- "${wb_t:?}"

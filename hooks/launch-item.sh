@@ -266,7 +266,9 @@ wt_base() {
   # no origin is a person's to fix, exit 1 — and git would read the word as a folder of the checkout
   url="$(git -C "$TOP" config remote.origin.url 2>/dev/null)"
   [ -n "$url" ] || "$1" "$why cannot be fetched (the repository has no remote named origin) — a new worktree is never cut from $def instead; add the remote and re-run"
-  err="$(git -C "$TOP" ls-remote --exit-code --upload-pack=git-upload-pack origin "refs/heads/$INTEG" 2>&1 >/dev/null)" || rc=$?
+  err="$(git -C "$TOP" ls-remote --exit-code --upload-pack=git-upload-pack origin "refs/heads/$INTEG" 2>&1)" || rc=$?
+  # ls-remote matches the tail of a ref name: a branch literally named refs/heads/$INTEG would pass for a missing $INTEG
+  case "$err"$'\n' in *$'\t'"refs/heads/$INTEG"$'\n'*) ;; *) [ "$rc" != 0 ] || rc=2 ;; esac
   [ "$rc" != 2 ] || "$1" "$why does not exist — a new worktree is never cut from $def instead; push $INTEG or fix the branches block"
   WT_RC=75
   # the explicit refspec: a single-branch clone's own never fetches $INTEG. No submodules: one that cannot be reached
