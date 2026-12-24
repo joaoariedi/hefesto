@@ -37,7 +37,7 @@ with one declared target (`docs/contributing.md`). The mutants per rule are in t
 - [x] T017 [US1] [FR-011] The docs part of `br_case_docs`, with one mutant per file. The CHANGELOG check reads everything above `[11.1.0]`, so it still passes after the release `tests/smoke-build-review.sh`
 
 ## Phase 4: Polish
-- [~] T018 [FR-012] Run `bash tests/smoke.sh --changed` and show that each mutant in the plan's table is caught; confirm `hooks/session-launch.sh` stays at or under 500 code lines; run `graphify update .` if `graphify-out/` exists `tests/smoke-build-review.sh`
+- [x] T018 [FR-012] Run `bash tests/smoke.sh --changed` and show that each mutant in the plan's table is caught; confirm `hooks/session-launch.sh` stays at or under 500 code lines; run `graphify update .` if `graphify-out/` exists `tests/smoke-build-review.sh`
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
