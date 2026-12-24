@@ -1,9 +1,14 @@
 name: smoke
 
 on:
+  # A change to the board alone (tasks/) runs no job: no code or test changed, and a board PR waited an hour or more for
+  # a macOS runner (owner decision 2026-12-24). One file outside tasks/ runs everything. If these jobs ever become
+  # REQUIRED checks, drop this filter: a job that never starts leaves a required check pending for good.
   push:
     branches: [main, dev]
+    paths-ignore: ['tasks/**']
   pull_request:
+    paths-ignore: ['tasks/**']
   workflow_dispatch:
   schedule:
     # Weekly. The live tier rots precisely because nothing runs it: it stayed 13-red for
