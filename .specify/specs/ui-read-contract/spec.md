@@ -135,7 +135,7 @@ branches and a change stream — each versioned, dated and free of ledger writes
 | FR-010 | `ledger.sh decisions --json` prints one row per pending person decision: every block but an infrastructure stall, and every pending or stopped action, less those the ledger's own classifier delegates while a grant matches (counted in `delegated`); a pending merge action joins its entry's `human:merge` row | P1 | US3 |
 | FR-011 | A row has `id`, `entry`, `source` (`block` or `action`), `block`, `action`, `kind` (`{id, name}`, by the orchestrate table and the classifiers), `since`, `waits_on`, `answer_in` (`{session, how: "form"}`), `evidence`, `evidence_truncated`, `pr` and `options` (`{label, description, recommended}`, the recommended one first, at least two) | P1 | US3 |
 | FR-012 | `evidence` is at most 4,000 characters, comment-stripped, without control characters. A file is read for it only when it is a regular file of at most 32 KB whose resolved path is under the entry's worktree or in the ledger folder; otherwise a fixed note stands in | P1 | US3 |
-| FR-013 | Without `--commands`, no string of the output holds a path in hefesto's state folder, a signature flag or a `ledger.sh` command: such a line of evidence is replaced by a fixed note | P1 | US3 |
+| FR-013 | Without `--commands`, no string of the output holds a path in hefesto's state folder, a signature flag or a `ledger.sh` command: such a line of evidence is replaced by a fixed note. Covered are the forms hefesto itself writes: these flags and commands as written or in simple quotes, and the exact text of the state folders; a spelling only a shell decodes is out of scope (owner amendment A1) | P1 | US3 |
 | FR-014 | `--commands` adds `question_path` and each option's `command`: a list of command lines run in order, empty when there is nothing to run, with `<name>` in place of the decider, `<verdict>` of a live verdict and `<file>` of a file with the person's words; refused, printing nothing, from a launched worker and from a lane that is not the orchestrator | P1 | US4 |
 | FR-015 | The launcher stores on each run's row `summary` (from the structured outcome, control characters removed, cut at 2,000 characters), `started` and `tag` (the event stream's name without its suffix); an interactive `--finish` stores the summary; a missing summary never stops the run from being recorded | P1 | US5 |
 | FR-016 | `ledger.sh runs <id> --json` lists the entry's runs, oldest first, with `role`, `session_name`, `state` (`running` or `ended`), `exit`, `usd`, `started`, `at`, `summary`, `note`, `tag`, and `events`: the stream's path while the file exists, else null | P1 | US5 |
@@ -190,3 +190,15 @@ branches and a change stream — each versioned, dated and free of ledger writes
 
 ## Clarifications
 _None._
+
+## Owner amendments (2026-12-24, answered on forms)
+
+- **A1, FR-013's limit (kind 1, security).** The browser filter guarantees the forms hefesto itself writes: a signature
+  flag or a `ledger.sh` command, literal or in simple quotes, and the exact text of the state folders. Spellings only a
+  shell decodes (variable or brace expansion, ANSI-C escapes, line continuations, a quote inside a path) are out of
+  scope, and one check names that boundary. A line that matches is dropped whole. Any other path of the machine may show.
+- **A2, two items.** HEF-73 delivers US1 to US4 (the board and the decisions reads). US5 to US9 (runs, the run stream,
+  lanes, branches, watch; FR-015 to FR-020) move to HEF-91 with the plan already approved here.
+- **A3, HEF-90 lands first.** One lookup then says which heading an id owns, so this item uses it and needs no rule of its
+  own for a heading that mentions another id.
+

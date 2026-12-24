@@ -123,3 +123,18 @@ Checks run with `bash tests/smoke.sh --changed`. Bash 3.2 and BSD tools must wor
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
+
+## Orchestrator note (2026-12-24): the split, the limit, the order (spec, Owner amendments A1 to A3)
+
+Do not start before `origin/dev` holds HEF-90; merge `origin/dev` first.
+- [ ] T000 The split (A2), before any code: move US5 to US9, FR-015 to FR-020, the success criteria that validate only
+  them, and T015, T016, T017, T019, T020, T021 to a new folder `.specify/specs/ui-live-reads/` (spec.md, tasks.md), text
+  unchanged, with a line naming this plan.md and research.md as their approved plan. Keep the ids. The shared rules
+  (FR-001, FR-021, FR-022, FR-023) stay here for the reads of this item, and are cited there for the others.
+  `req-coverage ui-read-contract` must then count only what this item builds. In T004, T018, T023 and T024 do the part
+  of the board and decisions reads only.
+- T006 changes with A3: use HEF-90's lookup; no `problems` row for a heading that only mentions an id.
+- T011 changes with A1: one list of literal forms and one of folders, one check for the boundary, no further patterns.
+- The page that reads this output today expects `version` where the plan has `schema_version`. Keep the plan's name.
+- ONE self-review round after the tasks, fix only what it reproduces, then push and open the PR against `dev`.
+
