@@ -85,7 +85,7 @@ first id.
 | FR-002 | An id that owns no heading is refused as "no such item" with a non-zero exit and empty stdout, whether unknown or mentioned only; `ledger.sh register` then creates no entry. | P1 | US2 |
 | FR-003 | An id that owns two or more headings, in one column or several, is refused with a non-zero exit and empty stdout. The message names each place as `<column file>:<line>` (at most five, then a count) and contains no heading text. | P1 | US3 |
 | FR-004 | `--mark` and `--locate` use the same lookup, and `--mark` rewrites exactly the line it returned. A refusal changes no file. | P1 | US4 |
-| FR-005 | For an id with one owned heading, the text printed by `--item-raw` is the same bytes as before: the heading line up to, not including, the next item heading. | P1 | US6 |
+| FR-005 | For an id with one owned heading, the text printed by `--item-raw` is the same bytes as before: the heading line up to, not including, the next item heading. The next item heading is the one `grep -E` finds with `item_heading`, the engine that finds the item; for a pattern with a backslash escape the two engines read differently, the text can be shorter than before (orchestrator decision O1). | P1 | US6 |
 | FR-006 | The github-project code path is not changed. | P1 | US6 |
 
 ### Should have
@@ -138,3 +138,11 @@ first id.
 
 ## Clarifications
 _None. No question was left that the item or the code does not answer._
+
+## Orchestrator decision O1 (2026-12-24, after verify round 1, blocker F8; no decision of the four kinds)
+
+One engine decides where an item starts and where it ends. Before, `grep -E` found the start and `awk -v` the end, and awk
+rewrites a backslash: with `^##\s` it missed every heading and ran on into the next item; with `^##[ \t]` the two disagree on
+which lines are headings. The default pattern and every board known to the owner have no backslash, so their text and hash
+do not change. A board that has one sees "item text changed since claim" once on a claimed item; the CHANGELOG says so.
+

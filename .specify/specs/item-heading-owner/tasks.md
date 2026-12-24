@@ -51,3 +51,16 @@
   `tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not run. You may run `lizard`.
 - The 11.1.0 guard refuses a command line whose heredoc or multi-line quote names a destructive command, even as text.
   Write such text with the Write tool.
+
+## Rework after verify round 1 (orchestrator note, 2026-12-24)
+
+- [ ] R001 [FR-005] The code stays as it is (spec, O1). Add under `[Unreleased]`, Upgrading: a board whose `item_heading` holds a
+  backslash escape may see an item's text end earlier, so a claimed item reports a changed text once; write `[[:space:]]` for a
+  blank or a tab. Say the same in the config's documentation. A check covers both patterns, `^##\s` and `^##[ \t]`: start and
+  end agree.
+- [ ] R002 The mutant at `tests/smoke-item-lookup.sh:228` is caught for the wrong reason (suggestion): make it fail on the text it is
+  about.
+- [ ] R003 A heading whose publish marker looks like an id can no longer be read or unmarked (suggestion, three finders): refuse it
+  with the file and line, and say in the refusal how to repair the heading.
+- ONE self-review round, then push. `tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not run.
+
