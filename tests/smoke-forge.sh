@@ -28,10 +28,12 @@ fg_git() { git -c user.email=t@t -c user.name=t "$@"; }
 fg_lmut() { # label sed-expr test-fn — a mutant of forge-lib.sh, sourced by test-fn through FG_LIB, must turn it red
   local m="$fg_t/forge-lib.mut.sh" red
   sed "$2" "$REPO/hooks/forge-lib.sh" > "$m"
-  if cmp -s "$REPO/hooks/forge-lib.sh" "$m"; then bad "library mutant did not apply: $1"; x_fail=1; return; fi
-  red="$(x_fail=0; FG_LIB="$m" "$3" >/dev/null 2>&1; echo "$x_fail")"
-  [ "$red" = 1 ] || { bad "library mutant survived: $1"; x_fail=1; }
+  if cmp -s "$REPO/hooks/forge-lib.sh" "$m"; then bad "library mutant did not apply: $1"; return; fi
+  # suite-tiers D13: inside a block a bad in this subshell would be the mutant's verdict — the test-fn's red is x_fail
+  red="$(x_fail=0; bad() { :; }; FG_LIB="$m" "$3" >/dev/null 2>&1; echo "$x_fail")"
+  [ "$red" = 1 ] || bad "library mutant survived: $1"
 }
+mut_helper fg_lmut
 
 # --- FR-001 / FR-002 / FR-008 / FR-013: the library ------------------------------------------------------------------
 head_ "forge-lib.sh: hostname rule, forge hosts, remote → host and SSH prefix, stale lock, fix table (FR-001, FR-002, FR-008, FR-013)"
@@ -116,14 +118,14 @@ fg_lib_fix() { # forge-setup/FR-013
   return 0
 }
 fg_lib_hosts; fg_lib_urls; fg_lib_lock; fg_lib_fix
-fg_lmut "the deny list matched case-sensitively again (FR-002)" 's/local lc; lc="\$(printf .%s. "\$1" | tr .\[:upper:\]. .\[:lower:\].)"/local lc="$1"/' fg_lib_hosts
-fg_lmut "the zero-byte test dropped (D7)" 's/\[ -f "\$l" \] && \[ ! -s "\$l" \] || return 1/[ -f "$l" ] || return 1/' fg_lib_lock
-fg_lmut "the age test dropped (D7)" 's/-gt 60 \] || return 1/-gt -1 ] || return 1/' fg_lib_lock
-fg_lmut "the explicit-port arm dropped (D5)" '/git@\*:\*) return 2 ;;/d' fg_lib_urls
-fg_lmut "the host-denied line loses 'reports' (P6)" 's/the worker reports it was denied \$4/add $4/' fg_lib_fix
-fg_lmut "forge_infra_fix's unknown cause answers at exit 0 (constitution 5)" '/^forge_infra_fix/,/^}/s/^    \*) return 1 ;;$/    *) echo "" ;;/' fg_lib_fix
-fg_lmut "the internal-suffix refusal dropped (FR-002)" 's/^  \[\[ ! "\$lc" =~ (^|\\.)(localhost.*$/  true/' fg_lib_hosts
-[ "$x_fail" -eq 0 ] && ok "forge-lib.sh: the public-hostname rule, the D3 hosts, remote → host and SSH prefix (pushurl first, exact origin, codes 0/1/2), the stale lock (zero bytes and > 60 s), the fix table (P6 'reports', unknown → 1); 6 mutations caught (FR-001, FR-002, FR-008, FR-013)"
+mut_run hooks/forge-lib.sh "the deny list matched case-sensitively again (FR-002)" fg_lmut "the deny list matched case-sensitively again (FR-002)" 's/local lc; lc="\$(printf .%s. "\$1" | tr .\[:upper:\]. .\[:lower:\].)"/local lc="$1"/' fg_lib_hosts
+mut_run hooks/forge-lib.sh "the zero-byte test dropped (D7)" fg_lmut "the zero-byte test dropped (D7)" 's/\[ -f "\$l" \] && \[ ! -s "\$l" \] || return 1/[ -f "$l" ] || return 1/' fg_lib_lock
+mut_run hooks/forge-lib.sh "the age test dropped (D7)" fg_lmut "the age test dropped (D7)" 's/-gt 60 \] || return 1/-gt -1 ] || return 1/' fg_lib_lock
+mut_run hooks/forge-lib.sh "the explicit-port arm dropped (D5)" fg_lmut "the explicit-port arm dropped (D5)" '/git@\*:\*) return 2 ;;/d' fg_lib_urls
+mut_run hooks/forge-lib.sh "the host-denied line loses 'reports' (P6)" fg_lmut "the host-denied line loses 'reports' (P6)" 's/the worker reports it was denied \$4/add $4/' fg_lib_fix
+mut_run hooks/forge-lib.sh "forge_infra_fix's unknown cause answers at exit 0 (constitution 5)" fg_lmut "forge_infra_fix's unknown cause answers at exit 0 (constitution 5)" '/^forge_infra_fix/,/^}/s/^    \*) return 1 ;;$/    *) echo "" ;;/' fg_lib_fix
+mut_run hooks/forge-lib.sh "the internal-suffix refusal dropped (FR-002)" fg_lmut "the internal-suffix refusal dropped (FR-002)" 's/^  \[\[ ! "\$lc" =~ (^|\\.)(localhost.*$/  true/' fg_lib_hosts
+[ "$x_fail" -eq 0 ] && ok "forge-lib.sh: the public-hostname rule, the D3 hosts, remote → host and SSH prefix (pushurl first, exact origin, codes 0/1/2), the stale lock (zero bytes and > 60 s), the fix table (P6 'reports', unknown → 1) (FR-001, FR-002, FR-008, FR-013)"
 
 # --- FR-001..FR-007 / FR-010 / SC-001: setup's forge pass -------------------------------------------------------------
 head_ "hefesto-setup.sh: the forge hosts in allowed_domains (only when absent, only in jq form), the push rewrite for an SSH remote, the stale-lock pre-check (FR-001..FR-007, FR-010, SC-001)"
@@ -277,18 +279,20 @@ fg_case_pushurl
 fg_smut() { # label sed-expr test-fn — the setup mutant sits in the real hooks folder (setup refuses a clone in a temp folder)
   local m="$REPO/hooks/.smoke-mut-fg-setup.sh" red
   sed "$2" "$REPO/hooks/hefesto-setup.sh" > "$m"
-  if cmp -s "$REPO/hooks/hefesto-setup.sh" "$m"; then bad "setup mutant did not apply: $1"; x_fail=1; rm -f "$m"; return; fi
-  red="$(trap 'rm -f "$m"' EXIT; x_fail=0; FG_SU="$m" "$3" >/dev/null 2>&1; echo "$x_fail")"; rm -f "$m"
-  [ "$red" = 1 ] || { bad "setup mutant survived: $1"; x_fail=1; }
+  if cmp -s "$REPO/hooks/hefesto-setup.sh" "$m"; then bad "setup mutant did not apply: $1"; rm -f "$m"; return; fi
+  # suite-tiers D13: inside a block a bad in this subshell would be the mutant's verdict — the test-fn's red is x_fail
+  red="$(trap 'rm -f "$m"' EXIT; x_fail=0; bad() { :; }; FG_SU="$m" "$3" >/dev/null 2>&1; echo "$x_fail")"; rm -f "$m"
+  [ "$red" = 1 ] || bad "setup mutant survived: $1"
 }
-fg_smut "unless set: a present allowed_domains read as absent (D2)" 's/type == "object" and has("allowed_domains")'"'"' "\$BCFG" >\/dev\/null 2>&1; then echo present/type == "object" and has("x")'"'"' "$BCFG" >\/dev\/null 2>\&1; then echo present/' fg_case_keys
-fg_smut "the byte-identical jq-form test dropped (P3)" 's/ && jq \. "\$BCFG" 2>\/dev\/null | cmp -s - "\$BCFG"$/ \&\& true/' fg_case_keys
-fg_smut "a failed rewrite left in push_rewrites (FR-007, verify gate 2026-11-14)" 's/|| forge_unrecord "\${gone\[@\]}" ||/|| true ||/' fg_case_livelock
-fg_smut "an explicit SSH push URL rewritten anyway (FR-005, verify gate 2026-11-14)" 's/^    if \[ -n "\$(git -C "\$r" config --get "remote\.\$(forge_remote_name "\$r")\.pushurl" 2>\/dev\/null)" \]; then$/    if false; then/' fg_case_pushurl
-fg_smut "the same git config planned twice (FR-005, verify gate 2026-11-14)" '/case "\$seen" in \*/d' fg_case_dup
-fg_smut "the rewrite dedupe dropped (FR-005)" '/that exact value is set already (FR-005)/d' fg_case_scp
-fg_smut "the pre-check widened to every repository's lock (FR-010)" 's/ && fg_lock+=("\$l")  / \&\& fg_lock+=("$l") \&\& fg_block+=("$l")  /' fg_case_external
-[ "$x_fail" -eq 0 ] && ok "setup: SSH github → the push rewrite and [github.com, api.github.com], recorded, idempotent, removable (a hand-added rewrite stays); ssh:// rewritten; a port or another user noted; HTTPS untouched; self-hosted; an IP refused; a present key and a hand-formatted file byte-identical; --print writes nothing; a stale lock stops a due write; an external board lists github.com once; 4 mutations caught (FR-001..FR-007, FR-010, SC-001)"
+mut_helper fg_smut
+mut_run hooks/hefesto-setup.sh "unless set: a present allowed_domains read as absent (D2)" fg_smut "unless set: a present allowed_domains read as absent (D2)" 's/type == "object" and has("allowed_domains")'"'"' "\$BCFG" >\/dev\/null 2>&1; then echo present/type == "object" and has("x")'"'"' "$BCFG" >\/dev\/null 2>\&1; then echo present/' fg_case_keys
+mut_run hooks/hefesto-setup.sh "the byte-identical jq-form test dropped (P3)" fg_smut "the byte-identical jq-form test dropped (P3)" 's/ && jq \. "\$BCFG" 2>\/dev\/null | cmp -s - "\$BCFG"$/ \&\& true/' fg_case_keys
+mut_run hooks/hefesto-setup.sh "a failed rewrite left in push_rewrites (FR-007, verify gate 2026-11-14)" fg_smut "a failed rewrite left in push_rewrites (FR-007, verify gate 2026-11-14)" 's/|| forge_unrecord "\${gone\[@\]}" ||/|| true ||/' fg_case_livelock
+mut_run hooks/hefesto-setup.sh "an explicit SSH push URL rewritten anyway (FR-005, verify gate 2026-11-14)" fg_smut "an explicit SSH push URL rewritten anyway (FR-005, verify gate 2026-11-14)" 's/^    if \[ -n "\$(git -C "\$r" config --get "remote\.\$(forge_remote_name "\$r")\.pushurl" 2>\/dev\/null)" \]; then$/    if false; then/' fg_case_pushurl
+mut_run hooks/hefesto-setup.sh "the same git config planned twice (FR-005, verify gate 2026-11-14)" fg_smut "the same git config planned twice (FR-005, verify gate 2026-11-14)" '/case "\$seen" in \*/d' fg_case_dup
+mut_run hooks/hefesto-setup.sh "the rewrite dedupe dropped (FR-005)" fg_smut "the rewrite dedupe dropped (FR-005)" '/that exact value is set already (FR-005)/d' fg_case_scp
+mut_run hooks/hefesto-setup.sh "the pre-check widened to every repository's lock (FR-010)" fg_smut "the pre-check widened to every repository's lock (FR-010)" 's/ && fg_lock+=("\$l")  / \&\& fg_lock+=("$l") \&\& fg_block+=("$l")  /' fg_case_external
+[ "$x_fail" -eq 0 ] && ok "setup: SSH github → the push rewrite and [github.com, api.github.com], recorded, idempotent, removable (a hand-added rewrite stays); ssh:// rewritten; a port or another user noted; HTTPS untouched; self-hosted; an IP refused; a present key and a hand-formatted file byte-identical; --print writes nothing; a stale lock stops a due write; an external board lists github.com once (FR-001..FR-007, FR-010, SC-001)"
 
 # --- FR-008 / FR-009 / SC-002: --check -----------------------------------------------------------------------------
 head_ "hefesto-setup.sh --check: a stale config.lock and the missing forge setup inside the one missing line; never a write (FR-008, FR-009, SC-002)"
@@ -353,10 +357,12 @@ fg_mirror() { # [source hooks dir] → a temp folder of links to every hook, for
 }
 fg_hmut() { # label file sed-expr test-fn — a mutant of hooks/<file>, run from a mirror, must turn test-fn red
   local md red; md="$(fg_mirror)"; rm "$md/$2"; sed "$3" "$REPO/hooks/$2" > "$md/$2"
-  if cmp -s "$REPO/hooks/$2" "$md/$2"; then bad "mutant did not apply to $2: $1"; x_fail=1; rm -rf "$md"; return; fi
-  red="$(x_fail=0; FG_HOOKS="$md" "$4" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
-  [ "$red" = 1 ] || { bad "mutant survived: $1"; x_fail=1; }
+  if cmp -s "$REPO/hooks/$2" "$md/$2"; then bad "mutant did not apply to $2: $1"; rm -rf "$md"; return; fi
+  # suite-tiers D13: inside a block a bad in this subshell would be the mutant's verdict — the test-fn's red is x_fail
+  red="$(x_fail=0; bad() { :; }; FG_HOOKS="$md" "$4" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
+  [ "$red" = 1 ] || bad "mutant survived: $1"
 }
+mut_helper fg_hmut
 
 head_ "ledger.sh block --kind stall --cause: the enum, stall only, the host check, the reason from the fix table, never over human:intake (FR-013, FR-014)"
 x_fail=0
@@ -387,11 +393,11 @@ fg_case_ledger() { # forge-setup/FR-013 FR-014 US4
   rm -rf "$t"; return 0
 }
 fg_case_ledger
-fg_hmut "the cause enum check dropped (FR-013)" ledger.sh 's/|| in_list "\$CAUSE" "\${FORGE_CAUSES:-}" ||/|| true ||/' fg_case_ledger
-fg_hmut "the stall-only check dropped (FR-014)" ledger.sh 's/|| \[ "\$KIND" = stall \] || die/|| true || die/' fg_case_ledger
-fg_hmut "the || die on forge_infra_fix dropped (constitution 5)" ledger.sh 's/|| die "ledger block \$ID: no fix line for cause/|| true "/' fg_case_ledger
-fg_hmut "the host check dropped (FR-014)" ledger.sh 's/forge_public_host "\$HOST" || HOST=""/true || HOST=""/' fg_case_ledger
-[ "$x_fail" -eq 0 ] && ok "ledger block --cause: another kind refused, an unknown cause refused with the enum, a non-public host dropped (run log), a public one named as the worker's claim, human:intake never replaced, a plain stall unchanged, a cause with no fix line dies; 4 mutations caught (FR-013, FR-014)"
+mut_run hooks/ledger.sh "the cause enum check dropped (FR-013)" fg_hmut "the cause enum check dropped (FR-013)" ledger.sh 's/|| in_list "\$CAUSE" "\${FORGE_CAUSES:-}" ||/|| true ||/' fg_case_ledger
+mut_run hooks/ledger.sh "the stall-only check dropped (FR-014)" fg_hmut "the stall-only check dropped (FR-014)" ledger.sh 's/|| \[ "\$KIND" = stall \] || die/|| true || die/' fg_case_ledger
+mut_run hooks/ledger.sh "the || die on forge_infra_fix dropped (constitution 5)" fg_hmut "the || die on forge_infra_fix dropped (constitution 5)" ledger.sh 's/|| die "ledger block \$ID: no fix line for cause/|| true "/' fg_case_ledger
+mut_run hooks/ledger.sh "the host check dropped (FR-014)" fg_hmut "the host check dropped (FR-014)" ledger.sh 's/forge_public_host "\$HOST" || HOST=""/true || HOST=""/' fg_case_ledger
+[ "$x_fail" -eq 0 ] && ok "ledger block --cause: another kind refused, an unknown cause refused with the enum, a non-public host dropped (run log), a public one named as the worker's claim, human:intake never replaced, a plain stall unchanged, a cause with no fix line dies (FR-013, FR-014)"
 
 head_ "session-launch.sh --finish: an outcome with infra_cause is a stall with the table's fix line — never human:intake, never the summary (FR-011, FR-012, FR-016, SC-003, SC-004)"
 x_fail=0
@@ -428,10 +434,10 @@ fg_case_launch() { # forge-setup/FR-011 FR-012 FR-016 SC-003 SC-004 US4
   FG_SS_BOARD="$t"; return 0
 }
 fg_case_launch
-fg_hmut "the implement infra_stall call dropped (FR-012, FR-016)" session-launch.sh '/^    forge_infra_stall "\$LEDGER" "\$ID" "\$SO" && return 0$/d' fg_case_launch
-fg_hmut "the printed line rendered from .summary (SC-004)" forge-lib.sh 's/echo "infra: \$r"/echo "infra: $(jq -r .summary <<<"$3")"/' fg_case_launch
-fg_hmut "the ledger's host check dropped (SC-004)" ledger.sh 's/forge_public_host "\$HOST" || HOST=""/true || HOST=""/' fg_case_launch
-[ "$x_fail" -eq 0 ] && ok "--finish: blocked + null + push-refused and failed + credential-helper-missing → stall with the table line, exit 0; infra_cause beats human:clarify; no infra_cause → human:intake; an off-enum cause fails the schema; a command in the summary or infra_host never reaches the reason; plan too; 3 mutations caught (FR-011, FR-012, FR-016, SC-003, SC-004)"
+mut_run hooks/session-launch.sh "the implement infra_stall call dropped (FR-012, FR-016)" fg_hmut "the implement infra_stall call dropped (FR-012, FR-016)" session-launch.sh '/^    forge_infra_stall "\$LEDGER" "\$ID" "\$SO" && return 0$/d' fg_case_launch
+mut_run hooks/forge-lib.sh "the printed line rendered from .summary (SC-004)" fg_hmut "the printed line rendered from .summary (SC-004)" forge-lib.sh 's/echo "infra: \$r"/echo "infra: $(jq -r .summary <<<"$3")"/' fg_case_launch
+mut_run hooks/ledger.sh "the ledger's host check dropped (SC-004)" fg_hmut "the ledger's host check dropped (SC-004)" ledger.sh 's/forge_public_host "\$HOST" || HOST=""/true || HOST=""/' fg_case_launch
+[ "$x_fail" -eq 0 ] && ok "--finish: blocked + null + push-refused and failed + credential-helper-missing → stall with the table line, exit 0; infra_cause beats human:clarify; no infra_cause → human:intake; an off-enum cause fails the schema; a command in the summary or infra_host never reaches the reason; plan too (FR-011, FR-012, FR-016, SC-003, SC-004)"
 
 head_ "session start and the orchestrator: an infra stall goes to the orchestrator with its fix, never a form (FR-015)"
 x_fail=0
@@ -457,13 +463,15 @@ fg_orch() { # forge-setup/FR-015 — the reasoned-stall rule and the Your move l
 fg_orch
 fg_omut() { # label phrase — hef.orchestrate.md with the line holding <phrase> deleted must turn fg_orch red
   local f="$fg_t/orch.md" red; grep -vF "$2" "$REPO/commands/hef.orchestrate.md" > "$f"
-  cmp -s "$f" "$REPO/commands/hef.orchestrate.md" && { bad "doc mutant did not apply: $1"; x_fail=1; return; }
-  red="$(x_fail=0; FG_ORCH="$f" fg_orch >/dev/null 2>&1; echo "$x_fail")"; [ "$red" = 1 ] || { bad "doc mutant survived: $1"; x_fail=1; }
+  cmp -s "$f" "$REPO/commands/hef.orchestrate.md" && { bad "doc mutant did not apply: $1"; return; }
+  # suite-tiers D13: inside a block a bad in this subshell would be the mutant's verdict — the test-fn's red is x_fail
+  red="$(x_fail=0; bad() { :; }; FG_ORCH="$f" fg_orch >/dev/null 2>&1; echo "$x_fail")"; [ "$red" = 1 ] || bad "doc mutant survived: $1"
 }
-fg_omut "the reasoned-stall row" 'an infrastructure stop: `blocked_on.cause` is set'
-fg_omut "the Your move line" 'Your move: <reason>, then say'
-fg_hmut "the session-start infra arm dropped (P7)" session-start-context.sh 's/if .blocked_on.kind == "stall" and (.blocked_on.cause \/\/ "") != "" then/if false then/' fg_case_ss
-[ "$x_fail" -eq 0 ] && ok "an infra stall's session-start line → orchestrator with its fix; an attempts stall keeps the build pane; hef.orchestrate.md: no form for a reasoned stall, Your move once per distinct reason, retry = unblock per item; 3 mutations caught (FR-015)"
+mut_helper fg_omut
+mut_run commands/hef.orchestrate.md "the reasoned-stall row" fg_omut "the reasoned-stall row" 'an infrastructure stop: `blocked_on.cause` is set'
+mut_run commands/hef.orchestrate.md "the Your move line" fg_omut "the Your move line" 'Your move: <reason>, then say'
+mut_run hooks/session-start-context.sh "the session-start infra arm dropped (P7)" fg_hmut "the session-start infra arm dropped (P7)" session-start-context.sh 's/if .blocked_on.kind == "stall" and (.blocked_on.cause \/\/ "") != "" then/if false then/' fg_case_ss
+[ "$x_fail" -eq 0 ] && ok "an infra stall's session-start line → orchestrator with its fix; an attempts stall keeps the build pane; hef.orchestrate.md: no form for a reasoned stall, Your move once per distinct reason, retry = unblock per item (FR-015)"
 
 # --- FR-017: the docs describe the forge step, the lock check and the infra stall -------------------------------------
 head_ "docs: install.md pairs setup with the push rewrite and the unsandboxed lock check, no manual pushInsteadOf step; hooks.md has forge-lib.sh (FR-017)"
@@ -481,10 +489,12 @@ fg_docs() { # forge-setup/FR-017
 fg_docs
 fg_dmut() { # label phrase — install.md with the line holding <phrase> deleted must turn fg_docs red
   local f="$fg_t/install.md" red; grep -vF "$2" "$REPO/docs/install.md" > "$f"
-  cmp -s "$f" "$REPO/docs/install.md" && { bad "doc mutant did not apply: $1"; x_fail=1; return; }
-  red="$(x_fail=0; FG_INSTALL="$f" fg_docs >/dev/null 2>&1; echo "$x_fail")"; [ "$red" = 1 ] || { bad "doc mutant survived: $1"; x_fail=1; }
+  cmp -s "$f" "$REPO/docs/install.md" && { bad "doc mutant did not apply: $1"; return; }
+  # suite-tiers D13: inside a block a bad in this subshell would be the mutant's verdict — the test-fn's red is x_fail
+  red="$(x_fail=0; bad() { :; }; FG_INSTALL="$f" fg_docs >/dev/null 2>&1; echo "$x_fail")"; [ "$red" = 1 ] || bad "doc mutant survived: $1"
 }
-fg_dmut "the forge step's pairing line" 'also sets the HTTPS push rewrite and the forge'
-fg_dmut "the unsandboxed lock check line" 'unsandboxed caller (a terminal, or the session-start hook)'
-[ "$x_fail" -eq 0 ] && ok "install.md: setup sets the push rewrite and the hosts, the lock check needs an unsandboxed caller, no manual pushInsteadOf step, branch protection named; hooks.md: the forge-lib.sh row and the infra stall; 2 mutations caught (FR-017)"
+mut_helper fg_dmut
+mut_run docs/install.md "the forge step's pairing line" fg_dmut "the forge step's pairing line" 'also sets the HTTPS push rewrite and the forge'
+mut_run docs/install.md "the unsandboxed lock check line" fg_dmut "the unsandboxed lock check line" 'unsandboxed caller (a terminal, or the session-start hook)'
+[ "$x_fail" -eq 0 ] && ok "install.md: setup sets the push rewrite and the hosts, the lock check needs an unsandboxed caller, no manual pushInsteadOf step, branch protection named; hooks.md: the forge-lib.sh row and the infra stall (FR-017)"
 rm -rf "$fg_t"

@@ -77,11 +77,11 @@ jq -nc '{session_id: "ts", total_cost_usd: 0, structured_output: {summary: "VERI
 ts_mkmut() { rm -rf "$ts_t/mut"; mkdir -p "$ts_t/mut"; local f; for f in "$REPO"/hooks/*; do ln -s "$f" "$ts_t/mut/$(basename "$f")"; done; TS_SL="$ts_t/mut/session-launch.sh"; }
 ts_mut() { # ts_mut <hook file> <sed script>: the scratch copy with that file mutated (0), or bad + 1
   ts_mkmut; rm -f "$ts_t/mut/$1"; sed "$2" "$REPO/hooks/$1" > "$ts_t/mut/$1"; chmod +x "$ts_t/mut/$1"
-  cmp -s "$REPO/hooks/$1" "$ts_t/mut/$1" && { bad "single-lane-driver mutation did not apply to $1: $2"; x_fail=1; return 1; }; return 0
+  cmp -s "$REPO/hooks/$1" "$ts_t/mut/$1" && { bad "single-lane-driver mutation did not apply to $1: $2"; return 1; }; return 0
 }
 ts_unmut() { unset TS_SL; }
-ts_survived() { bad "mutation survived: $1 (single-lane-driver/FR-014 single-lane-driver/FR-015)"; x_fail=1; }
-ts_caught=0; ts_kill() { ts_caught=$((ts_caught + 1)); }
+ts_survived() { bad "mutation survived: $1 (single-lane-driver/FR-014 single-lane-driver/FR-015)"; }
+mut_helper ts_survived   # suite-tiers: judges a mutant; called only inside registered blocks
 
 # --- SC-008: a red suite and a timeout are verify FAILs — no verifier, exit 0, reworked; the board's command runs ------
 x_fail=0
@@ -120,20 +120,28 @@ ts_ev="$(ts_tev TS-B)"
 { [ "$ts_rc" = 0 ] && [ "$(ts_calls)" = "$ts_c0" ] && [ "$(cat "$ts_t/rb.args" 2>/dev/null)" = "-k 30 60" ] && ts_j TS-B '.phase == "implement" and .runs[-1].exit == 124' \
   && [ "${ts_ev%%$'\n'*}" = "timed out after 1 min (exit 124)" ] && grep -qx 'L60' <<<"$ts_ev" && ! grep -qx 'L20' <<<"$ts_ev"; } \
   || { bad "a timeout: the suite runs under run-bounded.sh -k 30 <tests_timeout_min × 60>, whose 124 means no verifier, exit 0, run exit 124, reworked, the evidence naming the timeout over the last 40 lines only (single-lane-driver/FR-014) — rc $ts_rc, bound '$(cat "$ts_t/rb.args" 2>/dev/null)', got: $(head -c 300 <<<"$ts_ev") / $(jq -c '{phase, runs}' "$ts_ld/TS-B.json" | head -c 300)"; x_fail=1; }
-if ts_mut session-launch-tests.sh 's/"\$HERE\/run-bounded.sh" -k 30 "\$((TESTS_MIN \* 60))" //'; then
-  ts_rbshim; ts_to_case TS-B1; ts_j TS-B1 '.runs[0].exit == 124' && ts_survived "the run-bounded.sh bound dropped, yet the slow suite timed out" || ts_kill
-fi; ts_unmut
+if mut_begin hooks/session-launch-tests.sh "tier 1: the run-bounded.sh bound dropped"; then
+  if ts_mut session-launch-tests.sh 's/"\$HERE\/run-bounded.sh" -k 30 "\$((TESTS_MIN \* 60))" //'; then
+    ts_rbshim; ts_to_case TS-B1; ts_j TS-B1 '.runs[0].exit == 124' && ts_survived "the run-bounded.sh bound dropped, yet the slow suite timed out"
+  fi; ts_unmut
+  mut_end; fi
 # mutations: the config read from the worktree; the FAIL not reworked; the TESTS_ONLY guard dropped (review synthesized)
-if ts_mut session-launch-tests.sh 's/TESTS_CMD="\$(cfg /TESTS_CMD="$(CONFIG="$WORKTREE\/.claude\/project-status.json" cfg /'; then
-  ts_red_case TS-A1; [ "$(cat "$ts_t/which" 2>/dev/null)" = WT ] && ts_kill || ts_survived "the command read from the worktree, yet the worktree's command did not run"
-fi; ts_unmut
-if ts_mut session-launch-tests.sh 's/TESTS_ONLY=1 transcribe /"$LEDGER" block "$ID" --kind verdict >\/dev\/null /'; then
-  ts_red_case TS-A2; ts_j TS-A2 '.phase == "verify" and .blocked_on.kind == "verdict"' && ts_kill || ts_survived "the tests FAIL not reworked, yet the entry did not stay blocked in verify"
-fi; ts_unmut
-if ts_mut session-launch.sh 's/if \[ -z "\${TESTS_ONLY:-}" \] \&\& ! jq/if ! jq/'; then
-  ts_red_case TS-A3; ts_j TS-A3 '[.verdicts[] | select(.gate == "review")] | length == 0' && ts_survived "the review synthesis ran on a tests FAIL, yet no review verdict was recorded" || ts_kill
-fi; ts_unmut
-[ "$x_fail" -eq 0 ] && ok "SC-008: a red suite and a timeout (124 from run-bounded.sh's bound, its value tests_timeout_min × 60) record gate tests FAIL (the last 40 lines, ≤500 chars, the cause first), the run (exit, usd 0), no verifier session, exit 0, reworked with the output in the brief; the board's command runs, not the worktree's copy; per-run files removed; 4 mutations caught (single-lane-driver/FR-014 single-lane-driver/FR-015)"
+if mut_begin hooks/session-launch-tests.sh "tier 1: the config read from the worktree"; then
+  if ts_mut session-launch-tests.sh 's/TESTS_CMD="\$(cfg /TESTS_CMD="$(CONFIG="$WORKTREE\/.claude\/project-status.json" cfg /'; then
+    ts_red_case TS-A1; [ "$(cat "$ts_t/which" 2>/dev/null)" = WT ] || ts_survived "the command read from the worktree, yet the worktree's command did not run"
+  fi; ts_unmut
+  mut_end; fi
+if mut_begin hooks/session-launch-tests.sh "tier 1: the tests FAIL not reworked"; then
+  if ts_mut session-launch-tests.sh 's/TESTS_ONLY=1 transcribe /"$LEDGER" block "$ID" --kind verdict >\/dev\/null /'; then
+    ts_red_case TS-A2; ts_j TS-A2 '.phase == "verify" and .blocked_on.kind == "verdict"' || ts_survived "the tests FAIL not reworked, yet the entry did not stay blocked in verify"
+  fi; ts_unmut
+  mut_end; fi
+if mut_begin hooks/session-launch.sh "tier 1: the TESTS_ONLY guard dropped (review synthesized)"; then
+  if ts_mut session-launch.sh 's/if \[ -z "\${TESTS_ONLY:-}" \] \&\& ! jq/if ! jq/'; then
+    ts_red_case TS-A3; ts_j TS-A3 '[.verdicts[] | select(.gate == "review")] | length == 0' && ts_survived "the review synthesis ran on a tests FAIL, yet no review verdict was recorded"
+  fi; ts_unmut
+  mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "SC-008: a red suite and a timeout (124 from run-bounded.sh's bound, its value tests_timeout_min × 60) record gate tests FAIL (the last 40 lines, ≤500 chars, the cause first), the run (exit, usd 0), no verifier session, exit 0, reworked with the output in the brief; the board's command runs, not the worktree's copy; per-run files removed (single-lane-driver/FR-014 single-lane-driver/FR-015)"
 
 # --- SC-008: a malformed orchestrate.tests or tests_timeout_min is refused before the claim, naming the value ---------
 x_fail=0; ts_wt TS-C
@@ -149,12 +157,14 @@ ts_shape='orchestrate.tests_timeout_min must be a whole number of minutes from 1
 for ts_v in 0 241 '"x"' 1.5 -3 '"30"'; do ts_refused "{\"tests\": \"true\", \"tests_timeout_min\": $ts_v}" "$ts_shape" "'$ts_v'"; done
 ts_cfg '{"tests": "true", "tests_timeout_min": 240}'; ts_sl verify TS-C --dry-run >/dev/null 2>&1 || { bad "tests_timeout_min 240 is accepted (single-lane-driver/FR-015)"; x_fail=1; }
 # mutation: the refusal moved after the claim — the claim (and attempt) are written before it dies
-ts_entry TS-C
-if ts_mut session-launch.sh $'s/verify_rounds_check; tests_config_check /verify_rounds_check /\n/^CLERR=/a\\\n[ "$ROLE" != verify ] || tests_config_check'; then
-  printf '{"name":"app","orchestrate":{"tests":"true","tests_timeout_min":241}}\n' > "$ts_w/.claude/project-status.json"; ts_snap TS-C
-  ts_o="$(ts_sl verify TS-C 2>&1)"; { ! ts_same TS-C && grep -qF "got '241'" <<<"$ts_o"; } && ts_kill || ts_survived "the tests-config refusal after the claim, yet the entry stayed byte-identical (or nothing refused)"
-fi; ts_unmut
-[ "$x_fail" -eq 0 ] && ok "SC-008: orchestrate.tests multi-line, with a CR, a number, a list, empty, blank, false or an object, and tests_timeout_min 0, 241, \"x\", 1.5, -3 or \"30\" refuse the verify launch before the claim, naming the value and the shape, entry and folder byte-identical, no session; 240 accepted; the after-the-claim mutation caught (single-lane-driver/FR-015)"
+if mut_begin hooks/session-launch.sh "tier 1: the tests-config refusal moved after the claim"; then
+  ts_entry TS-C
+  if ts_mut session-launch.sh $'s/verify_rounds_check; tests_config_check /verify_rounds_check /\n/^CLERR=/a\\\n[ "$ROLE" != verify ] || tests_config_check'; then
+    printf '{"name":"app","orchestrate":{"tests":"true","tests_timeout_min":241}}\n' > "$ts_w/.claude/project-status.json"; ts_snap TS-C
+    ts_o="$(ts_sl verify TS-C 2>&1)"; { ! ts_same TS-C && grep -qF "got '241'" <<<"$ts_o"; } || ts_survived "the tests-config refusal after the claim, yet the entry stayed byte-identical (or nothing refused)"
+  fi; ts_unmut
+  mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "SC-008: orchestrate.tests multi-line, with a CR, a number, a list, empty, blank, false or an object, and tests_timeout_min 0, 241, \"x\", 1.5, -3 or \"30\" refuse the verify launch before the claim, naming the value and the shape, entry and folder byte-identical, no session; 240 accepted (single-lane-driver/FR-015)"
 
 # --- SC-016: PASS starts the verifier; the suite runs in a lane's environment too, with the worker's -----------------
 x_fail=0
@@ -182,16 +192,20 @@ ts_worker_case
   && ts_j TS-S '.blocked_on.kind == "stall"'; } 2>/dev/null \
   || { bad "a suite calling ledger.sh unblock / rework is refused as a launched worker, the stall kept (single-lane-driver/FR-014) — got: $(head -c 400 "$ts_t/f.out" 2>&1)"; x_fail=1; }
 # mutations: the worker env dropped from the suite (both fixtures); tier 1 skipped under HEFESTO_TRUSTED_TOP
-if ts_mut session-launch-tests.sh 's/env "\${WORKER_ENV\[@\]}" HEFESTO_WORKER=1 //'; then
-  ts_pass_case TS-D1 ts_sl; ts_ew=x; IFS='|' read -r ts_ew _ < "$ts_t/suite.env" 2>/dev/null
-  [ -z "$ts_ew" ] && ts_kill || ts_survived "the worker env dropped from the suite, yet it did not run without HEFESTO_WORKER (saw '$ts_ew')"
-  ts_worker_case; grep -qF 'stall is never cleared from inside a launched worker' "$ts_t/f.out" 2>/dev/null && ts_survived "the worker env dropped, yet the suite's unblock was refused as a worker's"
-fi; ts_unmut
-if ts_mut session-launch.sh 's/^\[ "\$ROLE" != verify \] || tests_run_step/{ [ "$ROLE" != verify ] || [ "$LANE_MODE" = 1 ]; } || tests_run_step/'; then
-  ts_pass_case TS-T1 ts_slt
-  { [ "$(ts_calls)" = "$((ts_c0 + 1))" ] && ts_j TS-T1 '.phase == "pr" and all(.verdicts[]; .gate != "tests")'; } && ts_kill || ts_survived "tier 1 skipped under HEFESTO_TRUSTED_TOP, yet the verifier did not run without a tests verdict"
-fi; ts_unmut
-[ "$x_fail" -eq 0 ] && ok "SC-016: a green suite records gate tests PASS before the verifier, which runs; it runs in the verifier's cwd with HEFESTO_WORKER=1 and the workers' cache, from a terminal and with HEFESTO_TRUSTED_TOP set; ledger.sh unblock / rework from the suite are refused as a worker's; worker-env and lane-mode mutations caught (single-lane-driver/FR-014)"
+if mut_begin hooks/session-launch-tests.sh "tier 1: the worker env dropped from the suite"; then
+  if ts_mut session-launch-tests.sh 's/env "\${WORKER_ENV\[@\]}" HEFESTO_WORKER=1 //'; then
+    ts_pass_case TS-D1 ts_sl; ts_ew=x; IFS='|' read -r ts_ew _ < "$ts_t/suite.env" 2>/dev/null
+    [ -z "$ts_ew" ] || ts_survived "the worker env dropped from the suite, yet it did not run without HEFESTO_WORKER (saw '$ts_ew')"
+    ts_worker_case; grep -qF 'stall is never cleared from inside a launched worker' "$ts_t/f.out" 2>/dev/null && ts_survived "the worker env dropped, yet the suite's unblock was refused as a worker's"
+  fi; ts_unmut
+  mut_end; fi
+if mut_begin hooks/session-launch.sh "tier 1: skipped under HEFESTO_TRUSTED_TOP"; then
+  if ts_mut session-launch.sh 's/^\[ "\$ROLE" != verify \] || tests_run_step/{ [ "$ROLE" != verify ] || [ "$LANE_MODE" = 1 ]; } || tests_run_step/'; then
+    ts_pass_case TS-T1 ts_slt
+    { [ "$(ts_calls)" = "$((ts_c0 + 1))" ] && ts_j TS-T1 '.phase == "pr" and all(.verdicts[]; .gate != "tests")'; } || ts_survived "tier 1 skipped under HEFESTO_TRUSTED_TOP, yet the verifier did not run without a tests verdict"
+  fi; ts_unmut
+  mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "SC-016: a green suite records gate tests PASS before the verifier, which runs; it runs in the verifier's cwd with HEFESTO_WORKER=1 and the workers' cache, from a terminal and with HEFESTO_TRUSTED_TOP set; ledger.sh unblock / rework from the suite are refused as a worker's (single-lane-driver/FR-014)"
 
 # --- review round 2 B1 (spec D4): in lane mode orchestrate.tests runs only when hefesto-setup.sh pinned that exact string --
 x_fail=0
@@ -209,9 +223,11 @@ ts_pin_case TS-P2 "$(ts_sha 'tests/other.sh')"; ts_pin_refused "a pin for a diff
 ts_pin_case TS-P3 "$(ts_sha "touch $ts_t/pinned.ran")"
 { [ "$ts_rc" = 0 ] && [ -e "$ts_t/pinned.ran" ] && ts_j TS-P3 '.verdicts[0].gate == "tests" and .verdicts[0].verdict == "PASS" and .phase == "pr"'; } \
   || { bad "lane mode with the matching pin: the suite runs, tests PASS, the verifier follows (single-lane-driver/FR-014 single-lane-driver/FR-015) — rc $ts_rc: $(tail -c 300 <<<"$ts_o")"; x_fail=1; }
-if ts_mut session-launch-tests.sh 's/^  \[ "\$h" = "\${HEFESTO_TESTS_SHA:-}" \] \\$/  true \\/'; then
-  ts_pin_case TS-P4 ""; [ -e "$ts_t/pinned.ran" ] && ts_kill || ts_survived "the pin comparison dropped, yet the unpinned command did not run in lane mode"
-fi; ts_unmut
+if mut_begin hooks/session-launch-tests.sh "tier 1: the pin comparison dropped"; then
+  if ts_mut session-launch-tests.sh 's/^  \[ "\$h" = "\${HEFESTO_TESTS_SHA:-}" \] \\$/  true \\/'; then
+    ts_pin_case TS-P4 ""; [ -e "$ts_t/pinned.ran" ] || ts_survived "the pin comparison dropped, yet the unpinned command did not run in lane mode"
+  fi; ts_unmut
+  mut_end; fi
 # review round 3 B2a: a pin with the key removed from the board config — refused before the claim, never a verify with no tier 1
 ts_unpinned_case() { # ts_unpinned_case <id> → ts_rc, ts_o of a lane-mode verify whose board has no orchestrate.tests, pinned all the same
   ts_wt "$1"; ts_cfg '{"min_free_mb": 0}'; ts_snap "$1"; ts_c0="$(ts_calls)"; ts_rc=0
@@ -221,9 +237,11 @@ ts_unpinned_case TS-P5
 { [ "$ts_rc" != 0 ] && grep -qF 'orchestrate.tests was removed after hefesto-setup.sh recorded it' <<<"$ts_o" && grep -qF 're-run hefesto-setup.sh to accept it' <<<"$ts_o" \
   && ts_same TS-P5 && [ "$(ts_calls)" = "$ts_c0" ]; } \
   || { bad "lane mode, HEFESTO_TESTS_SHA set and orchestrate.tests removed: refused before the claim naming the removal and the fix, entry and folder byte-identical, no session (single-lane-driver/FR-014 single-lane-driver/FR-015) — rc $ts_rc: $(tail -c 300 <<<"$ts_o")"; x_fail=1; }
-if ts_mut session-launch-tests.sh '/orchestrate.tests was removed after/s/|| die/|| true/'; then
-  ts_unpinned_case TS-P6; [ "$(ts_calls)" != "$ts_c0" ] && ts_kill || ts_survived "the removed-key refusal dropped, yet no verifier ran without tier 1"
-fi; ts_unmut
+if mut_begin hooks/session-launch-tests.sh "tier 1: the removed-key refusal dropped"; then
+  if ts_mut session-launch-tests.sh '/orchestrate.tests was removed after/s/|| die/|| true/'; then
+    ts_unpinned_case TS-P6; [ "$(ts_calls)" != "$ts_c0" ] || ts_survived "the removed-key refusal dropped, yet no verifier ran without tier 1"
+  fi; ts_unmut
+  mut_end; fi
 # review round 3 B2b: no hash tool on PATH — the empty hash must not equal an absent pin. tests_pin_check is called
 # directly (the file sourced with a stub die, as session-launch.sh sources it), under a PATH of symlinks holding cut only
 mkdir -p "$ts_t/nohash"; ln -sf "$(command -v cut)" "$ts_t/nohash/cut"
@@ -234,10 +252,12 @@ ts_nohash() { # [hooks dir] → ts_rc, ts_o of tests_pin_check in lane mode, a c
 ts_nohash
 { [ "$ts_rc" = 1 ] && grep -qF 'no SHA-256 tool on PATH' <<<"$ts_o" && ! grep -qF ACCEPTED <<<"$ts_o"; } \
   || { bad "lane mode with no hash tool on PATH: tests_pin_check refuses naming the missing tool, never accepts the empty hash as an absent pin (single-lane-driver/FR-014 single-lane-driver/FR-015) — rc $ts_rc: $(tail -c 300 <<<"$ts_o")"; x_fail=1; }
-if ts_mut session-launch-tests.sh '/no SHA-256 tool on PATH/s/^  \[ -n "\$h" \] || die/  true || die/'; then
-  ts_nohash "$ts_t/mut"; grep -qF ACCEPTED <<<"$ts_o" && ts_kill || ts_survived "the empty-hash refusal dropped, yet the check did not accept an empty hash as an absent pin"
-fi; ts_unmut
-[ "$x_fail" -eq 0 ] && ok "review round 2 B1 + round 3 B2: in lane mode (HEFESTO_TRUSTED_TOP) a verify whose orchestrate.tests has no HEFESTO_TESTS_SHA pin, or a pin for another string, is refused before the claim naming the cause and the re-run of hefesto-setup.sh — entry and folder byte-identical, the command not run; the matching pin runs it; a pin whose key was removed is refused before the claim; with no sha256sum/shasum the check refuses instead of matching an absent pin; outside lane mode no pin is needed; dropped-comparison, removed-key and empty-hash mutations caught (single-lane-driver/FR-014 single-lane-driver/FR-015)"
+if mut_begin hooks/session-launch-tests.sh "tier 1: the empty-hash refusal dropped"; then
+  if ts_mut session-launch-tests.sh '/no SHA-256 tool on PATH/s/^  \[ -n "\$h" \] || die/  true || die/'; then
+    ts_nohash "$ts_t/mut"; grep -qF ACCEPTED <<<"$ts_o" || ts_survived "the empty-hash refusal dropped, yet the check did not accept an empty hash as an absent pin"
+  fi; ts_unmut
+  mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "review round 2 B1 + round 3 B2: in lane mode (HEFESTO_TRUSTED_TOP) a verify whose orchestrate.tests has no HEFESTO_TESTS_SHA pin, or a pin for another string, is refused before the claim naming the cause and the re-run of hefesto-setup.sh — entry and folder byte-identical, the command not run; the matching pin runs it; a pin whose key was removed is refused before the claim; with no sha256sum/shasum the check refuses instead of matching an absent pin; outside lane mode no pin is needed (single-lane-driver/FR-014 single-lane-driver/FR-015)"
 
 # --- SC-016: TERM during the suite records 143 and releases; a launcher SIGKILL leaves the heartbeat on the worker ----
 x_fail=0
@@ -267,11 +287,13 @@ if ts_mut session-launch.sh "$ts_hb_sed"; then
   ts_hb_case TS-K
   [ "$ts_hb_alive" = 1 ] || { bad "SIGKILL of the launcher (owner.pid) while the worker runs: the heartbeat keeps the lease fresh and the entry owned (single-lane-driver/FR-014)"; x_fail=1; }
   [ "$ts_hb_gone" = 1 ] || { bad "once the worker ends, the orphaned heartbeat stops renewing the lease (single-lane-driver/FR-014)"; x_fail=1; }
-fi; ts_unmut
-if ts_mut session-launch.sh "$ts_hb_sed;"'s/kill -0 "\$\$" 2>\/dev\/null || { c=.*; }; do touch/kill -0 "$$" 2>\/dev\/null; do touch/'; then
-  ts_hb_case TS-K1; [ "$ts_hb_alive" = 1 ] && ts_survived "the heartbeat watching \$\$ only, yet the lease stayed fresh after the launcher's SIGKILL" || ts_kill
-fi; ts_unmut
-[ "$x_fail" -eq 0 ] && ok "SC-016: TERM to the launcher during the suite records exit 143, releases the claim and stops the suite; SIGKILL of the launcher leaves the heartbeat renewing the lease while the worker runs and stopping once it ends; the \$\$-only mutation caught (single-lane-driver/FR-014)"
+else x_fail=1; fi; ts_unmut
+if mut_begin hooks/session-launch.sh "tier 1: the heartbeat watching the launcher pid only"; then
+  if ts_mut session-launch.sh "$ts_hb_sed;"'s/kill -0 "\$\$" 2>\/dev\/null || { c=.*; }; do touch/kill -0 "$$" 2>\/dev\/null; do touch/'; then
+    ts_hb_case TS-K1; [ "$ts_hb_alive" = 1 ] && ts_survived "the heartbeat watching \$\$ only, yet the lease stayed fresh after the launcher's SIGKILL"
+  fi; ts_unmut
+  mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "SC-016: TERM to the launcher during the suite records exit 143, releases the claim and stops the suite; SIGKILL of the launcher leaves the heartbeat renewing the lease while the worker runs and stopping once it ends (single-lane-driver/FR-014)"
 
 # --- code review B1: TESTS_ONLY in the caller's environment never skips the verifier's required-gate synthesis --------
 x_fail=0
@@ -284,17 +306,17 @@ ts_inh_case() { # ts_inh_case <id>: no tests step, a verifier that reports no ve
 ts_inh_case TS-I
 ts_j TS-I '.phase == "implement" and (.reworks | length) == 1 and ([.verdicts[] | select(.gate == "review" and .verdict == "FAIL")] | length) == 1' \
   || { bad "a verify launched with TESTS_ONLY=1 in the caller's environment and a verifier reporting no verdict records review FAIL and is reworked to implement, never pr (single-lane-driver/FR-014) — got: $(jq -c '{phase, reworks, verdicts}' "$ts_ld/TS-I.json" | head -c 400)"; x_fail=1; }
-if ts_mut session-launch.sh 's/; TESTS_ONLY=""   # TESTS_ONLY: never the caller/   # /'; then
-  ts_inh_case TS-I1; ts_j TS-I1 '.phase == "implement"' && ts_survived "TESTS_ONLY left uninitialised, yet the inherited value did not skip the review synthesis" || ts_kill
-fi; ts_unmut
-[ "$x_fail" -eq 0 ] && ok "a verify launch whose caller carries TESTS_ONLY=1 still synthesizes the missing review verdict as FAIL and reworks to implement; the uninitialised-TESTS_ONLY mutation caught (single-lane-driver/FR-014)"
-[ "$ts_caught" -eq 12 ] && ok "tier 1: 12 of 12 mutations caught (single-lane-driver/FR-014 single-lane-driver/FR-015)" \
-  || bad "tier 1: $ts_caught of 12 mutations caught — each guard's mutant must turn its fixture red (single-lane-driver/FR-014 single-lane-driver/FR-015)"
+if mut_begin hooks/session-launch.sh "tier 1: TESTS_ONLY left uninitialised"; then
+  if ts_mut session-launch.sh 's/; TESTS_ONLY=""   # TESTS_ONLY: never the caller/   # /'; then
+    ts_inh_case TS-I1; ts_j TS-I1 '.phase == "implement"' && ts_survived "TESTS_ONLY left uninitialised, yet the inherited value did not skip the review synthesis"
+  fi; ts_unmut
+  mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "a verify launch whose caller carries TESTS_ONLY=1 still synthesizes the missing review verdict as FAIL and reworks to implement (single-lane-driver/FR-014)"
 
 # --- SC-012 / SC-006 static: the orchestrator runs the driver; setup excludes it, byte for byte; no person-only call --
 # sc_: a temp project and HOME (no profile: the clone is the one root), setup run as a person runs it from a terminal;
 # a setup mutant sits beside the real script (from a temp folder setup trusts no root — tests/smoke.sh's l3_su_mut).
-sc_t="$(cd "$(mktemp -d)" && pwd -P)"; sc_p="$sc_t/p"; sc_home="$sc_t/home"; sc_caught=0
+sc_t="$(cd "$(mktemp -d)" && pwd -P)"; sc_p="$sc_t/p"; sc_home="$sc_t/home"
 SC_SUM_FILE="$REPO/hooks/.smoke-mut-driver-setup.sh"
 mkdir -p "$sc_home" && git init -q -b main "$sc_p" && git -C "$sc_p" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init && mkdir -p "$sc_p/.claude"
 SC_F="$sc_p/.claude/settings.local.json"
@@ -331,8 +353,9 @@ sc_setup_check() { # → empty when the setup file holds the driver's allow rule
 }
 sc_removed() { jq -e '[(.permissions.allow // [])[], (.sandbox.excludedCommands // [])[] | strings | select(contains("lane-driver.sh"))] | length == 0' "$SC_F" >/dev/null 2>&1; }
 sc_noexcl() { jq '.sandbox.excludedCommands -= [.sandbox.excludedCommands[] | select(contains("lane-driver.sh"))]' "$SC_F" > "$sc_t/x" && cp "$sc_t/x" "$SC_F"; }
-sc_mut_red() { # $1 what was mutated, $2 the check's output → counts a caught mutant, or bad
-  if [ -n "$2" ]; then sc_caught=$((sc_caught + 1)); else bad "mutation survived: $1 (single-lane-driver/FR-016 single-lane-driver/FR-011)"; x_fail=1; fi; }
+sc_mut_red() { # $1 what was mutated, $2 the check's output → nothing when the check went red (caught), or bad
+  [ -n "$2" ] || bad "mutation survived: $1 (single-lane-driver/FR-016 single-lane-driver/FR-011)"; }
+mut_helper sc_mut_red   # suite-tiers: judges a mutant; called only inside registered blocks
 
 x_fail=0
 sc_r="$(sc_orch_check "$REPO/commands/hef.orchestrate.md")"
@@ -358,27 +381,39 @@ sc_r="$(sc_driver_check "$sc_t/comment-only.sh")"
 [ -z "$sc_r" ] || { bad "SC-006: the static check must not count a comment as a call (single-lane-driver/FR-011): $sc_r"; x_fail=1; }
 
 # mutations (constitution 3, SC-005): each must turn its check red
-sed 's|hooks/lane-driver.sh run|hooks/session-launch.sh run|' "$REPO/commands/hef.orchestrate.md" > "$sc_t/orch-a.md"
-sc_mut_red "hef.orchestrate.md without the driver line" "$(sc_orch_check "$sc_t/orch-a.md")"
-grep -vF 'exit 75 → another driver holds the lock' "$REPO/commands/hef.orchestrate.md" > "$sc_t/orch-b.md"
-sc_mut_red "hef.orchestrate.md without the exit-75 rule" "$(sc_orch_check "$sc_t/orch-b.md")"
-{ cat "$REPO/hooks/lane-driver.sh" 2>/dev/null; printf '  drv_call "$LEDGER" unblock "$id" || return 1\n'; } > "$sc_t/driver-a.sh"
-sc_mut_red "lane-driver.sh calling \"\$LEDGER\" unblock" "$(sc_driver_check "$sc_t/driver-a.sh")"
-if sc_su_mut 's/allow+=("Bash(\$h\/lane-driver.sh:\*)"); //'; then
-  sc_fresh; sc_su >/dev/null 2>&1; sc_mut_red "setup without the driver allow rule" "$(sc_setup_check)"; fi; sc_su_restore
-if sc_su_mut 's/|\*\/hooks\/lane-driver.sh\\ \\\*) f=/) f=/'; then
-  sc_fresh; sc_su >/dev/null 2>&1; sc_mut_red "setup's exclusion validation without the driver" "$(sc_setup_check)"; fi; sc_su_restore
-if sc_su_mut 's/session-launch|lane-driver|speckit-helper/session-launch|speckit-helper/'; then
-  sc_fresh; sc_su >/dev/null 2>&1; sc_su --remove >/dev/null 2>&1; sc_mut_red "lane-driver dropped from setup's ours matcher" "$(sc_removed || echo left)"; fi; sc_su_restore
-if sc_su_mut 's/(if \$drv == 0 or /(if true or /'; then
-  sc_fresh; sc_su >/dev/null 2>&1; sc_noexcl; sc_o="$(sc_su --check 2>&1)"
-  sc_mut_red "setup --check without the driver line" "$(grep -qF 'the lane driver allow rule' <<<"$sc_o" || echo 'not named')"; fi; sc_su_restore
-[ "$sc_caught" -eq 7 ] && ok "SC-012 / SC-006: 7 of 7 static and setup mutations caught (single-lane-driver/FR-016 single-lane-driver/FR-011)" \
-  || bad "SC-012 / SC-006: $sc_caught of 7 static and setup mutations caught — each must turn its check red (single-lane-driver/FR-016 single-lane-driver/FR-011)"
+if mut_begin commands/hef.orchestrate.md "static: hef.orchestrate.md without the driver line"; then
+  sed 's|hooks/lane-driver.sh run|hooks/session-launch.sh run|' "$REPO/commands/hef.orchestrate.md" > "$sc_t/orch-a.md"
+  sc_mut_red "hef.orchestrate.md without the driver line" "$(sc_orch_check "$sc_t/orch-a.md")"
+  mut_end; fi
+if mut_begin commands/hef.orchestrate.md "static: hef.orchestrate.md without the exit-75 rule"; then
+  grep -vF 'exit 75 → another driver holds the lock' "$REPO/commands/hef.orchestrate.md" > "$sc_t/orch-b.md"
+  sc_mut_red "hef.orchestrate.md without the exit-75 rule" "$(sc_orch_check "$sc_t/orch-b.md")"
+  mut_end; fi
+if mut_begin hooks/lane-driver.sh "static: lane-driver.sh calling the ledger unblock"; then
+  { cat "$REPO/hooks/lane-driver.sh" 2>/dev/null; printf '  drv_call "$LEDGER" unblock "$id" || return 1\n'; } > "$sc_t/driver-a.sh"
+  sc_mut_red "lane-driver.sh calling \"\$LEDGER\" unblock" "$(sc_driver_check "$sc_t/driver-a.sh")"
+  mut_end; fi
+if mut_begin hooks/hefesto-setup.sh "setup: without the driver allow rule"; then
+  if sc_su_mut 's/allow+=("Bash(\$h\/lane-driver.sh:\*)"); //'; then
+    sc_fresh; sc_su >/dev/null 2>&1; sc_mut_red "setup without the driver allow rule" "$(sc_setup_check)"; fi; sc_su_restore
+  mut_end; fi
+if mut_begin hooks/hefesto-setup.sh "setup: exclusion validation without the driver"; then
+  if sc_su_mut 's/|\*\/hooks\/lane-driver.sh\\ \\\*) f=/) f=/'; then
+    sc_fresh; sc_su >/dev/null 2>&1; sc_mut_red "setup's exclusion validation without the driver" "$(sc_setup_check)"; fi; sc_su_restore
+  mut_end; fi
+if mut_begin hooks/hefesto-setup.sh "setup: lane-driver dropped from the ours matcher"; then
+  if sc_su_mut 's/session-launch|lane-driver|speckit-helper/session-launch|speckit-helper/'; then
+    sc_fresh; sc_su >/dev/null 2>&1; sc_su --remove >/dev/null 2>&1; sc_mut_red "lane-driver dropped from setup's ours matcher" "$(sc_removed || echo left)"; fi; sc_su_restore
+  mut_end; fi
+if mut_begin hooks/hefesto-setup.sh "setup: --check without the driver line"; then
+  if sc_su_mut 's/(if \$drv == 0 or /(if true or /'; then
+    sc_fresh; sc_su >/dev/null 2>&1; sc_noexcl; sc_o="$(sc_su --check 2>&1)"
+    sc_mut_red "setup --check without the driver line" "$(grep -qF 'the lane driver allow rule' <<<"$sc_o" || echo 'not named')"; fi; sc_su_restore
+  mut_end; fi
 
 # --- review round 2 B1: setup pins orchestrate.tests (env HEFESTO_TESTS_SHA), replaces it on a re-run, --check names a
 # stale one, --remove takes it out; no key, no pin
-x_fail=0; sc_caught=0; SC_CFG="$sc_p/.claude/project-status.json"
+x_fail=0; SC_CFG="$sc_p/.claude/project-status.json"
 sc_tests() { jq -nc --arg c "$1" '{name: "p", orchestrate: (if $c == "" then {} else {tests: $c} end)}' > "$SC_CFG"; }   # "" → no key
 sc_pinv() { jq -r '.env.HEFESTO_TESTS_SHA // "none"' "$SC_F" 2>/dev/null; }
 sc_fresh; sc_tests 'tests/smoke.sh --fast'; sc_su >/dev/null 2>&1
@@ -388,15 +423,16 @@ grep -qF 'the orchestrate.tests pin (HEFESTO_TESTS_SHA' <<<"$sc_o" || { bad "set
 sc_su >/dev/null 2>&1; [ "$(sc_pinv)" = "$(ts_sha 'tests/other.sh')" ] || { bad "a setup re-run replaces the pin with the current command's (single-lane-driver/FR-015) — got $(sc_pinv)"; x_fail=1; }
 sc_tests ''; sc_su >/dev/null 2>&1; [ "$(sc_pinv)" = none ] || { bad "with no orchestrate.tests setup writes no pin, and a re-run takes the old one out (single-lane-driver/FR-015) — got $(sc_pinv)"; x_fail=1; }
 sc_tests 'tests/smoke.sh'; sc_su >/dev/null 2>&1; sc_su --remove >/dev/null 2>&1; [ "$(sc_pinv)" = none ] || { bad "setup --remove takes the pin out (single-lane-driver/FR-015) — got $(sc_pinv)"; x_fail=1; }
-if sc_su_mut 's/  + (if \$ts != "" then {HEFESTO_TESTS_SHA: \$ts} else {} end)$/  + {}/'; then
-  sc_fresh; sc_tests 'tests/smoke.sh'; sc_su >/dev/null 2>&1; sc_mut_red "setup without the tests pin" "$([ "$(sc_pinv)" = "$(ts_sha 'tests/smoke.sh')" ] || echo 'no pin')"; fi; sc_su_restore
+if mut_begin hooks/hefesto-setup.sh "setup: without the tests pin"; then
+  if sc_su_mut 's/  + (if \$ts != "" then {HEFESTO_TESTS_SHA: \$ts} else {} end)$/  + {}/'; then
+    sc_fresh; sc_tests 'tests/smoke.sh'; sc_su >/dev/null 2>&1; sc_mut_red "setup without the tests pin" "$([ "$(sc_pinv)" = "$(ts_sha 'tests/smoke.sh')" ] || echo 'no pin')"; fi; sc_su_restore
+  mut_end; fi
 rm -f "$SC_CFG"
-[ "$x_fail" -eq 0 ] && [ "$sc_caught" -eq 1 ] && ok "review round 2 B1: hefesto-setup.sh writes env HEFESTO_TESTS_SHA (the sha256 of orchestrate.tests), replaces it on a re-run, writes none without the key, --check names a stale pin, --remove takes it out; the no-pin mutation caught (single-lane-driver/FR-014 single-lane-driver/FR-015)" \
-  || bad "review round 2 B1: setup's tests pin — $sc_caught of 1 mutation caught (single-lane-driver/FR-015)"
+[ "$x_fail" -eq 0 ] && ok "review round 2 B1: hefesto-setup.sh writes env HEFESTO_TESTS_SHA (the sha256 of orchestrate.tests), replaces it on a re-run, writes none without the key, --check names a stale pin, --remove takes it out (single-lane-driver/FR-014 single-lane-driver/FR-015)"
 
 # --- code review B3: in a --lanes project lane-guard gives lane-driver.sh session-launch.sh's treatment; a scope refuses both
 # Hand-written session records (smoke-lane-grants.sh's model) whose excluded list holds the driver, as setup writes it.
-x_fail=0; ts_caught=0; mkdir -p "$HOME/.cache/hefesto/sessions"
+x_fail=0; mkdir -p "$HOME/.cache/hefesto/sessions"
 for ts_r in orchestrator deploy; do
   jq -nc --arg r "$ts_r" --arg h "$REPO/hooks" --arg l "$ts_ld" '{title: "repo-\($r)", role: $r, name: "repo-\($r)", lanes: true, worker: false, ledger: $l,
     excluded: ["gh *", "\($h)/ledger.sh *", "\($h)/session-launch.sh *", "\($h)/lane-driver.sh *"]}' > "$HOME/.cache/hefesto/sessions/sid-sld-$ts_r-0001.json"
@@ -410,9 +446,11 @@ for ts_r in orchestrator deploy; do
   { [ "$ts_a" = none ] && [ "$ts_b" = none ]; } \
     || { bad "lane-guard, the $ts_r lane of a --lanes project: lane-driver.sh run is treated as session-launch.sh is — no deny (single-lane-driver/FR-016) — driver: $ts_a, launcher: $ts_b"; x_fail=1; }
 done
-if ts_mut lane-guard.sh 's/|\*\/lane-driver\.sh|/|/'; then
-  [ "$(ts_gd orchestrator "$REPO/hooks/lane-driver.sh run" "$ts_t/mut/lane-guard.sh")" = deny ] && ts_kill || ts_survived "lane-driver.sh dropped from lane-guard's helpers, yet the orchestrator's driver run was not denied"
-fi; ts_unmut
+if mut_begin hooks/lane-guard.sh "lane-guard: lane-driver.sh dropped from the helpers"; then
+  if ts_mut lane-guard.sh 's/|\*\/lane-driver\.sh|/|/'; then
+    [ "$(ts_gd orchestrator "$REPO/hooks/lane-driver.sh run" "$ts_t/mut/lane-guard.sh")" = deny ] || ts_survived "lane-driver.sh dropped from lane-guard's helpers, yet the orchestrator's driver run was not denied"
+  fi; ts_unmut
+  mut_end; fi
 # the action scope: a hefesto helper is never an action's command — lane-driver.sh as session-launch.sh
 ts_entry TS-Q; ts_lr() { (cd "$ts_w" && env -u CLAUDE_CODE_SESSION_ID -u HEFESTO_WORKER bash "${1:-$REPO/hooks/ledger.sh}" request TS-Q --to repo-deploy --scope-file "$ts_t/scope.json" 2>&1); }
 ts_scope() { jq -nc --arg c "$1" '{title: "run it", steps: ["one"], commands: [$c]}' > "$ts_t/scope.json"; }
@@ -421,9 +459,10 @@ for ts_c in "$REPO/hooks/lane-driver.sh run" "$REPO/hooks/session-launch.sh veri
   grep -qF 'no hefesto helper' <<<"$ts_o" || { bad "the refusal of '$ts_c' in a scope names the helper rule (single-lane-driver/FR-016) — got: $(head -c 300 <<<"$ts_o")"; x_fail=1; }
 done
 ts_scope "docker ps"; ts_o="$(ts_lr)" || { bad "a plain scope command is accepted — the control for the helper refusal (single-lane-driver/FR-016) — got: $(head -c 300 <<<"$ts_o")"; x_fail=1; }
-if ts_mut ledger-actions.sh 's/|lane-driver|hefesto-setup/|hefesto-setup/'; then
-  ts_scope "$REPO/hooks/lane-driver.sh run"; ts_lr "$ts_t/mut/ledger.sh" >/dev/null && ts_kill || ts_survived "lane-driver dropped from the scope rule, yet the driver was refused in a scope"
-fi; ts_unmut
+if mut_begin hooks/ledger-actions.sh "scope: lane-driver dropped from the scope rule"; then
+  if ts_mut ledger-actions.sh 's/|lane-driver|hefesto-setup/|hefesto-setup/'; then
+    ts_scope "$REPO/hooks/lane-driver.sh run"; ts_lr "$ts_t/mut/ledger.sh" >/dev/null || ts_survived "lane-driver dropped from the scope rule, yet the driver was refused in a scope"
+  fi; ts_unmut
+  mut_end; fi
 rm -rf "${ts_ld:?}/actions"; rm -f "$HOME"/.cache/hefesto/sessions/sid-sld-*-0001.json
-[ "$x_fail" -eq 0 ] && [ "$ts_caught" -eq 2 ] && ok "code review B3: in a --lanes project lane-driver.sh run passes lane-guard wherever session-launch.sh does (orchestrator and deploy lanes); an action scope refuses lane-driver.sh as it does session-launch.sh; 2 of 2 mutations caught (single-lane-driver/FR-016)" \
-  || bad "code review B3: lane-driver.sh's lane-guard and scope treatment — $ts_caught of 2 mutations caught (single-lane-driver/FR-016)"
+[ "$x_fail" -eq 0 ] && ok "code review B3: in a --lanes project lane-driver.sh run passes lane-guard wherever session-launch.sh does (orchestrator and deploy lanes); an action scope refuses lane-driver.sh as it does session-launch.sh (single-lane-driver/FR-016)"

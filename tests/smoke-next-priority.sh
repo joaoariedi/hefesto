@@ -46,14 +46,16 @@ np_mut() { # np_mut <hook file> <sed script> → NP_LG / NP_SB run a scratch cop
   rm -rf "$np_t/mut"; mkdir -p "$np_t/mut"; local f; for f in "$REPO"/hooks/*; do ln -s "$f" "$np_t/mut/$(basename "$f")"; done
   rm -f "$np_t/mut/$1"; sed "$2" "$REPO/hooks/$1" > "$np_t/mut/$1"; chmod +x "$np_t/mut/$1"
   NP_LG="$np_t/mut/ledger.sh"; NP_SB="$np_t/mut/status-board.sh"
-  cmp -s "$REPO/hooks/$1" "$np_t/mut/$1" && { bad "next-priority mutation did not apply to $1: $2"; x_fail=1; return 1; }; return 0
+  cmp -s "$REPO/hooks/$1" "$np_t/mut/$1" && { bad "next-priority mutation did not apply to $1: $2"; return 1; }; return 0
 }
 np_unmut() { unset NP_LG NP_SB; }
-np_killed() { # np_killed <label> <hook file> <sed script> <test fn> — the test must go red on the mutant
-  local red; np_mut "$2" "$3" || return 0
-  red="$(x_fail=0; "$4" >/dev/null 2>&1; echo "$x_fail")"; np_unmut
-  [ "$red" = 1 ] || { bad "mutation survived: $1"; x_fail=1; }
+np_killed() { # np_killed <hook file> <sed script> <test fn> — the test must go red on the mutant (in a mutation block, which names it)
+  local red; np_mut "$1" "$2" || { np_unmut; return 0; }
+  # the block closed inside the subshell: the test's own bad calls are its red, never this block's verdict (suite-tiers D13)
+  red="$(mut_close_here; x_fail=0; "$3" >/dev/null 2>&1; echo "$x_fail")"; np_unmut
+  [ "$red" = 1 ] || bad "mutation survived: $3 stayed green on hooks/$1 mutated"
 }
+mut_helper np_killed
 
 # --- FR-001..003: status-board.sh reads an item's priority, position and owner -------------------------------------------
 # next-priority/FR-001 next-priority/FR-002 next-priority/FR-003
@@ -86,15 +88,15 @@ np_reads() {
     || { bad "--item-steer is one JSON line from one read (next-priority/FR-001) — got $(np_sb --item-steer HEF-1)"; x_fail=1; }
 }
 np_reads
-np_killed "the lower-casing before sort -u dropped (next-priority/FR-001)" board-steer.sh "s/ | tr 'A-Z' 'a-z' | sed/ | sed/" np_reads
-np_killed "the item's own id kept in the heading (next-priority/FR-001)" board-steer.sh 's/h="\${h\/\/"\$1"\/ }"/:/' np_reads
-np_killed "steer_position searches done (next-priority/FR-002)" board-steer.sh 's/for c in doing todo backlog; do/for c in done doing todo backlog; do/' np_reads
-np_killed "the steer parsers inlined into jq (a refusal's exit lost) (next-priority/FR-001)" board-steer.sh 's/p="\$(steer_priority "\$1" "\$t")" || exit 1/p="$(steer_priority "$1" "$t")"/' np_reads
-np_killed "every || true dropped (status-board runs under pipefail) (next-priority/FR-001)" board-steer.sh 's/ || true//g' np_reads
-np_killed "status-board's strip_comments used for priority: (review F2) (next-priority/FR-001)" board-steer.sh 's/v="\$(steer_uncomment <<<"\$2" | key_lines priority/v="$(strip_comments <<<"$2" | key_lines priority/' np_reads
-np_killed "status-board's strip_comments used for owner: (review F2) (next-priority/FR-003)" board-steer.sh 's/{ steer_uncomment <<<"\$1" | key_lines owner/{ strip_comments <<<"$1" | key_lines owner/' np_reads
-np_killed "--item-owner no longer refuses two values (next-priority/FR-003)" board-steer.sh 's/\[ "\$n" -le 1 \] || die "status-board --item-owner/true || die "status-board --item-owner/' np_reads
-[ "$x_fail" -eq 0 ] && ok "status-board reads priority (body line over heading token, case-folded, own id ignored), position (doing/todo/backlog, none for done) and owner (comment-stripped, --item-owner one line); 8 mutations caught (next-priority/FR-001..003)"
+mut_run hooks/board-steer.sh "the lower-casing before sort -u dropped (next-priority/FR-001)" np_killed board-steer.sh "s/ | tr 'A-Z' 'a-z' | sed/ | sed/" np_reads
+mut_run hooks/board-steer.sh "the item's own id kept in the heading (next-priority/FR-001)" np_killed board-steer.sh 's/h="\${h\/\/"\$1"\/ }"/:/' np_reads
+mut_run hooks/board-steer.sh "steer_position searches done (next-priority/FR-002)" np_killed board-steer.sh 's/for c in doing todo backlog; do/for c in done doing todo backlog; do/' np_reads
+mut_run hooks/board-steer.sh "the steer parsers inlined into jq (a refusal's exit lost) (next-priority/FR-001)" np_killed board-steer.sh 's/p="\$(steer_priority "\$1" "\$t")" || exit 1/p="$(steer_priority "$1" "$t")"/' np_reads
+mut_run hooks/board-steer.sh "every || true dropped (status-board runs under pipefail) (next-priority/FR-001)" np_killed board-steer.sh 's/ || true//g' np_reads
+mut_run hooks/board-steer.sh "status-board's strip_comments used for priority: (review F2) (next-priority/FR-001)" np_killed board-steer.sh 's/v="\$(steer_uncomment <<<"\$2" | key_lines priority/v="$(strip_comments <<<"$2" | key_lines priority/' np_reads
+mut_run hooks/board-steer.sh "status-board's strip_comments used for owner: (review F2) (next-priority/FR-003)" np_killed board-steer.sh 's/{ steer_uncomment <<<"\$1" | key_lines owner/{ strip_comments <<<"$1" | key_lines owner/' np_reads
+mut_run hooks/board-steer.sh "--item-owner no longer refuses two values (next-priority/FR-003)" np_killed board-steer.sh 's/\[ "\$n" -le 1 \] || die "status-board --item-owner/true || die "status-board --item-owner/' np_reads
+[ "$x_fail" -eq 0 ] && ok "status-board reads priority (body line over heading token, case-folded, own id ignored), position (doing/todo/backlog, none for done) and owner (comment-stripped, --item-owner one line) (next-priority/FR-001..003)"
 
 # --- FR-004..006: register — a new entry is born with its steering; an existing one's steering follows the board ---------
 # next-priority/FR-004 next-priority/FR-005 next-priority/FR-006
@@ -211,18 +213,18 @@ np_nolanes() { # no lane config and a folder name that is no session name ("my a
   rm -rf "$pd"
 }
 np_reg; np_skip; np_race; np_steerfile; np_nolanes
-np_killed "the refresh stamps .updated (write_entry instead of write_entry_steer) (next-priority/FR-005)" ledger-priority.sh 's/| write_entry_steer "\$1" || exit 1/| write_entry "$1" || exit 1/' np_reg
-np_killed "the skip test dropped (owned/blocked/in-flight read) (next-priority/FR-005)" ledger-priority.sh 's/^steer_skip() { jq -e /steer_skip() { false \&\& jq -e /' np_skip
-np_killed "any owner value taken as the lane affinity (next-priority/FR-006)" ledger-priority.sh 's/select(\$lm\[.\] == "build")\]\[0\]/select(true)][0]/' np_reg
-np_killed "two build lanes in owner: lines no longer refused (next-priority/FR-004, US4)" ledger-priority.sh 's/\[ "\${b%% \*}" -le 1 \] || die/true || die/' np_reg
-np_killed "the lane map read for every item (review F1) (next-priority/FR-004)" ledger-priority.sh 's/if jq -e '"'"'(.owners \/\/ \[\]) | length > 0'"'"' <<<"\$j" >\/dev\/null 2>&1; then lm=\$(steer_lane_map) || exit 1; fi/lm=$(lane_map) || exit 1/' np_nolanes
-np_killed "an unresolvable default lane map refuses (review F1) (next-priority/FR-006)" ledger-priority.sh 's/2>\/dev\/null || echo "\$EMPTY_OBJ"$/|| exit 1/' np_nolanes
-np_killed "the refresh never writes .lane_affinity (review F20) (next-priority/FR-005)" ledger-priority.sh 's/ | \.lane_affinity = \$s\.lane_affinity'"'"' <<<"\$e" | write_entry_steer/'"'"' <<<"$e" | write_entry_steer/' np_reg
-np_killed "init writes no --steer-file fields (next-priority/FR-004)" ledger.sh 's/ + \$sj. | write_entry/'"'"' | write_entry/' np_reg
-np_killed "the in-lock re-check dropped (next-priority/FR-005, T007)" ledger-priority.sh '/# claimed meanwhile (review 2 #5)/d' np_race
-np_killed "init --steer-file not validated (review F17) (next-priority/FR-004)" ledger.sh 's/SJ=\$(steer_file_check "\$STEER")/SJ=$(cat "$STEER")/' np_steerfile
-np_killed "the --steer-file affinity check dropped (next-priority/FR-004, T008)" ledger-priority.sh "s/|| die \"ledger init \$ID: --steer-file lane_affinity/|| true \"ledger init \$ID: --steer-file lane_affinity/" np_steerfile
-[ "$x_fail" -eq 0 ] && ok "register: born with its steering in one write, a refusal leaves no entry; owner: people ignored, two build lanes refused; a refresh rewrites only the three fields with .updated kept, a removed owner: clears the lane; unchanged → byte-identical; owned/blocked/in-flight/done not read, a claim during the read honoured; init --steer-file validated; no lanes, no refusal; 11 mutations caught (next-priority/FR-004..006)"
+mut_run hooks/ledger-priority.sh "the refresh stamps .updated (write_entry instead of write_entry_steer) (next-priority/FR-005)" np_killed ledger-priority.sh 's/| write_entry_steer "\$1" || exit 1/| write_entry "$1" || exit 1/' np_reg
+mut_run hooks/ledger-priority.sh "the skip test dropped (owned/blocked/in-flight read) (next-priority/FR-005)" np_killed ledger-priority.sh 's/^steer_skip() { jq -e /steer_skip() { false \&\& jq -e /' np_skip
+mut_run hooks/ledger-priority.sh "any owner value taken as the lane affinity (next-priority/FR-006)" np_killed ledger-priority.sh 's/select(\$lm\[.\] == "build")\]\[0\]/select(true)][0]/' np_reg
+mut_run hooks/ledger-priority.sh "two build lanes in owner: lines no longer refused (next-priority/FR-004, US4)" np_killed ledger-priority.sh 's/\[ "\${b%% \*}" -le 1 \] || die/true || die/' np_reg
+mut_run hooks/ledger-priority.sh "the lane map read for every item (review F1) (next-priority/FR-004)" np_killed ledger-priority.sh 's/if jq -e '"'"'(.owners \/\/ \[\]) | length > 0'"'"' <<<"\$j" >\/dev\/null 2>&1; then lm=\$(steer_lane_map) || exit 1; fi/lm=$(lane_map) || exit 1/' np_nolanes
+mut_run hooks/ledger-priority.sh "an unresolvable default lane map refuses (review F1) (next-priority/FR-006)" np_killed ledger-priority.sh 's/2>\/dev\/null || echo "\$EMPTY_OBJ"$/|| exit 1/' np_nolanes
+mut_run hooks/ledger-priority.sh "the refresh never writes .lane_affinity (review F20) (next-priority/FR-005)" np_killed ledger-priority.sh 's/ | \.lane_affinity = \$s\.lane_affinity'"'"' <<<"\$e" | write_entry_steer/'"'"' <<<"$e" | write_entry_steer/' np_reg
+mut_run hooks/ledger.sh "init writes no --steer-file fields (next-priority/FR-004)" np_killed ledger.sh 's/ + \$sj. | write_entry/'"'"' | write_entry/' np_reg
+mut_run hooks/ledger-priority.sh "the in-lock re-check dropped (next-priority/FR-005, T007)" np_killed ledger-priority.sh '/# claimed meanwhile (review 2 #5)/d' np_race
+mut_run hooks/ledger.sh "init --steer-file not validated (review F17) (next-priority/FR-004)" np_killed ledger.sh 's/SJ=\$(steer_file_check "\$STEER")/SJ=$(cat "$STEER")/' np_steerfile
+mut_run hooks/ledger-priority.sh "the --steer-file affinity check dropped (next-priority/FR-004, T008)" np_killed ledger-priority.sh "s/|| die \"ledger init \$ID: --steer-file lane_affinity/|| true \"ledger init \$ID: --steer-file lane_affinity/" np_steerfile
+[ "$x_fail" -eq 0 ] && ok "register: born with its steering in one write, a refusal leaves no entry; owner: people ignored, two build lanes refused; a refresh rewrites only the three fields with .updated kept, a removed owner: clears the lane; unchanged → byte-identical; owned/blocked/in-flight/done not read, a claim during the read honoured; init --steer-file validated; no lanes, no refusal (next-priority/FR-004..006)"
 
 # --- FR-016: register --board ---------------------------------------------------------------------------------------------
 # next-priority/FR-016
@@ -253,11 +255,11 @@ np_board() {
   np_cols
 }
 np_board
-np_killed "exit 0 after a refusal (next-priority/FR-016)" ledger-priority.sh 's/\[ "\$k" -eq 0 \] || exit 4/:/' np_board
-np_killed "the orphan scan dropped (next-priority/FR-016)" ledger-priority.sh 's/o=\$(board_orphans "\$(cut -f2 <<<"\$listing")")/o=""/' np_board
-np_killed "the backlog listing dropped (next-priority/FR-016)" ledger-priority.sh 's/then echo backlog; fi/then :; fi/' np_board
-np_killed "entries created for doing ids (next-priority/FR-016)" ledger-priority.sh 's/elif \[ "\$col" = todo \]; then/elif true; then/' np_board
-[ "$x_fail" -eq 0 ] && ok "register --board: registers todo ids, refreshes every listed entry (a todo→doing move included), exit 4 after processing every id, orphans reported and kept, exit 1 on an unlisted column; 4 mutations caught (next-priority/FR-016)"
+mut_run hooks/ledger-priority.sh "exit 0 after a refusal (next-priority/FR-016)" np_killed ledger-priority.sh 's/\[ "\$k" -eq 0 \] || exit 4/:/' np_board
+mut_run hooks/ledger-priority.sh "the orphan scan dropped (next-priority/FR-016)" np_killed ledger-priority.sh 's/o=\$(board_orphans "\$(cut -f2 <<<"\$listing")")/o=""/' np_board
+mut_run hooks/ledger-priority.sh "the backlog listing dropped (next-priority/FR-016)" np_killed ledger-priority.sh 's/then echo backlog; fi/then :; fi/' np_board
+mut_run hooks/ledger-priority.sh "entries created for doing ids (next-priority/FR-016)" np_killed ledger-priority.sh 's/elif \[ "\$col" = todo \]; then/elif true; then/' np_board
+[ "$x_fail" -eq 0 ] && ok "register --board: registers todo ids, refreshes every listed entry (a todo→doing move included), exit 4 after processing every id, orphans reported and kept, exit 1 on an unlisted column (next-priority/FR-016)"
 
 # --- FR-007, FR-010, FR-015: the hand-out order, in-repo and external; deploy unchanged; --all -----------------------------
 # next-priority/FR-007 next-priority/FR-010 next-priority/FR-015
@@ -294,12 +296,12 @@ np_order() {
   local s; s="$(np_dirsha "$np_wd")"; np_run "$np_w" next --stage build --all >/dev/null 2>&1; [ "$s" = "$(np_dirsha "$np_wd")" ] || { bad "next --all is read-only (next-priority/FR-015)"; x_fail=1; }
 }
 np_order
-np_killed "ORDER back to ID_SORT (next-priority/FR-007, SC-001)" ledger.sh 's/ORDER="\$NEXT_ORDER"/ORDER="$ID_SORT"/g' np_order
-np_killed "the plan stage's ORDER back to ID_SORT (review F19) (next-priority/FR-007)" ledger.sh '/^      plan) /s/ORDER="\$NEXT_ORDER"/ORDER="$ID_SORT"/' np_order
-np_killed "the column key dropped (next-priority/FR-007, SC-002)" ledger-priority.sh 's/({"doing": 0, "todo": 1, "backlog": 2}\[.board_pos.column \/\/ ""\] \/\/ 3),//' np_order
-np_killed "deploy reads the next-up list (next-priority/FR-007)" ledger.sh 's/\[ "\$STAGE" = deploy \] || PINJ=/PINJ=/' np_order
-np_killed "--all prints the reversed order (next-priority/FR-015)" ledger.sh "s/|| PICK='.\[\].id'/|| PICK='reverse | .[].id'/" np_order
-[ "$x_fail" -eq 0 ] && ok "next: priority, column rank, index, age, id — plan and build, in-repo and external; deploy unchanged by an invalid list; --all = the order, read-only; 5 mutations caught (next-priority/FR-007, FR-010, FR-015)"
+mut_run hooks/ledger.sh "ORDER back to ID_SORT (next-priority/FR-007, SC-001)" np_killed ledger.sh 's/ORDER="\$NEXT_ORDER"/ORDER="$ID_SORT"/g' np_order
+mut_run hooks/ledger.sh "the plan stage's ORDER back to ID_SORT (review F19) (next-priority/FR-007)" np_killed ledger.sh '/^      plan) /s/ORDER="\$NEXT_ORDER"/ORDER="$ID_SORT"/' np_order
+mut_run hooks/ledger-priority.sh "the column key dropped (next-priority/FR-007, SC-002)" np_killed ledger-priority.sh 's/({"doing": 0, "todo": 1, "backlog": 2}\[.board_pos.column \/\/ ""\] \/\/ 3),//' np_order
+mut_run hooks/ledger.sh "deploy reads the next-up list (next-priority/FR-007)" np_killed ledger.sh 's/\[ "\$STAGE" = deploy \] || PINJ=/PINJ=/' np_order
+mut_run hooks/ledger.sh "--all prints the reversed order (next-priority/FR-015)" np_killed ledger.sh "s/|| PICK='.\[\].id'/|| PICK='reverse | .[].id'/" np_order
+[ "$x_fail" -eq 0 ] && ok "next: priority, column rank, index, age, id — plan and build, in-repo and external; deploy unchanged by an invalid list; --all = the order, read-only (next-priority/FR-007, FR-010, FR-015)"
 
 # --- FR-008, FR-010: the next-up list --------------------------------------------------------------------------------------
 # next-priority/FR-008 next-priority/FR-010
@@ -324,8 +326,8 @@ np_pin() {
   np_run "$np_w" list >/dev/null 2>&1 && np_run "$np_w" next --stage build >/dev/null 2>&1 || { bad "list and next work with a pin present (the list is no entry) (next-priority/FR-008)"; x_fail=1; }
 }
 np_pin
-np_killed "the prune on write dropped (next-priority/FR-010)" ledger-priority.sh 's/j=\$(nextup_prune <<<"\$1")/j="$1"/' np_pin
-[ "$x_fail" -eq 0 ] && ok "prioritize: end or --first, moved never duplicated, each pin logged with the person, a merged id pruned, next honours the list; 1 mutation caught (next-priority/FR-008, FR-010)"
+mut_run hooks/ledger-priority.sh "the prune on write dropped (next-priority/FR-010)" np_killed ledger-priority.sh 's/j=\$(nextup_prune <<<"\$1")/j="$1"/' np_pin
+[ "$x_fail" -eq 0 ] && ok "prioritize: end or --first, moved never duplicated, each pin logged with the person, a merged id pruned, next honours the list (next-priority/FR-008, FR-010)"
 
 # --- FR-011, FR-012: the {name: [repos]} map and the lane filter --------------------------------------------------------------
 # next-priority/FR-011 next-priority/FR-012
@@ -345,14 +347,15 @@ np_map() { # resolve_lane_map's object form, read through lane-lib.sh itself
   grep -qF '9 lanes — at most 8' <<<"$o" || { bad "more than 8 keys refused (next-priority/FR-011) — $o"; x_fail=1; }
   o="$(np_rlm '{"orchestrate": {"lanes": {"build": ["np-b1", "np-b2"]}}}')"; jq -e '.["np-b2"] == "build"' <<<"$o" >/dev/null 2>&1 || { bad "the list form keeps working (next-priority/FR-011)"; x_fail=1; }
 }
-np_mapmut() { # $1 label, $2 sed — lane-lib.sh is sourced directly here, so its mutant is NP_LL
-  sed "$2" "$REPO/hooks/lane-lib.sh" > "$np_t/ll.sh"; cmp -s "$REPO/hooks/lane-lib.sh" "$np_t/ll.sh" && { bad "mutation did not apply: $1"; x_fail=1; return; }
-  local red; red="$(x_fail=0; NP_LL="$np_t/ll.sh" np_map >/dev/null 2>&1; echo "$x_fail")"; [ "$red" = 1 ] || { bad "mutation survived: $1"; x_fail=1; }
+np_mapmut() { # $1 sed — lane-lib.sh is sourced directly here, so its mutant is NP_LL
+  sed "$1" "$REPO/hooks/lane-lib.sh" > "$np_t/ll.sh"; cmp -s "$REPO/hooks/lane-lib.sh" "$np_t/ll.sh" && { bad "mutation did not apply: $1"; return; }
+  local red; red="$(mut_close_here; x_fail=0; NP_LL="$np_t/ll.sh" np_map >/dev/null 2>&1; echo "$x_fail")"; [ "$red" = 1 ] || bad "mutation survived: np_map stayed green on hooks/lane-lib.sh mutated"
 }
+mut_helper np_mapmut
 np_map
-np_mapmut "any value accepted (next-priority/FR-011)" 's/or (.value | type != "array" or length == 0 or (all(nm) | not))//'
-np_mapmut "the key count check dropped (next-priority/FR-011)" 's/if length > 8 then error/if false then error/'
-np_mapmut "the key name check dropped (next-priority/FR-011)" 's/select((.key | nm | not) or /select(/'
+mut_run hooks/lane-lib.sh "any value accepted (next-priority/FR-011)" np_mapmut 's/or (.value | type != "array" or length == 0 or (all(nm) | not))//'
+mut_run hooks/lane-lib.sh "the key count check dropped (next-priority/FR-011)" np_mapmut 's/if length > 8 then error/if false then error/'
+mut_run hooks/lane-lib.sh "the key name check dropped (next-priority/FR-011)" np_mapmut 's/select((.key | nm | not) or /select(/'
 np_lane() { # the external board: np-b1 ← app, np-b2 ← ops; web is in no list
   local o rc
   rm -rf "$np_kd"/*.json "$np_kd/next-up"
@@ -377,11 +380,11 @@ np_lane() { # the external board: np-b1 ← app, np-b2 ← ops; web is in no lis
     || { bad "an in-repo board takes --lane with a repo map and notes the lists have no effect (next-priority/FR-011) — rc $rc $o"; x_fail=1; }
 }
 np_lane
-np_killed "the affinity clause dropped (next-priority/FR-012, SC-003)" ledger-priority.sh 's/if (.lane_affinity \/\/ null) != null then .lane_affinity == \$lane/if false then true/' np_lane
-np_killed "the repo clause dropped (next-priority/FR-012, SC-004)" ledger-priority.sh 's/(\$lrep | index(\[\$r\])) != null or //' np_lane
-np_killed "the lane left out of the external exit-3 messages (next-priority/FR-012)" ledger.sh 's/\[ -z "\${LANE:-}" \] || lane_why >&2/:/g' np_lane
-np_killed "the in-repo repo-list note dropped (next-priority/FR-011)" ledger-priority.sh 's/echo "ledger next: note: repo lists have no effect/: "ledger next: note: repo lists have no effect/' np_lane
-[ "$x_fail" -eq 0 ] && ok "lanes.build {name: [repos]}: validated, named on error; next --lane: owner: wins, then the lane's repos, unmapped repos to all, exit 3 names the lane, the in-repo note; 7 mutations caught (next-priority/FR-011, FR-012)"
+mut_run hooks/ledger-priority.sh "the affinity clause dropped (next-priority/FR-012, SC-003)" np_killed ledger-priority.sh 's/if (.lane_affinity \/\/ null) != null then .lane_affinity == \$lane/if false then true/' np_lane
+mut_run hooks/ledger-priority.sh "the repo clause dropped (next-priority/FR-012, SC-004)" np_killed ledger-priority.sh 's/(\$lrep | index(\[\$r\])) != null or //' np_lane
+mut_run hooks/ledger.sh "the lane left out of the external exit-3 messages (next-priority/FR-012)" np_killed ledger.sh 's/\[ -z "\${LANE:-}" \] || lane_why >&2/:/g' np_lane
+mut_run hooks/ledger-priority.sh "the in-repo repo-list note dropped (next-priority/FR-011)" np_killed ledger-priority.sh 's/echo "ledger next: note: repo lists have no effect/: "ledger next: note: repo lists have no effect/' np_lane
+[ "$x_fail" -eq 0 ] && ok "lanes.build {name: [repos]}: validated, named on error; next --lane: owner: wins, then the lane's repos, unmapped repos to all, exit 3 names the lane, the in-repo note (next-priority/FR-011, FR-012)"
 
 # --- FR-016: the command text ----------------------------------------------------------------------------------------------
 # next-priority/FR-016

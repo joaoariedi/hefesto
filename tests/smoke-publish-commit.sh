@@ -2,13 +2,13 @@
 # shellcheck disable=SC2016  # jq programs and sed expressions are single-quoted on purpose
 #
 # publish-commit smoke checks, part 16: on an external board, `ledger.sh publish` with orchestrate.publish_commit
-# commits the marked column — one path-limited commit on the board repo's branch, never pushed — behind the guards
-# that keep it from sweeping a person's edit, committing into a sequencer state, writing outside the board repo or
+# commits the marked column — one path-limited commit on the board repo’s branch, never pushed — behind the guards
+# that keep it from sweeping a person’s edit, committing into a sequencer state, writing outside the board repo or
 # losing a failed commit (HEF-16; publish-commit FR-001..FR-009, SC-001..SC-005).
 #
 # SOURCED by tests/smoke.sh, never run on its own. Self-contained: every case builds a FRESH board repo (tasks/ with
 # a bare origin) and code repo (a pointer to the board), so a case — and each mutant re-running it — starts from the
-# same state. Assertions sit on git state (HEAD, `git log`, the column's sha256) and the ledger JSON, never on model
+# same state. Assertions sit on git state (HEAD, `git log`, the column’s sha256) and the ledger JSON, never on model
 # output (constitution 3). Every guard has a mutant: a temp folder of links to every hook with the one mutated file
 # copied in (PC_SRC), the case re-run against it, which must go red; each keeps the "did not apply" cmp guard.
 
@@ -28,7 +28,7 @@ pcset() { local f="$PL/$1.json"; jq "$2" "$f" > "$f.t" && mv "$f.t" "$f"; }
 pcj() { jq -e "$2" "$PL/$1.json" >/dev/null 2>&1; }
 pch() { git -C "$PK" rev-parse HEAD; }
 pcsum() { sha256sum < "$1" | cut -c1-64; }
-pcgp() { git -C "$PK" rev-parse --path-format=absolute --git-path "$1"; }   # a path inside the board repo's git dir
+pcgp() { git -C "$PK" rev-parse --path-format=absolute --git-path "$1"; }   # a path inside the board repo’s git dir
 
 # A fresh external board: PK (board repo, branch main, a bare origin), PO (code repo), PL (the central ledger).
 # PC-1 is in TODO at phase implement (marker 🔨) and never published, so a publish has a state change to write.
@@ -114,11 +114,11 @@ pc_r_outside() { # publish-commit/FR-004: a column symlinked to a file outside t
   pc_fixture || return; mv "$PK/tasks/TODO.md" "$PB/outside.md"; ln -s "$PB/outside.md" "$PK/tasks/TODO.md"
   pc_refuse outside "$PB/outside.md is outside the board repo $PK" "$PB/outside.md"
 }
-# A held lock makes publish wait ~5 s (claim_lock's 50 × 0.1 s), then refuse — by design, not a slow test.
+# A held lock makes publish wait ~5 s (claim_lock’s 50 × 0.1 s), then refuse — by design, not a slow test.
 pc_r_lock() { pc_fixture || return; mkdir -p "$PL/.publish.lock"; pc_refuse lock 'is held — another publish is running'; rmdir "$PL/.publish.lock"; }   # publish-commit/FR-006
 
 # --mark reports another path than --locate: a stub status-board.sh that DELEGATES to the real one (so --locate and
-# the mark really run), then rewrites --mark's path: line. Nothing is touched: the located file KEEPS the mark.
+# the mark really run), then rewrites --mark’s path: line. Nothing is touched: the located file KEEPS the mark.
 pc_mismatch() { # publish-commit/FR-004
   local d f s h o rc
   pc_fixture || return; d="$(mktemp -d "$pc_t/mm.XXXXXX")"
@@ -168,7 +168,7 @@ pc_other_staged() { # publish-commit/FR-005: the pathspec commit leaves another 
   { [ "$(git -C "$PK" rev-list --count "$h..HEAD")" = 1 ] && [ "$(git -C "$PK" log -1 --name-only --format=)" = tasks/TODO.md ] && [ "$(git -C "$PK" diff --cached --name-only)" = other.txt ]; } \
     || { bad "with another file staged the commit must name only tasks/TODO.md and leave other.txt staged: $(git -C "$PK" log -1 --name-only --format= | tr '\n' ' ')"; x_fail=1; }
 }
-pc_hook() { # publish-commit/FR-005: hef_git_neutral keeps the board repo's hooks off (spec D5)
+pc_hook() { # publish-commit/FR-005: hef_git_neutral keeps the board repo’s hooks off (spec D5)
   local h; pc_fixture || return; printf '#!/bin/sh\nexit 1\n' > "$PK/.git/hooks/pre-commit"; chmod +x "$PK/.git/hooks/pre-commit"; h=$(pch)
   pcl publish PC-1 >/dev/null 2>&1 && [ "$(git -C "$PK" rev-list --count "$h..HEAD")" = 1 ] || { bad "a failing pre-commit hook must not run (the publish commits): $(pcl publish PC-1 2>&1)"; x_fail=1; }
 }
@@ -180,7 +180,7 @@ pc_done() { # publish-commit/FR-001
   { [ "$o" = "PD-1 published 🔨 (not marked — the item is in DONE)" ] && [ "$(pch)" = "$h" ] && [ "$(pcsum "$PK/tasks/DONE.md")" = "$s" ] && pcj PD-1 '.published.state == "🔨"'; } \
     || { bad "a DONE item with publish_commit on: no commit, published recorded as today: $o"; x_fail=1; }
 }
-pc_off() { # publish-commit/FR-001: absent, false, the STRING "true" → today's behaviour exactly
+pc_off() { # publish-commit/FR-001: absent, false, the STRING "true" → exactly the behaviour of today
   local c h o
   for c in 'del(.orchestrate.publish_commit)' '.orchestrate.publish_commit = false' '.orchestrate.publish_commit = "true"'; do
     pc_fixture "$c" || return; h=$(pch); o=$(pcl publish PC-1 2>&1)
@@ -231,24 +231,25 @@ pc_mut() { # $1 label, $2 file under hooks/, $3 sed program, $4 the case that mu
   local d f red; d="$(mktemp -d "$pc_t/mut.XXXXXX")"
   for f in "$REPO"/hooks/*.sh; do ln -s "$f" "$d/${f##*/}"; done
   rm "$d/$2"; sed "$3" "$REPO/hooks/$2" > "$d/$2"
-  if cmp -s "$REPO/hooks/$2" "$d/$2"; then bad "publish-commit mutant did not apply: $1"; x_fail=1; return; fi
-  red="$(x_fail=0; PC_SRC="$d" "$4" >/dev/null 2>&1; echo "$x_fail")"
-  [ "$red" = 1 ] || { bad "publish-commit mutation survived: $1"; x_fail=1; }
+  if cmp -s "$REPO/hooks/$2" "$d/$2"; then mut_not_applied "the sed matched nothing: $1"; return; fi
+  # the bad() calls of the case turn it red in a subshell with the block closed there (MUT_OPEN/TIERS_D empty), so they
+  # land neither in the verdict file of the block nor in the failures of the fixture (suite-tiers D13)
+  red="$(mut_close_here; x_fail=0; PC_SRC="$d" "$4" >/dev/null 2>&1; echo "$x_fail")"
+  [ "$red" = 1 ] || bad "publish-commit mutation survived: $1"
 }
-x_fail=0
-pc_mut 'M1 outside-repo case' ledger-publish.sh '/^  case "\$3\/" in "\$2"\/\*) ;;/d' pc_r_outside
-pc_mut 'M2 ls-files tracked check' ledger-publish.sh '/ls-files --error-unmatch/d' pc_r_untracked
-pc_mut 'M3 sequencer loop' ledger-publish.sh 's/^  for s in MERGE_HEAD:merge .*; do$/  for s in; do/' pc_r_merge
-pc_mut 'M4 detached HEAD' ledger-publish.sh '/symbolic-ref -q --short HEAD >\/dev\/null || die/d' pc_r_detached
-pc_mut 'M5 dirty check' ledger-publish.sh '/has uncommitted changes/d' pc_r_unstaged
-pc_mut 'M6 the -- path pathspec' ledger-publish.sh 's/ -- "\$4" 2>&1); then/ 2>\&1); then/' pc_other_staged
-pc_mut 'M7 record before the commit' ledger.sh $'/CM=$(publish_after_mark/{\nh\nd\n}\n/\\.published = {state: /G' pc_fail
-pc_mut 'M8 rollback' ledger-publish.sh 's/^    git -C "\$3" checkout -q HEAD -- "\$4" 2>\/dev\/null || die/    true || die/' pc_fail
-pc_mut 'M9 re-hash before the commit' ledger.sh $'/CM=$(publish_after_mark/{\nh\nd\n}\n/"$0" record "$ID" --body-file "$T"/G' pc_fail
-pc_mut 'M10 the string "true" as on' ledger-publish.sh 's/\.orchestrate\.publish_commit == true/.orchestrate.publish_commit \/\/ false/' pc_off
-pc_mut 'M11 the lock' ledger-publish.sh 's/^  publish_lock "\$4"$/  :/' pc_r_lock
-pc_mut 'M12 check-attr filter' ledger-publish.sh 's/case "\$s" in unspecified|unset) ;; \*) die/case "$s" in *) ;; x) die/' pc_r_filter
-pc_mut 'M13 nothing-to-commit skip' ledger-publish.sh '/diff --quiet --no-ext-diff --no-textconv HEAD -- "\$4" && { echo nothing/d' pc_success
-pc_mut 'M14 roll back the located path on a mismatch' ledger-publish.sh 's/^  \[ "\$p" = "\$la" \] || die/  [ "$p" = "$la" ] || git -C "$3" checkout -q HEAD -- "$la"; [ "$p" = "$la" ] || die/' pc_mismatch
-[ "$x_fail" -eq 0 ] && ok "publish-commit mutations M1–M14: outside-repo, tracked, sequencer, detached, dirty, pathspec, record order, rollback, re-hash order, string true, lock, filter, nothing-to-commit, mismatch rollback — all caught (SC-005)"
+mut_helper pc_mut
+mut_run hooks/ledger-publish.sh "M1 outside-repo case" pc_mut 'M1 outside-repo case' ledger-publish.sh '/^  case "\$3\/" in "\$2"\/\*) ;;/d' pc_r_outside
+mut_run hooks/ledger-publish.sh "M2 ls-files tracked check" pc_mut 'M2 ls-files tracked check' ledger-publish.sh '/ls-files --error-unmatch/d' pc_r_untracked
+mut_run hooks/ledger-publish.sh "M3 sequencer loop" pc_mut 'M3 sequencer loop' ledger-publish.sh 's/^  for s in MERGE_HEAD:merge .*; do$/  for s in; do/' pc_r_merge
+mut_run hooks/ledger-publish.sh "M4 detached HEAD" pc_mut 'M4 detached HEAD' ledger-publish.sh '/symbolic-ref -q --short HEAD >\/dev\/null || die/d' pc_r_detached
+mut_run hooks/ledger-publish.sh "M5 dirty check" pc_mut 'M5 dirty check' ledger-publish.sh '/has uncommitted changes/d' pc_r_unstaged
+mut_run hooks/ledger-publish.sh "M6 the -- path pathspec" pc_mut 'M6 the -- path pathspec' ledger-publish.sh 's/ -- "\$4" 2>&1); then/ 2>\&1); then/' pc_other_staged
+mut_run hooks/ledger.sh "M7 record before the commit" pc_mut 'M7 record before the commit' ledger.sh $'/CM=$(publish_after_mark/{\nh\nd\n}\n/\\.published = {state: /G' pc_fail
+mut_run hooks/ledger-publish.sh "M8 rollback" pc_mut 'M8 rollback' ledger-publish.sh 's/^    git -C "\$3" checkout -q HEAD -- "\$4" 2>\/dev\/null || die/    true || die/' pc_fail
+mut_run hooks/ledger.sh "M9 re-hash before the commit" pc_mut 'M9 re-hash before the commit' ledger.sh $'/CM=$(publish_after_mark/{\nh\nd\n}\n/"$0" record "$ID" --body-file "$T"/G' pc_fail
+mut_run hooks/ledger-publish.sh "M10 the string true as on" pc_mut 'M10 the string "true" as on' ledger-publish.sh 's/\.orchestrate\.publish_commit == true/.orchestrate.publish_commit \/\/ false/' pc_off
+mut_run hooks/ledger-publish.sh "M11 the lock" pc_mut 'M11 the lock' ledger-publish.sh 's/^  publish_lock "\$4"$/  :/' pc_r_lock
+mut_run hooks/ledger-publish.sh "M12 check-attr filter" pc_mut 'M12 check-attr filter' ledger-publish.sh 's/case "\$s" in unspecified|unset) ;; \*) die/case "$s" in *) ;; x) die/' pc_r_filter
+mut_run hooks/ledger-publish.sh "M13 nothing-to-commit skip" pc_mut 'M13 nothing-to-commit skip' ledger-publish.sh '/diff --quiet --no-ext-diff --no-textconv HEAD -- "\$4" && { echo nothing/d' pc_success
+mut_run hooks/ledger-publish.sh "M14 roll back the located path on a mismatch" pc_mut 'M14 roll back the located path on a mismatch' ledger-publish.sh 's/^  \[ "\$p" = "\$la" \] || die/  [ "$p" = "$la" ] || git -C "$3" checkout -q HEAD -- "$la"; [ "$p" = "$la" ] || die/' pc_mismatch
 rm -rf -- "${pc_t:?}"

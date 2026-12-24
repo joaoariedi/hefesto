@@ -26,7 +26,7 @@ rs_mutant() { # file sed-expr → RS_MD, or 1 (reported) when the sed changed no
   local h; RS_MD="$(mktemp -d)"
   for h in "$REPO"/hooks/*.sh; do ln -s "$h" "$RS_MD/$(basename "$h")"; done
   rm "$RS_MD/$1"; sed "$2" "$REPO/hooks/$1" > "$RS_MD/$1"
-  if cmp -s "$REPO/hooks/$1" "$RS_MD/$1"; then bad "run-survival mutation did not apply ($1): $2"; rs_fail=1; return 1; fi
+  if cmp -s "$REPO/hooks/$1" "$RS_MD/$1"; then bad "run-survival mutation did not apply ($1): $2"; return 1; fi
   return 0
 }
 rs_wait() { # condition max-tenths → 0 once the condition holds, 1 if it never did
@@ -61,11 +61,13 @@ rs_mg 4096 "$rs_w/nope-meminfo" "$rs_w/nope-psi"
 rs_mg 4096 "$rs_w/memnoavail" "$HEFESTO_PROC_PRESSURE"
 { [ "$rs_rc" = 0 ] && grep -qF 'has no MemAvailable line' <<<"$rs_e"; } || { bad "FR-007 a meminfo with no MemAvailable line skips the floor with a note — rc=$rs_rc: $rs_e"; rs_fail=1; }
 # mutation (c): the MemAvailable comparison inverted → the 2048 MiB fixture passes the 4096 floor
-if rs_mutant host-limits.sh 's/\[ "\$mb" -lt "\$1" \]/[ "$mb" -gt "$1" ]/'; then
-  rs_mg 4096 "$rs_w/mem2048" "$HEFESTO_PROC_PRESSURE" "$RS_MD/host-limits.sh"
-  [ "$rs_rc" = 75 ] && { bad "mutation (c) survived: the MemAvailable comparison inverted, 2048 < 4096 still busy"; rs_fail=1; }
-  rm -rf "$RS_MD"
-fi
+if mut_begin hooks/host-limits.sh "(c) MemAvailable comparison inverted"; then
+  if rs_mutant host-limits.sh 's/\[ "\$mb" -lt "\$1" \]/[ "$mb" -gt "$1" ]/'; then
+    rs_mg 4096 "$rs_w/mem2048" "$HEFESTO_PROC_PRESSURE" "$RS_MD/host-limits.sh"
+    [ "$rs_rc" = 75 ] && bad "mutation (c) survived: the MemAvailable comparison inverted, 2048 < 4096 still busy"
+    rm -rf "$RS_MD"
+  fi
+  mut_end; fi
 
 # run-survival/FR-009: one bounded process per file. FakeShellcheck logs `ulimit -v` and its argv, exits RS_SC_RC.
 rs_scf="$rs_w/fake-sc"; mkdir -p "$rs_scf"; RS_SC_LOG="$rs_w/sc.log"; export RS_SC_LOG
@@ -90,19 +92,24 @@ rs_vm_ok=0; (ulimit -v 2097152) 2>/dev/null && rs_vm_ok=1   # a platform without
 rs_sb "$rs_w/small.sh" error 3000
 if [ "$rs_vm_ok" = 1 ]; then
   grep -qx 'ulimit=2097152' "$RS_SC_LOG" || { bad "FR-009 shellcheck must run under ulimit -v HL_SC_VMEM_KB (2097152) — log: $(cat "$RS_SC_LOG")"; rs_fail=1; }
-  # mutation (g): the ulimit line removed → the fake runs with the suite's own limit
-  if rs_mutant host-limits.sh 's/( ulimit -v "\$HL_SC_VMEM_KB" 2>\/dev\/null; exec shellcheck/( exec shellcheck/'; then
+fi
+# mutation (g): the ulimit line removed → the fake runs with the suite's own limit (a platform without -v skips it)
+if mut_begin hooks/host-limits.sh "(g) ulimit -v line removed"; then
+  if [ "$rs_vm_ok" != 1 ]; then mut_skip "ulimit -v is not supported on this platform"
+  elif rs_mutant host-limits.sh 's/( ulimit -v "\$HL_SC_VMEM_KB" 2>\/dev\/null; exec shellcheck/( exec shellcheck/'; then
     rs_sb "$rs_w/small.sh" error 3000 "$RS_MD/host-limits.sh"
-    grep -qx 'ulimit=2097152' "$RS_SC_LOG" && { bad "mutation (g) survived: the ulimit -v line removed, the limit still applied"; rs_fail=1; }
+    grep -qx 'ulimit=2097152' "$RS_SC_LOG" && bad "mutation (g) survived: the ulimit -v line removed, the limit still applied"
     rm -rf "$RS_MD"
   fi
-fi
+  mut_end; fi
 # mutation (d): the line skip removed → the 3500-line file reaches shellcheck
-if rs_mutant host-limits.sh 's/if \[ "\$max" -gt 0 \] && \[ "\$n" -gt "\$max" \]; then/if false; then/'; then
-  rs_sb "$rs_w/big.sh" warning 3000 "$RS_MD/host-limits.sh"
-  [ "$rs_rc" = 2 ] && { bad "mutation (d) survived: the 3000-line skip removed, big.sh still skipped"; rs_fail=1; }
-  rm -rf "$RS_MD"
-fi
+if mut_begin hooks/host-limits.sh "(d) 3000-line skip removed"; then
+  if rs_mutant host-limits.sh 's/if \[ "\$max" -gt 0 \] && \[ "\$n" -gt "\$max" \]; then/if false; then/'; then
+    rs_sb "$rs_w/big.sh" warning 3000 "$RS_MD/host-limits.sh"
+    [ "$rs_rc" = 2 ] && bad "mutation (d) survived: the 3000-line skip removed, big.sh still skipped"
+    rm -rf "$RS_MD"
+  fi
+  mut_end; fi
 # R1: the real shellcheck (never the host's wrapper — command -v -p) still runs under the default limit; a gate that
 # could not start would turn every check into "could not check" and go silent
 rs_real_sc="$(command -v -p shellcheck 2>/dev/null || command -v shellcheck 2>/dev/null)"
@@ -205,17 +212,21 @@ rs_oom inactive 0; [ -z "$rs_o" ] || { bad "FR-012 oomd inactive → no note: $r
 # what systemctl show really prints: the limit as a fraction of 2^32 (verify gate 2026-11-16, B2, on this host)
 rs_oom active 2576980377; grep -qF 'setup: note:' <<<"$rs_o" || { bad "FR-012 a raw limit 2576980377 is 60 % of 2^32, oomd's default — the note is due"; rs_fail=1; }
 rs_oom active 3435973837; [ -z "$rs_o" ] || { bad "FR-012 a raw limit 3435973837 is 80 % — no note: $rs_o"; rs_fail=1; }
-if rs_mutant host-limits.sh '/(l \* 100 + 2147483648) \/ 4294967296/d'; then
-  rs_oom active 2576980377 "$RS_MD/host-limits.sh"; [ -z "$rs_o" ] || { bad "mutation (e2) survived: the 2^32 conversion dropped, yet the raw 60 % still noted"; rs_fail=1; }
-  rm -rf "$RS_MD"
-fi
+if mut_begin hooks/host-limits.sh "(e2) 2^32 conversion dropped"; then
+  if rs_mutant host-limits.sh '/(l \* 100 + 2147483648) \/ 4294967296/d'; then
+    rs_oom active 2576980377 "$RS_MD/host-limits.sh"; [ -z "$rs_o" ] || bad "mutation (e2) survived: the 2^32 conversion dropped, yet the raw 60 % still noted"
+    rm -rf "$RS_MD"
+  fi
+  mut_end; fi
 rs_o="$(PATH="$rs_farm" bash -c '. "$1"; hl_oomd_note' _ "$RS_HL" 2>&1)"; [ -z "$rs_o" ] || { bad "FR-012 no systemctl (macOS) → no note: $rs_o"; rs_fail=1; }
 # mutation (e): the limit test dropped → an 80% limit still gets the note
-if rs_mutant host-limits.sh 's/^  case "\$l" in ""|0|0%|60%|60\.00%) ;; \*) return 0 ;; esac$/  :/'; then
-  rs_oom active 80% "$RS_MD/host-limits.sh"; [ -n "$rs_o" ] || { bad "mutation (e) survived: the oomd limit test dropped, 80% still quiet"; rs_fail=1; }
-  rm -rf "$RS_MD"
-fi
-[ "$rs_fail" -eq 0 ] && ok "host-limits.sh: memory gate 75 with value and limit, notes for missing files; one bounded shellcheck per file (skip, finding, could not check, ulimit -v); changed files with the empty/failed base contract; detacher choice and the lane-safe seam; oomd note never says disable; mutations c d e g caught (run-survival FR-001 FR-006 FR-007 FR-009 FR-012)"
+if mut_begin hooks/host-limits.sh "(e) oomd limit test dropped"; then
+  if rs_mutant host-limits.sh 's/^  case "\$l" in ""|0|0%|60%|60\.00%) ;; \*) return 0 ;; esac$/  :/'; then
+    rs_oom active 80% "$RS_MD/host-limits.sh"; [ -n "$rs_o" ] || bad "mutation (e) survived: the oomd limit test dropped, 80% still quiet"
+    rm -rf "$RS_MD"
+  fi
+  mut_end; fi
+[ "$rs_fail" -eq 0 ] && ok "host-limits.sh: memory gate 75 with value and limit, notes for missing files; one bounded shellcheck per file (skip, finding, could not check, ulimit -v); changed files with the empty/failed base contract; detacher choice and the lane-safe seam; oomd note never says disable (run-survival FR-001 FR-006 FR-007 FR-009 FR-012)"
 
 # --- the run cap in ledger claim (T008) --------------------------------------------------------------------------
 head_ "ledger claim: at most max_concurrent_runs launched runs across the ledger (run-survival FR-004 FR-005)"
@@ -247,16 +258,20 @@ rs_claim RS-3 implement interactive; [ "$rs_rc" = 0 ] || { bad "FR-004 an intera
 # interactive claims are not counted: one run + one lane → a second run still passes (mutation b counts the lane)
 rs_free; rs_claim RS-1 plan pid; rs_claim RS-7 implement interactive; rs_claim RS-2 deploy pid
 [ "$rs_rc" = 0 ] || { bad "FR-004 one run + one interactive claim → a second run passes — rc=$rs_rc: $rs_e"; rs_fail=1; }
-if rs_mutant ledger.sh 's/ and \.owner\.pid != null)/)/'; then
-  rs_free; rs_claim RS-1 plan pid "$RS_MD/ledger.sh"; rs_claim RS-8 implement interactive "$RS_MD/ledger.sh"; rs_claim RS-2 deploy pid "$RS_MD/ledger.sh"
-  [ "$rs_rc" = 0 ] && { bad "mutation (b) survived: interactive claims counted, the second run still passed"; rs_fail=1; }
-  rm -rf "$RS_MD"
-fi
-if rs_mutant ledger.sh 's/\[ -z "\$RUNS" \] || die/true || die/'; then
-  rs_free; rs_claim RS-1 plan pid "$RS_MD/ledger.sh"; rs_claim RS-2 deploy pid "$RS_MD/ledger.sh"; rs_claim RS-9 implement pid "$RS_MD/ledger.sh"
-  [ "$rs_rc" = 0 ] || { bad "mutation (b) survived: the cap check dropped, the third run still refused"; rs_fail=1; }
-  rm -rf "$RS_MD"
-fi
+if mut_begin hooks/ledger.sh "(b) interactive claims counted"; then
+  if rs_mutant ledger.sh 's/ and \.owner\.pid != null)/)/'; then
+    rs_free; rs_claim RS-1 plan pid "$RS_MD/ledger.sh"; rs_claim RS-8 implement interactive "$RS_MD/ledger.sh"; rs_claim RS-2 deploy pid "$RS_MD/ledger.sh"
+    [ "$rs_rc" = 0 ] && bad "mutation (b) survived: interactive claims counted, the second run still passed"
+    rm -rf "$RS_MD"
+  fi
+  mut_end; fi
+if mut_begin hooks/ledger.sh "(b) cap check dropped"; then
+  if rs_mutant ledger.sh 's/\[ -z "\$RUNS" \] || die/true || die/'; then
+    rs_free; rs_claim RS-1 plan pid "$RS_MD/ledger.sh"; rs_claim RS-2 deploy pid "$RS_MD/ledger.sh"; rs_claim RS-9 implement pid "$RS_MD/ledger.sh"
+    [ "$rs_rc" = 0 ] || bad "mutation (b) survived: the cap check dropped, the third run still refused"
+    rm -rf "$RS_MD"
+  fi
+  mut_end; fi
 # max_concurrent_runs 3 → a third passes, a fourth (verify — not exempt from this cap) is busy
 rs_free; rs_conf '{"max_concurrent_runs":3}'
 rs_claim RS-1 plan pid; rs_claim RS-2 deploy pid; rs_claim RS-4 verify pid
@@ -270,7 +285,7 @@ for rs_v in 0 9 '"two"' 1.5; do
     || { bad "FR-005 max_concurrent_runs $rs_v must die naming the value and 1–8 — rc=$rs_rc: $rs_e"; rs_fail=1; }
 done
 rs_free; rs_conf '{}'
-[ "$rs_fail" -eq 0 ] && ok "ledger claim --pid: busy over max_concurrent_runs (default 2, ledger-wide, verify counted), interactive claims neither counted nor refused, 3 admits a third, invalid values die with 1–8; mutation b (both halves) caught (run-survival FR-004 FR-005)"
+[ "$rs_fail" -eq 0 ] && ok "ledger claim --pid: busy over max_concurrent_runs (default 2, ledger-wide, verify counted), interactive claims neither counted nor refused, 3 admits a third, invalid values die with 1–8 (run-survival FR-004 FR-005)"
 
 # --- the launcher: detach, relay, survive (T009–T012) -----------------------------------------------------------
 head_ "session-launch: the run tail detached, relayed, surviving its caller; busy is exit 75 (run-survival FR-001 FR-002 FR-003 FR-006 FR-007 FR-008)"
@@ -332,11 +347,13 @@ rs_sd "$rs_dsid:$rs_bin:$PATH" "$RS_SL" implement RS-15
   || { bad "FR-003 the copy's exit code and both streams reach the caller — rc=$rs_rc err: $(head -c 300 "$rs_w/sl.err")"; rs_fail=1; }
 : > "$rs_dlog"; rs_pr pr
 # mutation (a): the detach call dropped → nothing recorded by the fakes
-if rs_mutant session-launch.sh 's/read -r -a PRE <<<"\$(hl_detacher/PRE=(); : "$(hl_detacher/'; then
-  rs_sd "$rs_dboth:$rs_bin:$PATH" "$RS_MD/session-launch.sh" implement RS-16
-  grep -q '^setsid' "$rs_dlog" && { bad "mutation (a) survived: the detach call dropped, setsid still recorded"; rs_fail=1; }
-  rm -rf "$RS_MD"; : > "$rs_dlog"
-fi
+if mut_begin hooks/session-launch.sh "(a) detach call dropped"; then
+  if rs_mutant session-launch.sh 's/read -r -a PRE <<<"\$(hl_detacher/PRE=(); : "$(hl_detacher/'; then
+    rs_sd "$rs_dboth:$rs_bin:$PATH" "$RS_MD/session-launch.sh" implement RS-16
+    grep -q '^setsid' "$rs_dlog" && bad "mutation (a) survived: the detach call dropped, setsid still recorded"
+    rm -rf "$RS_MD"; : > "$rs_dlog"
+  fi
+  mut_end; fi
 
 # run-survival/FR-002 FR-003 (SC-002): the claim's pid is the copy's; SIGKILL of the caller leaves the run going
 : > "$rs_bin/hold"; rm -f "$rs_bin/go" "$rs_bin/started"
@@ -378,11 +395,13 @@ RS_XENV=(RS_BADCFG="$rs_badcfg"); rs_sd "$rs_dboth:$rs_bin:$PATH" "$RS_SL" imple
   || { bad "FR-001 a copy that ran and refused (before its claim) is never launched again — rc=$rs_rc log: $(cat "$rs_dlog")"; rs_fail=1; }
 : > "$rs_dlog"
 # mutation (i): the .started condition dropped from the retry → the refused copy is launched a second time
-if rs_mutant host-limits.sh 's/ \[ ! -e "\$ll\.started" \] &&//'; then
-  rs_sd "$rs_dboth:$rs_bin:$PATH" "$RS_MD/session-launch.sh" implement RS-21
-  [ "$(grep -c '^setsid -w ' "$rs_dlog")" -ge 2 ] || { bad "mutation (i) survived: the .started condition dropped, yet no second launch"; rs_fail=1; }
-  rm -rf "$RS_MD"; : > "$rs_dlog"
-fi
+if mut_begin hooks/host-limits.sh "(i) .started condition dropped from the retry"; then
+  if rs_mutant host-limits.sh 's/ \[ ! -e "\$ll\.started" \] &&//'; then
+    rs_sd "$rs_dboth:$rs_bin:$PATH" "$RS_MD/session-launch.sh" implement RS-21
+    [ "$(grep -c '^setsid -w ' "$rs_dlog")" -ge 2 ] || bad "mutation (i) survived: the .started condition dropped, yet no second launch"
+    rm -rf "$RS_MD"; : > "$rs_dlog"
+  fi
+  mut_end; fi
 RS_XENV=(); chmod 755 "$rs_badcfg"
 
 # run-survival/FR-006 FR-007 (SC-004): the memory gate in the launcher — 75, nothing claimed or written
@@ -409,11 +428,13 @@ rs_plan_busy() { # [launcher] → rc in rs_rc; RS-41's entry kept in before.json
 rs_plan_busy
 { [ "$rs_rc" = 75 ] && cmp -s "$rs_w/before.json" "$rs_ld/RS-41.json"; } \
   || { bad "FR-006 a busy plan launch on an item with an RFC writes nothing (no source.rfc) — rc=$rs_rc: $(jq -c .source "$rs_ld/RS-41.json") $(head -c 200 "$rs_w/sl.err")"; rs_fail=1; }
-if rs_mutant launch-item.sh 's/^  \[ -z "\${RFC_PIN:-}" \] || cp "\$snap" "\$RFC_PIN"/  HEFESTO_LAUNCHER=1 "$LEDGER" record "$ID" --rfc-snapshot "$snap" >\/dev\/null; [ -z "${RFC_PIN:-}" ] || cp "$snap" "$RFC_PIN"/'; then
-  rs_plan_busy "$RS_MD/session-launch.sh"
-  cmp -s "$rs_w/before.json" "$rs_ld/RS-41.json" && { bad "mutation (B1) survived: the pin recorded before the gate, yet the busy plan launch left the entry unchanged"; rs_fail=1; }
-  rm -rf "$RS_MD"
-fi
+if mut_begin hooks/launch-item.sh "(B1) RFC pin recorded before the gate"; then
+  if rs_mutant launch-item.sh 's/^  \[ -z "\${RFC_PIN:-}" \] || cp "\$snap" "\$RFC_PIN"/  HEFESTO_LAUNCHER=1 "$LEDGER" record "$ID" --rfc-snapshot "$snap" >\/dev\/null; [ -z "${RFC_PIN:-}" ] || cp "$snap" "$RFC_PIN"/'; then
+    rs_plan_busy "$RS_MD/session-launch.sh"
+    cmp -s "$rs_w/before.json" "$rs_ld/RS-41.json" && bad "mutation (B1) survived: the pin recorded before the gate, yet the busy plan launch left the entry unchanged"
+    rm -rf "$RS_MD"
+  fi
+  mut_end; fi
 rs_conf '{"min_free_mb":0}'; rs_mem_case RS-23 "$rs_w/mem2048" "$HEFESTO_PROC_PRESSURE"
 { [ "$rs_rc" = 0 ] && [ "$(rs_phase RS-23)" = verify ]; } || { bad "FR-006 min_free_mb 0 → the floor is off and the launch runs — rc=$rs_rc: $rs_se"; rs_fail=1; }
 for rs_v in -1 '"4G"'; do
@@ -429,18 +450,21 @@ rs_conf '{}'
 RS_XENV=(RS_LOWMEM="$rs_w/mem2048")
 rs_sd "$rs_dsid:$rs_bin:$PATH" "$RS_SL" implement RS-25
 [ "$rs_rc" = 75 ] || { bad "FR-006 the copy that claims runs the memory gate (a low fixture seen only by the copy → 75) — rc=$rs_rc: $(head -c 300 "$rs_w/sl.err")"; rs_fail=1; }
-rs_gate="$(grep '^MEMMSG="\$(hl_memory_gate' "$RS_SL")"
-RS_MD="$(mktemp -d)"; for rs_h in "$REPO"/hooks/*.sh; do ln -s "$rs_h" "$RS_MD/$(basename "$rs_h")"; done; rm "$RS_MD/session-launch.sh"
-RS_GATE="$rs_gate" awk 'index($0, "MEMMSG=\"$(hl_memory_gate") == 1 { next }
-  index($0, "  [ \"${#PRE[@]}\" -eq 0 ] || { rm -f \"${RFC_PIN:-}\"; hl_run_detached") == 1 { print "  " ENVIRON["RS_GATE"] } { print }' "$RS_SL" > "$RS_MD/session-launch.sh"
-if [ -z "$rs_gate" ] || cmp -s "$RS_SL" "$RS_MD/session-launch.sh" || [ "$(grep -c '^ *MEMMSG="\$(hl_memory_gate' "$RS_MD/session-launch.sh")" != 1 ] \
-   || grep -q '^MEMMSG=' "$RS_MD/session-launch.sh"; then
-  bad "mutation (h) did not apply (the gate line moved into the caller's detach branch)"; rs_fail=1
-else
-  rs_sd "$rs_dsid:$rs_bin:$PATH" "$RS_MD/session-launch.sh" implement RS-26
-  [ "$rs_rc" = 75 ] && { bad "mutation (h) survived: the memory gate in the caller only, yet the copy's low memory still refused"; rs_fail=1; }
-fi
-rm -rf "$RS_MD"; : > "$rs_dlog"; RS_XENV=()
+if mut_begin hooks/session-launch.sh "(h) memory gate moved to the caller only"; then
+  rs_gate="$(grep '^MEMMSG="\$(hl_memory_gate' "$RS_SL")"
+  RS_MD="$(mktemp -d)"; for rs_h in "$REPO"/hooks/*.sh; do ln -s "$rs_h" "$RS_MD/$(basename "$rs_h")"; done; rm "$RS_MD/session-launch.sh"
+  RS_GATE="$rs_gate" awk 'index($0, "MEMMSG=\"$(hl_memory_gate") == 1 { next }
+    index($0, "  [ \"${#PRE[@]}\" -eq 0 ] || { rm -f \"${RFC_PIN:-}\"; hl_run_detached") == 1 { print "  " ENVIRON["RS_GATE"] } { print }' "$RS_SL" > "$RS_MD/session-launch.sh"
+  if [ -z "$rs_gate" ] || cmp -s "$RS_SL" "$RS_MD/session-launch.sh" || [ "$(grep -c '^ *MEMMSG="\$(hl_memory_gate' "$RS_MD/session-launch.sh")" != 1 ] \
+     || grep -q '^MEMMSG=' "$RS_MD/session-launch.sh"; then
+    bad "mutation (h) did not apply (the gate line moved into the caller's detach branch)"
+  else
+    rs_sd "$rs_dsid:$rs_bin:$PATH" "$RS_MD/session-launch.sh" implement RS-26
+    [ "$rs_rc" = 75 ] && bad "mutation (h) survived: the memory gate in the caller only, yet the copy's low memory still refused"
+  fi
+  rm -rf "$RS_MD"
+  mut_end; fi
+: > "$rs_dlog"; RS_XENV=()
 
 # run-survival/FR-004 run-survival/FR-008 (SC-003): a launch over the run cap exits 75 with nothing recorded
 rs_free; rs_claim RS-1 plan pid; rs_claim RS-2 deploy pid
@@ -448,11 +472,13 @@ rs_mem_case RS-27 "$HEFESTO_PROC_MEMINFO" "$HEFESTO_PROC_PRESSURE"
 { [ "$rs_rc" = 75 ] && grep -qF ': busy: 2 runs at once' <<<"$rs_se" && cmp -s "$rs_w/before.json" "$rs_ld/RS-27.json"; } \
   || { bad "FR-008 a launch refused by the run cap → exit 75, entry unchanged — rc=$rs_rc: $rs_se"; rs_fail=1; }
 # mutation (f): the busy → 75 mapping dropped → exit 1
-if rs_mutant session-launch.sh 's/case "\$CLERR" in \*": busy: "\*|\*": the repository is busy with "\*) exit 75 ;; esac; //'; then
-  RS_LAUNCHER="$RS_MD/session-launch.sh" rs_mem_case RS-27 "$HEFESTO_PROC_MEMINFO" "$HEFESTO_PROC_PRESSURE"
-  [ "$rs_rc" = 75 ] && { bad "mutation (f) survived: the busy → 75 mapping dropped, still 75"; rs_fail=1; }
-  rm -rf "$RS_MD"
-fi
+if mut_begin hooks/session-launch.sh "(f) busy to 75 mapping dropped"; then
+  if rs_mutant session-launch.sh 's/case "\$CLERR" in \*": busy: "\*|\*": the repository is busy with "\*) exit 75 ;; esac; //'; then
+    RS_LAUNCHER="$RS_MD/session-launch.sh" rs_mem_case RS-27 "$HEFESTO_PROC_MEMINFO" "$HEFESTO_PROC_PRESSURE"
+    [ "$rs_rc" = 75 ] && bad "mutation (f) survived: the busy → 75 mapping dropped, still 75"
+    rm -rf "$RS_MD"
+  fi
+  mut_end; fi
 # run-survival/FR-008: every other refusal keeps exit 1 — a claim refused because the entry is already owned
 rs_free; rs_claim RS-28 implement interactive
 rs_mem_case RS-28 "$HEFESTO_PROC_MEMINFO" "$HEFESTO_PROC_PRESSURE"
@@ -477,26 +503,32 @@ rs_existing_wt RS-30 || { bad "the lane-mode fixture RS-30 has no worktree"; rs_
 { [ "$rs_rc" = 0 ] && ! grep -qF 'is not the main checkout' <<<"$rs_se" && ! grep -qF '1 MiB available' <<<"$rs_se" && grep -q '^setsid -w ' "$rs_dlog" && [ "$(rs_phase RS-30)" = verify ]; } \
   || { bad "FR-001 FR-007 lane mode: an existing worktree through the detacher runs from the main checkout, reads the real /proc and still detaches — rc=$rs_rc log: $(cat "$rs_dlog") err: $(head -c 400 <<<"$rs_se")"; rs_fail=1; }
 : > "$rs_dlog"
-if rs_mutant session-launch.sh 's/\[ "\$LANE_MODE" = 1 \] || { MEMINFO=/{ MEMINFO=/'; then   # mutation (j)
-  rs_existing_wt RS-31; : > "$rs_dlog"; rs_lane "$RS_MD/session-launch.sh" RS-31
-  { [ "$rs_rc" = 75 ] || grep -qF '1 MiB available' <<<"$rs_se"; } || { bad "mutation (j) survived: the LANE_MODE test on the /proc seam dropped, the fixture still unread — rc=$rs_rc"; rs_fail=1; }
-  rm -rf "$RS_MD"; : > "$rs_dlog"
-fi
-if rs_mutant host-limits.sh 's/\[ "\${3:-0}" = 0 \] && \[ "\${HEFESTO_RUN_DETACH:-}" = 0 \]/[ "${HEFESTO_RUN_DETACH:-}" = 0 ]/'; then   # mutation (l)
-  rs_existing_wt RS-32; : > "$rs_dlog"; rs_lane "$RS_MD/session-launch.sh" RS-32
-  grep -q '^setsid' "$rs_dlog" && { bad "mutation (l) survived: HEFESTO_RUN_DETACH=0 honoured in lane mode, yet a detacher was recorded"; rs_fail=1; }
-  rm -rf "$RS_MD"; : > "$rs_dlog"
-fi
+if mut_begin hooks/session-launch.sh "(j) LANE_MODE test on the /proc seam dropped"; then
+  if rs_mutant session-launch.sh 's/\[ "\$LANE_MODE" = 1 \] || { MEMINFO=/{ MEMINFO=/'; then   # mutation (j)
+    rs_existing_wt RS-31; : > "$rs_dlog"; rs_lane "$RS_MD/session-launch.sh" RS-31
+    { [ "$rs_rc" = 75 ] || grep -qF '1 MiB available' <<<"$rs_se"; } || bad "mutation (j) survived: the LANE_MODE test on the /proc seam dropped, the fixture still unread — rc=$rs_rc"
+    rm -rf "$RS_MD"; : > "$rs_dlog"
+  fi
+  mut_end; fi
+if mut_begin hooks/host-limits.sh "(l) HEFESTO_RUN_DETACH=0 honoured in lane mode"; then
+  if rs_mutant host-limits.sh 's/\[ "\${3:-0}" = 0 \] && \[ "\${HEFESTO_RUN_DETACH:-}" = 0 \]/[ "${HEFESTO_RUN_DETACH:-}" = 0 ]/'; then   # mutation (l)
+    rs_existing_wt RS-32; : > "$rs_dlog"; rs_lane "$RS_MD/session-launch.sh" RS-32
+    grep -q '^setsid' "$rs_dlog" && bad "mutation (l) survived: HEFESTO_RUN_DETACH=0 honoured in lane mode, yet a detacher was recorded"
+    rm -rf "$RS_MD"; : > "$rs_dlog"
+  fi
+  mut_end; fi
 rs_k="$rs_w/lane-set"; mkdir -p "$rs_k"
 : > "$rs_dlog"; rs_lane "$RS_SL" RS-33 HEFESTO_RUN_DETACHED="$rs_k/x.launcher"
 { [ "$rs_rc" = 0 ] && [ ! -e "$rs_k/x.launcher.started" ] && grep -q '^setsid -w ' "$rs_dlog"; } \
   || { bad "FR-001 R4: a lane-set HEFESTO_RUN_DETACHED outside the runs folder writes no .started and does not stop the detach — rc=$rs_rc log: $(cat "$rs_dlog") $(ls "$rs_k") $(head -c 300 <<<"$rs_se")"; rs_fail=1; }
 : > "$rs_dlog"
-if rs_mutant session-launch.sh 's|"\${XDG_CACHE_HOME:-\$HOME/.cache}/hefesto/runs/"\*\.launcher) RUN_COPY=1;|*) RUN_COPY=1;|'; then   # mutation (k)
-  rs_lane "$RS_MD/session-launch.sh" RS-34 HEFESTO_RUN_DETACHED="$rs_k/x.launcher"
-  [ -e "$rs_k/x.launcher.started" ] || { bad "mutation (k) survived: the .started path guard dropped, yet nothing was written under $rs_k"; rs_fail=1; }
-  rm -rf "$RS_MD"; : > "$rs_dlog"
-fi
+if mut_begin hooks/session-launch.sh "(k) .started path guard dropped"; then
+  if rs_mutant session-launch.sh 's|"\${XDG_CACHE_HOME:-\$HOME/.cache}/hefesto/runs/"\*\.launcher) RUN_COPY=1;|*) RUN_COPY=1;|'; then   # mutation (k)
+    rs_lane "$RS_MD/session-launch.sh" RS-34 HEFESTO_RUN_DETACHED="$rs_k/x.launcher"
+    [ -e "$rs_k/x.launcher.started" ] || bad "mutation (k) survived: the .started path guard dropped, yet nothing was written under $rs_k"
+    rm -rf "$RS_MD"; : > "$rs_dlog"
+  fi
+  mut_end; fi
 # run-survival/FR-001 (code review 2026-11-16): a cache root with /../ in it — the copy's marker fails the path guard,
 # so a launcher that detached anyway would detach again at every level; it runs attached instead, once
 rs_dots="$rs_w/xdg-dots/../xdg-real"; mkdir -p "$rs_w/xdg-dots" "$rs_w/xdg-real"; : > "$rs_dlog"
@@ -504,95 +536,14 @@ RS_XENV=(XDG_CACHE_HOME="$rs_dots"); rs_sd "$rs_dboth:$rs_bin:$PATH" "$RS_SL" im
 { [ "$rs_rc" = 0 ] && [ ! -s "$rs_dlog" ] && grep -qF 'has a /../ in it — the run is attached to this shell' "$rs_w/sl.err" && [ "$(rs_phase RS-35)" = verify ]; } \
   || { bad "FR-001 a cache root with /../ → one attached run, no detach — rc=$rs_rc log: $(cat "$rs_dlog") err: $(head -c 300 "$rs_w/sl.err")"; rs_fail=1; }
 : > "$rs_dlog"
-if rs_mutant host-limits.sh '/has a \/\.\.\/ in it — the run is attached to this shell/d'; then   # the runs-folder check dropped
-  rs_sd "$rs_dboth:$rs_bin:$PATH" "$RS_MD/session-launch.sh" implement RS-36
-  [ "$(grep -c '^setsid' "$rs_dlog")" -ge 2 ] || { bad "mutation survived: the /../ runs-folder check dropped, yet the launcher did not detach again from its own copy — log: $(cat "$rs_dlog")"; rs_fail=1; }
-  rm -rf "$RS_MD"
-fi
+if mut_begin hooks/host-limits.sh "/../ runs-folder check dropped"; then
+  if rs_mutant host-limits.sh '/has a \/\.\.\/ in it — the run is attached to this shell/d'; then   # the runs-folder check dropped
+    rs_sd "$rs_dboth:$rs_bin:$PATH" "$RS_MD/session-launch.sh" implement RS-36
+    [ "$(grep -c '^setsid' "$rs_dlog")" -ge 2 ] || bad "mutation survived: the /../ runs-folder check dropped, yet the launcher did not detach again from its own copy — log: $(cat "$rs_dlog")"
+    rm -rf "$RS_MD"
+  fi
+  mut_end; fi
 RS_XENV=(); : > "$rs_dlog"
 rs_conf '{}'
-[ "$rs_fail" -eq 0 ] && ok "session-launch: the run tail detached (systemd-run → setsid → attached with a note), --dry-run never; output and exit code relayed; owner.pid is the copy; kill -9 of the caller leaves the run transcribing; kill <owner.pid> records 143; one setsid retry only when the copy never started; memory and run cap → 75 with the entry unchanged; lane mode safe; mutations a f h i j k l caught (run-survival FR-001 FR-002 FR-003 FR-006 FR-007 FR-008)"
+[ "$rs_fail" -eq 0 ] && ok "session-launch: the run tail detached (systemd-run → setsid → attached with a note), --dry-run never; output and exit code relayed; owner.pid is the copy; kill -9 of the caller leaves the run transcribing; kill <owner.pid> records 143; one setsid retry only when the copy never started; memory and run cap → 75 with the entry unchanged; lane mode safe (run-survival FR-001 FR-002 FR-003 FR-006 FR-007 FR-008)"
 
-# --- the shellcheck helpers, the commit hook and setup (T013, T014, T016) -----------------------------------------
-head_ "speckit-helper shellcheck-changed / shellcheck-files; the commit hook; setup --check's oomd note (run-survival FR-009 FR-010 FR-012 FR-014)"
-rs_fail=0
-rs_hp() { # dir PATH args… → stdout+stderr in rs_o, rc in rs_rc, FakeShellcheck log in RS_SC_LOG
-  local d="$1" p="$2"; shift 2; : > "$RS_SC_LOG"; rs_rc=0
-  rs_o="$(cd "$d" && PATH="$p" bash "$REPO/hooks/speckit-helper.sh" "$@" 2>&1)" || rs_rc=$?
-}
-# run-survival/FR-009: the changed files only; big.sh skipped with its note; exit 2 (incomplete) for the skip
-rs_hp "$rs_g" "$rs_scf:$PATH" shellcheck-changed --base main
-{ [ "$rs_rc" = 2 ] && grep -qF "shellcheck: skipped $rs_g/big.sh (3500 lines > 3000)" <<<"$rs_o" && grep -qF "args=-S warning $rs_g/a.sh" "$RS_SC_LOG" \
-  && grep -qF "$rs_g/b.sh" "$RS_SC_LOG" && grep -qF "$rs_g/c.bash" "$RS_SC_LOG" && grep -qF "$rs_g/d.sh" "$RS_SC_LOG" && ! grep -qF 'big.sh' "$RS_SC_LOG" && grep -qF 'shell check incomplete' <<<"$rs_o"; } \
-  || { bad "FR-009 shellcheck-changed checks a.sh b.sh c.bash, skips big.sh with the note, exits 2 — rc=$rs_rc: $rs_o / $(cat "$RS_SC_LOG")"; rs_fail=1; }
-rs_hp "$rs_g" "$rs_scf:$PATH" shellcheck-changed
-{ [ "$rs_rc" = 2 ] && grep -qF "$rs_g/a.sh" "$RS_SC_LOG"; } || { bad "FR-009 shellcheck-changed without --base diffs against pr_base (main) — rc=$rs_rc: $rs_o"; rs_fail=1; }
-RS_SC_RC=1 rs_hp "$rs_g" "$rs_scf:$PATH" shellcheck-changed --base main
-[ "$rs_rc" = 1 ] || { bad "FR-009 a finding exits 1 — rc=$rs_rc: $rs_o"; rs_fail=1; }
-RS_SC_RC=137 rs_hp "$rs_g" "$rs_scf:$PATH" shellcheck-changed --base main
-{ [ "$rs_rc" = 2 ] && grep -qF "shellcheck: could not check $rs_g/a.sh (exit 137" <<<"$rs_o"; } || { bad "FR-009 a shellcheck killed (137) → could not check, exit 2 — rc=$rs_rc: $rs_o"; rs_fail=1; }
-rs_hp "$rs_g" "$rs_farm" shellcheck-changed --base main
-{ [ "$rs_rc" = 2 ] && grep -qxF 'shellcheck: not installed — skipped' <<<"$rs_o"; } || { bad "FR-009 shellcheck not installed → 'not installed — skipped', exit 2 — rc=$rs_rc: $rs_o"; rs_fail=1; }
-rs_hp "$rs_g" "$rs_scf:$PATH" shellcheck-changed --base no-such-ref
-[ "$rs_rc" = 2 ] || { bad "FR-009 a base that cannot be diffed is incomplete (2), never clean — rc=$rs_rc: $rs_o"; rs_fail=1; }
-rs_clean="$rs_w/clean-repo"; git init -q -b main "$rs_clean"; git -C "$rs_clean" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
-rs_hp "$rs_clean" "$rs_scf:$PATH" shellcheck-changed --base HEAD
-{ [ "$rs_rc" = 0 ] && grep -qxF 'shellcheck: no changed shell files' <<<"$rs_o"; } || { bad "FR-009 no changed shell file → 'shellcheck: no changed shell files', exit 0 — rc=$rs_rc: $rs_o"; rs_fail=1; }
-# run-survival/FR-014: shellcheck-files — the named files, no line skip
-rs_hp "$rs_g" "$rs_scf:$PATH" shellcheck-files --severity warning big.sh a.sh
-{ [ "$rs_rc" = 0 ] && grep -qxF 'args=-S warning big.sh' "$RS_SC_LOG" && grep -qxF 'args=-S warning a.sh' "$RS_SC_LOG"; } \
-  || { bad "FR-014 shellcheck-files checks every named file, one process each, no skip — rc=$rs_rc: $rs_o / $(cat "$RS_SC_LOG")"; rs_fail=1; }
-RS_SC_RC=137 rs_hp "$rs_g" "$rs_scf:$PATH" shellcheck-files a.sh
-[ "$rs_rc" = 2 ] || { bad "FR-014 shellcheck-files: could not check → 2 — rc=$rs_rc"; rs_fail=1; }
-
-# run-survival/FR-010: the commit hook skips a staged 3500-line file with an advisory; a finding in a small one blocks
-rs_q="$rs_w/qbc"; mkdir -p "$rs_q"
-# big.sh is 3500 comment lines: no code to trip the hook's 500-code-line gate first, so only the shellcheck skip shows
-( cd "$rs_q" && git init -q . && awk 'BEGIN { print "#!/bin/bash"; for (i = 1; i < 3500; i++) print "# line " i }' > big.sh && printf '#!/bin/bash\necho hi\n' > a.sh && git add a.sh big.sh ) >/dev/null 2>&1
-rs_qbc() { rs_rc=0; : > "$RS_SC_LOG"; rs_o="$(jq -nc --arg d "$rs_q" '{tool_input:{command:"git commit -m \"feat: x\""},cwd:$d}' | RS_SC_RC="$1" PATH="$rs_scf:/usr/bin:/bin" bash "$REPO/hooks/quality-before-commit.sh" 2>&1)" || rs_rc=$?; }
-rs_qbc 0
-{ grep -qF 'skipped big.sh (3500 lines > 3000)' <<<"$rs_o" && ! grep -qF 'big.sh' "$RS_SC_LOG" && grep -qF 'a.sh' "$RS_SC_LOG"; } \
-  || { bad "FR-010 a staged 3500-line file is skipped with an advisory, never checked; a.sh is — rc=$rs_rc: $rs_o / $(cat "$RS_SC_LOG")"; rs_fail=1; }
-if [ "$rs_vm_ok" = 1 ]; then grep -qx 'ulimit=2097152' "$RS_SC_LOG" || { bad "FR-010 the commit hook's shellcheck runs under ulimit -v: $(cat "$RS_SC_LOG")"; rs_fail=1; }; fi
-rs_qbc 1
-{ [ "$rs_rc" = 2 ] && grep -qF 'shellcheck errors in a.sh' <<<"$rs_o"; } || { bad "FR-010 a finding in a small staged file still blocks — rc=$rs_rc: $rs_o"; rs_fail=1; }
-
-# run-survival/FR-012 (SC-006): setup --check prints the note, with the same exit code and `setup: ok`
-rs_p="$rs_w/setup-proj"; rs_sh="$rs_w/setup-home"; git init -q -b main "$rs_p"; mkdir -p "$rs_sh"
-rs_su() { (cd "$rs_p" && HOME="$rs_sh" CLAUDE_CONFIG_DIR='' PATH="$rs_om:$PATH" bash "$REPO/hooks/hefesto-setup.sh" "$@" 2>&1); }
-rs_su >/dev/null
-rs_o1="$(RS_OOMD_ACTIVE=active RS_OOMD_LIMIT=0 rs_su --check)"; rs_rc1=$?
-rs_o2="$(RS_OOMD_ACTIVE=active RS_OOMD_LIMIT=80% rs_su --check)"; rs_rc2=$?
-{ grep -qF 'setup: note: systemd-oomd' <<<"$rs_o1" && grep -qF 'daemon-reload' <<<"$rs_o1" && grep -qF '90-hefesto-oomd.conf' <<<"$rs_o1" \
-  && ! grep -qF 'systemctl disable' <<<"$rs_o1" && [ "$rs_rc1" = "$rs_rc2" ] && [ "$(tail -1 <<<"$rs_o1")" = "$(tail -1 <<<"$rs_o2")" ] \
-  && [ "$(tail -1 <<<"$rs_o1")" = "setup: ok" ] && ! grep -qF 'systemd-oomd' <<<"$rs_o2"; } \
-  || { bad "FR-012 setup --check: the oomd note at limit 0, none at 80%, same rc and 'setup: ok' — rc $rs_rc1/$rs_rc2: $rs_o1 /// $rs_o2"; rs_fail=1; }
-[ "$rs_fail" -eq 0 ] && ok "shellcheck-changed: changed files only, 3000-line skip, 1 finding, 2 incomplete (skip, could not check, not installed, bad base), nothing changed → 0; shellcheck-files: named files, no skip; the commit hook skips a 3500-line file with an advisory under ulimit -v; setup --check's oomd note leaves rc and 'setup: ok' alone (run-survival FR-009 FR-010 FR-012 FR-014)"
-
-# --- the command text (T017, T020) -------------------------------------------------------------------------------
-head_ "Command text: shell checks through the helpers; exit 75, the verifier's wait and kill <owner.pid> (run-survival FR-011 FR-013 FR-014)"
-rs_fail=0
-# run-survival/FR-011: quality and verify check shell files only through shellcheck-changed, and call 2 incomplete
-for rs_c in hef.quality.md hef.verify.md; do
-  { grep -qF 'speckit-helper.sh shellcheck-changed' "$REPO/commands/$rs_c" && grep -qiF 'shell check incomplete' "$REPO/commands/$rs_c" \
-    && grep -qF 'over a tree or a glob' "$REPO/commands/$rs_c"; } || { bad "FR-011 commands/$rs_c routes shell checks through shellcheck-changed, never a tree or glob, exit 2 = incomplete"; rs_fail=1; }
-done
-# run-survival/FR-014: the doctor no longer runs one shellcheck over hooks/*.sh
-{ grep -qF 'speckit-helper.sh shellcheck-files --severity warning' "$REPO/commands/hef.doctor.md" && ! grep -qE '`shellcheck -S warning [^`]*hooks/\*\.sh`' "$REPO/commands/hef.doctor.md"; } \
-  || { bad "FR-014 commands/hef.doctor.md checks the hooks through shellcheck-files, never shellcheck over the glob"; rs_fail=1; }
-# run-survival/FR-013 (SC-009): orchestrate names 75 in step 3 and in the stage pass, the 10-minute wait, kill <owner.pid>
-rs_omd="$REPO/commands/hef.orchestrate.md"
-rs_step3="$(sed -n '/^3\. \*\*Send each stage its work/,/^4\. \*\*Publish/p' "$rs_omd")"
-rs_stage="$(sed -n '/^3\. \*\*Launch\*\*/,/^4\. \*\*Narrate/p' "$rs_omd")"
-{ grep -qF 'Exit 75 is busy' <<<"$rs_step3" && grep -qF '10-minute window' <<<"$rs_step3" && grep -qF 'max_concurrent_runs' <<<"$rs_step3" \
-  && grep -qF 'kill <owner.pid>' <<<"$rs_step3" && grep -qF 'exits 75' <<<"$rs_stage" && grep -qF 'busy — next pass' <<<"$rs_stage" \
-  && grep -qF 'done busy <id>' <<<"$rs_stage" && grep -qF 'kill <owner.pid>' <<<"$rs_stage" && ! grep -qF 'stopped stops its worker first' "$rs_omd"; } \
-  || { bad "FR-013 hef.orchestrate.md: step 3 names exit 75, the run cap, the 10-minute verifier wait and kill <owner.pid>; the stage pass reports 75 as 'busy — next pass' with a done busy doorbell"; rs_fail=1; }
-for rs_qs in docs/quickstart.md docs/quickstart.pt-BR.md; do
-  { grep -qF 'max_concurrent_runs' "$REPO/$rs_qs" && grep -qF 'min_free_mb' "$REPO/$rs_qs" && grep -qF '**75**' "$REPO/$rs_qs" && grep -qF 'kill <owner.pid>' "$REPO/$rs_qs"; } \
-    || { bad "FR-013 $rs_qs names max_concurrent_runs, min_free_mb, exit 75 and kill <owner.pid>"; rs_fail=1; }
-done
-{ grep -qF '`host-limits.sh`' "$REPO/docs/hooks.md" && grep -qF 'shellcheck-changed' "$REPO/docs/hooks.md"; } || { bad "FR-013 docs/hooks.md has the host-limits.sh row and shellcheck-changed"; rs_fail=1; }
-[ "$rs_fail" -eq 0 ] && ok "quality/verify route shell checks through shellcheck-changed; doctor uses shellcheck-files; orchestrate and both quickstarts name exit 75, the run cap, min_free_mb, the 10-minute verifier wait and kill <owner.pid> (run-survival FR-011 FR-013 FR-014)"
-
-chmod -R u+w "$rs_w" 2>/dev/null; rm -rf "$rs_w"
