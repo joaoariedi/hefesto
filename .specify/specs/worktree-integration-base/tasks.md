@@ -81,21 +81,33 @@ config: `claude -w` ran neither; a plain `git worktree add` ran both; `git workt
 launcher checkout must be at least as safe as `claude -w`, and F1 is a regression of this item. (`claude -w <id>` resets
 a prepared `worktree-<id>` branch to its own base, so preparing only the branch does not work.)
 
-- [ ] F1, F2: in `wt_add`, both arms: `git worktree add --no-checkout …`, then the filter read again FROM INSIDE the new
+- [x] F1, F2: in `wt_add`, both arms: `git worktree add --no-checkout …`, then the filter read again FROM INSIDE the new
   tree (`wt_filters` on `$WT`: an `includeIf "gitdir:…"` matches there), then write the files — the order of
   `checkwt_add_verify` in `hooks/ledger-recipes.sh`. Share its helpers where the file layout allows; no second copy of the
   filter read. Symlinks stay as they are: this is the item's own base, not a stranger's PR. A refusal at the second read
   removes the tree and the branch this call made. The file-writing step pins `remote.origin.uploadpack=git-upload-pack`,
   since a partial clone fetches missing blobs there; a partial clone from any other remote is refused with its name.
-- [ ] F3: pin `core.alternateRefsCommand` in `GIT_FETCH_SAFE` (`hooks/session-launch.sh`), so every launcher fetch is
+- [x] F3: pin `core.alternateRefsCommand` in `GIT_FETCH_SAFE` (`hooks/session-launch.sh`), so every launcher fetch is
   covered, and in the `ls-remote` if it can reach it. It predates this item, but the fetch is mandatory now.
-- [ ] M36 survives on macOS (CI run 51498210438): macOS `mktemp` with no template ignores `TMPDIR`, so `wb_pin_env` looks in
+- [x] M36 survives on macOS (CI run 51498210438): macOS `mktemp` with no template ignores `TMPDIR`, so `wb_pin_env` looks in
   a folder the pin never reaches. Make the pin with `mktemp "${TMPDIR:-/tmp}/hef-pin.XXXXXX"`, as `ledger-recipes.sh` does,
   and check that the fixture sees the pin while it exists, so the check cannot pass on an empty folder.
-- [ ] Split `wt_base` (about CCN 12 by hand; lizard does not count it): the remote's answer, the fetch, the sentences.
+- [x] Split `wt_base` (about CCN 12 by hand; lizard does not count it): the remote's answer, the fetch, the sentences.
   `session-launch.sh` is at 500 code lines: add nothing there beyond the F3 pin.
-- [ ] Each fix has a check with its mutant; F1's plants the smudge under `includeIf "gitdir:**/worktrees/**"`, F3's plants
+- [x] Each fix has a check with its mutant; F1's plants the smudge under `includeIf "gitdir:**/worktrees/**"`, F3's plants
   the command. A checked-in recipe must not write `git push` or `rm` text in a heredoc on the command line: the 11.1.0
   guard refuses it. Use the Write tool.
 - Bring FR-006, US3 and SC-012 in line with the code (a `--prepare` refusal comes before the claim).
 - ONE self-review round, then push. `tests/smoke.sh --changed origin/dev` ends with 0 failed, 0 survived, 0 not run.
+
+### What the rework did (2026-12-24)
+- Not as the note says, F2: `-c remote.origin.uploadpack=git-upload-pack` pins nothing. Git 2.98 answers "more than one
+  uploadpack given, using the first" and runs the clone's program. A partial clone whose own config names an uploadpack is
+  refused instead, before the claim (`wb_partial`, M55); without one, its lazy fetch uses git's own and works.
+- New in the re-run review (reproduced): `core.hooksPath=/dev/null` does not stop git's config-defined hooks
+  (`hook.<name>.command`), which ran in the launcher's fetch and checkout. Refused like a filter (`wb_config_hook`, M53).
+- New in the re-run review: `wt_add` dropped the git entry of a missing folder even when it held staged work (a folder moved,
+  not deleted). Kept now, and the launch refuses (`wb_moved_away`, M57).
+- A tree registered and not yet filled is removed when the launcher is stopped (`wb_stopped`, M56).
+- Follow-ups, older than this branch: `lane-lib.sh`'s `hef_fetch_origin` has the same `core.alternateRefsCommand` gap, and the
+  merge check worktree (HEF-67) the same config-hook one; `credential.helper` and `core.askPass` run in the launcher's fetch.

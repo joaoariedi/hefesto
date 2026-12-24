@@ -112,7 +112,8 @@ fi
 # that execute a program on an ordinary read (core.fsmonitor, core.hooksPath) or on a fetch (the ext:: and git://
 # transports, core.sshCommand — the list lane-lib.sh's HEF_GIT_NEUTRAL pins for ledger.sh; this file does not source
 # it), and its fetches pass --upload-pack (GIT_FETCH_SAFE); the worker gets the keys unset, its git hooks are the
-# project's business. Nothing here runs git inside a worktree (wt_branch below).
+# project's business. Nothing here runs git inside an existing worktree (wt_branch
+# below); launch-item.sh's wt_fill does, only in the one this launcher has just made.
 # Appended after any GIT_CONFIG_* the person set; the worker gets exactly theirs back (WORKER_ENV, below).
 GC0="${GIT_CONFIG_COUNT:-}"; case "$GC0" in ''|*[!0-9]*) GCN=0 ;; *) GCN="$GC0" ;; esac
 WORKER_ENV=()
@@ -120,7 +121,9 @@ for kv in core.fsmonitor=false core.hooksPath=/dev/null protocol.ext.allow=never
   export "GIT_CONFIG_KEY_$GCN=${kv%%=*}" "GIT_CONFIG_VALUE_$GCN=${kv#*=}"; WORKER_ENV+=(-u "GIT_CONFIG_KEY_$GCN" -u "GIT_CONFIG_VALUE_$GCN")
   GCN=$((GCN + 1))
 done; export "GIT_CONFIG_COUNT=$GCN"
-GIT_FETCH_SAFE=(fetch --upload-pack=git-upload-pack)   # a path remote's upload-pack runs here; the repo's own value never does
+# a path remote's upload-pack runs here; the repo's own value never does. core.alternateRefsCommand is a program a fetch
+# runs in a clone with an alternates file (HEF-87 verify round 1): `true` lists no refs, which only costs a larger fetch
+GIT_FETCH_SAFE=(-c core.alternateRefsCommand=true fetch --upload-pack=git-upload-pack)
 # GIT_RESTORE (HEF-25): the detached copy gets the person's GIT_CONFIG_* back and nothing else — never the worker
 # cache vars added below, which would move its RUNDIR into the worker sandbox's writable cache
 if [ -n "$GC0" ]; then WORKER_ENV+=("GIT_CONFIG_COUNT=$GC0"); else WORKER_ENV+=(-u GIT_CONFIG_COUNT); fi; GIT_RESTORE=("${WORKER_ENV[@]}")
@@ -503,7 +506,7 @@ EOF
     [[ "$PBK" != human:* ]] || die "session-launch plan $ID: blocked on $PBK — the person clears it first (it names the command); no session is launched over a human gate"
     PR_MODE="$(cfg '.orchestrate.plan_review // "agent"')"
     case "$PR_MODE" in agent|human) ;; *) die "session-launch plan $ID: orchestrate.plan_review must be \"human\" (a person approves every plan) or \"agent\" (the reviewer's verdict suffices) — got '$PR_MODE'" ;; esac
-    RFC_PIN="$(mktemp)" || die "session-launch plan $ID: mktemp failed"; RFCBLK="$(rfc_as_data)" || { rm -f "$RFC_PIN"; exit 1; }
+    RFC_PIN="$(mktemp "${TMPDIR:-/tmp}/hef-pin.XXXXXX")" || die "session-launch plan $ID: mktemp failed"; RFCBLK="$(rfc_as_data)" || { rm -f "$RFC_PIN"; exit 1; }
     # HEF-21 (plan-review-rounds FR-004): the round cap, validated before anything is launched. Not `// 5`: jq's
     # alternative operator treats false as absent, and `false` must be refused.
     . "$HERE/plan-review-lib.sh" || die "session-launch plan $ID: cannot source $HERE/plan-review-lib.sh"

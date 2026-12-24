@@ -58,8 +58,8 @@ not exist it must refuse, and create nothing.
   cannot be fetched — a new worktree is never cut from the default branch main instead; push dev or fix the branches
   block`. The "does not exist" case has its own wording.
 - **And** it creates nothing: no worktree directory, no `worktree-<id>` branch, no `git worktree` entry. A headless run
-  makes no ledger claim and no run record (the refusal comes before `claim`). A `--prepare` launch releases its claim
-  through `undo`, as every other prepare refusal does.
+  makes no ledger claim and no run record (the refusal comes before `claim`), and neither does a `--prepare` launch:
+  it asks the remote before its claim too, since three offline tries after it would stall the item.
 - **Negative**: no silent fallback to `HEAD` or to the default branch on a configured board.
 
 ### US4: An existing worktree is used as it is [P1]
@@ -86,7 +86,7 @@ not exist it must refuse, and create nothing.
 | FR-003 | On an unconfigured board, the headless path keeps `-w <id>` from `$TOP`, `wt_add` keeps its `origin/$INTEG` → `HEAD` fallback, and the dry-run output is byte-identical | P1 | US2 |
 | FR-004 | On a configured board, a failed `git fetch origin` refuses the launch, naming the integration branch and the default branch | P1 | US3 |
 | FR-005 | On a configured board, an integration branch absent from the remote (`git ls-remote`, never a stale tracking ref) refuses the launch with both names | P1 | US3 |
-| FR-006 | A refusal under FR-004/FR-005 creates no worktree directory, no `worktree-<id>` branch and no `git worktree` entry. A headless refusal makes no ledger claim, and a `--prepare` refusal goes through `undo`. A headless run with no app folder creates the worktree only after its claim, so a launch refused by the gate, the memory floor or the claim leaves none (D6). A `git worktree add` that fails leaves no `worktree-<id>` branch it just made. Out of scope: the app arm (`app_enter`, before the gate and the claim) keeps its placement and becomes strict only through `wt_add`. A refused app launch may still leave a worktree, and offline it may report the remote before its human gate (a follow-up item) | P1 | US3 |
+| FR-006 | A refusal under FR-004/FR-005 creates no worktree directory, no `worktree-<id>` branch and no `git worktree` entry. A headless or `--prepare` refusal comes before the claim and makes none; a `--prepare` whose `git worktree add` fails after it goes through `undo`. A headless run with no app folder creates the worktree only after its claim, so a launch refused by the gate, the memory floor or the claim leaves none (D6). A `git worktree add` that fails leaves no `worktree-<id>` branch it just made. Out of scope: the app arm (`app_enter`, before the gate and the claim) keeps its placement and becomes strict only through `wt_add`. A refused app launch may still leave a worktree, and offline it may report the remote before its human gate (a follow-up item) | P1 | US3 |
 | FR-007 | An existing item worktree is entered as it is: no fetch-and-reset, no rebase, no `-w`. An existing `worktree-<id>` branch is checked out without being moved | P1 | US4 |
 | FR-008 | `--dry-run` on a configured board prints the command line with no `-w`, preceded by `# cwd: <top>/.claude/worktrees/<id>`. It fetches nothing and creates nothing | P2 | US1 |
 | FR-009 | `docs/hooks.md` states where a new worktree starts, configured and unconfigured, the refusal, and the reuse rule | P2 | US5 |
@@ -107,7 +107,7 @@ not exist it must refuse, and create nothing.
 | SC-009 | `docs/hooks.md` carries the new sentence | grep check in the part |
 | SC-010 | FR-008: a configured dry run prints `# cwd: <top>/.claude/worktrees/<id>` first and no `-w`. It creates no worktree or branch and leaves `refs/remotes/origin/dev` unmoved | new smoke part |
 | SC-011 | FR-006: a configured launch refused after the check (memory floor, exit 75) leaves no worktree and no branch. The next launch gets the newer `dev` tip | new smoke part |
-| SC-012 | FR-002/FR-006 on `--prepare`: base `origin/dev`. With `dev` missing, a refusal that releases the claim | new smoke part |
+| SC-012 | FR-002/FR-006 on `--prepare`: base `origin/dev`. With `dev` missing, a refusal before the claim: no claim, no run | new smoke part |
 | SC-004b | A single-branch clone of `main` still gets `origin/dev` (explicit refspec fetch) | new smoke part |
 | SC-006b | A `worktree-<id>` branch with no directory is checked out unmoved, with `dev` present and with the remote unreachable | new smoke part |
 | SC-013 | FR-006: a `git worktree add` that fails after the claim releases the claim, records a failed run and leaves no branch | new smoke part (`.claude/worktrees` as a regular file) |

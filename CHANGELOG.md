@@ -57,7 +57,9 @@ it is what caught the hand-bumped era:
   **Behaviour change, on a board with a `branches` block:** a new item cannot start offline. A remote that needs a
   `core.sshCommand` must be reached through `~/.ssh/config` or `GIT_SSH_COMMAND` (the launcher never runs that key; the
   refusal says so). A `filter.*.smudge` or `filter.*.process` in the clone's own config (git-crypt, a `--local`
-  git-lfs) refuses a new worktree, as it already does for merge checks: move it to the global git config.
+  git-lfs) refuses a new worktree, as it already does for merge checks: move it to the global git config. So does one
+  under an `[includeIf]` that matches only inside the new worktree, a `hook.<name>.command`, and, in a partial clone, a
+  `remote.<name>.uploadpack`: the launcher's checkout runs outside the sandbox, and git would run each of them there.
 
 ## [11.1.0] - 2026-12-23
 

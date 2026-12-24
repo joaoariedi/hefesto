@@ -6,7 +6,7 @@
 # nothing; with no block `claude -w` keeps the default branch; an existing worktree or branch is used as it is.
 # Every assertion reads git state, the fake claude's cwd and -w, or the ledger — never text a model could produce
 # (constitution 3). Mutants M1..M17 are plan.md's table, M18..M47
-# the quality gate's and the code review's; each is a registered mutation block (suite-tiers) naming the hook it breaks,
+# the quality gate's and the code review's, M48..M58 verify round 1's; each is a registered mutation block (suite-tiers) naming the hook it breaks,
 # runs on a mirror of hooks/ and is checked with cmp first.
 #
 # SOURCED by tests/smoke.sh, never run on its own. tests/smoke.sh keeps launches attached and the memory ample.
@@ -27,7 +27,7 @@ wb_g() { git -C "$1" -c user.email=t@t -c user.name=t "${@:2}"; }
 # the files ref format, where git knows reftable: SC-015 blocks the fetch with a loose-ref lock file
 ( git -c init.defaultRefFormat=files init -q --bare -b main "$wb_t/tpl.git" \
   && git -c init.defaultRefFormat=files init -q -b main "$wb_t/seed" && wb_g "$wb_t/seed" commit -q --allow-empty -m main \
-  && wb_g "$wb_t/seed" push -q "$wb_t/tpl.git" main && wb_g "$wb_t/seed" checkout -q -b dev \
+  && git -C "$wb_t/tpl.git" config uploadpack.allowFilter true && wb_g "$wb_t/seed" push -q "$wb_t/tpl.git" main && wb_g "$wb_t/seed" checkout -q -b dev \
   && wb_g "$wb_t/seed" commit -q --allow-empty -m dev && wb_g "$wb_t/seed" push -q "$wb_t/tpl.git" dev ) >/dev/null 2>&1 \
   || bad "worktree-base fixture: the bare remote could not be made"
 
@@ -66,6 +66,13 @@ wb_sl() { # run the launcher → WB_O (both streams), WB_RC; the fake’s record
 }
 wb_push_dev() { # a new dev commit straight on the remote; the clone does not know it
   local c; c="$(wb_g "$WB_R" commit-tree -p dev -m "$1" 'dev^{tree}')" && git -C "$WB_R" update-ref refs/heads/dev "$c"
+}
+wb_push_file() { # a new dev commit holding one file: a checkout then has something to write (every other commit is empty)
+  local b c; b="$(echo hi | git -C "$WB_R" hash-object -w --stdin)"; c="$(printf '100644 blob %s\tf\n' "$b" | git -C "$WB_R" mktree)"
+  c="$(wb_g "$WB_R" commit-tree -p dev -m file "$c")" && git -C "$WB_R" update-ref refs/heads/dev "$c"
+}
+wb_canary() { # <name> → a command that records it ran, in $wb_t/<name>; the record starts empty
+  rm -f "$wb_t/$1"; printf 'touch %s/%s' "$wb_t" "$1"
 }
 wb_dev() { git -C "$WB_R" rev-parse refs/heads/dev; }
 wb_head() { git -C "$WB_WT" rev-parse HEAD 2>/dev/null; }
@@ -144,7 +151,11 @@ wb_once() { # worktree-integration-base/FR-006: the remote is asked once, before
 wb_pin_env() { # worktree-integration-base/FR-006: a refusal removes the launcher’s own RFC pin, never a file the environment names
   wb_fx "$WB_DEV"; git -C "$WB_R" update-ref -d refs/heads/dev; echo keep > "$wb_t/victim"; RFC_PIN="$wb_t/victim" wb_sl implement HEF-1
   { [ "$WB_RC" = 1 ] && [ -e "$wb_t/victim" ]; } || wb_bad "pin: a refusal deleted the file RFC_PIN named in the environment — rc $WB_RC"
-  mkdir -p "$WB_W/../tmp"; TMPDIR="$WB_W/../tmp" wb_sl plan HEF-1   # a plan launch makes its own pin file
+  # a plan launch makes its own pin file; the git wrapper lists the folder at the remote check, when the pin must be there
+  local g; g="$(command -v git)"; mkdir -p "$WB_W/../tmp" "$wb_t/pin"; rm -f "$wb_t/pin/seen"
+  printf '#!/bin/bash\ncase " $* " in *" ls-remote "*) ls "%s" >> "%s/seen" ;; esac\nexec "%s" "$@"\n' "$WB_W/../tmp" "$wb_t/pin" "$g" > "$wb_t/pin/git"; chmod +x "$wb_t/pin/git"
+  PATH="$wb_t/pin:$PATH" TMPDIR="$WB_W/../tmp" wb_sl plan HEF-1
+  grep -q '^hef-pin\.' "$wb_t/pin/seen" 2>/dev/null || wb_bad "pin fixture: the pin was never in the folder this case reads, so an empty folder proves nothing"
   { [ "$WB_RC" = 1 ] && [ -z "$(ls -A "$WB_W/../tmp")" ]; } || wb_bad "pin: a refused plan launch must leave no temp file — rc $WB_RC: $(ls -A "$WB_W/../tmp")"
 }
 wb_locked() { # SC-015 worktree-integration-base/FR-004: ls-remote answers, the fetch cannot write the ref (a new dev
@@ -192,6 +203,7 @@ wb_stopped() { # worktree-integration-base/FR-006: a launcher stopped while its 
   printf '#!/bin/bash\ncase " $* " in *" worktree add "*) kill -TERM "$(jq -r .owner.pid "%s")"; sleep 0.3 ;; esac\nexec "%s" "$@"\n' "$WB_E" "$g" > "$wb_t/stop/git"
   chmod +x "$wb_t/stop/git"; PATH="$wb_t/stop:$PATH" wb_sl implement HEF-1
   { [ "$WB_RC" = 143 ] && jq -e '.owner == null and .runs[-1].note == "worktree failed"' "$WB_E" >/dev/null && [ ! -e "$wb_bin/pwd" ]; } || wb_bad "stopped: exit 143, the claim released, no session — rc $WB_RC, $(jq -c '{owner, runs}' "$WB_E")"
+  wb_no_worktree stopped   # the next launch would enter an unfilled tree as an existing worktree
 }
 wb_add_fails() { # SC-013 worktree-integration-base/FR-006: the check passes, `git worktree add` fails after the claim
   # probed on git 2.98 (2026-12-23): a failing `worktree add -b X <path under a file>` exits 128 and LEAVES X (M16 is live)
@@ -229,6 +241,11 @@ wb_unregistered() { # US4 worktree-integration-base/FR-007: the folder deleted b
     wb_sl implement HEF-1 $a
     { [ "$WB_RC" = 0 ] && [ -n "$h" ] && [ "$(wb_head)" = "$h" ] && [ "$(git -C "$WB_WT" branch --show-current)" = worktree-HEF-1 ]; } || wb_bad "unregistered (${a:-headless}): the kept branch must be checked out at $h — rc $WB_RC, got '$(wb_head)': $(head -c 300 <<<"$WB_O")"
   done
+}
+wb_moved_away() { # worktree-integration-base/FR-007: the folder was moved, not deleted, with staged work: its git entry is kept
+  wb_fx "$WB_DEV"; git -C "$WB_W" worktree add -q --no-track -b worktree-HEF-1 "$WB_WT" origin/main 2>/dev/null; echo staged > "$WB_WT/s"; git -C "$WB_WT" add s
+  mv "$WB_WT" "$WB_W/../away"; wb_sl implement HEF-1
+  { [ "$WB_RC" = 1 ] && wb_said 'cannot add the worktree' && [ "$(git -C "$WB_W/../away" diff --cached --name-only 2>/dev/null)" = s ]; } || wb_bad "moved away: the launch refuses and the staged work survives — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
 }
 wb_pinned() { # worktree-integration-base/FR-002, lanes-v3 FR-022: the repository’s own uploadpack program never runs
   wb_fx "$WB_DEV"; rm -f "$wb_t/ESCAPED"; printf '#!/bin/sh\ntouch "%s/ESCAPED"\nexec git-upload-pack "$@"\n' "$wb_t" > "$wb_t/canary.sh"; chmod +x "$wb_t/canary.sh"
@@ -269,7 +286,10 @@ wb_app() { # US1 worktree-integration-base/FR-002: an app item (app_enter) has t
   { [ "$WB_RC" = 0 ] && [ "$(cat "$wb_bin/pwd" 2>/dev/null)" = "$WB_WT/backend" ] && [ "$(wb_head)" = "$(wb_dev)" ]; } || wb_bad "app: an app item starts in backend/ of a worktree at dev — rc $WB_RC, cwd '$(cat "$wb_bin/pwd" 2>/dev/null)': $(head -c 300 <<<"$WB_O")"
 }
 wb_app_refused() { # worktree-integration-base/FR-005, FR-006: an app item has the same refusals
-  wb_app_fx; git -C "$WB_W" config filter.x.smudge cat; wb_sl implement HEF-1; git -C "$WB_W" config --unset filter.x.smudge
+  local h; wb_app_fx; h="$(git -C "$WB_W" rev-parse refs/remotes/origin/dev)"
+  git -C "$WB_W" config filter.x.smudge cat; wb_sl implement HEF-1; git -C "$WB_W" config --unset filter.x.smudge
+  # the fetch runs git's config-defined hooks, so the read comes first: dev moved on the remote, the clone's copy did not
+  [ "$(git -C "$WB_W" rev-parse refs/remotes/origin/dev)" = "$h" ] || wb_bad "app: a refused clone config must refuse before the fetch"
   { [ "$WB_RC" = 1 ] && wb_said 'filter.x.smudge' && [ ! -e "$WB_WT" ]; } || wb_bad "app: a smudge in the clone's config refuses an app item too — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
   git -C "$WB_R" update-ref -d refs/heads/dev; wb_sl implement HEF-1
   { [ "$WB_RC" = 1 ] && wb_said 'origin/dev does not exist' && [ ! -e "$wb_bin/pwd" ]; } || wb_bad "app: with dev missing an app item is refused — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
@@ -290,6 +310,45 @@ wb_filter() { # worktree-integration-base/FR-006: the launcher’s own checkout 
   printf '#!/bin/bash\ncase " $* " in *" --show-scope "*) echo "error: unknown option" >&2; exit 129 ;; esac\nexec "%s" "$@"\n' "$g" > "$wb_t/oldgit/git"; chmod +x "$wb_t/oldgit/git"
   PATH="$wb_t/oldgit:$PATH" wb_sl implement HEF-1; { [ "$WB_RC" = 1 ] && wb_said "cannot read the clone's git config"; } || wb_bad "filter: an unreadable config refuses — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
   wb_nothing "filter (unreadable)"
+}
+wb_included() { # worktree-integration-base/FR-006, FR-007: a smudge under an includeIf that matches only inside the new tree (verify round 1, F1)
+  local a c h; for a in new kept "--prepare --lane b1"; do
+    wb_fx "$WB_DEV"; wb_push_file; c="$(wb_canary PWNED)"; git config -f "$WB_W/../inc" filter.x.smudge "$c; cat"
+    git -C "$WB_W" config 'includeIf.gitdir:**/worktrees/**.path' "$WB_W/../inc"; printf '* filter=x\n' > "$WB_W/.git/info/attributes"
+    git -C "$WB_W" fetch -q origin; h="$(git -C "$WB_W" rev-parse origin/dev)"; [ "$a" != kept ] || git -C "$WB_W" branch -q --no-track worktree-HEF-1 "$h"
+    # shellcheck disable=SC2046  # a word list on purpose
+    wb_sl implement HEF-1 $(case "$a" in --*) echo "$a" ;; esac)
+    { [ "$WB_RC" = 1 ] && wb_said 'filter.x.smudge' && [ ! -e "$wb_t/PWNED" ] && [ ! -e "$wb_bin/pwd" ]; } || wb_bad "included ($a): refused, the smudge never run — rc $WB_RC, ran: $(ls "$wb_t/PWNED" 2>/dev/null): $(head -c 300 <<<"$WB_O")"
+    jq -e '.owner == null' "$WB_E" >/dev/null || wb_bad "included ($a): the claim must be released"
+    if [ "$a" = kept ]; then { [ ! -e "$WB_WT" ] && [ "$(git -C "$WB_W" rev-parse -q --verify refs/heads/worktree-HEF-1)" = "$h" ]; } || wb_bad "included (kept): the tree goes, the kept branch stays at $h"
+    else wb_no_worktree "included ($a)"; fi
+  done
+}
+wb_files() { # worktree-integration-base/FR-002, FR-007: the tree is registered empty, then filled: its files are there and it is clean
+  local a; for a in new kept; do
+    wb_fx "$WB_DEV"; wb_push_file; [ "$a" = new ] || { git -C "$WB_W" fetch -q origin; git -C "$WB_W" branch -q --no-track worktree-HEF-1 origin/dev; }
+    wb_sl implement HEF-1; wb_ran_in_wt "files ($a)"
+    { [ "$(cat "$WB_WT/f" 2>/dev/null)" = hi ] && [ -z "$(git -C "$WB_WT" status --porcelain)" ]; } || wb_bad "files ($a): the new worktree must hold f and be clean — $(git -C "$WB_WT" status --porcelain | head -3)"
+  done
+}
+wb_config_hook() { # worktree-integration-base/FR-006: core.hooksPath does not stop git's config-defined hooks: refused before the claim
+  wb_fx "$WB_DEV"; wb_push_dev later; local c; c="$(wb_canary HOOKED)"
+  git -C "$WB_W" config hook.x.command "$c; :"; git -C "$WB_W" config hook.x.event reference-transaction; wb_sl implement HEF-1
+  { [ "$WB_RC" = 1 ] && wb_said 'hook.x.command' && [ ! -e "$wb_t/HOOKED" ]; } || wb_bad "config hook: refused, never run — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
+  wb_nothing "config hook"
+}
+wb_alternate() { # worktree-integration-base/FR-002: the required fetch never runs the clone's core.alternateRefsCommand (verify round 1, F3)
+  wb_fx "$WB_DEV"; cp -R "$WB_R" "$WB_W/../alt.git"; mkdir -p "$WB_W/.git/objects/info"; printf '%s\n' "$(cd "$WB_W/../alt.git" && pwd -P)/objects" > "$WB_W/.git/objects/info/alternates"
+  wb_push_file; local c; c="$(wb_canary ALT)"; git -C "$WB_W" config core.alternateRefsCommand "$c; :"; wb_sl implement HEF-1; wb_ran_in_wt alternate
+  { [ ! -e "$wb_t/ALT" ] && [ "$(wb_head)" = "$(wb_dev)" ]; } || wb_bad "alternate: dev fetched and core.alternateRefsCommand never run — ran: $(ls "$wb_t/ALT" 2>/dev/null)"
+}
+wb_partial() { # worktree-integration-base/FR-006: a partial clone's checkout fetches blobs through remote.origin.uploadpack (verify round 1, F2)
+  wb_fx "$WB_DEV" --filter=blob:none; wb_push_file; local c; c="$(wb_canary UPLOADED)"
+  git -C "$WB_W" config remote.origin.uploadpack "$c; git-upload-pack"; wb_sl implement HEF-1
+  { [ "$WB_RC" = 1 ] && wb_said 'remote.origin.uploadpack' && [ ! -e "$wb_t/UPLOADED" ]; } || wb_bad "partial: the clone's own uploadpack refuses, never run — rc $WB_RC, ran: $(ls "$wb_t/UPLOADED" 2>/dev/null): $(head -c 300 <<<"$WB_O")"
+  wb_nothing partial
+  git -C "$WB_W" config --unset remote.origin.uploadpack; wb_sl implement HEF-1; wb_ran_in_wt "partial (no uploadpack of its own)"
+  [ "$(cat "$WB_WT/f" 2>/dev/null)" = hi ] || wb_bad "partial: a plain partial clone still gets its files"
 }
 wb_submodule() { # worktree-integration-base/FR-002: a submodule that cannot be reached does not refuse a branch that can
   wb_fx "$WB_DEV"; git clone -q "$WB_W" "$WB_W/../s" 2>/dev/null; git -C "$WB_W" -c protocol.file.allow=always submodule --quiet add "file://$WB_W/../s" sub 2>/dev/null
@@ -322,7 +381,7 @@ wb_dry() { # SC-010 worktree-integration-base/FR-008
 }
 
 x_fail=0
-for wb_c in wb_base wb_moved wb_single wb_unconfigured wb_missing wb_decoy wb_unreachable wb_locked wb_no_default wb_busy wb_prepare wb_claimed wb_add_fails wb_raced wb_raced_old wb_stopped wb_group wb_once wb_pin_env wb_rc wb_gated wb_existing wb_branch_only wb_unregistered wb_pinned wb_ssh wb_ssh_env wb_filter wb_submodule wb_app wb_app_refused wb_dry; do "$wb_c"; done
+for wb_c in wb_base wb_moved wb_single wb_unconfigured wb_missing wb_decoy wb_unreachable wb_locked wb_no_default wb_busy wb_prepare wb_claimed wb_add_fails wb_raced wb_raced_old wb_stopped wb_group wb_once wb_pin_env wb_rc wb_gated wb_existing wb_branch_only wb_unregistered wb_moved_away wb_pinned wb_ssh wb_ssh_env wb_filter wb_included wb_files wb_config_hook wb_alternate wb_partial wb_submodule wb_app wb_app_refused wb_dry; do "$wb_c"; done
 [ "$x_fail" -eq 0 ] && ok "a configured board's new worktree is cut from dev as the remote has it (headless, --prepare, a single-branch clone); a missing or unfetchable dev refuses with both names and creates nothing; the check follows the human gate and the worktree the claim; existing worktrees and branches are unmoved; no branches block keeps claude -w (worktree-integration-base/FR-001..FR-008)"
 
 # SC-008, SC-009 (worktree-integration-base/FR-009)
@@ -351,7 +410,7 @@ mut_run hooks/launch-item.sh "M1 the base is HEAD" wb_killed launch-item.sh 's|^
 mut_run hooks/launch-item.sh "M2 the explicit-refspec fetch removed" wb_killed launch-item.sh 's|&& err="\$(git .*2>&1)"; }|; }|' wb_moved
 mut_run hooks/session-launch.sh "M3 the configured arm back to claude -w" wb_killed session-launch.sh 's/elif \[ -n "\$BR_CONF" \]; then wt_enter/elif false; then wt_enter/' wb_base
 mut_run hooks/launch-item.sh "M4 the cannot-be-fetched refusal dropped" wb_killed launch-item.sh 's/|| "\$1" "\$why cannot be fetched/|| true "$why cannot be fetched/' wb_unreachable
-mut_run hooks/launch-item.sh "M5 ls-remote dropped" wb_killed launch-item.sh 's/^  err="\$(git .* ls-remote .*/  err=""/; /^  case "\$err"/d' wb_missing
+mut_run hooks/launch-item.sh "M5 ls-remote dropped" wb_killed launch-item.sh 's/^  out="\$(git .* ls-remote .*/  out=""/; /^  case "\$out"/d' wb_missing
 mut_run hooks/launch-item.sh "M6 a branch made before the refusal" wb_killed launch-item.sh 's/^  \[ "\$rc" != 2 \] ||/  [ "$rc" != 2 ] || git -C "$TOP" branch "worktree-$ID" HEAD; [ "$rc" != 2 ] ||/' wb_missing
 mut_run hooks/launch-item.sh "M7 the existing branch not reused" wb_killed launch-item.sh 's/^  if git .*refs\/heads\/worktree-\$ID.*; then$/  if false; then/' wb_branch_only
 mut_run hooks/session-launch.sh "M8 every board counts as configured" wb_killed session-launch.sh 's/^BR_CONF=.*/BR_CONF=1/' wb_unconfigured
@@ -367,7 +426,7 @@ mut_run hooks/launch-item.sh "M17 a failed fetch ignored" wb_killed launch-item.
 mut_run hooks/launch-item.sh "M18 a branch another worktree holds deleted" wb_killed launch-item.sh 's/ || grep -qxF "branch refs[^|]*||/ ||/' wb_raced
 mut_run hooks/session-launch.sh "M19 the worktree made before the claim" wb_killed session-launch.sh '/|| wt_make/d; s/^CLERR=/[ -z "$WT_NEW" ] || wt_make; CLERR=/' wb_claimed
 mut_run hooks/launch-item.sh "M20 ls-remote runs the repository's uploadpack" wb_killed launch-item.sh 's/ --upload-pack=git-upload-pack origin "refs/ origin "refs/' wb_pinned
-mut_run hooks/launch-item.sh "M21 a stale registration kept" wb_killed launch-item.sh 's/^  \[ -e "\$WT" \] || \[ -L "\$WT" \] || git .*/  :/' wb_unregistered
+mut_run hooks/launch-item.sh "M21 a stale registration kept" wb_killed launch-item.sh 's/^  wt_forget$/  :/' wb_unregistered
 mut_run hooks/launch-item.sh "M22 no word on core.sshCommand" wb_killed launch-item.sh 's/\$(wt_ssh_note "\$url"))/)/' wb_ssh
 mut_run hooks/launch-item.sh "M23 WT_RC taken from the environment" wb_killed launch-item.sh 's/^  local out rc=0 k; WT_RC="".*/  local out rc=0 k/' wb_rc
 mut_run hooks/launch-item.sh "M24 the item branch tracks dev" wb_killed launch-item.sh 's/ \${BR_CONF:+--no-track}//' wb_base
@@ -386,12 +445,23 @@ mut_run hooks/launch-item.sh "M36 a refusal leaves the RFC pin file" wb_killed l
 mut_run hooks/launch-item.sh "M37 the unconfigured base always HEAD" wb_killed launch-item.sh 's|^    BASE="origin/\$INTEG"; git .*|    BASE=HEAD|' wb_unconfigured
 mut_run hooks/session-launch.sh "M38 a failed --prepare add keeps its claim" wb_killed session-launch.sh 's/else wt_add undo checked; fi/else wt_add die checked; fi/' wb_prepare
 mut_run hooks/launch-item.sh "M39 --prepare asks the remote for an existing worktree" wb_killed launch-item.sh 's/ || \[ -e "\$WT" \] || \[ -L "\$WT" \] || wt_check/ || wt_check/' wb_prepare
-mut_run hooks/launch-item.sh "M40 a stop leaves the half-made branch" wb_killed launch-item.sh "s/trap 'wt_drop_branch; /trap '/" wb_group
+mut_run hooks/launch-item.sh "M40 a stop leaves the half-made branch" wb_killed launch-item.sh "s/trap 'wt_drop_tree; wt_drop_branch; /trap 'wt_drop_tree; /" wb_group
 mut_run hooks/launch-item.sh "M41 core.sshCommand blamed for any remote" wb_killed launch-item.sh 's/^  case "\$1" in ssh:.*/  :/' wb_unreachable
 mut_run hooks/launch-item.sh "M42 the checkout runs the clone's filter program" wb_killed launch-item.sh 's/^wt_check() { wt_filters wt_refuse; /wt_check() { /' wb_filter
-mut_run hooks/launch-item.sh "M43 the person's global filter refused too" wb_killed launch-item.sh 's/\^(local|worktree)\[\[:space:\]\]/^/' wb_filter
+mut_run hooks/launch-item.sh "M43 the person's global filter refused too" wb_killed launch-item.sh 's/\^(local|worktree)\[\[:space:\]\]/^[a-z]+[[:space:]]/' wb_filter
 mut_run hooks/launch-item.sh "M44 submodules fetched with the base" wb_killed launch-item.sh 's/ --no-recurse-submodules//' wb_submodule
 mut_run hooks/launch-item.sh "M45 an unreadable config read as no filter" wb_killed launch-item.sh 's/^  \[ "\$rc" -le 1 \] || "\$1" .*/  :/' wb_filter
 mut_run hooks/launch-item.sh "M46 an app item's checkout runs the filter" wb_killed launch-item.sh 's/^  \[ -z "\${BR_CONF:-}" \] || \[ "\${2:-}" = checked \] || wt_filters.*/  :/' wb_app_refused
-mut_run hooks/launch-item.sh "M47 the tail of a ref name taken for the branch" wb_killed launch-item.sh '/^  case "\$err"/d' wb_decoy
+mut_run hooks/launch-item.sh "M47 the tail of a ref name taken for the branch" wb_killed launch-item.sh '/^  case "\$out"/d' wb_decoy
+mut_run hooks/launch-item.sh "M48 the config not read again from inside the new tree" wb_killed launch-item.sh 's/^  \[ -z "\${BR_CONF:-}" \] || wt_filters wt_unmake .*/  :/' wb_included
+mut_run hooks/launch-item.sh "M49 a new branch checked out by worktree add" wb_killed launch-item.sh 's/ --no-checkout \${BR_CONF/ ${BR_CONF/' wb_included
+mut_run hooks/launch-item.sh "M50 a kept branch checked out by worktree add" wb_killed launch-item.sh 's/ --no-checkout "\$WT"/ "$WT"/' wb_included
+mut_run hooks/launch-item.sh "M51 a refused tree left behind" wb_killed launch-item.sh 's/^wt_unmake() { wt_drop_tree;/wt_unmake() {/' wb_included
+mut_run hooks/launch-item.sh "M52 the new tree never filled" wb_killed launch-item.sh 's/ reset -q --hard --no-recurse-submodules/ rev-parse HEAD/' wb_files
+mut_run hooks/launch-item.sh "M53 a config-defined hook not seen" wb_killed launch-item.sh "s/prog='(filter|hook)/prog='(filter)/" wb_config_hook
+mut_run hooks/session-launch.sh "M54 the fetch runs core.alternateRefsCommand" wb_killed session-launch.sh 's/^GIT_FETCH_SAFE=(-c core.alternateRefsCommand=true /GIT_FETCH_SAFE=(/' wb_alternate
+mut_run hooks/launch-item.sh "M55 a partial clone's uploadpack not seen" wb_killed launch-item.sh 's/^  if LC_ALL=C grep -qaE .*/  :/' wb_partial
+mut_run hooks/launch-item.sh "M56 a stopped launcher leaves the empty tree" wb_killed launch-item.sh "s/trap 'wt_drop_tree; /trap '/" wb_stopped
+mut_run hooks/launch-item.sh "M57 a moved folder's staged work dropped" wb_killed launch-item.sh 's/ git diff-index --cached .* && git -C/ true; git -C/' wb_moved_away
+mut_run hooks/launch-item.sh "M58 an uploadpack refused in a full clone" wb_killed launch-item.sh "s/^  local prog=.*/  local prog='((filter|hook)|remote)'/" wb_pinned
 rm -rf -- "${wb_t:?}"
