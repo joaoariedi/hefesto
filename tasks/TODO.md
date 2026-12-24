@@ -887,6 +887,8 @@ single-lane driver from claiming the next item.
 
 ## HEF-73 — JSON read commands for a UI: the board with category and priority, pending decisions, the run stream
 
+Owner decision 2026-12-24: next after HEF-89, before HEF-62. The pipeline UI is in use and shows only ids until this ships.
+
 Owner decision 2026-12-11 (kind: feature; the framework side of the pipeline UI, HEF-74). A UI must read the pipeline
 through commands, never by parsing ledger files or column files. Most of it exists (`ledger.sh list`, `show`,
 `metrics --json`, `actions`, `questions`, the per-run event file). Three things are missing:
@@ -1348,4 +1350,28 @@ another path, left out of HEF-87's scope (its FR-006): `app_enter` in `hooks/lau
 - An app-folder item on a board with `branches.integration: dev` starts from the current `origin/dev`.
 - With the remote unreachable or the branch missing, the launch is refused naming the branch, and creates nothing.
 - A launch refused by the memory floor or a busy claim leaves no worktree and no branch.
+- Each rule has a mutant that is caught.
+
+## HEF-89 — a build run reviews its own work once, and leaves the rest to verify
+
+Owner decision 2026-12-24 (kind: improvement; next after HEF-88, before HEF-73). The launcher tells a builder to run
+`/hefesto:hef.review` in code mode before the pull request (`hooks/session-launch.sh`, the implement prompt) and sets no
+limit, so a builder reviews, fixes and reviews again until a round finds nothing. Measured on 11.0.0 and 11.1.0: one
+item's build cost $170 with three rounds, another's $84 with eight, a third's $92 with five. Verify then runs the full
+independent review anyway, and still found blockers on two of the three. A rework told to do one round cost $29.
+
+**Change:**
+- An implement run makes one self-review round: it fixes the blockers that round reproduces, checks each fix with its own
+  test, and goes on to the pull request. Suggestions go into the run's summary, not into the change.
+- The limit is `orchestrate.build_review_rounds`, a number from 0 to 5, default 1. 0 leaves the review to verify alone. An
+  invalid value refuses the launch, as `plan_review_rounds` does.
+- The same limit holds for a rework run and a merge-forward run.
+- The run's summary says how many rounds ran and which reproduced blockers stay open. A run that ends with an open
+  reproduced blocker still opens the pull request, and verify decides.
+- Verify's review and an interactive `/hefesto:hef.review` do not change.
+
+**Done when:**
+- The implement, rework and merge-forward prompts name the limit; with 0 they name no self-review.
+- An invalid value refuses the launch and names the value and the range.
+- `docs/` describes the setting and its default.
 - Each rule has a mutant that is caught.
