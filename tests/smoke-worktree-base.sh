@@ -17,7 +17,7 @@ if [ -z "${REPO:-}" ] || [ -z "${SMOKE_HOME:-}" ] || [ "$HOME" != "$SMOKE_HOME" 
 fi
 
 # above the fixture and the cases: a change that weakens a case then selects the mutants below (--changed, by section)
-head_ "worktree-integration-base: claude -w starts from origin/<integration> (HEF-87 FR-001..FR-006)"
+head_ "worktree-integration-base: claude -w starts from origin/<integration> (HEF-87 FR-001..FR-007)"
 # --- the fixture: a bare remote (main = 1 commit, dev = main + 1), a clone of it with origin/HEAD → main ---------------
 wb_t="$(cd "$(mktemp -d)" && pwd -P)"; wb_bin="$wb_t/bin"; wb_cfg="$wb_t/cfg"; mkdir -p "$wb_bin" "$wb_cfg"
 WB_DEV='"branches":{"integration":"dev"},'
@@ -33,6 +33,7 @@ cat > "$wb_bin/claude" <<CLEOF
 #!/bin/bash
 printf '%s\n' "\$PWD" >> "$wb_bin/pwd"
 prev=""; for a in "\$@"; do
+  [ "\$prev" != "--settings" ] || printf '%s\n' "\$a" > "$wb_bin/settings"
   if [ "\$prev" = "-w" ]; then
     printf '%s\n' "\$a" >> "$wb_bin/w"; [ ! -e ".claude/worktrees/\$a" ] || echo made > "$wb_bin/early"
     git symbolic-ref -q refs/remotes/origin/HEAD > "$wb_bin/head"; git rev-parse -q --verify refs/remotes/origin/HEAD > "$wb_bin/tip"
@@ -55,7 +56,7 @@ wb_fx() { # wb_fx <"$WB_DEV" or ""> [clone args…] → a fresh remote WB_R and 
   WB_E="$(sld "$WB_W")/HEF-1.json"
 }
 wb_sl() { # run the launcher → WB_O (both streams), WB_RC; the records of the fake start empty
-  rm -f "$wb_bin/pwd" "$wb_bin/w" "$wb_bin/head" "$wb_bin/tip" "$wb_bin/early"; WB_RC=0
+  rm -f "$wb_bin/pwd" "$wb_bin/w" "$wb_bin/head" "$wb_bin/tip" "$wb_bin/early" "$wb_bin/settings"; WB_RC=0
   WB_O="$(cd "$WB_W" && env -u CLAUDE_CODE_SESSION_ID PATH="$wb_bin:$PATH" CLAUDE_CONFIG_DIR="$wb_cfg" \
     bash "${WB_MD:-$REPO/hooks}/session-launch.sh" "$@" 2>&1)" || WB_RC=$?
 }
@@ -97,9 +98,19 @@ wb_clones() { # SC-002 worktree-integration-base/FR-001: a clone whose refspec n
 }
 wb_unconfigured() { # SC-003 worktree-integration-base/FR-002 (the byte-exact dry run is launch-920.txt, part 10)
   wb_fx ""; wb_push main; wb_sl implement HEF-1; wb_from SC-003 main
-  [ "$(wb_head)" = refs/remotes/origin/main ] || wb_bad "SC-003: with no branches block origin/HEAD is never written — got '$(wb_head)'"
+  # elsewhere first: a write of origin/main over origin/main would not show
+  wb_fx ""; git -C "$WB_W" remote set-head origin dev; wb_sl implement HEF-1; wb_from "SC-003 origin/HEAD at dev" dev
+  [ "$(wb_head)" = refs/remotes/origin/dev ] || wb_bad "SC-003: with no branches block origin/HEAD is never written — got '$(wb_head)'"
   wb_fx ""; git -C "$WB_W" branch -q --no-track worktree-HEF-1 origin/dev; wb_offline; wb_sl implement HEF-1
   { [ "$WB_RC" = 0 ] && [ "$(wb_rec w)" = HEF-1 ]; } || wb_bad "SC-003: with no branches block neither an unreachable remote nor a leftover branch refuses — rc $WB_RC: $(wb_short)"
+}
+wb_pinned() { # SC-010 worktree-integration-base/FR-001: a person's worktree.baseRef never reaches the worker; no branches block, no key
+  local r; for r in implement plan; do
+    wb_fx "$WB_DEV"; wb_sl "$r" HEF-1
+    [ "$(jq -r '.worktree.baseRef' "$wb_bin/settings" 2>/dev/null)" = fresh ] || wb_bad "SC-010 $r: the worker's --settings must pin worktree.baseRef to fresh: $(wb_rec settings)"
+  done
+  wb_fx ""; wb_sl implement HEF-1
+  jq -e 'has("sandbox") and (has("worktree") | not)' "$wb_bin/settings" >/dev/null 2>&1 || wb_bad "SC-010: with no branches block the settings carry no worktree key: $(wb_rec settings)"
 }
 wb_missing() { # SC-004 worktree-integration-base/FR-003 worktree-integration-base/FR-004: dev deleted on the remote, a stale origin/dev here
   wb_fx "$WB_DEV"; wb_drop_dev
@@ -175,6 +186,18 @@ wb_gc() { # worktree-integration-base/FR-001: the fetch starts no gc, which woul
   wb_sl implement HEF-1; wb_from gc dev
   { [ ! -e "$wb_t/GCED" ] && [ -e "$WB_W/.git/objects/${o:0:2}/${o:2}" ]; } || wb_bad "gc: the launch started a gc — hook ran: $(ls "$wb_t/GCED" 2>/dev/null)"
 }
+wb_doctor() { # SC-009 worktree-integration-base/FR-007: doctor's line on a read-only, then on a writable .git/config
+  local o; wb_fx ""; chmod a-w "$WB_W/.git/config"
+  o="$(cd "$WB_W" && bash "${WB_MD:-$REPO/hooks}/doctor-tmp.sh" 2>&1)"
+  grep -qF "git-config: $WB_W/.git/config — protected" <<<"$o" || wb_bad "SC-009: a read-only .git/config is protected: $o"
+  chmod u+w "$WB_W/.git/config"; o="$(cd "$WB_W" && bash "${WB_MD:-$REPO/hooks}/doctor-tmp.sh" 2>&1)"
+  { grep -qF "git-config: $WB_W/.git/config — WARN" <<<"$o" && grep -qF 'Outside the sandbox this is expected' <<<"$o"; } || wb_bad "SC-009: a writable .git/config warns, and says where that means nothing: $o"
+}
+wb_trust() { # SC-009 worktree-integration-base/FR-007: the rule and its reason, beside the sandbox boundary in both texts
+  local w='own git configuration (`.git/config`, `.git/hooks`) is'
+  grep -F "$w the person's, and trusted" "$REPO/.claude/rules/llm-security.md" | grep -qF 'sandbox keeps both read-only' || wb_bad "SC-009: llm-security.md must say the clone's git configuration is trusted, and why"
+  sed -n '/^#### Turn on the sandbox/,/^#### Claude Code/p' "$REPO/docs/install.md" | grep -qF "$w yours, and trusted" || wb_bad "SC-009: docs/install.md must say so where it describes the sandbox"
+}
 wb_docs() { # worktree-integration-base/FR-006, SC-008
   local w; for w in 'fetches `origin/<branches.integration>` and points `origin/HEAD` at it' 'in this clone `origin` alone then means `origin/<integration>`' \
     'refuses the launch before the claim (exit 75)' 'does not have the branch (exit 1)' 'With no `branches` block a new worktree starts from the default branch' 'an existing worktree is entered as it is'; do
@@ -184,8 +207,8 @@ wb_docs() { # worktree-integration-base/FR-006, SC-008
 }
 
 x_fail=0
-for wb_c in wb_base wb_clones wb_unconfigured wb_missing wb_unreachable wb_no_origin wb_gated wb_existing wb_leftover wb_dry wb_prepare wb_submodule wb_alternate wb_gc wb_docs; do "$wb_c"; done
-[ "$x_fail" -eq 0 ] && ok "a configured board's claude -w starts from dev as the remote has it; a missing or unreachable dev, or a leftover branch with work, refuses before the claim and changes nothing; existing worktrees, dry runs and boards with no branches block are as before (worktree-integration-base/FR-001..FR-006)"
+for wb_c in wb_base wb_clones wb_unconfigured wb_pinned wb_missing wb_unreachable wb_no_origin wb_gated wb_existing wb_leftover wb_dry wb_prepare wb_submodule wb_alternate wb_gc wb_doctor wb_docs; do "$wb_c"; done
+[ "$x_fail" -eq 0 ] && ok "a configured board's claude -w starts from dev as the remote has it; a missing or unreachable dev, or a leftover branch with work, refuses before the claim and changes nothing; existing worktrees, dry runs and boards with no branches block are as before; doctor tells a protected .git/config from a writable one (worktree-integration-base/FR-001..FR-007)"
 
 # --- the mutants (SC-007) --------------------------------------------------------------------------------------------
 wb_red() { # <case> → 1 when it goes red; the block is closed in the subshell: its bad calls are its red, never a verdict (D13)
@@ -210,6 +233,10 @@ mut_run hooks/session-launch.sh "FR-001 the fetch runs core.alternateRefsCommand
 mut_run hooks/session-launch.sh "FR-001 the fetch starts a gc" wb_killed session-launch.sh 's/^\(GIT_FETCH_SAFE=.*\) -c maintenance.auto=false /\1 /' wb_gc
 mut_run hooks/launch-item.sh "FR-002 every board counts as configured" wb_killed launch-item.sh 's/\[ -n "\$PR_BASE_RULE" \] && \[ -z "\$APPDIR" \]/[ -z "$APPDIR" ]/' wb_unconfigured
 mut_run hooks/session-launch.sh "FR-002 the best-effort fetch gone" wb_killed session-launch.sh 's/^\(      \[ "\$DRY" = 1 \] ||\) \[ -n "\$PR_BASE_RULE" \] ||/\1 true ||/' wb_unconfigured
+mut_run hooks/launch-item.sh "FR-002 origin/HEAD written with no branches block" wb_killed launch-item.sh 's/^  # PR_BASE_RULE is set only when .*/  [ -n "$PR_BASE_RULE" ] || git -C "$TOP" symbolic-ref refs\/remotes\/origin\/HEAD refs\/remotes\/origin\/main/' wb_unconfigured
+mut_run hooks/session-launch.sh "FR-001 worktree.baseRef not pinned" wb_killed session-launch.sh '/^SETTINGS=/s/PR_BASE_RULE:+fresh/PR_BASE_RULE:+/' wb_pinned
+mut_run hooks/session-launch.sh "FR-002 worktree.baseRef pinned on every board" wb_killed session-launch.sh '/^SETTINGS=/s/"\${PR_BASE_RULE:+fresh}"/fresh/' wb_pinned
+mut_run hooks/doctor-tmp.sh "FR-007 a writable git config called protected" wb_killed doctor-tmp.sh 's/^if \[ -w "\$gitdir\/config" \]/if false/' wb_doctor
 mut_run hooks/launch-item.sh "FR-003 a missing branch read as an outage" wb_killed launch-item.sh "/find remote ref\"\*) wt_base_refuse/d" wb_missing
 mut_run hooks/launch-item.sh "FR-003 an outage exits 1" wb_killed launch-item.sh 's/wt_base_refuse 75 /wt_base_refuse 1 /' wb_unreachable
 mut_run hooks/launch-item.sh "FR-003 a failed fetch ignored" wb_killed launch-item.sh 's/^    wt_base_refuse 75 /    : /' wb_unreachable
@@ -229,4 +256,9 @@ wb_doc_cut() { # the sentence about the base cut from a copy of the docs: wb_doc
 }
 mut_helper wb_doc_cut
 mut_run docs/hooks.md "FR-006 the base sentence cut" wb_doc_cut
+
+# its own section: a missing sentence in the texts must not keep the launcher's mutants above from running
+head_ "worktree-integration-base: the clone's git configuration is stated as trusted (HEF-87 FR-007)"
+x_fail=0; wb_trust
+[ "$x_fail" -eq 0 ] && ok "llm-security.md and docs/install.md say the clone's git configuration is the person's and trusted, beside the sandbox boundary (worktree-integration-base/FR-007, SC-009)"
 rm -rf -- "${wb_t:?}"

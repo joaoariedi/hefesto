@@ -44,13 +44,18 @@ output) piped to `diff - ~/.claude/rules/<file>` (or `HEAD:` if the clone has no
 on one side only, and report `readlink ~/.claude/rules` / `readlink ~/.claude/rules/<file>` so
 the user can see whether stow manages them.
 
-### Claude Code's temp directory
+### Claude Code's temp directory, and the clone's git config
 Run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/hooks/doctor-tmp.sh`
 
-Report its two lines. A `WARN` means Claude Code's temp directory (`CLAUDE_CODE_TMPDIR`, else `/tmp/claude-<uid>`)
+Report its lines. A `WARN` on the `status:` line means Claude Code's temp directory (`CLAUDE_CODE_TMPDIR`, else `/tmp/claude-<uid>`)
 sits on a RAM-backed tmpfs that is nearly full: when it fills, every command's output is lost and commits fail. The
 remedy, in the warning and in `docs/install.md`, is the person's to apply — a line in their shell's startup file —
 so report it and never edit their dotfiles from here.
+
+The `git-config:` line says whether this shell can write the project's `.git/config`. hefesto's launcher trusts that file
+outside the sandbox, so a sandboxed command must not be able to write it. `WARN` counts only when this shell is
+sandboxed; outside the sandbox the file is always writable, so report it as not measured. The remedy, in
+`docs/install.md` ("Turn on the sandbox"), is the person's to apply.
 
 ## 2. The hooks
 
@@ -94,6 +99,7 @@ Global rules:    [N/N identical | list of differing/missing files]
 Stow-managed:    [yes → dotfiles target | no — plain files]
 Hooks:           [all parse | SYNTAX: …] · shellcheck: [clean | N findings | incomplete | not installed]
 Manifest:        [valid | errors]
+Git config:      [protected | WARN writable from the sandbox | not measured (unsandboxed shell)]
 Evals:           [not run (pass --eval) | N/M cases ≥ 0.8 | ablation delta …]
 
 Remediation (propose, do not run):

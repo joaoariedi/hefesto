@@ -54,6 +54,10 @@ it is what caught the hand-bumped era:
   nor when the remote lacks the integration branch, nor over a leftover `worktree-<id>` branch that has work of its own
   (exit 1). `origin` alone in that clone means `origin/<integration>` afterwards. A remote that needs a
   `core.sshCommand` must be reached through `~/.ssh/config` or `GIT_SSH_COMMAND`: the launcher never runs that key.
+  A `worktree.baseRef` of `head` in your settings no longer reaches a worker on such a board: the launcher pins `fresh`.
+
+  The clone's own `.git/config` and `.git/hooks` are now stated to be yours and trusted (`docs/install.md`), and
+  `/hefesto:hef.doctor` warns when a sandboxed command could write `.git/config`.
 
 ## [11.1.0] - 2026-12-23
 

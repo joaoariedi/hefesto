@@ -179,6 +179,11 @@ than run unconfined.
 - `.git/config.lock` is masked the same way, so anything that writes `.git/config` fails with
   *could not lock config file*: `git push -u`, `git remote add`, `git branch --set-upstream-to`.
   Commits, `git push` without `-u`, tags, and branch deletes work. Push without `-u`.
+- hefesto relies on that: **the clone's own git configuration (`.git/config`, `.git/hooks`) is yours, and trusted.** The
+  launcher runs git outside the sandbox, where git starts the programs that configuration names (your login helper, a
+  configured hook). A sandboxed command can write neither, so what stands there came from you. `/hefesto:hef.doctor`, run
+  in a sandboxed session, warns when `.git/config` is writable there; then add its absolute path to
+  `sandbox.filesystem.denyWrite`.
 - Only `$TMPDIR` is writable under `/tmp`. The plugin's hooks honour it, so `tests/smoke.sh` runs
   clean from a sandboxed shell; a script of your own that hard-codes `/tmp` will not.
 - Writes outside the working directory are denied (`Read-only file system`), which is the point —
