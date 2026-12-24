@@ -1375,3 +1375,25 @@ independent review anyway, and still found blockers on two of the three. A rewor
 - An invalid value refuses the launch and names the value and the range.
 - `docs/` describes the setting and its default.
 - Each rule has a mutant that is caught.
+
+## HEF-90 — asking for one item can answer with another item's text
+
+Owner decision 2026-12-24 (kind: bug; next after HEF-73). `status-board.sh --item <id>` and `--item-priority <id>` take the
+first heading that mentions the id, not the heading the id owns. On a board whose TODO holds `## AB-2 — P0 the follow-up
+of AB-1` above `## AB-1 — P3 the first one`, `--item AB-1` prints AB-2's heading and body, and `--item-priority AB-1`
+answers 0 (reproduced on 11.1.0). A worker is then given the wrong item to plan or build, its body hash is the wrong
+one, and `next` orders the queue by the wrong priority. A real board of 394 headings has four such ids.
+
+**Change:**
+- An id owns the heading in which it is the first id, by the board's own item-heading and id rules. Every single-item read
+  (`--item`, `--item-raw`, `--item-priority`, `--item-kind`, `--item-repo`) uses that one lookup.
+- An id that owns no heading and is only mentioned in one is "no such item", as an unknown id is today.
+- An id that owns two headings is refused with both places named.
+- HEF-73's board read uses the same lookup, and its `problems` row for this case goes away.
+- An entry registered earlier from the wrong text shows as drift on the next pass, through the body hash.
+
+**Done when:**
+- The board above gives AB-1 its own text, priority and kind, in either order of the two headings and across columns.
+- An id that is only mentioned is refused, and nothing is registered for it.
+- The GitHub board is unchanged.
+- Each rule has a mutant that is caught.
