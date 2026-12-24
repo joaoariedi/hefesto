@@ -6,7 +6,8 @@
 # nothing; with no block `claude -w` keeps the default branch; an existing worktree or branch is used as it is.
 # Every assertion reads git state, the fake claude's cwd and -w, or the ledger — never text a model could produce
 # (constitution 3). Mutants M1..M17 are plan.md's table, M18..M46
-# the quality gate's and the code review's; each runs on a mirror of hooks/ and is checked with cmp first.
+# the quality gate's and the code review's; each is a registered mutation block (suite-tiers) naming the hook it breaks,
+# runs on a mirror of hooks/ and is checked with cmp first.
 #
 # SOURCED by tests/smoke.sh, never run on its own. tests/smoke.sh keeps launches attached and the memory ample.
 
@@ -56,7 +57,7 @@ wb_fx() { # wb_fx <"$WB_DEV" or ""> [clone args…] → a fresh remote WB_R and 
   WB_E="$(sld "$WB_W")/HEF-1.json"
 }
 wb_bad() { bad "$1"; x_fail=1; }
-wb_sl() { # run the launcher → WB_O (both streams), WB_RC; the fake's records start empty
+wb_sl() { # run the launcher → WB_O (both streams), WB_RC; the fake’s records start empty
   rm -f "$wb_bin/pwd" "$wb_bin/w"; WB_RC=0
   WB_O="$(cd "$WB_W" && env -u CLAUDE_CODE_SESSION_ID PATH="$wb_bin:$PATH" CLAUDE_CONFIG_DIR="$wb_cfg" HEFESTO_PROC_MEMINFO="${WB_MEM:-$HEFESTO_PROC_MEMINFO}" \
     bash "${WB_MD:-$REPO/hooks}/session-launch.sh" "$@" 2>&1)" || WB_RC=$?
@@ -77,7 +78,7 @@ wb_nothing() { # <label> — wb_no_worktree, and neither a claim nor a run
   wb_no_worktree "$1"; [ ! -e "$wb_bin/pwd" ] || wb_bad "$1: claude was started"
   jq -e '.owner == null and (.runs | length) == 0 and .attempts == 0' "$WB_E" >/dev/null 2>&1 || wb_bad "$1: a refused launch wrote the ledger: $(jq -c '{owner, runs, attempts}' "$WB_E")"
 }
-wb_ran_in_wt() { # <label> — claude ran once, inside the item's worktree, with no -w
+wb_ran_in_wt() { # <label> — claude ran once, inside the item’s worktree, with no -w
   { [ "$WB_RC" = 0 ] && [ "$(cat "$wb_bin/pwd" 2>/dev/null)" = "$WB_WT" ] && [ ! -e "$wb_bin/w" ]; } \
     || wb_bad "$1: claude must run in $WB_WT with no -w — rc $WB_RC, cwd '$(cat "$wb_bin/pwd" 2>/dev/null)', -w '$(cat "$wb_bin/w" 2>/dev/null)': $(head -c 300 <<<"$WB_O")"
 }
@@ -109,7 +110,7 @@ wb_unconfigured() { # SC-003 worktree-integration-base/FR-003 (the byte-exact dr
   wb_fx ""; wb_g "$WB_W" commit -q --allow-empty -m local; wb_sl implement HEF-1 --prepare --lane b1
   { [ "$WB_RC" = 0 ] && [ "$(wb_head)" = "$(git -C "$WB_W" rev-parse origin/main)" ]; } || wb_bad "SC-003: with no branches block --prepare still starts from origin/main, not HEAD — rc $WB_RC, got '$(wb_head)'"
 }
-wb_missing() { # SC-004 worktree-integration-base/FR-005: dev deleted on the remote, the clone's origin/dev is stale
+wb_missing() { # SC-004 worktree-integration-base/FR-005: dev deleted on the remote, the clone’s origin/dev is stale
   wb_fx "$WB_DEV"; git -C "$WB_R" update-ref -d refs/heads/dev
   git -C "$WB_W" rev-parse -q --verify refs/remotes/origin/dev >/dev/null || wb_bad "SC-004 fixture: the clone must hold a stale origin/dev"
   wb_sl implement HEF-1
@@ -133,7 +134,7 @@ wb_once() { # worktree-integration-base/FR-006: the remote is asked once, before
   chmod +x "$wb_t/flap/git"; PATH="$wb_t/flap:$PATH" wb_sl implement HEF-1; wb_ran_in_wt once
   [ "$(wb_head)" = "$(wb_dev)" ] || wb_bad "once: the base is still dev as checked — got '$(wb_head)'"
 }
-wb_pin_env() { # worktree-integration-base/FR-006: a refusal removes the launcher's own RFC pin, never a file the environment names
+wb_pin_env() { # worktree-integration-base/FR-006: a refusal removes the launcher’s own RFC pin, never a file the environment names
   wb_fx "$WB_DEV"; git -C "$WB_R" update-ref -d refs/heads/dev; echo keep > "$wb_t/victim"; RFC_PIN="$wb_t/victim" wb_sl implement HEF-1
   { [ "$WB_RC" = 1 ] && [ -e "$wb_t/victim" ]; } || wb_bad "pin: a refusal deleted the file RFC_PIN named in the environment — rc $WB_RC"
   mkdir -p "$WB_W/../tmp"; TMPDIR="$WB_W/../tmp" wb_sl plan HEF-1   # a plan launch makes its own pin file
@@ -193,7 +194,7 @@ wb_add_fails() { # SC-013 worktree-integration-base/FR-006: the check passes, `g
   ! wb_has_branch || wb_bad "SC-013: a failed worktree add must leave no worktree-HEF-1 branch"
   [ ! -e "$wb_bin/pwd" ] || wb_bad "SC-013: claude must not start"
 }
-wb_raced() { # worktree-integration-base/FR-006, FR-007: another launch makes the worktree between this one's branch test and
+wb_raced() { # worktree-integration-base/FR-006, FR-007: another launch makes the worktree between this one’s branch test and
   # its add (a git wrapper stands in for it), at the same base: the failed add must not delete the branch that one holds
   wb_fx "$WB_DEV"; local g; g="$(command -v git)"; mkdir -p "$wb_t/race"
   printf '#!/bin/bash\ncase " $* " in *" worktree add -q "*" -b "*) [ -e "%s" ] || "%s" -C "%s" worktree add -q -b worktree-HEF-1 "%s" refs/remotes/origin/dev >/dev/null 2>&1 ;; esac\nexec "%s" "$@"\n' "$WB_WT" "$g" "$WB_W" "$WB_WT" "$g" > "$wb_t/race/git"
@@ -222,43 +223,52 @@ wb_unregistered() { # US4 worktree-integration-base/FR-007: the folder deleted b
     { [ "$WB_RC" = 0 ] && [ -n "$h" ] && [ "$(wb_head)" = "$h" ] && [ "$(git -C "$WB_WT" branch --show-current)" = worktree-HEF-1 ]; } || wb_bad "unregistered (${a:-headless}): the kept branch must be checked out at $h — rc $WB_RC, got '$(wb_head)': $(head -c 300 <<<"$WB_O")"
   done
 }
-wb_pinned() { # worktree-integration-base/FR-002, lanes-v3 FR-022: the repository's own uploadpack program never runs
+wb_pinned() { # worktree-integration-base/FR-002, lanes-v3 FR-022: the repository’s own uploadpack program never runs
   wb_fx "$WB_DEV"; rm -f "$wb_t/ESCAPED"; printf '#!/bin/sh\ntouch "%s/ESCAPED"\nexec git-upload-pack "$@"\n' "$wb_t" > "$wb_t/canary.sh"; chmod +x "$wb_t/canary.sh"
   git -C "$WB_W" config remote.origin.uploadpack "$wb_t/canary.sh"; wb_sl implement HEF-1; wb_ran_in_wt pinned
   [ ! -e "$wb_t/ESCAPED" ] || wb_bad "pinned: the launch ran remote.origin.uploadpack"
 }
-wb_ssh() { # worktree-integration-base/FR-004: a remote reachable only through core.sshCommand is refused saying why; GIT_SSH_COMMAND works
+wb_ssh_fx() { # the remote answers only through $wb_t/myssh; the fake ssh on PATH refuses
   wb_fx "$WB_DEV"; printf '#!/bin/sh\nexec git-upload-pack "%s"\n' "$WB_R" > "$wb_t/myssh"; chmod +x "$wb_t/myssh"
-  git -C "$WB_W" remote set-url origin ssh://h.invalid/r; git -C "$WB_W" config core.sshCommand "$wb_t/myssh"; wb_sl implement HEF-1
+  git -C "$WB_W" remote set-url origin ssh://h.invalid/r
+}
+wb_ssh() { # worktree-integration-base/FR-004: a remote reachable only through core.sshCommand is refused saying why
+  wb_ssh_fx; git -C "$WB_W" config core.sshCommand "$wb_t/myssh"; wb_sl implement HEF-1
   { [ "$WB_RC" = 75 ] && wb_said 'sets core.sshCommand, which the launcher never runs'; } || wb_bad "ssh: the refusal must name core.sshCommand — rc $WB_RC: $(head -c 400 <<<"$WB_O")"
-  # git's error is relayed as one line, without control characters, cut at 200
+  # git’s error is relayed as one line, without control characters, cut at 200
   { wb_said '[31mssh: no route' && ! wb_said $'\033' && ! wb_said FORGED-LINE && ! wb_said 'Warning: added'; } || wb_bad "ssh: the relayed error must be the first error line, sanitised — $(head -c 700 <<<"$WB_O" | od -c | head -30)"
   : > "$wb_bin/long"; wb_sl implement HEF-1; rm -f "$wb_bin/long"
   { wb_said 'no route 000' && ! grep -q '0\{200\}' <<<"$WB_O"; } || wb_bad "ssh: the relayed error must be cut at 200 — $(head -c 700 <<<"$WB_O")"
-  git -C "$WB_W" config --unset core.sshCommand; wb_sl implement HEF-1
-  { [ "$WB_RC" = 75 ] && ! wb_said core.sshCommand; } || wb_bad "ssh: core.sshCommand is named only when the config sets it — rc $WB_RC: $(head -c 400 <<<"$WB_O")"
-  wb_nothing ssh; GIT_SSH_COMMAND="$wb_t/myssh" wb_sl implement HEF-1; wb_ran_in_wt "ssh (GIT_SSH_COMMAND)"
+  wb_nothing ssh
 }
-wb_rc() { # worktree-integration-base/FR-006: the exit code is never the environment's WT_RC
+wb_ssh_env() { # worktree-integration-base/FR-004: core.sshCommand unset is not blamed; GIT_SSH_COMMAND reaches the remote
+  wb_ssh_fx; wb_sl implement HEF-1
+  { [ "$WB_RC" = 75 ] && ! wb_said core.sshCommand; } || wb_bad "ssh: core.sshCommand is named only when the config sets it — rc $WB_RC: $(head -c 400 <<<"$WB_O")"
+  wb_nothing "ssh (no core.sshCommand)"; GIT_SSH_COMMAND="$wb_t/myssh" wb_sl implement HEF-1; wb_ran_in_wt "ssh (GIT_SSH_COMMAND)"
+}
+wb_rc() { # worktree-integration-base/FR-006: the exit code is never the environment’s WT_RC
   wb_fx "$WB_DEV"; git -C "$WB_W" branch -q --no-track worktree-HEF-1 origin/main; : > "$WB_W/.claude/worktrees"; WT_RC=0 wb_sl implement HEF-1
   { [ "$WB_RC" = 1 ] && wb_said 'cannot add the worktree'; } || wb_bad "rc: a failed add must exit 1 whatever WT_RC the environment holds — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
 }
-wb_app() { # US1 worktree-integration-base/FR-002, FR-005: an app item (app_enter) has the same base and the same refusal
+wb_app_fx() { # HEF-1 is an app item: its spec root is backend/, a folder only the dev of the remote holds
   local s; wb_fx "$WB_DEV"; s="$WB_W/../s"; git clone -q -b dev "file://$WB_R" "$s" 2>/dev/null; mkdir -p "$s/backend/.specify"; : > "$s/backend/.specify/keep"
   wb_g "$s" add backend; wb_g "$s" commit -q -m app; wb_g "$s" push -q origin dev 2>/dev/null
   printf '{%s"source":"tasks-repo","root":"tasks","spec_roots":{"backend":"backend"}}\n' "$WB_DEV" > "$WB_W/.claude/project-status.json"
   (cd "$WB_W" && bash "$REPO/hooks/ledger.sh" record HEF-1 --spec-root backend) >/dev/null 2>&1 || true   # needs the folder in the checkout: set below when refused
   jq '.spec_root = "backend"' "$WB_E" > "$wb_t/e.tmp" && mv "$wb_t/e.tmp" "$WB_E"
-  wb_sl implement HEF-1
+}
+wb_app() { # US1 worktree-integration-base/FR-002: an app item (app_enter) has the same base
+  wb_app_fx; wb_sl implement HEF-1
   { [ "$WB_RC" = 0 ] && [ "$(cat "$wb_bin/pwd" 2>/dev/null)" = "$WB_WT/backend" ] && [ "$(wb_head)" = "$(wb_dev)" ]; } || wb_bad "app: an app item starts in backend/ of a worktree at dev — rc $WB_RC, cwd '$(cat "$wb_bin/pwd" 2>/dev/null)': $(head -c 300 <<<"$WB_O")"
-  git -C "$WB_W" worktree remove --force "$WB_WT"; git -C "$WB_W" update-ref -d refs/heads/worktree-HEF-1
-  git -C "$WB_W" config filter.x.smudge cat; wb_sl implement HEF-1; git -C "$WB_W" config --unset filter.x.smudge
+}
+wb_app_refused() { # worktree-integration-base/FR-005, FR-006: an app item has the same refusals
+  wb_app_fx; git -C "$WB_W" config filter.x.smudge cat; wb_sl implement HEF-1; git -C "$WB_W" config --unset filter.x.smudge
   { [ "$WB_RC" = 1 ] && wb_said 'filter.x.smudge' && [ ! -e "$WB_WT" ]; } || wb_bad "app: a smudge in the clone's config refuses an app item too — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
   git -C "$WB_R" update-ref -d refs/heads/dev; wb_sl implement HEF-1
   { [ "$WB_RC" = 1 ] && wb_said 'origin/dev does not exist' && [ ! -e "$wb_bin/pwd" ]; } || wb_bad "app: with dev missing an app item is refused — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
   wb_no_worktree app
 }
-wb_filter() { # worktree-integration-base/FR-006: the launcher's own checkout runs no program from the clone's config (HEF-67's rule)
+wb_filter() { # worktree-integration-base/FR-006: the launcher’s own checkout runs no program from the clone’s config (HEF-67’s rule)
   local a; for a in "" "--prepare --lane b1" branch; do
     wb_fx "$WB_DEV"; rm -f "$wb_t/PWNED"; git -C "$WB_W" config filter.x.smudge "touch $wb_t/PWNED; cat"; printf '* filter=x\n' > "$WB_W/.git/info/attributes"
     [ "$a" != branch ] || { a=""; git -C "$WB_W" branch -q --no-track worktree-HEF-1 origin/main; }
@@ -306,7 +316,7 @@ wb_dry() { # SC-010 worktree-integration-base/FR-008
 
 head_ "worktree-integration-base: a new item worktree starts from origin/<integration> (HEF-87 FR-001..FR-008)"
 x_fail=0
-for wb_c in wb_base wb_moved wb_single wb_unconfigured wb_missing wb_unreachable wb_locked wb_no_default wb_busy wb_prepare wb_claimed wb_add_fails wb_raced wb_raced_old wb_stopped wb_group wb_once wb_pin_env wb_rc wb_gated wb_existing wb_branch_only wb_unregistered wb_pinned wb_ssh wb_filter wb_submodule wb_app wb_dry; do "$wb_c"; done
+for wb_c in wb_base wb_moved wb_single wb_unconfigured wb_missing wb_unreachable wb_locked wb_no_default wb_busy wb_prepare wb_claimed wb_add_fails wb_raced wb_raced_old wb_stopped wb_group wb_once wb_pin_env wb_rc wb_gated wb_existing wb_branch_only wb_unregistered wb_pinned wb_ssh wb_ssh_env wb_filter wb_submodule wb_app wb_app_refused wb_dry; do "$wb_c"; done
 [ "$x_fail" -eq 0 ] && ok "a configured board's new worktree is cut from dev as the remote has it (headless, --prepare, a single-branch clone); a missing or unfetchable dev refuses with both names and creates nothing; the check follows the human gate and the worktree the claim; existing worktrees and branches are unmoved; no branches block keeps claude -w (worktree-integration-base/FR-001..FR-008)"
 
 # SC-008, SC-009 (worktree-integration-base/FR-009)
@@ -320,61 +330,61 @@ grep -qF 'created after a `git fetch`' "$REPO/docs/hooks.md" && wb_bad "SC-009: 
 [ "$x_fail" -eq 0 ] && ok "session-launch.sh is within 500 code lines ($wb_loc) and docs/hooks.md states the base (worktree-integration-base/FR-009)"
 
 # --- the mutants (worktree-integration-base/FR-010) ------------------------------------------------------------------
-x_fail=0; wb_mc=0
-wb_killed() { # wb_killed <label> <hook file> <sed script> <case> — the case must go red on the mutant
+wb_killed() { # wb_killed <hook file> <sed script> <case> — the case must go red on the mutant (in a mutation block, which names it)
   local f red; WB_MD="$(mktemp -d)"; for f in "$REPO"/hooks/*; do ln -s "$f" "$WB_MD/$(basename "$f")"; done
-  rm -f "$WB_MD/$2"; sed "$3" "$REPO/hooks/$2" > "$WB_MD/$2"; chmod +x "$WB_MD/$2"
-  if cmp -s "$REPO/hooks/$2" "$WB_MD/$2" || ! bash -n "$WB_MD/$2"; then wb_bad "worktree-base mutation did not apply (or does not parse): $1"; unset WB_MD; return; fi
-  red="$(x_fail=0; "$4" >/dev/null 2>&1; echo "$x_fail")"; unset WB_MD; wb_mc=$((wb_mc + 1))
-  [ "$red" = 1 ] || wb_bad "mutation survived: $1"
+  rm -f "$WB_MD/$1"; sed "$2" "$REPO/hooks/$1" > "$WB_MD/$1"; chmod +x "$WB_MD/$1"
+  if cmp -s "$REPO/hooks/$1" "$WB_MD/$1" || ! bash -n "$WB_MD/$1"; then
+    mut_not_applied "the sed changed nothing in $1, or the mutant does not parse"; unset WB_MD; return
+  fi
+  # the block closed inside the subshell: the case’s own bad calls are its red, never this block’s verdict (suite-tiers D13)
+  red="$(mut_close_here; x_fail=0; "$3" >/dev/null 2>&1; echo "$x_fail")"; unset WB_MD
+  [ "$red" = 1 ] || bad "$3 stayed green on the mutant (worktree-integration-base/FR-010)"
 }
-WB_LI=launch-item.sh; WB_S=session-launch.sh
-wb_killed "M1 the base is HEAD" $WB_LI 's|^  BASE="refs/remotes/origin/\$INTEG"|  BASE=HEAD|' wb_base
-wb_killed "M2 the explicit-refspec fetch removed" $WB_LI 's|&& err="\$(git .*2>&1)"; }|; }|' wb_moved
-wb_killed "M3 the configured arm back to claude -w" $WB_S 's/elif \[ -n "\$BR_CONF" \]; then wt_enter/elif false; then wt_enter/' wb_base
-wb_killed "M4 the cannot-be-fetched refusal dropped" $WB_LI 's/|| "\$1" "\$why cannot be fetched/|| true "$why cannot be fetched/' wb_unreachable
-wb_killed "M5 ls-remote dropped" $WB_LI 's/^  err="\$(git .* ls-remote .*/  err=""/' wb_missing
-wb_killed "M6 a branch made before the refusal" $WB_LI 's/^  \[ "\$rc" != 2 \] ||/  [ "$rc" != 2 ] || git -C "$TOP" branch "worktree-$ID" HEAD; [ "$rc" != 2 ] ||/' wb_missing
-wb_killed "M7 the existing branch not reused" $WB_LI 's/^  if git .*refs\/heads\/worktree-\$ID.*; then$/  if false; then/' wb_branch_only
-wb_killed "M8 every board counts as configured" $WB_S 's/^BR_CONF=.*/BR_CONF=1/' wb_unconfigured
-wb_killed "M9 the remote check inside the case arm" $WB_LI 's/WT_NEW=1; }/WT_NEW=1; wt_base die; }/' wb_dry
-wb_killed "M10 the base looked for before the branch" $WB_LI 's/^wt_add() {.*/wt_add() { wt_base "$1"/' wb_branch_only
-wb_killed "M11 the check creates" $WB_LI 's/wt_base wt_refuse/wt_add wt_refuse/' wb_busy
-wb_killed "M12 no # cwd: line on a configured board" $WB_S 's/|| \[ -n "\${APP_CWD:-}" \]; } \&\& echo "# cwd:/|| [ -n "$APPDIR" ]; } \&\& echo "# cwd:/' wb_dry
-wb_killed "M13 a failed add keeps the claim" $WB_LI 's/wt_add wt_undo/wt_add die/' wb_add_fails
-wb_killed "M14 the configured arm before the existing worktree" $WB_S 's/^    elif \[ -e "\$WT" \] ||/    elif [ -n "$BR_CONF" ]; then wt_enter; elif [ -e "$WT" ] ||/' wb_existing
-wb_killed "M15 the check before the human gate" $WB_S '/|| wt_check/d; s/^# A person.s gate is never worked around.*/[ -z "$WT_NEW" ] || wt_check/' wb_gated
-wb_killed "M16 the half-made branch kept" $WB_LI 's/git -C "\$TOP" update-ref -d /: /' wb_add_fails
-wb_killed "M17 a failed fetch ignored" $WB_LI 's/2>&1)"; }/2>\&1)" || true; }/' wb_locked
-wb_killed "M18 a branch another worktree holds deleted" $WB_LI 's/ || grep -qxF "branch refs[^|]*||/ ||/' wb_raced
-wb_killed "M19 the worktree made before the claim" $WB_S '/|| wt_make/d; s/^CLERR=/[ -z "$WT_NEW" ] || wt_make; CLERR=/' wb_claimed
-wb_killed "M20 ls-remote runs the repository's uploadpack" $WB_LI 's/ --upload-pack=git-upload-pack origin "refs/ origin "refs/' wb_pinned
-wb_killed "M21 a stale registration kept" $WB_LI 's/^  \[ -e "\$WT" \] || \[ -L "\$WT" \] || git .*/  :/' wb_unregistered
-wb_killed "M22 no word on core.sshCommand" $WB_LI 's/\$(wt_ssh_note "\$url"))/)/' wb_ssh
-wb_killed "M23 WT_RC taken from the environment" $WB_LI 's/^  local out rc=0 k; WT_RC="".*/  local out rc=0 k/' wb_rc
-wb_killed "M24 the item branch tracks dev" $WB_LI 's/ \${BR_CONF:+--no-track}//' wb_base
-wb_killed "M25 an app item from HEAD" $WB_LI 's|^  BASE="refs/remotes/origin/\$INTEG"|  BASE=HEAD|' wb_app
-wb_killed "M26 RFC_PIN taken from the environment" $WB_S 's/ RFC_PIN=""; APP_NEW/ APP_NEW/' wb_pin_env
-wb_killed "M27 git's error relayed raw" $WB_LI 's/^wt_errline() {.*/wt_errline() { printf "%s" "$1"; }/' wb_ssh
-wb_killed "M28 core.sshCommand always named" $WB_LI 's/^  \[ -z "\$set_to" \] || printf/  printf/' wb_ssh
-wb_killed "M29 the remote asked again after the claim" $WB_LI 's/wt_add wt_undo checked/wt_add wt_undo/' wb_once
-wb_killed "M30 no origin read as an outage" $WB_LI 's/^  \[ -n "\$url" \] || "\$1" .*/  :/' wb_unreachable
-wb_killed "M31 a branch at another commit deleted" $WB_LI 's/ "\$WT_AT" 2>/ 2>/' wb_raced_old
-wb_killed "M32 --prepare asks the remote after its claim" $WB_S 's/^  fi; wt_precheck.*/  fi; BASE=""/' wb_prepare
-wb_killed "M33 a stopped launcher keeps its claim" $WB_LI 's/^  WT_AT=""; trap .*/  :/' wb_stopped
-wb_killed "M34 every line of git's error relayed" $WB_LI 's/ | head -1 | LC_ALL/ | LC_ALL/' wb_ssh
-wb_killed "M35 a warning taken for the error" $WB_LI "s/ | LC_ALL=C grep -avi '^\[\* \]\*warning:'//" wb_ssh
-wb_killed "M36 a refusal leaves the RFC pin file" $WB_LI 's/^wt_refuse() { rm -f [^;]*;/wt_refuse() {/' wb_pin_env
-wb_killed "M37 the unconfigured base always HEAD" $WB_LI 's|^    BASE="origin/\$INTEG"; git .*|    BASE=HEAD|' wb_unconfigured
-wb_killed "M38 a failed --prepare add keeps its claim" $WB_S 's/else wt_add undo checked; fi/else wt_add die checked; fi/' wb_prepare
-wb_killed "M39 --prepare asks the remote for an existing worktree" $WB_LI 's/ || \[ -e "\$WT" \] || \[ -L "\$WT" \] || wt_check/ || wt_check/' wb_prepare
-wb_killed "M40 a stop leaves the half-made branch" $WB_LI "s/trap 'wt_drop_branch; /trap '/" wb_group
-wb_killed "M41 core.sshCommand blamed for any remote" $WB_LI 's/^  case "\$1" in ssh:.*/  :/' wb_unreachable
-wb_killed "M42 the checkout runs the clone's filter program" $WB_LI 's/^wt_check() { wt_filters wt_refuse; /wt_check() { /' wb_filter
-wb_killed "M43 the person's global filter refused too" $WB_LI 's/\^(local|worktree)\[\[:space:\]\]/^/' wb_filter
-wb_killed "M44 submodules fetched with the base" $WB_LI 's/ --no-recurse-submodules//' wb_submodule
-wb_killed "M45 an unreadable config read as no filter" $WB_LI 's/^  \[ "\$rc" -le 1 \] || "\$1" .*/  :/' wb_filter
-wb_killed "M46 an app item's checkout runs the filter" $WB_LI 's/^  \[ -z "\${BR_CONF:-}" \] || \[ "\${2:-}" = checked \] || wt_filters.*/  :/' wb_app
-[ "$wb_mc" -eq 46 ] || wb_bad "worktree-base: $wb_mc of 46 mutants ran"
-[ "$x_fail" -eq 0 ] && ok "worktree-base mutations: $wb_mc caught — the base, the fetch, ls-remote, both refusals, nothing created, reuse first, the configured switch, no git work in a dry run, check before and create after the claim, the claim released, the gate first (worktree-integration-base/FR-010)"
+mut_helper wb_killed
+mut_run hooks/launch-item.sh "M1 the base is HEAD" wb_killed launch-item.sh 's|^  BASE="refs/remotes/origin/\$INTEG"|  BASE=HEAD|' wb_base
+mut_run hooks/launch-item.sh "M2 the explicit-refspec fetch removed" wb_killed launch-item.sh 's|&& err="\$(git .*2>&1)"; }|; }|' wb_moved
+mut_run hooks/session-launch.sh "M3 the configured arm back to claude -w" wb_killed session-launch.sh 's/elif \[ -n "\$BR_CONF" \]; then wt_enter/elif false; then wt_enter/' wb_base
+mut_run hooks/launch-item.sh "M4 the cannot-be-fetched refusal dropped" wb_killed launch-item.sh 's/|| "\$1" "\$why cannot be fetched/|| true "$why cannot be fetched/' wb_unreachable
+mut_run hooks/launch-item.sh "M5 ls-remote dropped" wb_killed launch-item.sh 's/^  err="\$(git .* ls-remote .*/  err=""/' wb_missing
+mut_run hooks/launch-item.sh "M6 a branch made before the refusal" wb_killed launch-item.sh 's/^  \[ "\$rc" != 2 \] ||/  [ "$rc" != 2 ] || git -C "$TOP" branch "worktree-$ID" HEAD; [ "$rc" != 2 ] ||/' wb_missing
+mut_run hooks/launch-item.sh "M7 the existing branch not reused" wb_killed launch-item.sh 's/^  if git .*refs\/heads\/worktree-\$ID.*; then$/  if false; then/' wb_branch_only
+mut_run hooks/session-launch.sh "M8 every board counts as configured" wb_killed session-launch.sh 's/^BR_CONF=.*/BR_CONF=1/' wb_unconfigured
+mut_run hooks/launch-item.sh "M9 the remote check inside the case arm" wb_killed launch-item.sh 's/WT_NEW=1; }/WT_NEW=1; wt_base die; }/' wb_dry
+mut_run hooks/launch-item.sh "M10 the base looked for before the branch" wb_killed launch-item.sh 's/^wt_add() {.*/wt_add() { wt_base "$1"/' wb_branch_only
+mut_run hooks/launch-item.sh "M11 the check creates" wb_killed launch-item.sh 's/wt_base wt_refuse/wt_add wt_refuse/' wb_busy
+mut_run hooks/session-launch.sh "M12 no # cwd: line on a configured board" wb_killed session-launch.sh 's/|| \[ -n "\${APP_CWD:-}" \]; } \&\& echo "# cwd:/|| [ -n "$APPDIR" ]; } \&\& echo "# cwd:/' wb_dry
+mut_run hooks/launch-item.sh "M13 a failed add keeps the claim" wb_killed launch-item.sh 's/wt_add wt_undo/wt_add die/' wb_add_fails
+mut_run hooks/session-launch.sh "M14 the configured arm before the existing worktree" wb_killed session-launch.sh 's/^    elif \[ -e "\$WT" \] ||/    elif [ -n "$BR_CONF" ]; then wt_enter; elif [ -e "$WT" ] ||/' wb_existing
+mut_run hooks/session-launch.sh "M15 the check before the human gate" wb_killed session-launch.sh '/|| wt_check/d; s/^# A person.s gate is never worked around.*/[ -z "$WT_NEW" ] || wt_check/' wb_gated
+mut_run hooks/launch-item.sh "M16 the half-made branch kept" wb_killed launch-item.sh 's/git -C "\$TOP" update-ref -d /: /' wb_add_fails
+mut_run hooks/launch-item.sh "M17 a failed fetch ignored" wb_killed launch-item.sh 's/2>&1)"; }/2>\&1)" || true; }/' wb_locked
+mut_run hooks/launch-item.sh "M18 a branch another worktree holds deleted" wb_killed launch-item.sh 's/ || grep -qxF "branch refs[^|]*||/ ||/' wb_raced
+mut_run hooks/session-launch.sh "M19 the worktree made before the claim" wb_killed session-launch.sh '/|| wt_make/d; s/^CLERR=/[ -z "$WT_NEW" ] || wt_make; CLERR=/' wb_claimed
+mut_run hooks/launch-item.sh "M20 ls-remote runs the repository's uploadpack" wb_killed launch-item.sh 's/ --upload-pack=git-upload-pack origin "refs/ origin "refs/' wb_pinned
+mut_run hooks/launch-item.sh "M21 a stale registration kept" wb_killed launch-item.sh 's/^  \[ -e "\$WT" \] || \[ -L "\$WT" \] || git .*/  :/' wb_unregistered
+mut_run hooks/launch-item.sh "M22 no word on core.sshCommand" wb_killed launch-item.sh 's/\$(wt_ssh_note "\$url"))/)/' wb_ssh
+mut_run hooks/launch-item.sh "M23 WT_RC taken from the environment" wb_killed launch-item.sh 's/^  local out rc=0 k; WT_RC="".*/  local out rc=0 k/' wb_rc
+mut_run hooks/launch-item.sh "M24 the item branch tracks dev" wb_killed launch-item.sh 's/ \${BR_CONF:+--no-track}//' wb_base
+mut_run hooks/launch-item.sh "M25 an app item from HEAD" wb_killed launch-item.sh 's|^  BASE="refs/remotes/origin/\$INTEG"|  BASE=HEAD|' wb_app
+mut_run hooks/session-launch.sh "M26 RFC_PIN taken from the environment" wb_killed session-launch.sh 's/ RFC_PIN=""; APP_NEW/ APP_NEW/' wb_pin_env
+mut_run hooks/launch-item.sh "M27 git's error relayed raw" wb_killed launch-item.sh 's/^wt_errline() {.*/wt_errline() { printf "%s" "$1"; }/' wb_ssh
+mut_run hooks/launch-item.sh "M28 core.sshCommand always named" wb_killed launch-item.sh 's/^  \[ -z "\$set_to" \] || printf/  printf/' wb_ssh_env
+mut_run hooks/launch-item.sh "M29 the remote asked again after the claim" wb_killed launch-item.sh 's/wt_add wt_undo checked/wt_add wt_undo/' wb_once
+mut_run hooks/launch-item.sh "M30 no origin read as an outage" wb_killed launch-item.sh 's/^  \[ -n "\$url" \] || "\$1" .*/  :/' wb_unreachable
+mut_run hooks/launch-item.sh "M31 a branch at another commit deleted" wb_killed launch-item.sh 's/ "\$WT_AT" 2>/ 2>/' wb_raced_old
+mut_run hooks/session-launch.sh "M32 --prepare asks the remote after its claim" wb_killed session-launch.sh 's/^  fi; wt_precheck.*/  fi; BASE=""/' wb_prepare
+mut_run hooks/launch-item.sh "M33 a stopped launcher keeps its claim" wb_killed launch-item.sh 's/^  WT_AT=""; trap .*/  :/' wb_stopped
+mut_run hooks/launch-item.sh "M34 every line of git's error relayed" wb_killed launch-item.sh 's/ | head -1 | LC_ALL/ | LC_ALL/' wb_ssh
+mut_run hooks/launch-item.sh "M35 a warning taken for the error" wb_killed launch-item.sh "s/ | LC_ALL=C grep -avi '^\[\* \]\*warning:'//" wb_ssh
+mut_run hooks/launch-item.sh "M36 a refusal leaves the RFC pin file" wb_killed launch-item.sh 's/^wt_refuse() { rm -f [^;]*;/wt_refuse() {/' wb_pin_env
+mut_run hooks/launch-item.sh "M37 the unconfigured base always HEAD" wb_killed launch-item.sh 's|^    BASE="origin/\$INTEG"; git .*|    BASE=HEAD|' wb_unconfigured
+mut_run hooks/session-launch.sh "M38 a failed --prepare add keeps its claim" wb_killed session-launch.sh 's/else wt_add undo checked; fi/else wt_add die checked; fi/' wb_prepare
+mut_run hooks/launch-item.sh "M39 --prepare asks the remote for an existing worktree" wb_killed launch-item.sh 's/ || \[ -e "\$WT" \] || \[ -L "\$WT" \] || wt_check/ || wt_check/' wb_prepare
+mut_run hooks/launch-item.sh "M40 a stop leaves the half-made branch" wb_killed launch-item.sh "s/trap 'wt_drop_branch; /trap '/" wb_group
+mut_run hooks/launch-item.sh "M41 core.sshCommand blamed for any remote" wb_killed launch-item.sh 's/^  case "\$1" in ssh:.*/  :/' wb_unreachable
+mut_run hooks/launch-item.sh "M42 the checkout runs the clone's filter program" wb_killed launch-item.sh 's/^wt_check() { wt_filters wt_refuse; /wt_check() { /' wb_filter
+mut_run hooks/launch-item.sh "M43 the person's global filter refused too" wb_killed launch-item.sh 's/\^(local|worktree)\[\[:space:\]\]/^/' wb_filter
+mut_run hooks/launch-item.sh "M44 submodules fetched with the base" wb_killed launch-item.sh 's/ --no-recurse-submodules//' wb_submodule
+mut_run hooks/launch-item.sh "M45 an unreadable config read as no filter" wb_killed launch-item.sh 's/^  \[ "\$rc" -le 1 \] || "\$1" .*/  :/' wb_filter
+mut_run hooks/launch-item.sh "M46 an app item's checkout runs the filter" wb_killed launch-item.sh 's/^  \[ -z "\${BR_CONF:-}" \] || \[ "\${2:-}" = checked \] || wt_filters.*/  :/' wb_app_refused
 rm -rf -- "${wb_t:?}"

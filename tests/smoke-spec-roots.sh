@@ -19,8 +19,11 @@ sr_mirror() { # → a temp hook folder of links to every hook, for a mutant to r
 }
 sr_mutant() { # hooks-dir file sed-expr → replaces the link with the edited copy; refuses a no-op edit
   rm "$1/$2"; sed "$3" "$REPO/hooks/$2" > "$1/$2"
-  ! cmp -s "$REPO/hooks/$2" "$1/$2" || { bad "mutant did not apply to $2: $3"; return 1; }
+  ! cmp -s "$REPO/hooks/$2" "$1/$2" || { mut_not_applied "the sed matched nothing in $2: $3"; return 1; }
 }
+# suite-tiers: each mutant below is a registered block. Its test function runs in a subshell with the block closed there
+# (MUT_OPEN/TIERS_D empty): the test's own bad() calls turn it red without landing in the block's verdict file or in the
+# fixture's failures (D13); the helper's own ok/bad after it is the verdict.
 
 # --- SC-003 / FR-011: with no spec_roots, the launcher's lines are 9.2.0's --------------------------------------------
 # The fixture is the one tests/fixtures/launch-920.txt was captured from: a tasks-repo board with one item, the
@@ -107,13 +110,14 @@ sr_lib_tests
 [ "$x_fail" = 0 ] && ok "spec_root_find: nearest root, nested wins, bounded by the top, links out skipped (FR-001, FR-017, FR-018, FR-019)"
 sr_lib_mut() { # label sed-expr test-fn — a mutant of spec-root-lib.sh must turn the test red
   local m red; m="$(mktemp)"; sed "$2" "$REPO/hooks/spec-root-lib.sh" > "$m"
-  if cmp -s "$REPO/hooks/spec-root-lib.sh" "$m"; then bad "mutant did not apply: $1"; rm -f "$m"; return; fi
-  red="$(x_fail=0; SR_LIB="$m" "$3" >/dev/null 2>&1; echo "$x_fail")"; rm -f "$m"
+  if cmp -s "$REPO/hooks/spec-root-lib.sh" "$m"; then mut_not_applied "the sed matched nothing: $1"; rm -f "$m"; return; fi
+  red="$(mut_close_here; x_fail=0; SR_LIB="$m" "$3" >/dev/null 2>&1; echo "$x_fail")"; rm -f "$m"
   [ "$red" = 1 ] && ok "mutant killed: $1" || bad "mutant survived: $1"
 }
+mut_helper sr_lib_mut
 # FR-017 has no mutant of its own: the link-out check (FR-019) refuses any .specify outside the top, so removing
 # the walk's top bound changes no answer, only how far the walk goes. The FR-019 mutant below covers both.
-sr_lib_mut "FR-019 the link-out check removed" 's/\[ "\${real#"\$top\/"}" = "\$real" \] ||/false ||/' sr_lib_tests
+mut_run hooks/spec-root-lib.sh "FR-019 the link-out check removed" sr_lib_mut "FR-019 the link-out check removed" 's/\[ "\${real#"\$top\/"}" = "\$real" \] ||/false ||/' sr_lib_tests
 
 head_ "spec_roots: validated, read from the code repository, with the owner of a recorded spec_dir (FR-006, FR-007, FR-010)"
 x_fail=0
@@ -151,8 +155,8 @@ sr_cfg_tests() {
 }
 sr_cfg_tests
 [ "$x_fail" = 0 ] && ok "spec_roots: validated, names and folders, the longest-folder owner, the main worktree's fallback (FR-006, FR-007, FR-010)"
-sr_lib_mut "FR-006 the '..' and '.claude' checks removed" '/split("\/") | any(. == "." or . == "..")/d; /startswith(".claude\/")))/s/or (.value | . == ".claude" or startswith(".claude\/")))/)/' sr_cfg_tests
-sr_lib_mut "FR-010 the owner takes the first folder, not the longest" 's/sort_by(.value | length) | last/first/' sr_cfg_tests
+mut_run hooks/spec-root-lib.sh "FR-006 the .. and .claude checks removed" sr_lib_mut "FR-006 the '..' and '.claude' checks removed" '/split("\/") | any(. == "." or . == "..")/d; /startswith(".claude\/")))/s/or (.value | . == ".claude" or startswith(".claude\/")))/)/' sr_cfg_tests
+mut_run hooks/spec-root-lib.sh "FR-010 the owner takes the first folder" sr_lib_mut "FR-010 the owner takes the first folder, not the longest" 's/sort_by(.value | length) | last/first/' sr_cfg_tests
 
 head_ "spec_dir relative to the worktree, absolute passed through; the app: line shape (FR-008, FR-010)"
 x_fail=0
@@ -170,8 +174,8 @@ sr_abs_tests() {
 }
 sr_abs_tests
 [ "$x_fail" = 0 ] && ok "spec_dir_abs and the app: line: relative join, absolute passthrough, one strict name (FR-008, FR-010)"
-sr_lib_mut "FR-010 the no-worktree guard removed" 's/elif \$top != "" then \$top + "\/" + .spec_dir else empty end/else "\/" + .spec_dir end/' sr_abs_tests
-sr_lib_mut "FR-008 the name shape check removed" 's/\[\[ "\$a" =~ \^\[a-z0-9\]\[a-z0-9-\]{0,31}\$ \]\]/true/' sr_abs_tests
+mut_run hooks/spec-root-lib.sh "FR-010 the no-worktree guard removed" sr_lib_mut "FR-010 the no-worktree guard removed" 's/elif \$top != "" then \$top + "\/" + .spec_dir else empty end/else "\/" + .spec_dir end/' sr_abs_tests
+mut_run hooks/spec-root-lib.sh "FR-008 the name shape check removed" sr_lib_mut "FR-008 the name shape check removed" 's/\[\[ "\$a" =~ \^\[a-z0-9\]\[a-z0-9-\]{0,31}\$ \]\]/true/' sr_abs_tests
 
 head_ "speckit-helper.sh works from the spec root: artifacts, markers, the inherited constitution (FR-002, FR-003, FR-004)"
 x_fail=0
@@ -207,11 +211,12 @@ grep -qF 'shipped spec(s) checked' <<<"$(cd "$sr_r/backend/internal" && bash ../
 [ "$x_fail" = 0 ] && ok "the helper runs from the spec root: artifacts, markers, the inherited constitution, the hint, check-specify-dir literal (FR-002, FR-003, FR-004)"
 sr_helper_mut() { # label sed-expr — a mutant of speckit-helper.sh must turn sr_helper_tests red
   local md red; md="$(sr_mirror)"; sr_mutant "$md" speckit-helper.sh "$2" || { rm -rf "$md"; return; }
-  red="$(x_fail=0; SR_HOOKS="$md" sr_helper_tests >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
+  red="$(mut_close_here; x_fail=0; SR_HOOKS="$md" sr_helper_tests >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
   [ "$red" = 1 ] && ok "mutant killed: $1" || bad "mutant survived: $1"
 }
-sr_helper_mut "FR-002 the cd into the spec root removed" 's/SPEC_ROOT="\$(spec_root_find "\$PWD")" \&\& cd "\$SPEC_ROOT"/SPEC_ROOT="$PWD"/'
-sr_helper_mut "FR-004 the inherited constitution removed" 's/echo "## Repository constitution (inherited)"/false/'
+mut_helper sr_helper_mut
+mut_run hooks/speckit-helper.sh "FR-002 the cd into the spec root removed" sr_helper_mut "FR-002 the cd into the spec root removed" 's/SPEC_ROOT="\$(spec_root_find "\$PWD")" \&\& cd "\$SPEC_ROOT"/SPEC_ROOT="$PWD"/'
+mut_run hooks/speckit-helper.sh "FR-004 the inherited constitution removed" sr_helper_mut "FR-004 the inherited constitution removed" 's/echo "## Repository constitution (inherited)"/false/'
 
 head_ "The guards follow the spec root: the marker of the cwd's root or the edited file's arms them (FR-005)"
 x_fail=0
@@ -260,13 +265,14 @@ grep -qF 'T001 open backend task' "$sr_t"/xdg/hefesto/progress/*.md 2>/dev/null 
 [ "$x_fail" = 0 ] && ok "guards: armed by either root, relative paths joined, the probe and the progress file read the app's specs (FR-005)"
 sr_guard_mut() { # label file sed-expr
   local md red; md="$(sr_mirror)"; sr_mutant "$md" "$2" "$3" || { rm -rf "$md"; return; }
-  red="$(x_fail=0; SR_HOOKS="$md" sr_guard_tests >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
+  red="$(mut_close_here; x_fail=0; SR_HOOKS="$md" sr_guard_tests >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
   [ "$red" = 1 ] && ok "mutant killed: $1" || bad "mutant survived: $1"
 }
-sr_guard_mut "FR-005 the file side of spec_armed removed" spec-root-lib.sh 's/for r in "\$(spec_root_find "\$1")" \${f:+"\$(spec_root_find "\$f")"}; do/for r in "$(spec_root_find "$1")"; do/'
-sr_guard_mut "FR-005 the cwd side of spec_armed removed" spec-root-lib.sh 's/for r in "\$(spec_root_find "\$1")" \${f:+/for r in ${f:+/'
-sr_guard_mut "FR-005 the relative-path join removed" spec-root-lib.sh 's/|| f="\$1\/\$f"$/|| :/'
-sr_guard_mut "FR-005 spec-cite-probe scans only the cwd's root" spec-cite-probe.sh 's/done < <(spec_roots_of "\$CWD" "\$FILE")/done < <(spec_root_find "$CWD")/'
+mut_helper sr_guard_mut
+mut_run hooks/spec-root-lib.sh "FR-005 the file side of spec_armed removed" sr_guard_mut "FR-005 the file side of spec_armed removed" spec-root-lib.sh 's/for r in "\$(spec_root_find "\$1")" \${f:+"\$(spec_root_find "\$f")"}; do/for r in "$(spec_root_find "$1")"; do/'
+mut_run hooks/spec-root-lib.sh "FR-005 the cwd side of spec_armed removed" sr_guard_mut "FR-005 the cwd side of spec_armed removed" spec-root-lib.sh 's/for r in "\$(spec_root_find "\$1")" \${f:+/for r in ${f:+/'
+mut_run hooks/spec-root-lib.sh "FR-005 the relative-path join removed" sr_guard_mut "FR-005 the relative-path join removed" spec-root-lib.sh 's/|| f="\$1\/\$f"$/|| :/'
+mut_run hooks/spec-cite-probe.sh "FR-005 spec-cite-probe scans only the cwd's root" sr_guard_mut "FR-005 spec-cite-probe scans only the cwd's root" spec-cite-probe.sh 's/done < <(spec_roots_of "\$CWD" "\$FILE")/done < <(spec_root_find "$CWD")/'
 
 head_ "The ledger: an item's owning app, a worktree-relative spec_dir, the form's inputs (FR-007, FR-008, FR-010)"
 x_fail=0
@@ -306,13 +312,14 @@ sr_ledger_tests
 [ "$x_fail" = 0 ] && ok "ledger: app recorded at registration, undeclared refused with no entry, --spec-root, relative spec_dir, the readers (FR-007, FR-008, FR-010)"
 sr_ledger_mut() { # label file sed-expr
   local md red; md="$(sr_mirror)"; sr_mutant "$md" "$2" "$3" || { rm -rf "$md"; return; }
-  red="$(x_fail=0; SR_HOOKS="$md" sr_ledger_tests >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
+  red="$(mut_close_here; x_fail=0; SR_HOOKS="$md" sr_ledger_tests >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
   [ "$red" = 1 ] && ok "mutant killed: $1" || bad "mutant survived: $1"
 }
-sr_ledger_mut "FR-007 record --spec-root accepts an undeclared name" ledger-lanes.sh 's/spec_root_folder "\$rt" "\$1" >\/dev\/null || exit 1/:/'
-sr_ledger_mut "FR-010 record --spec-dir accepts '..'" ledger-lanes.sh 's/\*\/..\/\*|..\/\*|\*\/..|..) die/__never__) die/'
-sr_ledger_mut "FR-010 the readers use the raw spec_dir" ledger.sh 's/SDA=\$(entry_spec_dir "\$E")/SDA=$(jq -r ".spec_dir \/\/ empty" <<<"$E")/'
-sr_ledger_mut "FR-008 register records an undeclared name (checked after init)" ledger-lanes.sh 's/^    \[ -z "\$app" \] || spec_root_folder "\$rtop" "\$app" >\/dev\/null || exit 1$/    :/'
+mut_helper sr_ledger_mut
+mut_run hooks/ledger-lanes.sh "FR-007 record --spec-root accepts an undeclared name" sr_ledger_mut "FR-007 record --spec-root accepts an undeclared name" ledger-lanes.sh 's/spec_root_folder "\$rt" "\$1" >\/dev\/null || exit 1/:/'
+mut_run hooks/ledger-lanes.sh "FR-010 record --spec-dir accepts .." sr_ledger_mut "FR-010 record --spec-dir accepts '..'" ledger-lanes.sh 's/\*\/..\/\*|..\/\*|\*\/..|..) die/__never__) die/'
+mut_run hooks/ledger.sh "FR-010 the readers use the raw spec_dir" sr_ledger_mut "FR-010 the readers use the raw spec_dir" ledger.sh 's/SDA=\$(entry_spec_dir "\$E")/SDA=$(jq -r ".spec_dir \/\/ empty" <<<"$E")/'
+mut_run hooks/ledger-lanes.sh "FR-008 register records an undeclared name" sr_ledger_mut "FR-008 register records an undeclared name (checked after init)" ledger-lanes.sh 's/^    \[ -z "\$app" \] || spec_root_folder "\$rtop" "\$app" >\/dev\/null || exit 1$/    :/'
 rm -rf "$(sld "$sr_r")"
 
 head_ "An external board: the app is checked against the code repository's spec_roots, never the board's (FR-006, FR-008)"
@@ -339,9 +346,10 @@ sr_ext_tests() {
 sr_ext_tests
 [ "$x_fail" = 0 ] && ok "external board: spec_roots read from the code repository, the board's ignored (FR-006, FR-008)"
 sr_ext_mut() { local md red; md="$(sr_mirror)"; sr_mutant "$md" ledger-lanes.sh "$1" || { rm -rf "$md"; return; }
-  red="$(x_fail=0; SR_HOOKS="$md" sr_ext_tests >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
+  red="$(mut_close_here; x_fail=0; SR_HOOKS="$md" sr_ext_tests >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
   [ "$red" = 1 ] && ok "mutant killed: FR-006 the board's spec_roots read on an external board" || bad "mutant survived: FR-006 the board's spec_roots read on an external board"; }
-sr_ext_mut 's/^  if \[ -n "\$r" \]; then$/  if false; then/'
+mut_helper sr_ext_mut
+mut_run hooks/ledger-lanes.sh "FR-006 the board's spec_roots read on an external board" sr_ext_mut 's/^  if \[ -n "\$r" \]; then$/  if false; then/'
 rm -rf "$(sld "$sr_k")"
 
 head_ "No spec_roots: an app: line is just text, as in 9.2.0; a worker cannot move an item's app (US5, FR-007)"
@@ -362,9 +370,11 @@ if (cd "$sr_r" && HEFESTO_WORKER=1 bash "$REPO/hooks/ledger.sh" record HEF-9 --s
   bad "FR-007 a launched worker may not set an item's app (it steers the next stage's folder; review S4)"; x_fail=1; fi
 [ "$x_fail" = 0 ] && ok "no spec_roots: app: lines are not read at registration; a worker cannot record --spec-root (US5, FR-007)"
 sr_nr_md="$(sr_mirror)"
-if sr_mutant "$sr_nr_md" ledger-lanes.sh 's/^  if \[ "\$(jq length <<<"\$sj")" -gt 0 \]; then$/  if true; then/'; then
-  [ "$(x_fail=0; SR_HOOKS="$sr_nr_md" sr_noroots_tests >/dev/null 2>&1; echo "$x_fail")" = 1 ] && ok "mutant killed: US5 the app: line read with no spec_roots" || bad "mutant survived: US5 the app: line read with no spec_roots"
-fi
+if mut_begin hooks/ledger-lanes.sh "US5 the app: line read with no spec_roots"; then
+  if sr_mutant "$sr_nr_md" ledger-lanes.sh 's/^  if \[ "\$(jq length <<<"\$sj")" -gt 0 \]; then$/  if true; then/'; then
+    [ "$(mut_close_here; x_fail=0; SR_HOOKS="$sr_nr_md" sr_noroots_tests >/dev/null 2>&1; echo "$x_fail")" = 1 ] && ok "mutant killed: US5 the app: line read with no spec_roots" || bad "mutant survived: US5 the app: line read with no spec_roots"
+  fi
+  mut_end; fi
 rm -rf "$sr_nr_md" "$(sld "$sr_r")"
 
 head_ "status-board.sh --item-app and --add --app (FR-008)"
@@ -437,22 +447,25 @@ sr_launch_tests
 [ "$x_fail" = 0 ] && ok "launcher: app folder as cwd, the app's edit rule, refusals (undecided, undeclared, no .specify/, link out, symlinked worktree), the migration (FR-007–FR-009)"
 sr_launch_mut() { # label file sed-expr
   local md red; md="$(sr_mirror)"; sr_mutant "$md" "$2" "$3" || { rm -rf "$md"; return; }
-  red="$(x_fail=0; SR_HOOKS="$md" sr_launch_tests >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
+  red="$(mut_close_here; x_fail=0; SR_HOOKS="$md" sr_launch_tests >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
   [ "$red" = 1 ] && ok "mutant killed: $1" || bad "mutant survived: $1"
 }
-sr_launch_mut "FR-008 app_dir lets an undecided item through" launch-item.sh 's/\[ -n "\$name" \] || die "session-launch \$ROLE \$ID: the repository declares apps/[ -n "$name" ] || return 0; die "x/'
-sr_launch_mut "FR-009 app_dir accepts an undeclared name" launch-item.sh 's/^  spec_root_folder "\$TOP" "\$name" >\/dev\/null || exit 1$/  :/'
-sr_launch_mut "FR-009 an app folder with no .specify/ accepted" launch-item.sh 's/\[ -d "\$base\/\$APPDIR\/.specify" \] ||/true ||/'
-sr_launch_mut "FR-009 an app folder that resolves outside the worktree accepted" launch-item.sh 's/"\$(cd "\$base" \&\& pwd -P)"\/?\*) ;;/*) ;;/'
-sr_launch_mut "FR-009 the worktree pointer check dropped on the app path" launch-item.sh 's/\[ "\$LANE_MODE" = 0 \] || { \[ ! -L "\$w" \] \&\& wt_branch "\$w" >\/dev\/null; } || die/true || die/'
-sr_launch_mut "FR-009 the cd skipped for any missing worktree, not only on a dry run (review B1)" launch-item.sh 's/\[ "\$DRY" = 1 \] \&\& \[ ! -e "\$w" \] \&\& return 0/[ ! -e "$w" ] \&\& return 0/'
-sr_launch_mut "FR-019 the .specify link-out check dropped in app_check (review S5)" launch-item.sh 's/"\$(cd "\$base\/\$APPDIR\/.specify" \&\& pwd -P)\/"/"$base\/x\/"/'
-sr_launch_mut "FR-007 the migration refused (owner from spec_dir dropped)" launch-item.sh 's/^  if \[ -z "\$sr" \] \&\& \[ -n "\$sd" \]; then/  if false; then/'
+mut_helper sr_launch_mut
+mut_run hooks/launch-item.sh "FR-008 app_dir lets an undecided item through" sr_launch_mut "FR-008 app_dir lets an undecided item through" launch-item.sh 's/\[ -n "\$name" \] || die "session-launch \$ROLE \$ID: the repository declares apps/[ -n "$name" ] || return 0; die "x/'
+mut_run hooks/launch-item.sh "FR-009 app_dir accepts an undeclared name" sr_launch_mut "FR-009 app_dir accepts an undeclared name" launch-item.sh 's/^  spec_root_folder "\$TOP" "\$name" >\/dev\/null || exit 1$/  :/'
+mut_run hooks/launch-item.sh "FR-009 an app folder with no .specify/ accepted" sr_launch_mut "FR-009 an app folder with no .specify/ accepted" launch-item.sh 's/\[ -d "\$base\/\$APPDIR\/.specify" \] ||/true ||/'
+mut_run hooks/launch-item.sh "FR-009 an app folder resolving outside the worktree accepted" sr_launch_mut "FR-009 an app folder that resolves outside the worktree accepted" launch-item.sh 's/"\$(cd "\$base" \&\& pwd -P)"\/?\*) ;;/*) ;;/'
+mut_run hooks/launch-item.sh "FR-009 the worktree pointer check dropped" sr_launch_mut "FR-009 the worktree pointer check dropped on the app path" launch-item.sh 's/\[ "\$LANE_MODE" = 0 \] || { \[ ! -L "\$w" \] \&\& wt_branch "\$w" >\/dev\/null; } || die/true || die/'
+mut_run hooks/launch-item.sh "FR-009 the cd skipped for any missing worktree" sr_launch_mut "FR-009 the cd skipped for any missing worktree, not only on a dry run (review B1)" launch-item.sh 's/\[ "\$DRY" = 1 \] \&\& \[ ! -e "\$w" \] \&\& return 0/[ ! -e "$w" ] \&\& return 0/'
+mut_run hooks/launch-item.sh "FR-019 the .specify link-out check dropped in app_check" sr_launch_mut "FR-019 the .specify link-out check dropped in app_check (review S5)" launch-item.sh 's/"\$(cd "\$base\/\$APPDIR\/.specify" \&\& pwd -P)\/"/"$base\/x\/"/'
+mut_run hooks/launch-item.sh "FR-007 the migration refused" sr_launch_mut "FR-007 the migration refused (owner from spec_dir dropped)" launch-item.sh 's/^  if \[ -z "\$sr" \] \&\& \[ -n "\$sd" \]; then/  if false; then/'
 # FR-011: the byte-identity check above must catch a change to the no-app planner rules (a mutant of the default)
 sr_fx_md="$(sr_mirror)"
-if sr_mutant "$sr_fx_md" session-launch.sh 's/"Edit(\/.specify\/\*\*)",//'; then
-  [ "$(sr_launch_lines "$sr_fx_md")" = "$(cat "$REPO/tests/fixtures/launch-920.txt")" ] && bad "mutant survived: FR-011 the no-app planner rule changed, the fixture check still passes" || ok "mutant killed: FR-011 the no-app planner rule changed"
-fi
+if mut_begin hooks/session-launch.sh "FR-011 the no-app planner rule changed"; then
+  if sr_mutant "$sr_fx_md" session-launch.sh 's/"Edit(\/.specify\/\*\*)",//'; then
+    [ "$(sr_launch_lines "$sr_fx_md")" = "$(cat "$REPO/tests/fixtures/launch-920.txt")" ] && bad "mutant survived: FR-011 the no-app planner rule changed, the fixture check still passes" || ok "mutant killed: FR-011 the no-app planner rule changed"
+  fi
+  mut_end; fi
 rm -rf "$sr_fx_md"
 
 head_ "An interactive lane's --prepare names the app folder (FR-014)"

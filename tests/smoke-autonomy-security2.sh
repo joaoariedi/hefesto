@@ -48,7 +48,7 @@ EOF
 # refuses it is its own guard — an ssh option after the host, or an option outside its program's allowlist (A4) ---
 # autonomy-policy/FR-005
 head_ "Autonomy review: approve — under exact grants, an ssh option after the host and an option outside each program's allowlist are kind 4 (HEF-61, verify F1 F2, rework 3 F8)"
-au_fail=0; au_mc=0
+au_fail=0
 AU_K4=('ssh app1 -oProxyCommand=/tmp/x systemctl restart api' 'ssh app1 -o ProxyCommand=x systemctl restart api'
   '/usr/bin/ssh app1 -J evil systemctl restart api' 'kubectl rollout restart deploy/api --server=https://evil.example:6443'
   'kubectl rollout restart deploy/api --context prod' 'kubectl rollout restart deploy/api -s https://evil.example'
@@ -70,35 +70,41 @@ au_umut() { # au_umut <sed program on ledger-autonomy-cmds.sh> <command> <what> 
   au_kill "$([ "$(au_uclass "$2")" = delegable:reversible ] && echo caught)" "$3"
   AU_LG=""
 }
+mut_helper au_umut
 # (the option check after an ssh host stands twice since A5.3: the first word's, and every ssh in a granted command)
-au_umut 's/ && \[ "\${w\[[^]]*\]:0:1}" != - \]//g' 'ssh app1 -oProxyCommand=/tmp/x systemctl restart api' \
+mut_run hooks/ledger-autonomy-cmds.sh "au_umut: the ssh option checks removed" au_umut 's/ && \[ "\${w\[[^]]*\]:0:1}" != - \]//g' 'ssh app1 -oProxyCommand=/tmp/x systemctl restart api' \
   "the ssh option checks removed, yet an option after the host was still refused (FR-005)"
 # each program's option allowlist: its row renamed away, the granted command with an unlisted option goes through
-while IFS='|' read -r au_p au_c; do
-  au_umut "/^au_prog_optlist()/,/^}/s/^    $au_p) AU_OPTS=/    $au_p-gone) AU_OPTS=/" "$au_c" "$au_p's option allowlist removed, yet '$au_c' was still refused (FR-005, A4)"
-done <<'EOF'
-kubectl|kubectl rollout restart deploy/api --as=admin
-docker|docker restart api -H tcp://evil:2375
-systemctl|systemctl restart api -H app2
-journalctl|journalctl --rotate -M x
-curl|curl -s --proxy https://app1:3128 https://app1/hook
-dig|dig +tcp app1
-git|git -c core.sshCommand=/tmp/x fetch origin
-EOF
-au_umut 's/^    case "\$prog:\$w" in dig:@\*) return 1 ;; esac$/    :/' 'dig @evil.example app1' \
+# (suite-tiers: one registered block per program, unrolled from the former loop — D3)
+mut_run hooks/ledger-autonomy-cmds.sh "au_umut: the kubectl option allowlist removed" au_umut '/^au_prog_optlist()/,/^}/s/^    kubectl) AU_OPTS=/    kubectl-gone) AU_OPTS=/' \
+  'kubectl rollout restart deploy/api --as=admin' "kubectl's option allowlist removed, yet 'kubectl rollout restart deploy/api --as=admin' was still refused (FR-005, A4)"
+mut_run hooks/ledger-autonomy-cmds.sh "au_umut: the docker option allowlist removed" au_umut '/^au_prog_optlist()/,/^}/s/^    docker) AU_OPTS=/    docker-gone) AU_OPTS=/' \
+  'docker restart api -H tcp://evil:2375' "docker's option allowlist removed, yet 'docker restart api -H tcp://evil:2375' was still refused (FR-005, A4)"
+mut_run hooks/ledger-autonomy-cmds.sh "au_umut: the systemctl option allowlist removed" au_umut '/^au_prog_optlist()/,/^}/s/^    systemctl) AU_OPTS=/    systemctl-gone) AU_OPTS=/' \
+  'systemctl restart api -H app2' "systemctl's option allowlist removed, yet 'systemctl restart api -H app2' was still refused (FR-005, A4)"
+mut_run hooks/ledger-autonomy-cmds.sh "au_umut: the journalctl option allowlist removed" au_umut '/^au_prog_optlist()/,/^}/s/^    journalctl) AU_OPTS=/    journalctl-gone) AU_OPTS=/' \
+  'journalctl --rotate -M x' "journalctl's option allowlist removed, yet 'journalctl --rotate -M x' was still refused (FR-005, A4)"
+mut_run hooks/ledger-autonomy-cmds.sh "au_umut: the curl option allowlist removed" au_umut '/^au_prog_optlist()/,/^}/s/^    curl) AU_OPTS=/    curl-gone) AU_OPTS=/' \
+  'curl -s --proxy https://app1:3128 https://app1/hook' "curl's option allowlist removed, yet 'curl -s --proxy https://app1:3128 https://app1/hook' was still refused (FR-005, A4)"
+mut_run hooks/ledger-autonomy-cmds.sh "au_umut: the dig option allowlist removed" au_umut '/^au_prog_optlist()/,/^}/s/^    dig) AU_OPTS=/    dig-gone) AU_OPTS=/' \
+  'dig +tcp app1' "dig's option allowlist removed, yet 'dig +tcp app1' was still refused (FR-005, A4)"
+mut_run hooks/ledger-autonomy-cmds.sh "au_umut: the git option allowlist removed" au_umut '/^au_prog_optlist()/,/^}/s/^    git) AU_OPTS=/    git-gone) AU_OPTS=/' \
+  'git -c core.sshCommand=/tmp/x fetch origin' "git's option allowlist removed, yet 'git -c core.sshCommand=/tmp/x fetch origin' was still refused (FR-005, A4)"
+mut_run hooks/ledger-autonomy-cmds.sh "au_umut: dig's leading @ unchecked" au_umut 's/^    case "\$prog:\$w" in dig:@\*) return 1 ;; esac$/    :/' 'dig @evil.example app1' \
   "a leading @ no longer checked against the list, yet dig @evil.example was still refused (FR-005, rework 3 F8)"
-au_mut ledger-autonomy-cmds.sh 's/-n:v --namespace:v --namespace=:v -o:/-n:v --as:v --token:v --namespace:v --namespace=:v -o:/'
-au_kill "$([ "$(au_uclass 'kubectl get pods --as admin')" = delegable:read ] && echo caught)" "kubectl get widened with --as, yet the row still refused it (FR-005, A4)"
-AU_LG=""
+if mut_begin hooks/ledger-autonomy-cmds.sh "kubectl get widened with --as"; then
+  au_mut ledger-autonomy-cmds.sh 's/-n:v --namespace:v --namespace=:v -o:/-n:v --as:v --token:v --namespace:v --namespace=:v -o:/'
+  au_kill "$([ "$(au_uclass 'kubectl get pods --as admin')" = delegable:read ] && echo caught)" "kubectl get widened with --as, yet the row still refused it (FR-005, A4)"
+  AU_LG=""; mut_end; fi
 unset AU_UG
-[ "$au_fail" -eq 0 ] && ok "granted exactly, an ssh option after the host, and --server, --context, -s, --kubeconfig, --cluster, --as, -H (joined or clustered), -M, --machine, curl -o/--proxy, dig @server/+tcp, git -c/-C are kind 4; the plain forms are reversible; kubectl get takes no --as; $au_mc mutations caught — the ssh option checks, each program's allowlist (kubectl docker systemctl journalctl curl dig git), the @ word (autonomy-policy/FR-005)"
+[ "$au_fail" -eq 0 ] && ok "granted exactly, an ssh option after the host, and --server, --context, -s, --kubeconfig, --cluster, --as, -H (joined or clustered), -M, --machine, curl -o/--proxy, dig @server/+tcp, git -c/-C are kind 4; the plain forms are reversible (autonomy-policy/FR-005)"
 
 # --- Amendment A5 (verify of rework 3 F1–F4, F7): a granted reversible|channels command carries no * and matches word
 # for word; a wrapper program is kind 4 whatever is granted; ssh and curl reach granted hosts only, wherever they stand;
 # an added kind is matched behind ssh too; the grant records its decider ---
 # autonomy-policy/FR-005 autonomy-policy/FR-015 autonomy-policy/FR-009
 head_ "Autonomy A5: approve — exact grants word for word, no wrapper programs, granted hosts only, added kinds behind ssh; the grant's decider (HEF-61, verify of rework 3 F1–F4 F7)"
-au_fail=0; au_mc=0
+au_fail=0
 AU_K4=('/usr/bin/sudo reboot' 'sudo systemctl restart api' 'nice ssh evil.example systemctl restart api' 'env make deploy-dev' 'timeout 5 make deploy-dev'
   'ssh app1 sudo systemctl restart api' 'ssh app1 nohup systemctl restart api' 'make ssh evil.example uptime'
   'curl -s http://169.254.169.254/latest/meta-data' 'curl -s -X POST http://localhost/hook' 'curl -s -X POST https://evil.example/hook')
@@ -110,33 +116,40 @@ au_unit delegable:channel 'tg-queue send hello'
 au_unit "kind audit" 'cat /var/log/app/audit.log'
 au_unit "kind audit" 'ssh app1 cat /var/log/app/audit.log'
 au_unit delegable:read 'ssh app1 cat /var/log/app/x.log'
-au_umut 's/^  ! au_wrapped "\${w\[@\]}" || return 1 .*$/  :/' '/usr/bin/sudo reboot' "the wrapper check removed, yet a granted /usr/bin/sudo reboot was still refused (FR-005, A5.2)"
-au_umut 's/^  ! au_wrapped "\${w\[@\]}" || return 1 .*$/  :/' 'ssh app1 sudo systemctl restart api' "the wrapper check removed, yet sudo behind ssh was still refused (FR-005, A5.2)"
-au_umut 's/^      ssh) \[ \$((i + 2)) .*$/      ssh) ;;/' 'make ssh evil.example uptime' "a granted command's own ssh host check removed, yet ssh to an ungranted host inside it was still refused (FR-005, A5.3)"
-au_umut 's/^      \*) au_url_ok "\$a" "\$p" || return 1 ;;$/      *) ;;/' 'curl -s http://169.254.169.254/latest/meta-data' "curl's host check in a granted command removed, yet the metadata address was still refused (FR-005, A5.3)"
-au_mut ledger-autonomy-cmds.sh 's/<<<"\$vs") || return 1$/<<<"$cs") || return 1/'
-au_kill "$([ "$(au_uclass 'ssh app1 cat /var/log/app/audit.log')" = delegable:read ] && echo caught)" "the remote command behind ssh no longer matched against kinds_add, yet ssh app1 cat … still asked the added kind (FR-015, A5.4)"
-AU_LG=""
+mut_run hooks/ledger-autonomy-cmds.sh "au_umut: the wrapper check removed (sudo)" au_umut 's/^  ! au_wrapped "\${w\[@\]}" || return 1 .*$/  :/' '/usr/bin/sudo reboot' "the wrapper check removed, yet a granted /usr/bin/sudo reboot was still refused (FR-005, A5.2)"
+mut_run hooks/ledger-autonomy-cmds.sh "au_umut: the wrapper check removed (sudo behind ssh)" au_umut 's/^  ! au_wrapped "\${w\[@\]}" || return 1 .*$/  :/' 'ssh app1 sudo systemctl restart api' "the wrapper check removed, yet sudo behind ssh was still refused (FR-005, A5.2)"
+mut_run hooks/ledger-autonomy-cmds.sh "au_umut: a granted command's own ssh host check removed" au_umut 's/^      ssh) \[ \$((i + 2)) .*$/      ssh) ;;/' 'make ssh evil.example uptime' "a granted command's own ssh host check removed, yet ssh to an ungranted host inside it was still refused (FR-005, A5.3)"
+mut_run hooks/ledger-autonomy-cmds.sh "au_umut: curl's host check in a granted command removed" au_umut 's/^      \*) au_url_ok "\$a" "\$p" || return 1 ;;$/      *) ;;/' 'curl -s http://169.254.169.254/latest/meta-data' "curl's host check in a granted command removed, yet the metadata address was still refused (FR-005, A5.3)"
+if mut_begin hooks/ledger-autonomy-cmds.sh "kinds_add not matched behind ssh"; then
+  au_mut ledger-autonomy-cmds.sh 's/<<<"\$vs") || return 1$/<<<"$cs") || return 1/'
+  au_kill "$([ "$(au_uclass 'ssh app1 cat /var/log/app/audit.log')" = delegable:read ] && echo caught)" "the remote command behind ssh no longer matched against kinds_add, yet ssh app1 cat … still asked the added kind (FR-015, A5.4)"
+  AU_LG=""; mut_end; fi
 unset AU_UG
 # the grant records decider person (FR-009): a mutant that drops decider_json stores a grant without it
-au_mut ledger-autonomy.sh 's/--argjson d "\$(decider_json)"/--argjson d {}/'
-au_grant; au_kill "$(jq -e 'has("decider") | not' "$AU_ST/autonomy.json" >/dev/null 2>&1 && echo caught)" "decider_json dropped from the grant, yet the grant still recorded a decider (FR-009, rework 3 F7)"
-AU_LG=""; au_grant
+# (suite-tiers D11: the real grant is restored inside the block — the behaviour tier never replaces it)
+if mut_begin hooks/ledger-autonomy.sh "decider_json dropped from the grant"; then
+  au_mut ledger-autonomy.sh 's/--argjson d "\$(decider_json)"/--argjson d {}/'
+  au_grant; au_kill "$(jq -e 'has("decider") | not' "$AU_ST/autonomy.json" >/dev/null 2>&1 && echo caught)" "decider_json dropped from the grant, yet the grant still recorded a decider (FR-009, rework 3 F7)"
+  AU_LG=""; au_grant
+  mut_end; fi
 # preview: a pattern with a * is refused naming it (A5.1), and a control byte in an unknown key never reaches the terminal (F2)
 au_cfg '{"hosts": ["app1"], "reversible": ["git push origin *"], "channels": [], "read_paths": []}'
 au_o="$(au_lg autonomy preview 2>&1)" && { bad "a granted git push origin * must be refused at preview (autonomy-policy/FR-005, A5.1)"; au_fail=1; }
 grep -qF 'not an exact command' <<<"$au_o" || { bad "the inexact-pattern refusal must say it is not an exact command — got: $(head -c 200 <<<"$au_o") (autonomy-policy/FR-005, A5.1)"; au_fail=1; }
-au_mut ledger-autonomy-cmds.sh 's/def exact_ok: (contains("\*") | not) and /def exact_ok: /'
-au_kill "$(au_lg autonomy preview >/dev/null 2>&1 && echo caught)" "the * refusal removed, yet the preview still refused git push origin * (FR-005, A5.1)"
-AU_LG=""
+if mut_begin hooks/ledger-autonomy-cmds.sh "the * refusal removed at preview"; then
+  au_mut ledger-autonomy-cmds.sh 's/def exact_ok: (contains("\*") | not) and /def exact_ok: /'
+  au_kill "$(au_lg autonomy preview >/dev/null 2>&1 && echo caught)" "the * refusal removed, yet the preview still refused git push origin * (FR-005, A5.1)"
+  AU_LG=""; mut_end; fi
 au_cfg "$(printf '{"bad\\u001b]0;x\\u0007key": 1}')"
 au_o="$(au_lg autonomy preview 2>&1)"
 grep -qF 'not a known key' <<<"$au_o" || { bad "an unknown key must be refused naming it — got: $(head -c 200 <<<"$au_o" | tr -d '\000-\037') (autonomy-policy/FR-014)"; au_fail=1; }
 [ -z "$(printf '%s' "$au_o" | LC_ALL=C tr -d '\n' | LC_ALL=C tr -d ' -~\200-\377')" ] || { bad "the unknown-key refusal must carry no control byte (ESC, BEL) (autonomy-policy/FR-014, verify of rework 2 F2)"; au_fail=1; }
-au_mut ledger-autonomy.sh 's/^    || die "ledger autonomy preview: \$(printf .*$/    || die "ledger autonomy preview: ${out#jq: error*: }"/'
-au_kill "$([ -n "$(au_lg autonomy preview 2>&1 | LC_ALL=C tr -d '\n' | LC_ALL=C tr -d ' -~\200-\377')" ] && echo caught)" "the control-byte strip removed, yet the unknown key still reached the terminal clean (FR-014, F2)"
+if mut_begin hooks/ledger-autonomy.sh "the control-byte strip removed"; then
+  au_mut ledger-autonomy.sh 's/^    || die "ledger autonomy preview: \$(printf .*$/    || die "ledger autonomy preview: ${out#jq: error*: }"/'
+  au_kill "$([ -n "$(au_lg autonomy preview 2>&1 | LC_ALL=C tr -d '\n' | LC_ALL=C tr -d ' -~\200-\377')" ] && echo caught)" "the control-byte strip removed, yet the unknown key still reached the terminal clean (FR-014, F2)"
+  AU_LG=""; mut_end; fi
 AU_LG=""; au_cfg "$AU_POL"
-[ "$au_fail" -eq 0 ] && ok "a granted command matches word for word only, and one with a * is refused at preview; sudo, nice, env, timeout, nohup (also behind ssh) are kind 4 though granted; ssh and curl inside a granted command reach granted hosts only (no metadata address, no localhost); an added kind is asked behind ssh too; the grant records decider person; an unknown key reaches the terminal with no control byte; $au_mc mutations caught (autonomy-policy/FR-005, FR-009, FR-014, FR-015)"
+[ "$au_fail" -eq 0 ] && ok "a granted command matches word for word only, and one with a * is refused at preview; sudo, nice, env, timeout, nohup (also behind ssh) are kind 4 though granted; ssh and curl inside a granted command reach granted hosts only (no metadata address, no localhost); an added kind is asked behind ssh too; an unknown key reaches the terminal with no control byte (autonomy-policy/FR-005, FR-009, FR-014, FR-015)"
 
 # autonomy-policy/FR-007
 head_ "Autonomy review: answer — comments stripped with state, every tagged or marked question line read (HEF-61, F3 F4 F6)"

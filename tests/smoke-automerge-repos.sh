@@ -306,64 +306,100 @@ amx_doc CHANGELOG.md 'Auto-merge is granted per repo (HEF-65)'; amx_doc CHANGELO
 
 # --- FR-011, SC-005: each rule, mutated on a copy beside the real helpers, turns its case red ----------------------------
 head_ "merge-auto-per-repo mutations: the person row, the skip reason, the --entry narrowing and its validation, the launcher, the validity projection, the no-eligible guard, the check vetting (HEF-65 FR-011 SC-005)"
-x_fail=0; amx_mc=0
+mut_fixture_of smoke-automerge-repos.sh
+x_fail=0
 # merge-auto-per-repo/FR-011 merge-auto-per-repo/FR-001 merge-auto-per-repo/FR-004 merge-auto-per-repo/FR-005 merge-auto-per-repo/FR-006 merge-auto-per-repo/FR-007 merge-auto-per-repo/FR-008
+# suite-tiers: each of the 15 mutants is its own registered block (D12: no aggregate count); amx_mut and amx_kill run
+# only inside blocks, so a did-not-apply or a survivor is that block's verdict, never x_fail
 amx_mut() { # amx_mut <file in hooks/> <sed program> → a hooks copy in $amx_md: <file> mutated, every other helper the real one (as au_mut)
   local f; rm -rf -- "${amx_md:?}"; mkdir -p "$amx_md"
   for f in "$REPO"/hooks/*; do ln -s "$f" "$amx_md/${f##*/}"; done
   rm -f "$amx_md/$1"; sed "$2" "$REPO/hooks/$1" > "$amx_md/$1"
-  cmp -s "$REPO/hooks/$1" "$amx_md/$1" && { bad "merge-auto-per-repo mutation did not apply ($1): $2"; x_fail=1; }
+  cmp -s "$REPO/hooks/$1" "$amx_md/$1" && bad "merge-auto-per-repo mutation did not apply ($1): $2"
 }
 amx_kill() { # amx_kill <label> <predicate…> — the predicate holds only under the mutant: caught
   local l="$1"; shift
-  if "$@"; then amx_mc=$((amx_mc + 1)); else bad "mutation survived ($l)"; x_fail=1; fi
+  "$@" || bad "mutation survived ($l)"
 }
+mut_helper amx_kill
 amxm() { AM_LG="$amx_md/ledger.sh" amx "$@"; }
 amx_cfg "$AMX_OP"; amx_grant >/dev/null
 amx_ps_pinned() { jq -e '.repos | has("ps")' <<<"$(amxm merge-auto preview 2>/dev/null | sed '/^sha256: /d')" >/dev/null 2>&1; }
-amx_mut ledger-automerge.sh 's/^  if \[ -n "\$why" \]; then jq -nc /  if false; then jq -nc /'
-amx_kill "FR-001: the person row never taken — ps pinned" amx_ps_pinned
-amx_mut ledger-automerge.sh 's/^  if \[ -n "\$why" \]; then jq -nc .*$/  [ -z "$why" ] || die "repo $1 is not eligible — $why"/'
-amx_kill "FR-001: the person row replaced by the old refusal — preview exits 1" eval '! amxm merge-auto preview >/dev/null 2>&1'
-amx_mut ledger-automerge.sh 's/am_skip "\$(am_person_why "\$AM_NM" "\$AM_GRANT")"/am_skip "the grant pins no repo $AM_NM"/'
-amx_entry XB-10 10 p1 ps; amx_pr ps 10 p1 main
-amx_kill "FR-004: the person reason replaced — the note lacks it" eval '! grep -qF "merged by the person" <<<"$(amxm automerge XB-10 2>&1 </dev/null)"'
-amx_mut ledger-automerge.sh 's/^  \[ -z "\$eid" \] || merge_by_narrow "\$eid"$/  :/'
-amx_kill "FR-005: the --entry narrowing skipped — ps resolves auto" eval '[ "$(amxm merge-by --entry XB-4 2>/dev/null)" = auto ]'
-amx_mut ledger-automerge.sh 's/^  if is_external; then jq -e --arg n "\$nm" .*; fi \\$/  am_repo_names | grep -qxF -- "$nm" \\/'
-amx_kill "FR-005 (D4b): membership by grep -x — the two-line repo passes" eval 'amx_o="$(amxm merge-by --entry XB-6 2>&1)" || grep -qF INJ <<<"$amx_o"'
-amx_mut ledger-automerge.sh 's/^  if is_external; then jq -e --arg n "\$nm" .*; fi \\$/  true \\/'
-amx_kill "FR-005 (D4b): the membership check removed — evil passes" eval 'amxm merge-by --entry XB-5 >/dev/null 2>&1'
-amx_mut ledger-automerge.sh 's/^  e=\$(entry "\$1") || exit 1; nm=\$(am_entry_repo "\$e" "\$1") || exit 1$/  [ "$MB_EFF" = auto ] || return 0; &/'
-amx_cfg "$AMX_OP" person
-amx_kill "FR-005 (D4b): validation behind the merge_by short-circuit — evil passes under person" eval 'amxm merge-by --entry XB-5 >/dev/null 2>&1'
-amx_cfg "$AMX_OP"
-amx_mut ledger-automerge.sh '/then MB_EFF=auto/s/{repos, checks, lane_modes, check_tree}/./2'
-amx_kill "FR-007: the fresh preview compared whole — person right after the grant" eval '[ "$(amxm merge-by 2>/dev/null)" = person ]'
-amx_mut ledger-automerge.sh '/then MB_EFF=auto/s/{repos, checks, lane_modes, check_tree}/{checks, lane_modes, check_tree}/g'
-amx_br ps '{"integration": "dev", "environments": ["dev", "stg", "main"]}'
-amx_kill "FR-007: repos dropped from the compare — still auto after ps turned eligible" eval '[ "$(amxm merge-by 2>/dev/null)" = auto ]'
-amx_br ps
-amx_mut ledger-automerge.sh '/^  \[ -n "\$el" \] || die/d'
-amx_cfg '{"ps": "../ps"}'
-amx_kill "FR-008: the no-eligible guard removed — a ps-only preview passes" eval 'amxm merge-auto preview >/dev/null 2>&1'
-amx_mut ledger-automerge.sh 's/am_checks_prog_ok "\$ch" "\$el"/am_checks_prog_ok "$ch" ""/'
-amx_cfg "$AMX_OP" auto '["bash x"]'
-amx_kill "FR-002: checks vetted against no pin — bash x passes" eval 'amxm merge-auto preview >/dev/null 2>&1'
-amx_cfg "$AMX_OP"
-amx_mut session-launch.sh 's/merge-by --entry "\$ID"/merge-by/'
+if mut_begin hooks/ledger-automerge.sh "person row forced off (FR-001)"; then
+  amx_mut ledger-automerge.sh 's/^  if \[ -n "\$why" \]; then jq -nc /  if false; then jq -nc /'
+  amx_kill "FR-001: the person row never taken — ps pinned" amx_ps_pinned
+  mut_end; fi
+if mut_begin hooks/ledger-automerge.sh "person row replaced by the old refusal (FR-001)"; then
+  amx_mut ledger-automerge.sh 's/^  if \[ -n "\$why" \]; then jq -nc .*$/  [ -z "$why" ] || die "repo $1 is not eligible — $why"/'
+  amx_kill "FR-001: the person row replaced by the old refusal — preview exits 1" eval '! amxm merge-auto preview >/dev/null 2>&1'
+  mut_end; fi
+amx_entry XB-10 10 p1 ps; amx_pr ps 10 p1 main   # the fixture, outside the block: the behaviour tier builds the same board
+if mut_begin hooks/ledger-automerge.sh "the skip reason replaced (FR-004)"; then
+  amx_mut ledger-automerge.sh 's/am_skip "\$(am_person_why "\$AM_NM" "\$AM_GRANT")"/am_skip "the grant pins no repo $AM_NM"/'
+  amx_kill "FR-004: the person reason replaced — the note lacks it" eval '! grep -qF "merged by the person" <<<"$(amxm automerge XB-10 2>&1 </dev/null)"'
+  mut_end; fi
+if mut_begin hooks/ledger-automerge.sh "the --entry narrowing skipped (FR-005)"; then
+  amx_mut ledger-automerge.sh 's/^  \[ -z "\$eid" \] || merge_by_narrow "\$eid"$/  :/'
+  amx_kill "FR-005: the --entry narrowing skipped — ps resolves auto" eval '[ "$(amxm merge-by --entry XB-4 2>/dev/null)" = auto ]'
+  mut_end; fi
+if mut_begin hooks/ledger-automerge.sh "membership by grep -x (D4b)"; then
+  amx_mut ledger-automerge.sh 's/^  if is_external; then jq -e --arg n "\$nm" .*; fi \\$/  am_repo_names | grep -qxF -- "$nm" \\/'
+  amx_kill "FR-005 (D4b): membership by grep -x — the two-line repo passes" eval 'amx_o="$(amxm merge-by --entry XB-6 2>&1)" || grep -qF INJ <<<"$amx_o"'
+  mut_end; fi
+if mut_begin hooks/ledger-automerge.sh "membership check removed (D4b)"; then
+  amx_mut ledger-automerge.sh 's/^  if is_external; then jq -e --arg n "\$nm" .*; fi \\$/  true \\/'
+  amx_kill "FR-005 (D4b): the membership check removed — evil passes" eval 'amxm merge-by --entry XB-5 >/dev/null 2>&1'
+  mut_end; fi
+if mut_begin hooks/ledger-automerge.sh "validation behind the merge_by short-circuit"; then
+  amx_mut ledger-automerge.sh 's/^  e=\$(entry "\$1") || exit 1; nm=\$(am_entry_repo "\$e" "\$1") || exit 1$/  [ "$MB_EFF" = auto ] || return 0; &/'
+  amx_cfg "$AMX_OP" person
+  amx_kill "FR-005 (D4b): validation behind the merge_by short-circuit — evil passes under person" eval 'amxm merge-by --entry XB-5 >/dev/null 2>&1'
+  amx_cfg "$AMX_OP"
+  mut_end; fi
+if mut_begin hooks/ledger-automerge.sh "fresh preview compared whole (FR-007)"; then
+  amx_mut ledger-automerge.sh '/then MB_EFF=auto/s/{repos, checks, lane_modes, check_tree}/./2'
+  amx_kill "FR-007: the fresh preview compared whole — person right after the grant" eval '[ "$(amxm merge-by 2>/dev/null)" = person ]'
+  mut_end; fi
+if mut_begin hooks/ledger-automerge.sh "repos dropped from the compare (FR-007)"; then
+  amx_mut ledger-automerge.sh '/then MB_EFF=auto/s/{repos, checks, lane_modes, check_tree}/{checks, lane_modes, check_tree}/g'
+  amx_br ps '{"integration": "dev", "environments": ["dev", "stg", "main"]}'
+  amx_kill "FR-007: repos dropped from the compare — still auto after ps turned eligible" eval '[ "$(amxm merge-by 2>/dev/null)" = auto ]'
+  amx_br ps
+  mut_end; fi
+if mut_begin hooks/ledger-automerge.sh "no-eligible guard removed (FR-008)"; then
+  amx_mut ledger-automerge.sh '/^  \[ -n "\$el" \] || die/d'
+  amx_cfg '{"ps": "../ps"}'
+  amx_kill "FR-008: the no-eligible guard removed — a ps-only preview passes" eval 'amxm merge-auto preview >/dev/null 2>&1'
+  amx_cfg "$AMX_OP"   # suite-tiers D11: the ps-only board restored inside the block (it used to stand until the next mutant's config)
+  mut_end; fi
+if mut_begin hooks/ledger-automerge.sh "checks vetted against no pin (FR-002)"; then
+  amx_mut ledger-automerge.sh 's/am_checks_prog_ok "\$ch" "\$el"/am_checks_prog_ok "$ch" ""/'
+  amx_cfg "$AMX_OP" auto '["bash x"]'
+  amx_kill "FR-002: checks vetted against no pin — bash x passes" eval 'amxm merge-auto preview >/dev/null 2>&1'
+  amx_cfg "$AMX_OP"
+  mut_end; fi
 amx_vmk XB-11 11 p2 ps
-AM_SL="$amx_md/session-launch.sh" amxl verify XB-11 >/dev/null 2>&1
-amx_kill "FR-006: --entry dropped at the launcher — the ps entry left unblocked" eval 'jq -e ".phase == \"pr\" and .blocked_on == null" "$amx_ld/XB-11.json" >/dev/null 2>&1'
-amx_mut session-launch.sh 's/^    if \[ "\$MBY" != auto \] && \[ "\$DRY" != 1 \] && /    if false \&\& /'
-amx_dmk XB-13 13 p5; AM_SL="$amx_md/session-launch.sh" amxl deploy XB-13 >/dev/null 2>&1
-amx_kill "FR-006: the deploy's hand-merge record removed — a babysitter launched over the merged PR" eval '[ -s "$am_t/claude.log" ]'
-amx_mut ledger-automerge.sh 's/else \[ "\$nm" = . \]; fi \\$/else true; fi \\/'
-amx_kill "FR-005 (D4b): the in-repo membership test removed — repo evil passes in-repo" eval 'AM_LG="$amx_md/ledger.sh" am merge-by --entry HEF-60 >/dev/null 2>&1'
-amx_mut ledger-automerge.sh 's/entry \$2 records/entry $(jq -r .id <<<"$1") records/'
-amx_kill "FR-005 (D4b): the refusal echoes the entry .id — SPOOF reaches the output" eval 'grep -qF SPOOF-5 <<<"$(amxm merge-by --entry XB-5 2>&1)"'   # captured: under pipefail the refusal's exit 1 would mask the match
+if mut_begin hooks/session-launch.sh "launcher drops --entry (FR-006)"; then
+  amx_mut session-launch.sh 's/merge-by --entry "\$ID"/merge-by/'
+  AM_SL="$amx_md/session-launch.sh" amxl verify XB-11 >/dev/null 2>&1
+  amx_kill "FR-006: --entry dropped at the launcher — the ps entry left unblocked" eval 'jq -e ".phase == \"pr\" and .blocked_on == null" "$amx_ld/XB-11.json" >/dev/null 2>&1'
+  mut_end; fi
+amx_dmk XB-13 13 p5
+if mut_begin hooks/session-launch.sh "deploy hand-merge record removed (FR-006)"; then
+  amx_mut session-launch.sh 's/^    if \[ "\$MBY" != auto \] && \[ "\$DRY" != 1 \] && /    if false \&\& /'
+  AM_SL="$amx_md/session-launch.sh" amxl deploy XB-13 >/dev/null 2>&1
+  amx_kill "FR-006: the deploy's hand-merge record removed — a babysitter launched over the merged PR" eval '[ -s "$am_t/claude.log" ]'
+  mut_end; fi
+if mut_begin hooks/ledger-automerge.sh "in-repo membership test removed (D4b)"; then
+  amx_mut ledger-automerge.sh 's/else \[ "\$nm" = . \]; fi \\$/else true; fi \\/'
+  amx_kill "FR-005 (D4b): the in-repo membership test removed — repo evil passes in-repo" eval 'AM_LG="$amx_md/ledger.sh" am merge-by --entry HEF-60 >/dev/null 2>&1'
+  mut_end; fi
+if mut_begin hooks/ledger-automerge.sh "refusal echoes entry .id (D4b)"; then
+  amx_mut ledger-automerge.sh 's/entry \$2 records/entry $(jq -r .id <<<"$1") records/'
+  amx_kill "FR-005 (D4b): the refusal echoes the entry .id — SPOOF reaches the output" eval 'grep -qF SPOOF-5 <<<"$(amxm merge-by --entry XB-5 2>&1)"'   # captured: under pipefail the refusal's exit 1 would mask the match
+  mut_end; fi
 # green restored: the real helpers on the same cases
 [ "$(amx merge-by --entry XB-4 2>/dev/null)" = person ] && ! amx merge-by --entry XB-5 >/dev/null 2>&1 && [ "$(amx merge-by 2>/dev/null)" = auto ] \
   || { bad "the real helpers must be green again after the mutants"; x_fail=1; }
 for amx_r in ops ps; do git -C "$amx_x/$amx_r" worktree prune 2>/dev/null; done
-[ "$x_fail" -eq 0 ] && ok "merge-auto-per-repo mutations: $amx_mc of 15 caught — person row forced off, the old refusal, the skip reason, the --entry narrowing, grep -x membership, no membership, validation behind the short-circuit, the whole-preview compare, repos dropped from it, the no-eligible guard, unpinned check vetting, the launcher's --entry, the deploy's hand-merge record, the in-repo membership, the .id echo (merge-auto-per-repo/FR-011)"
+[ "$x_fail" -eq 0 ] && ok "merge-auto-per-repo: the real helpers are green on the mutants' cases — merge-by --entry XB-4 is person, --entry XB-5 refused, merge-by auto (merge-auto-per-repo/FR-011)"

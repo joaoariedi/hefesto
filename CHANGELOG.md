@@ -30,12 +30,18 @@ it is what caught the hand-bumped era:
    scaffolds the entry here from the commits since the last tag.
 2. **Edit the scaffold.** It is a list of commit subjects; the entry is what changed for the
    user, and why. Never let an agent write it without the diff in context.
-3. `tests/smoke.sh` (and `SMOKE_LIVE=1` if you are logged in — it is the only check that
+3. `tests/smoke.sh --all` (and `SMOKE_LIVE=1` if you are logged in — it is the only check that
    drives the plugin end to end).
 4. Commit, then tag it: `git tag -a vX.Y.Z && git push origin vX.Y.Z`, and cut a GitHub
    Release from the entry above. Untagged releases make the next scaffold reach too far back.
 
 ## [Unreleased]
+
+### Changed
+
+- **This repository's suite runs in two tiers (HEF-85; `docs/contributing.md`).** `tests/smoke.sh` alone now runs the
+  behaviour checks only; `--mutants` runs the mutation checks, `--all` both (what a release runs), and `--changed` a
+  branch's own check. CI runs the tiers as parallel jobs. Nothing changes for an installed plugin.
 
 ### Fixed
 

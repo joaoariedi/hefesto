@@ -95,15 +95,17 @@ pcl_mut() { # label sed-on-launch-item.sh case-fn — the mutant must turn the c
   local md red h; md="$(mktemp -d)"; for h in "$REPO"/hooks/*.sh; do ln -s "$h" "$md/${h##*/}"; done
   rm "$md/launch-item.sh"; sed "$2" "$REPO/hooks/launch-item.sh" > "$md/launch-item.sh"
   if cmp -s "$REPO/hooks/launch-item.sh" "$md/launch-item.sh"; then bad "mutant did not apply to launch-item.sh: $1"; rm -rf "$md"; return; fi
-  red="$(x_fail=0; PCL_HOOKS="$md" "$3" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
-  [ "$red" = 1 ] && ok "mutant killed: $1" || bad "mutant survived: $1"
+  # the block closed inside the subshell: the case's own bad calls are its red, never this block's verdict (suite-tiers D13)
+  red="$(mut_close_here; x_fail=0; PCL_HOOKS="$md" "$3" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
+  [ "$red" = 1 ] || bad "mutant survived: $1"
 }
-pcl_mut "plan-review-cap-delegation/FR-011 the answer-id test inverted" 's/\[ "\$a" = apply-and-approve \]/[ "$a" != apply-and-approve ]/' pcl_case_block
-pcl_mut "plan-review-cap-delegation/FR-011 the old-log branch removed" 's/^    if plan_cap_has_lists "\$log"; then /    if true; then /' pcl_case_block
-pcl_mut "plan-review-cap-delegation/FR-011 the replaces-review sentence deleted" '/For this run this replaces the rule/d' pcl_case_block
-pcl_mut "plan-review-cap-delegation/FR-011 the plan-cap skip in person_text_as_data removed" 's/ | select(\$d != "orchestrator" or .value.autonomy_class != "plan-cap")//' pcl_case_block
-pcl_mut "plan-review-cap-delegation/FR-011 the cap_answer validation removed" 's/^  case "\$a" in apply-and-approve|approve-as-is) ;; \*) plan_cap_reblock; die .*$/  :/' pcl_case_guard
-pcl_mut "plan-review-cap-delegation/FR-011 the log sha comparison removed" '/^plan_cap_matches_log()/,/^}/s/^  \[ "\$({ sha256sum.*$/  true/' pcl_case_guard
-pcl_mut "plan-review-cap-delegation/FR-011 a changed log no longer re-blocks on human:plan-review" 's/^  \[ "\${DRY:-0}" = 1 \] || "\$LEDGER" block /  true || "$LEDGER" block /' pcl_case_reblock
-pcl_mut "plan-review-cap-delegation/FR-011 a later person row no longer outranks it" 's/| length'"'"' <<<"\$E")" = 0 \] || return 0$/| length'"'"' <<<"$E")" = 0 ] || :/' pcl_case_guard
+mut_helper pcl_mut
+mut_run hooks/launch-item.sh "plan-review-cap-delegation/FR-011 the answer-id test inverted" pcl_mut "the answer-id test inverted" 's/\[ "\$a" = apply-and-approve \]/[ "$a" != apply-and-approve ]/' pcl_case_block
+mut_run hooks/launch-item.sh "plan-review-cap-delegation/FR-011 the old-log branch removed" pcl_mut "the old-log branch removed" 's/^    if plan_cap_has_lists "\$log"; then /    if true; then /' pcl_case_block
+mut_run hooks/launch-item.sh "plan-review-cap-delegation/FR-011 the replaces-review sentence deleted" pcl_mut "the replaces-review sentence deleted" '/For this run this replaces the rule/d' pcl_case_block
+mut_run hooks/launch-item.sh "plan-review-cap-delegation/FR-011 the plan-cap skip in person_text_as_data removed" pcl_mut "the plan-cap skip in person_text_as_data removed" 's/ | select(\$d != "orchestrator" or .value.autonomy_class != "plan-cap")//' pcl_case_block
+mut_run hooks/launch-item.sh "plan-review-cap-delegation/FR-011 the cap_answer validation removed" pcl_mut "the cap_answer validation removed" 's/^  case "\$a" in apply-and-approve|approve-as-is) ;; \*) plan_cap_reblock; die .*$/  :/' pcl_case_guard
+mut_run hooks/launch-item.sh "plan-review-cap-delegation/FR-011 the log sha comparison removed" pcl_mut "the log sha comparison removed" '/^plan_cap_matches_log()/,/^}/s/^  \[ "\$({ sha256sum.*$/  true/' pcl_case_guard
+mut_run hooks/launch-item.sh "plan-review-cap-delegation/FR-011 a changed log no longer re-blocks on human:plan-review" pcl_mut "a changed log no longer re-blocks on human:plan-review" 's/^  \[ "\${DRY:-0}" = 1 \] || "\$LEDGER" block /  true || "$LEDGER" block /' pcl_case_reblock
+mut_run hooks/launch-item.sh "plan-review-cap-delegation/FR-011 a later person row no longer outranks it" pcl_mut "a later person row no longer outranks it" 's/| length'"'"' <<<"\$E")" = 0 \] || return 0$/| length'"'"' <<<"$E")" = 0 ] || :/' pcl_case_guard
 rm -rf "$pcl_t"
