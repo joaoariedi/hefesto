@@ -73,3 +73,29 @@ Do not start before `origin/dev` holds HEF-85 (the suite in two tiers: `tests/sm
 - Not done, follow-up items (older than this branch, or not reproduced): `credential.helper` in the clone's own config runs in
   the launcher's fetch; a partial clone's lazy fetch during the checkout may run `remote.origin.uploadpack` (not run); the
   relayed git error can carry text chosen through the remote's URL.
+
+## Rework after verify round 1 (orchestrator note, 2026-12-24): reuse HEF-67's checkout, do not extend a key list
+
+Measured in a throwaway clone (Claude Code 2.1.357) with a smudge filter and a post-checkout hook planted in the clone's
+config: `claude -w` ran neither; a plain `git worktree add` ran both; `git worktree add --no-checkout` ran neither. So a
+launcher checkout must be at least as safe as `claude -w`, and F1 is a regression of this item. (`claude -w <id>` resets
+a prepared `worktree-<id>` branch to its own base, so preparing only the branch does not work.)
+
+- [ ] F1, F2: in `wt_add`, both arms: `git worktree add --no-checkout …`, then the filter read again FROM INSIDE the new
+  tree (`wt_filters` on `$WT`: an `includeIf "gitdir:…"` matches there), then write the files — the order of
+  `checkwt_add_verify` in `hooks/ledger-recipes.sh`. Share its helpers where the file layout allows; no second copy of the
+  filter read. Symlinks stay as they are: this is the item's own base, not a stranger's PR. A refusal at the second read
+  removes the tree and the branch this call made. The file-writing step pins `remote.origin.uploadpack=git-upload-pack`,
+  since a partial clone fetches missing blobs there; a partial clone from any other remote is refused with its name.
+- [ ] F3: pin `core.alternateRefsCommand` in `GIT_FETCH_SAFE` (`hooks/session-launch.sh`), so every launcher fetch is
+  covered, and in the `ls-remote` if it can reach it. It predates this item, but the fetch is mandatory now.
+- [ ] M36 survives on macOS (CI run 51498210438): macOS `mktemp` with no template ignores `TMPDIR`, so `wb_pin_env` looks in
+  a folder the pin never reaches. Make the pin with `mktemp "${TMPDIR:-/tmp}/hef-pin.XXXXXX"`, as `ledger-recipes.sh` does,
+  and check that the fixture sees the pin while it exists, so the check cannot pass on an empty folder.
+- [ ] Split `wt_base` (about CCN 12 by hand; lizard does not count it): the remote's answer, the fetch, the sentences.
+  `session-launch.sh` is at 500 code lines: add nothing there beyond the F3 pin.
+- [ ] Each fix has a check with its mutant; F1's plants the smudge under `includeIf "gitdir:**/worktrees/**"`, F3's plants
+  the command. A checked-in recipe must not write `git push` or `rm` text in a heredoc on the command line: the 11.1.0
+  guard refuses it. Use the Write tool.
+- Bring FR-006, US3 and SC-012 in line with the code (a `--prepare` refusal comes before the claim).
+- ONE self-review round, then push. `tests/smoke.sh --changed origin/dev` ends with 0 failed, 0 survived, 0 not run.
