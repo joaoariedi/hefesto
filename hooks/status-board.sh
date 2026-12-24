@@ -209,7 +209,10 @@ owned_heading() { # $1 id, $2 the option a refusal names → "<column key>\t<fil
     while IFS=$'\t' read -r at id _; do [ "$id" != "$1" ] || hits+="$c"$'\t'"$f"$'\t'"$at"$'\n'; done < <(column_headings "$f")
   done
   n="$(grep -c . <<<"$hits")"
-  [ "$n" -gt 0 ] || die "status-board $2 $1: no such item in $COL_todo, $COL_doing, $COL_backlog or $COL_done under $TROOT"
+  if [ "$n" -eq 0 ]; then
+    hits="$(! declare -F marker_owned_places >/dev/null || marker_owned_places "$1" | heading_places)"
+    die "status-board $2 $1: no such item in $COL_todo, $COL_doing, $COL_backlog or $COL_done under $TROOT${hits:+ — $hits: a publish marker that matches id_pattern stands before $1 and owns the heading; delete that marker by hand, and set orchestrate.publish_markers to one that does not match}"
+  fi
   [ "$n" -eq 1 ] || die "status-board $2 $1: $n headings have $1 as their first id — $(printf '%s' "$hits" | heading_places) — only one may; reword the others"
   printf '%s' "$hits"
 }

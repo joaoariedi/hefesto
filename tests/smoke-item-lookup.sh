@@ -140,6 +140,18 @@ il_mark() {
 il_mark_id() { # a marker that is itself an id would own the heading it is put on
   il_board "$IL_ONE"; il_mark_refused "a marker that matches id_pattern" "marker 'IN-REVIEW' matches id_pattern" IN-REVIEW
 }
+il_marked_by_id() { # an id-shaped marker written before --mark refused one: the refusal names the place, and how to repair it
+  local cfg="$np_w/.claude/project-status.json" m s why="a publish marker that matches id_pattern stands before AB-1 and owns the heading; delete that marker by hand"
+  il_board $'## 🔨 IN-REVIEW 🐞 AB-1 — P3 the first one\nbody one\n\n## IN-REVIEW AB-2 — the follow-up of AB-3\n'; s="$(np_dirsha "$np_w/tasks")"
+  cp "$cfg" "$np_t/cfg.bak"; jq '.orchestrate.publish_markers = {"pr": "IN-REVIEW"}' "$np_t/cfg.bak" > "$cfg"
+  for m in --item-raw --item-kind --locate; do il_no "an id-shaped marker (item-heading-owner/FR-002)" " — TODO.md:2: $why" "$m" AB-1; done
+  il_no "an id-shaped marker (item-heading-owner/FR-004)" " — TODO.md:2: $why" --mark AB-1 -
+  il_no "a mention behind an id-shaped marker (item-heading-owner/FR-002)" "AB-3: no such item" --item-raw AB-3
+  ! grep -qF 'publish marker' "$np_t/err" || il_red "AB-3 is only mentioned: nothing to repair (item-heading-owner/FR-002) — $(head -c 300 "$np_t/err")"
+  mv "$np_t/cfg.bak" "$cfg"
+  il_no "a marker the config no longer names, from --was (item-heading-owner/FR-004)" " — TODO.md:5: a publish marker" --mark AB-2 - --was IN-REVIEW
+  [ "$s" = "$(np_dirsha "$np_w/tasks")" ] || il_red "an id-shaped marker: a refusal changes no column file (item-heading-owner/FR-004)"
+}
 il_publish() { # publish hashes AB-1's text and marks AB-1
   local o
   il_board "$IL_TWO$IL_ONE"; rm -f "$np_wd"/*.json; cp "$np_w/.claude/project-status.json" "$np_t/cfg.bak"
@@ -149,7 +161,10 @@ il_publish() { # publish hashes AB-1's text and marks AB-1
   mv "$np_t/cfg.bak" "$np_w/.claude/project-status.json"
   il_todo_is "publish AB-1 marks AB-1's own heading" "$IL_TWO$IL_MARKED"
 }
-il_mark; il_mark_id; il_publish
+il_mark; il_mark_id; il_marked_by_id; il_publish
+mut_run hooks/status-board.sh "an id-shaped marker's place is not named (item-heading-owner/FR-004)" np_killed status-board.sh 's/{hits:+ — .*}"$/{hits:+}"/' il_marked_by_id
+mut_run hooks/board-mark.sh "any id behind an id-shaped marker counts as its item (item-heading-owner/FR-002)" np_killed board-mark.sh 's/^      \[ "\${ids%%.*" != "\$1" \] ||/      ! grep -qxF -- "$1" <<<"$ids" ||/' il_marked_by_id
+mut_run hooks/board-mark.sh "the marker --was names is not looked for (item-heading-owner/FR-004)" np_killed board-mark.sh 's/publish_marker_set "\${WAS:-}"/publish_marker_set/' il_marked_by_id
 mut_run hooks/board-mark.sh "item_column back on the first mention (item-heading-owner/FR-004)" np_killed board-mark.sh "$(il_first --mark)" il_mark
 mut_run hooks/board-mark.sh "item_column back on the first mention: publish (item-heading-owner/FR-004)" np_killed board-mark.sh "$(il_first --mark)" il_publish
 mut_run hooks/board-mark.sh "a marker that matches id_pattern gets no refusal of its own (item-heading-owner/FR-004)" np_killed board-mark.sh '/matches id_pattern — choose another marker/d' il_mark_id
@@ -206,6 +221,19 @@ il_escape() { # an item_heading with a backslash: the item ends where the list s
   il_raw_is AB-1 $'## (AB-1) one\nbody one\n'; il_raw_is AB-2 $'## (AB-2) two\nbody two\n'
   mv "$np_t/cfg.bak" "$cfg"
 }
+# Decision O1: grep -E finds the end as well as the start. "##tag:" is a heading only to a grep that reads [ \t] as a
+# blank, a backslash or a t, so the expected end is taken from this machine's own grep, not written here.
+il_escape_blank() { # $1 the item_heading
+  local cfg="$np_w/.claude/project-status.json" e n
+  il_board $'## AB-1 — one\nbody one\n##tag: a body line\nstill one\n## AB-2 — two\nbody two\n'; cp "$cfg" "$np_t/cfg.bak"
+  jq --arg h "$1" '.item_heading = $h' "$np_t/cfg.bak" > "$cfg"
+  e="$(grep -nE -- "$1" "$np_w/tasks/TODO.md" | sed -n '2s/:.*//p')"
+  n="$(np_sb --list todo 2>&1)"; [ "$n" = $'AB-1\nAB-2' ] || il_red "item_heading '$1' lists both items (item-heading-owner/FR-005) — got $n"
+  il_raw_is AB-1 "$(sed -n "2,$((${e:-99} - 1))p" "$np_w/tasks/TODO.md")"$'\n'; il_raw_is AB-2 $'## AB-2 — two\nbody two\n'
+  mv "$np_t/cfg.bak" "$cfg"
+}
+il_escape_s() { il_escape_blank '^##\s'; }
+il_escape_t() { il_escape_blank '^##[ \t]'; }
 il_same_file() { # item-heading-owner/FR-009
   local cfg="$np_w/.claude/project-status.json" o
   il_board "$IL_ONE"; cp "$cfg" "$np_t/cfg.bak"
@@ -223,9 +251,14 @@ il_done() { # item-heading-owner/FR-010
   o="$(np_sb --locate AB-1 2>&1)"; [ "$o" = "$(printf 'done\t-')" ] || il_red "--locate of a done item (item-heading-owner/FR-010) — got $o"
   o="$(np_sb --item AB-1 2>&1)"; grep -qxF 'body one' <<<"$o" || il_red "--item still prints a done item (item-heading-owner/FR-010) — got $o"
 }
-il_bytes; il_escape; il_same_file; il_done
+il_bytes; il_escape; il_escape_s; il_escape_t; il_same_file; il_done
 mut_run hooks/status-board.sh "an item runs past the next heading (item-heading-owner/FR-005)" np_killed status-board.sh 's/^  \[ -z "\$e" \] || body=/  true || body=/' il_bytes
-mut_run hooks/status-board.sh "the end of an item found by awk -v again (item-heading-owner/FR-005)" np_killed status-board.sh 's/e="\$(grep -naE -- "\$ITEM_HEADING" <<<"\$body"/e="$(awk -v h="$ITEM_HEADING" "\\$0 ~ h { print NR }" <<<"$body"/' il_escape
+# The mutant prints "<n>:" as grep does and drops awk's escape warning, so it is right on a pattern with no backslash
+# (il_awk_plain) and goes red only on the text of a pattern awk rewrites.
+IL_AWK='s/e="\$(grep -naE -- "\$ITEM_HEADING" <<<"\$body"/e="$(awk -v h="$ITEM_HEADING" "\\$0 ~ h { print NR \\":\\" }" <<<"$body" 2>\/dev\/null/'
+il_awk_plain() { np_mut status-board.sh "$IL_AWK" || { np_unmut; return 0; }; il_escape_blank '^## '; np_unmut; }
+il_awk_plain
+mut_run hooks/status-board.sh "the end of an item found by awk -v again (item-heading-owner/FR-005)" np_killed status-board.sh "$IL_AWK" il_escape_s
 mut_run hooks/status-board.sh "one file under two column keys counted twice (item-heading-owner/FR-009)" np_killed status-board.sh 's/\[ "\$f" -ef "\$s" \] \&\& continue 2/:/' il_same_file
 mut_run hooks/status-board.sh "item_kind answers for a done item (item-heading-owner/FR-010)" np_killed status-board.sh 's/^  \[ "\$c" != .done. \] || die/  true || die/' il_done
 [ "$x_fail" -eq 0 ] && ok "--item-raw keeps its bytes, a file under two column keys counts once, a done item has no kind and takes no marker (item-heading-owner/FR-005, FR-009, FR-010)"
@@ -256,11 +289,13 @@ head_ "item-heading-owner: the docs state the rule and the refusal (item-heading
 x_fail=0
 # the changelog entry that holds this change: [Unreleased], or the release that shipped it
 il_cl="$(awk '/^## \[/ { if (hit) exit; e = "" } { e = e $0 "\n" } /HEF-90/ { hit = 1 } END { if (hit) printf "%s", e }' "$REPO/CHANGELOG.md")"
-for il_w in 'first id' 'two headings' 'reword' 'changed since claim'; do
+for il_w in 'first id' 'two headings' 'reword' 'changed since claim' 'backslash escape' '[[:space:]]' 'Delete that marker by hand'; do
   grep -qF -- "$il_w" <<<"$il_cl" || il_red "CHANGELOG.md: the HEF-90 entry says '$il_w' (item-heading-owner/FR-008)"
 done
 il_row="$(grep -F '`status-board.sh` | `/hefesto:hef.status`' "$REPO/docs/hooks.md")"
 for il_w in 'the heading in which it is the first id' 'an id that owns two headings is refused' 'a marker that itself matches `id_pattern`'; do
   grep -qF -- "$il_w" <<<"$il_row" || il_red "docs/hooks.md: the status-board.sh row says '$il_w' (item-heading-owner/FR-008)"
 done
+grep -qF 'write `[[:space:]]`, never a backslash escape' "$REPO/commands/hef.status.md" \
+  || il_red "commands/hef.status.md: the configuration says how item_heading names a blank (item-heading-owner/FR-008)"
 [ "$x_fail" -eq 0 ] && ok "docs/hooks.md and the changelog state the ownership rule, the two-heading refusal and what to do (item-heading-owner/FR-008)"

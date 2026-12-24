@@ -4065,9 +4065,9 @@ if mut_begin hooks/status-board.sh "VS16 strip removed"; then
   [ "$(IK_SB="$ik_md/sb.sh" ikb --item-kind HEF-28 2>/dev/null)" = incident ] && bad "mutation survived: token VS16 strip removed, 🐞️ still incident"
   mut_end; fi
 ikb --mark HEF-23 📐 --was 🛡️ >/dev/null 2>&1; grep -qF '🛡️' <(grep -F 'HEF-23' "$ik_t/tasks/TODO.md") || { bad "--mark --was 🛡️ must keep HEF-23's kind glyph"; ik_mfail=1; }
-# mark_item lives in board-mark.sh (HEF-16): the copied sb.sh loads the mutated copy beside it, never the repo file
+# publish_marker_set lives in board-mark.sh (HEF-16): the copied sb.sh loads the mutated copy beside it, never the repo file
 if mut_begin hooks/board-mark.sh "--was guard removed"; then
-  cp "$SB" "$ik_md/sb.sh"; cp "$REPO/hooks/board-mark.sh" "$ik_md/board-mark.sh"; sed_i 's/^    jq -e --arg w "\$3"/    false \&\& jq -e --arg w "$3"/' "$ik_md/board-mark.sh"
+  cp "$SB" "$ik_md/sb.sh"; cp "$REPO/hooks/board-mark.sh" "$ik_md/board-mark.sh"; sed_i 's/^    jq -e --arg w "\$1"/    false \&\& jq -e --arg w "$1"/' "$ik_md/board-mark.sh"
   cmp -s "$REPO/hooks/board-mark.sh" "$ik_md/board-mark.sh" && bad "item-kinds mutation (--was guard) did not apply"
   IK_SB="$ik_md/sb.sh" ikb --mark HEF-23 🔨 --was 🛡️ >/dev/null 2>&1; grep -qF '🛡️' <(grep -F 'HEF-23' "$ik_t/tasks/TODO.md") && bad "mutation survived: --was guard removed, the kind glyph still kept"
   mut_end; fi

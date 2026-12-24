@@ -25,18 +25,41 @@ locate_item() { # $1 id
   cut -f1,2 <<<"$loc"
 }
 
+# The leading tokens --mark replaces, space-separated: the default markers, the configured ones, and $1.
+publish_marker_set() { # $1 the marker publish last wrote ("-" or empty: none)
+  local set
+  set=$(jq -r --argjson d "$PUBLISH_MARKERS_DEFAULT" '$d + ((.orchestrate.publish_markers // {}) | if type == "object" then . else {} end) | [.[]] + [$d[]] | map(select(type == "string" and test("^[^\\s\\\\]+$"))) | unique | join(" ")' "$CONFIG" 2>/dev/null) \
+    || set=$(jq -r '[.[]] | join(" ")' <<<"$PUBLISH_MARKERS_DEFAULT")
+  # --was strips the marker publish last wrote — never a kind glyph, whatever a misconfigured map says
+  if [ -n "${1:-}" ] && [ "$1" != - ]; then
+    jq -e --arg w "$1" --argjson d "$KINDS_DEFAULT" 'def novs: gsub("[\ufe0e\ufe0f]"; ""); ($d + ((.kinds // {}) | if type == "object" then . else {} end)) | with_entries(.key |= novs) | has($w | novs)' "$CONFIG" >/dev/null 2>&1 \
+      || set="$set $1"
+  fi
+  printf '%s' "$set"
+}
+
+# A publish marker that matches id_pattern, put on a heading before --mark refused one, is the heading's first id and so
+# owns it: the item behind it is "no such item" (HEF-90). These rows let the refusal say where to repair.
+marker_owned_places() { # $1 id → "<column key>\t<file>\t<line>" per heading $1 would own without its leading markers
+  local c f at rest text ids set; set=" $(publish_marker_set "${WAS:-}") "
+  for c in todo doing backlog 'done'; do
+    f="$TROOT/$(col "$c")"
+    while IFS=$'\t' read -r at _ text; do
+      rest="$text"
+      while [[ "$rest" == *' '* && "$set" == *" ${rest%% *} "* ]]; do rest="${rest#* }"; rest="${rest#"${rest%%[! ]*}"}"; done
+      [ "$rest" != "$text" ] || continue
+      ids="$(grep -aoE -- "$ID_PATTERN" <<<"$rest")"
+      [ "${ids%%$'\n'*}" != "$1" ] || printf '%s\t%s\t%s\n' "$c" "$f" "$at"
+    done < <(column_headings "$f")
+  done
+}
+
 # Put a publish state marker first on an item's heading (ledger-surfaces FR-002). Leading tokens that are
 # publish markers are replaced, never stacked; every other token (a kind marker such as 🐞) is kept; an item
 # already in DONE is left alone. On success a second line `path: <abs>` names the file rewritten (FR-004).
 mark_item() { # $1 id, $2 marker or "-", $3 the marker publish last wrote (stripped too: a superseded map's glyph)
   local set loc name f at tmp
-  set=$(jq -r --argjson d "$PUBLISH_MARKERS_DEFAULT" '$d + ((.orchestrate.publish_markers // {}) | if type == "object" then . else {} end) | [.[]] + [$d[]] | map(select(type == "string" and test("^[^\\s\\\\]+$"))) | unique | join(" ")' "$CONFIG" 2>/dev/null) \
-    || set=$(jq -r '[.[]] | join(" ")' <<<"$PUBLISH_MARKERS_DEFAULT")
-  # --was strips the marker publish last wrote — never a kind glyph, whatever a misconfigured map says
-  if [ -n "${3:-}" ] && [ "$3" != - ]; then
-    jq -e --arg w "$3" --argjson d "$KINDS_DEFAULT" 'def novs: gsub("[\ufe0e\ufe0f]"; ""); ($d + ((.kinds // {}) | if type == "object" then . else {} end)) | with_entries(.key |= novs) | has($w | novs)' "$CONFIG" >/dev/null 2>&1 \
-      || set="$set $3"
-  fi
+  set=$(publish_marker_set "${3:-}")
   loc=$(item_column "$1") || exit 1
   # A DONE heading is a dated section the quarter count parses (^## YYYY-MM-DD); a marker in front would
   # break it — and the column already says the item is done.

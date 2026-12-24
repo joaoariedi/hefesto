@@ -58,7 +58,13 @@ it is what caught the hand-bumped era:
     "item text changed since claim": read the item, then re-hash it with
     `ledger.sh record <id> --body-file <raw text>`. Its recorded kind may be the other item's too: correct it with
     `ledger.sh record <id> --item-kind <kind>`.
-  - `--mark` refuses a marker that itself matches `id_pattern`.
+  - `--mark` refuses a marker that itself matches `id_pattern`. A heading that already carries one
+    (`## IN-REVIEW AB-1 — …`) is now owned by the marker, so AB-1 is "no such item"; the message names the `file:line`.
+    Delete that marker by hand and set `orchestrate.publish_markers` to one that does not match.
+  - **Upgrading:** a board whose `item_heading` holds a backslash escape (`^##\s`, `^##[ \t]`) may see an item's text end
+    earlier, because `grep -E` now finds the end of an item as well as its start. A claimed item there reports
+    "item text changed since claim" once: re-hash it as above. Write `[[:space:]]` for a blank or a tab. The default
+    pattern has no backslash, so nothing changes under it.
 
 ## [11.1.0] - 2026-12-23
 
