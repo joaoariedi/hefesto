@@ -50,3 +50,12 @@ with one declared target (`docs/contributing.md`). The mutants per rule are in t
   `tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not run. You may run `lizard`.
 - The 11.1.0 guard refuses a command line whose heredoc or multi-line quote names a destructive command, even as text.
   Write such text with the Write tool.
+
+## Rework after verify round 1 (orchestrator note, 2026-12-24): two checks that let a mutant live
+
+- [ ] R001 [FR-004] [FR-012] `tests/smoke-build-review.sh:160`: pin the sentence that tells the builder to fix the blockers a
+  round reproduced, in each prompt that carries the rule, with the mutant the review used (the instruction replaced).
+- [ ] R002 [FR-002] [FR-012] `tests/smoke-build-review.sh:112`: "before any ledger write" must hold for every early block, the RFC
+  drift one included. The mutant moves the check after it.
+- [ ] R003 The "starts no worker" check cannot fail today (suggestion): give it a case in which a worker would start.
+- No product change is needed for these. ONE self-review round, then push.
