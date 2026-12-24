@@ -45,3 +45,11 @@
 
 ## Open Questions
 _None. The two statements of the item that conflict (the command in a decision row) are settled by the later owner decision, in the spec's Decisions._
+
+## Measured by the orchestrator (2026-12-24, Claude Code 2.1.357, outside the sandbox, nine sessions open)
+
+`claude agents --json` prints an array of the live sessions, exit 0. Each row: `pid` (number), `cwd`, `kind`
+(`interactive` seen), `startedAt` (number), `sessionId`, `name`, `status` (`busy`, `idle` and `waiting` seen), and
+`waitingFor` on some rows only. There was no `state` field. `--all` adds completed background sessions, so the read must
+not pass it. A lane is matched by `name`. Inside a sandbox the command may fail; that reads as unknown, never as "not
+running".
