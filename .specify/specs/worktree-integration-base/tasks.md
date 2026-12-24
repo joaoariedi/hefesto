@@ -158,10 +158,10 @@ from spec.md. Expect about 40 lines of shell. If it grows past 80, stop and say 
   changes only if the owner's fixture rule allows it: pin on a configured board only, if that keeps it byte-identical.
 - [x] A007 [FR-002] [SC-003] Review F12: the check that `origin/HEAD` is never written on an unconfigured board cannot fail. Point
   it elsewhere first, compare after, and prove it with a registered mutant.
-- [ ] A008 [FR-007] [SC-009] The rule in `.claude/rules/llm-security.md` and `docs/install.md`; the doctor check, in the helper the
+- [x] A008 [FR-007] [SC-009] The rule in `.claude/rules/llm-security.md` and `docs/install.md`; the doctor check, in the helper the
   command already runs (read-only: `test -w` on the clone's config, only meaningful inside the sandbox, and it says so).
-  **Open:** the `llm-security.md` half. Claude Code refuses a headless worker's edit under `.claude/rules/`; the check for the text
-  (`wb_trust`) is in place and red until it lands. `docs/install.md` and the doctor check are done.
+  Claude Code refuses a headless worker's edit under `.claude/rules/`, so the orchestrator session added that line, with the
+  text the owner approved on 2026-12-24.
 - F1 and F2 are answered by A3: no code for them. Take back the comment on `GIT_FETCH_SAFE` that calls them a gap. (Done.)
 - What this rework ran: one fresh reviewer, no blocker (it read the checks, it could not run them). Behaviour: 705 ok, 1 fail,
   the open half of A008. The mutants of `launch-item.sh`, `session-launch.sh`, `doctor-tmp.sh` and `docs/hooks.md`: 167 caught,
