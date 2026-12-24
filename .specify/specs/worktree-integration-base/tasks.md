@@ -112,6 +112,9 @@ a prepared `worktree-<id>` branch to its own base, so preparing only the branch 
 - The self-review round over 96cf995 reproduced three more, fixed after it and not read by a fresh reviewer: a fetch's gc ran
   the clone's `gc.recentObjectsHook` (`wb_gc`, M59); `partialclonefilter` alone makes a clone partial (`wb_partial`, M60);
   `--prepare` and an app item left a half-made tree when stopped (`wb_stopped_filling`, M61). Its verdict was not computed.
+- The suite on 633d339, run as parallel parts instead of one `--changed`: 706 passed, 0 failed; the mutants of
+  `launch-item.sh`, `session-launch.sh`, `lane-driver.sh`, `board-lib.sh`, `status-board.sh` and the two changed docs: 259
+  caught, 0 survived, 0 not run. Not run here: the three `ledger.sh` mutants `--changed` also selects (CI runs them).
 - Suggestions left: `--no-tags` on the base's fetch (a moved tag under `tagOpt=--tags` refuses with 75 each time);
   `wt_forget` keeps the entry for staged work only, and matches absolute `gitdir` paths only; a driver case that relays
   "cannot be fetched"; the orchestrator's text keys on that wording, not on exit 75.
