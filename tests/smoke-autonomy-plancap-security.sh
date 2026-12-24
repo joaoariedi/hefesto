@@ -50,16 +50,19 @@ pc_no() { # pc_no <id> <text the refusal names> [ledger args…] (default: answe
 pc_cls() { au_lg autonomy classify answer "$1" --by orchestrator --file "${2:-$PC_A1}" 2>&1; }
 pc_pass() { pc_cls "$@" >/dev/null && echo caught; }   # the mutant delegated what the real classifier refuses
 pc_ctl() { [ -z "$(pc_pass "$@")" ] || { bad "control: the real classifier must refuse $1 (plan-review-cap-delegation/FR-003)"; au_fail=1; }; }
-pc_kill() { # pc_kill <file in hooks/> <sed program> <id> <what> [answer file] — the classifier on <id> delegates under the mutant
-  pc_ctl "$3" "${5:-}"; au_mut "$1" "$2"; au_kill "$(pc_pass "$3" "${5:-}")" "$4"; AU_LG=""
+pc_uctl() { grep -qF -- "$2" <<<"$(pc_cls "$1")" || { bad "control: $1's refusal must name '$2'"; au_fail=1; }; }   # <id> <text>
+# suite-tiers: the controls (pc_ctl, pc_uctl: behaviour checks of the real ledger) run outside any block, the mutants
+# (pc_kill, pc_unkill) inside one, whose label says what was removed (D11)
+pc_kill() { # pc_kill <file in hooks/> <sed program> <id> [answer file] — the classifier on <id> delegates under the mutant
+  au_mut "$1" "$2"; au_kill "$(pc_pass "$3" "${4:-}")" "the classifier still refuses the cap answer on $3"; AU_LG=""
 }
-pc_unkill() { # pc_unkill <file> <sed> <id> <text the real refusal names> <what> — under the mutant the text goes missing
-  grep -qF -- "$4" <<<"$(pc_cls "$3")" || { bad "control: $3's refusal must name '$4'"; au_fail=1; }
-  au_mut "$1" "$2"; au_kill "$(grep -qF -- "$4" <<<"$(pc_cls "$3")" || echo caught)" "$5"; AU_LG=""
+pc_unkill() { # pc_unkill <file> <sed> <id> <text the real refusal names> — under the mutant the text goes missing
+  au_mut "$1" "$2"; au_kill "$(grep -qF -- "$4" <<<"$(pc_cls "$3")" || echo caught)" "the refusal on $3 still names '$4'"; AU_LG=""
 }
-pc_mut2() { # pc_mut2 <file> <sed> <file2> <sed2> — two parts mutated in one mirror
+mut_helper pc_kill pc_unkill
+pc_mut2() { # pc_mut2 <file> <sed> <file2> <sed2> — two parts mutated in one mirror (inside a mutation block)
   au_mut "$1" "$2"; rm -f "$au_md/$3"; sed "$4" "$REPO/hooks/$3" > "$au_md/$3"
-  cmp -s "$REPO/hooks/$3" "$au_md/$3" && { bad "mutation did not apply ($3): $4"; au_fail=1; }
+  cmp -s "$REPO/hooks/$3" "$au_md/$3" && bad "mutation did not apply ($3): $4"
 }
 
 # --- T1, T2: admitted, with either answer; the row records the round it relied on --------------------------------------
@@ -168,110 +171,138 @@ else ok "the POSIX-mode refusal row needs process substitution in POSIX mode, wh
 # --- T14: a grant signed before plan_cap no longer matches -------------------------------------------------------------
 # plan-review-cap-delegation/FR-012 plan-review-cap-delegation/SC-006
 head_ "Plan-review cap: a grant signed on a preview without plan_cap is stale (HEF-84)"
-au_fail=0; au_mc=0; pc_item HEF-340
-au_mut ledger-autonomy.sh 's/ plan_cap: \$pc,//'; au_grant; PC_OLD="$AU_LG"; AU_LG=""
+au_fail=0; pc_item HEF-340
+au_mut ledger-autonomy.sh 's/ plan_cap: \$pc,//'; au_grant; PC_OLD="$AU_LG"; AU_LG=""   # the old preview: also what the real ledger refuses below
 pc_no HEF-340 "the policy changed since it was signed (plan_cap)"
-AU_LG="$PC_OLD"; au_kill "$(au_lg answer HEF-340 --file "$PC_A1" --by orchestrator >/dev/null 2>&1 && echo caught)" "plan_cap dropped from the preview, yet the old grant still did not match (FR-012)"
+if mut_begin hooks/ledger-autonomy.sh "plan_cap dropped from the grant's preview (plan-review-cap-delegation/FR-012)"; then
+  AU_LG="$PC_OLD"; au_kill "$(au_lg answer HEF-340 --file "$PC_A1" --by orchestrator >/dev/null 2>&1 && echo caught)" "plan_cap dropped from the preview, yet the old grant still did not match (FR-012)"
+  mut_end; fi
 AU_LG=""; au_grant
-[ "$au_fail" -eq 0 ] && ok "a grant on the old preview is refused as stale naming plan_cap; with plan_cap dropped it matches — caught (plan-review-cap-delegation/FR-012, SC-006)"
+[ "$au_fail" -eq 0 ] && ok "a grant on the old preview is refused as stale naming plan_cap (plan-review-cap-delegation/FR-012, SC-006)"
 
 # --- T23, T21, T8, T22, T7: once per round, the parser, the record, the stage ----------------------------------------
 # plan-review-cap-delegation/FR-004 plan-review-cap-delegation/FR-010 plan-review-cap-delegation/FR-009
 head_ "Plan-review cap: one answer per round, a missing parser refuses, the record re-checks, nothing staged in the ledger (HEF-84)"
-au_fail=0; au_mc=0
+au_fail=0
 pc_item HEF-341; pc_ok HEF-341 "$PC_A1" apply-and-approve
 pc_reblock() { jq '.blocked_on = {kind: "human:plan-review", since: "2026-12-15T00:00:00Z", question_path: null} | .answers |= map(.consumed = true)' "$AU_LD/$1.json" > "$au_t/pc-e" && mv "$au_t/pc-e" "$AU_LD/$1.json"; }
 pc_reblock HEF-341; pc_no HEF-341 "the cap answer for this round was already given"
-pc_kill ledger-plancap.sh 's/^  au_cap_once "\$e" .*$/  :/' HEF-341 "the once-per-round check removed, yet a second cap answer on the same log was refused (FR-004)"
+pc_ctl HEF-341; mut_run hooks/ledger-plancap.sh "the once-per-round check removed (FR-004)" pc_kill ledger-plancap.sh 's/^  au_cap_once "\$e" .*$/  :/' HEF-341
 printf '\n' >> "$AU_SD/plan-review.md"; [ "$(pc_cls HEF-341)" = delegable:plan-cap ] || { bad "a changed log (a new round) admits a cap answer again (plan-review-cap-delegation/FR-004)"; au_fail=1; }
 # T21: a mirror without plan-review-lib.sh → the kind 4 line naming it
 pc_item HEF-342
 au_mut ledger-plancap.sh 's/^# The fixed answers/# The fixed answers (mirror)/'; rm -f "$au_md/plan-review-lib.sh"
 grep -qF "plan-review log parser $au_md/plan-review-lib.sh cannot be loaded" <<<"$(pc_cls HEF-342)" || { bad "a missing plan-review-lib.sh refuses naming it (plan-review-cap-delegation/FR-004)"; au_fail=1; }
-sed 's/ || exit 9;/;/' "$REPO/hooks/ledger-plancap.sh" > "$au_md/ledger-plancap.sh"
-au_kill "$(grep -qF 'cannot be loaded' <<<"$(pc_cls HEF-342)" || echo caught)" "the parser load check removed, yet a missing plan-review-lib.sh was still named (FR-004)"; AU_LG=""
+if mut_begin hooks/ledger-plancap.sh "the parser load check removed (FR-004)"; then
+  sed 's/ || exit 9;/;/' "$REPO/hooks/ledger-plancap.sh" > "$au_md/ledger-plancap.sh"
+  cmp -s "$REPO/hooks/ledger-plancap.sh" "$au_md/ledger-plancap.sh" && bad "mutation did not apply (ledger-plancap.sh): the parser load check"
+  au_kill "$(grep -qF 'cannot be loaded' <<<"$(pc_cls HEF-342)" || echo caught)" "the parser load check removed, yet a missing plan-review-lib.sh was still named (FR-004)"
+  mut_end; fi
+AU_LG=""
 # T8: a record that no longer classifies dies before the copy; with the die removed, the copy lands — caught
 pc_l0="$(pc_mds)"; au_mut ledger-plancap.sh 's/^  au_classify_plan_cap "\$@" >\/dev\/null || return 1$/  return 1/'
 grep -qF 'no longer classifies' <<<"$(au_lg answer HEF-342 --file "$PC_A1" --by orchestrator 2>&1)" && [ "$(pc_mds)" = "$pc_l0" ] \
   || { bad "a record that no longer classifies dies before anything is placed (plan-review-cap-delegation/FR-010)"; au_fail=1; }
-pc_mut2 ledger-plancap.sh 's/^  au_classify_plan_cap "\$@" >\/dev\/null || return 1$/  return 1/' ledger-lanes.sh 's/) || die "ledger answer \$ID: the cap answer no longer classifies.*$/) || :/'
-au_lg answer HEF-342 --file "$PC_A1" --by orchestrator >/dev/null 2>&1; au_kill "$([ "$(pc_mds)" != "$pc_l0" ] && echo caught)" "the record's || die removed, yet nothing was placed (FR-010)"
+if mut_begin hooks/ledger-lanes.sh "the record's die on a cap answer that no longer classifies removed (FR-010)"; then
+  pc_mut2 ledger-plancap.sh 's/^  au_classify_plan_cap "\$@" >\/dev\/null || return 1$/  return 1/' ledger-lanes.sh 's/) || die "ledger answer \$ID: the cap answer no longer classifies.*$/) || :/'
+  au_lg answer HEF-342 --file "$PC_A1" --by orchestrator >/dev/null 2>&1; au_kill "$([ "$(pc_mds)" != "$pc_l0" ] && echo caught)" "the record's || die removed, yet nothing was placed (FR-010)"
+  mut_end; fi
 rm -f "$AU_LD"/HEF-342.answers-*.md; AU_LG=""
 # T22: the gate's classifier forced delegable on a below-cap block → the record's own check refuses; removed → placed
 pc_item HEF-343; pc_log "$AU_SD" "lane review" 3 2 REVISE_PLAN "decision: no"; pc_l0="$(pc_mds)"
 au_mut ledger-autonomy.sh 's/^  local c rc; c=\$(au_classify "\$2" "\${@:3}"); rc=\$?$/  local c rc; c=delegable:plan-cap; rc=0/'
 grep -qF 'no longer classifies' <<<"$(au_lg answer HEF-343 --file "$PC_A1" --by orchestrator 2>&1)" && [ "$(pc_mds)" = "$pc_l0" ] \
   || { bad "the record re-runs the arm: a forced gate on a below-cap block dies, nothing placed (plan-review-cap-delegation/FR-010)"; au_fail=1; }
-pc_mut2 ledger-autonomy.sh 's/^  local c rc; c=\$(au_classify "\$2" "\${@:3}"); rc=\$?$/  local c rc; c=delegable:plan-cap; rc=0/' ledger-plancap.sh 's/^  au_classify_plan_cap "\$@" >\/dev\/null || return 1$/  au_classify_plan_cap "$@" >\/dev\/null/'
-au_lg answer HEF-343 --file "$PC_A1" --by orchestrator >/dev/null 2>&1; au_kill "$([ "$(pc_mds)" != "$pc_l0" ] && echo caught)" "the record's own check removed, yet the forced gate placed nothing (FR-010)"
+if mut_begin hooks/ledger-plancap.sh "the record's own check of the arm removed (FR-010)"; then
+  pc_mut2 ledger-autonomy.sh 's/^  local c rc; c=\$(au_classify "\$2" "\${@:3}"); rc=\$?$/  local c rc; c=delegable:plan-cap; rc=0/' ledger-plancap.sh 's/^  au_classify_plan_cap "\$@" >\/dev\/null || return 1$/  au_classify_plan_cap "$@" >\/dev\/null/'
+  au_lg answer HEF-343 --file "$PC_A1" --by orchestrator >/dev/null 2>&1; au_kill "$([ "$(pc_mds)" != "$pc_l0" ] && echo caught)" "the record's own check removed, yet the forced gate placed nothing (FR-010)"
+  mut_end; fi
 rm -f "$AU_LD"/HEF-343.answers-*.md; AU_LG=""
 # T7: a copy before the gate leaves a file in the ledger folder on a refusal — caught by the byte check
 pc_item HEF-344; pc_l0="$(pc_mds)"
-au_mut ledger-lanes.sh 's/^  lanes_take_text "\$1" "\$st" answer$/&; cp -- "$st" "$DIR\/$ID.answers-9.md"/'
-au_lg answer HEF-344 --file "$au_t/pc-more.md" --by orchestrator >/dev/null 2>&1; au_kill "$([ "$(pc_mds)" != "$pc_l0" ] && echo caught)" "a copy before the gate, yet the ledger folder stayed unchanged (FR-009)"
+pc_no HEF-344 "$PC_FREE" answer HEF-344 --file "$au_t/pc-more.md" --by orchestrator   # the control: nothing staged
+if mut_begin hooks/ledger-lanes.sh "a copy into the ledger folder before the gate (FR-009)"; then
+  au_mut ledger-lanes.sh 's/^  lanes_take_text "\$1" "\$st" answer$/&; cp -- "$st" "$DIR\/$ID.answers-9.md"/'
+  au_lg answer HEF-344 --file "$au_t/pc-more.md" --by orchestrator >/dev/null 2>&1; au_kill "$([ "$(pc_mds)" != "$pc_l0" ] && echo caught)" "a copy before the gate, yet the ledger folder stayed unchanged (FR-009)"
+  mut_end; fi
 rm -f "$AU_LD/HEF-344.answers-9.md"; AU_LG=""
-[ "$au_fail" -eq 0 ] && ok "one cap answer per log (a changed log admits again), a missing parser named, the record re-checks the arm and dies before the copy, a refused answer stages nothing in the ledger — $au_mc mutants caught (plan-review-cap-delegation/FR-004, FR-009, FR-010)"
+[ "$au_fail" -eq 0 ] && ok "one cap answer per log (a changed log admits again), a missing parser named, the record re-checks the arm and dies before the copy, a refused answer stages nothing in the ledger (plan-review-cap-delegation/FR-004, FR-009, FR-010)"
 
 # --- the rule mutants (FR-016, SC-004): each turns its row red ---------------------------------------------------------
 # plan-review-cap-delegation/FR-016 plan-review-cap-delegation/SC-004 plan-review-cap-delegation/FR-008
 head_ "Plan-review cap mutations: every admission rule, removed, delegates its row (HEF-84, SC-004)"
-au_fail=0; au_mc=0; PC_LR='/^au_cap_log_read()/,/^au_cap_log_state()/'   # the log reader and its last-round half
-pc_kill ledger-plancap.sh 's/^  au_cap_item_kind "\$e" || return$/  :/' HEF-308 "the item-kind check removed (FR-007)"
-pc_kill ledger-plancap.sh '/^au_cap_planner_block()/,/^}/s/^  case .*$/  :/' HEF-317 "the planner-phase check removed (FR-004)"
-pc_kill ledger-plancap.sh '/^au_cap_planner_block()/,/^}/s/^  ! au_open_round .*$/  :/' HEF-318 "the open-round check removed (FR-004)"
-pc_kill ledger-plancap.sh 's/ && \[ ! -L "\$1" \] || { au_line "\$AU_CAP_K4/ || { au_line "$AU_CAP_K4/' HEF-312 "the symlinked-log check removed (FR-004)"
-pc_kill ledger-plancap.sh 's/ "\$AU_RQP" "\$AU_RSD\/plan-review.md" \\$/ "$AU_RQP" \\/' HEF-313 "the log's 32 KB check removed (FR-004)"
-pc_kill ledger-plancap.sh "${PC_LR}s/^  \[ -n \"\\\$cap\" \] && \[ -n \"\\\$kind\" \] ||/  true ||/" HEF-314 "the segment parse check removed (FR-004)"
-pc_kill ledger-plancap.sh "${PC_LR}s/^  \[ \"\\\$n\" = \"\\\$cap\" \] ||/  true ||/" HEF-310 "the cap count removed (FR-004)"
-pc_kill ledger-plancap.sh "${PC_LR}s/^  \[ \"\\\$kind\" != \"person review\" \] ||/  true ||/" HEF-311 "the segment kind check removed (FR-004)"
-pc_kill ledger-plancap.sh "${PC_LR}s/^  \[ \"\\\$(grep -c .*$/  :/" HEF-315 "the single decision: line check removed — missing (FR-005)"
-pc_kill ledger-plancap.sh "${PC_LR}s/^  \[ \"\\\$(grep -c .*$/  :/" HEF-316 "the single decision: line check removed — doubled (FR-005)"
-pc_kill ledger-plancap.sh "${PC_LR}s/^  \[ \"\\\$v\" = REVISE_PLAN \] ||.*$/  :/" HEF-325 "the verdict check removed (FR-005)"
-pc_unkill ledger-plancap.sh "${PC_LR}s/^  ! grep -qx 'decision: yes' .*$/  :/" HEF-301 "$PC_K1D" "the decision: yes line removed (FR-005)"
-pc_unkill ledger-plancap.sh "${PC_LR}s/^  \[ \"\\\$v\" != NEEDS_DISCUSSION \] .*$/  :/" HEF-302 "$PC_K1D" "the NEEDS_DISCUSSION check removed (FR-005)"
-pc_kill ledger-plancap.sh "${PC_LR}s/^  ! grep -qF '\\[DECISION\\]' <<<\"\\\$blk\" || return 5$/  :/" HEF-323 "the log's [DECISION] check removed — no question file (FR-005, R4.2)"
-pc_kill ledger-plancap.sh "${PC_LR}s/^  ! grep -qF '\\[DECISION\\]' <<<\"\\\$blk\" || return 5$/  :/" HEF-324 "the log's [DECISION] check removed — a question file without it (FR-005, R4.2)"
-pc_kill ledger-plancap.sh '/^au_cap_markers()/,/^}/s/^    ! grep -qi .*$/    :/' HEF-304 "the marker check removed (FR-006)"
-pc_kill ledger-plancap.sh '/^au_cap_markers()/,/^}/s/^    ! grep -qF .*$/    :/' HEF-306 "the spec.md [DECISION] check removed (FR-006)"
-pc_kill ledger-plancap.sh 's/^  \[ -z "\$t" \] || { au_line "\$(au_tags_verdict <<<"\$t")"; return; }$/  :/' HEF-307 "the tag verdict removed (FR-006)"
-pc_kill ledger-plancap.sh 's/\$2 != "none"/$2 == "1"/' HEF-319 "the non-none tag rule narrowed to kind 1 — {kind: 2} (FR-006, R4.3)"
-pc_kill ledger-plancap.sh 's/\$2 != "none"/$2 == "1"/' HEF-320 "the non-none tag rule narrowed to kind 1 — {kind: maybe} (FR-006, R4.3)"
-pc_kill ledger-plancap.sh 's/^  au_cap_decision_file "\$e" || return$/  :/; /^au_cap_markers()/,/^}/s/^    ! grep -qF .*$/    :/' HEF-305 "the question file's [DECISION] check removed (FR-006)"
+mut_fixture_of smoke-autonomy-plancap-security.sh
+au_fail=0; PC_LR='/^au_cap_log_read()/,/^au_cap_log_state()/'   # the log reader and its last-round half
+pc_ctl HEF-308; mut_run hooks/ledger-plancap.sh "the item-kind check removed (FR-007)" pc_kill ledger-plancap.sh 's/^  au_cap_item_kind "\$e" || return$/  :/' HEF-308
+pc_ctl HEF-317; mut_run hooks/ledger-plancap.sh "the planner-phase check removed (FR-004)" pc_kill ledger-plancap.sh '/^au_cap_planner_block()/,/^}/s/^  case .*$/  :/' HEF-317
+pc_ctl HEF-318; mut_run hooks/ledger-plancap.sh "the open-round check removed (FR-004)" pc_kill ledger-plancap.sh '/^au_cap_planner_block()/,/^}/s/^  ! au_open_round .*$/  :/' HEF-318
+pc_ctl HEF-312; mut_run hooks/ledger-plancap.sh "the symlinked-log check removed (FR-004)" pc_kill ledger-plancap.sh 's/ && \[ ! -L "\$1" \] || { au_line "\$AU_CAP_K4/ || { au_line "$AU_CAP_K4/' HEF-312
+pc_ctl HEF-313; mut_run hooks/ledger-plancap.sh "the log's 32 KB check removed (FR-004)" pc_kill ledger-plancap.sh 's/ "\$AU_RQP" "\$AU_RSD\/plan-review.md" \\$/ "$AU_RQP" \\/' HEF-313
+pc_ctl HEF-314; mut_run hooks/ledger-plancap.sh "the segment parse check removed (FR-004)" pc_kill ledger-plancap.sh "${PC_LR}s/^  \[ -n \"\\\$cap\" \] && \[ -n \"\\\$kind\" \] ||/  true ||/" HEF-314
+pc_ctl HEF-310; mut_run hooks/ledger-plancap.sh "the cap count removed (FR-004)" pc_kill ledger-plancap.sh "${PC_LR}s/^  \[ \"\\\$n\" = \"\\\$cap\" \] ||/  true ||/" HEF-310
+pc_ctl HEF-311; mut_run hooks/ledger-plancap.sh "the segment kind check removed (FR-004)" pc_kill ledger-plancap.sh "${PC_LR}s/^  \[ \"\\\$kind\" != \"person review\" \] ||/  true ||/" HEF-311
+pc_ctl HEF-315; mut_run hooks/ledger-plancap.sh "the single decision: line check removed — missing (FR-005)" pc_kill ledger-plancap.sh "${PC_LR}s/^  \[ \"\\\$(grep -c .*$/  :/" HEF-315
+pc_ctl HEF-316; mut_run hooks/ledger-plancap.sh "the single decision: line check removed — doubled (FR-005)" pc_kill ledger-plancap.sh "${PC_LR}s/^  \[ \"\\\$(grep -c .*$/  :/" HEF-316
+pc_ctl HEF-325; mut_run hooks/ledger-plancap.sh "the verdict check removed (FR-005)" pc_kill ledger-plancap.sh "${PC_LR}s/^  \[ \"\\\$v\" = REVISE_PLAN \] ||.*$/  :/" HEF-325
+pc_uctl HEF-301 "$PC_K1D"; mut_run hooks/ledger-plancap.sh "the decision: yes line removed (FR-005)" pc_unkill ledger-plancap.sh "${PC_LR}s/^  ! grep -qx 'decision: yes' .*$/  :/" HEF-301 "$PC_K1D"
+pc_uctl HEF-302 "$PC_K1D"; mut_run hooks/ledger-plancap.sh "the NEEDS_DISCUSSION check removed (FR-005)" pc_unkill ledger-plancap.sh "${PC_LR}s/^  \[ \"\\\$v\" != NEEDS_DISCUSSION \] .*$/  :/" HEF-302 "$PC_K1D"
+pc_ctl HEF-323; mut_run hooks/ledger-plancap.sh "the log's [DECISION] check removed — no question file (FR-005, R4.2)" pc_kill ledger-plancap.sh "${PC_LR}s/^  ! grep -qF '\\[DECISION\\]' <<<\"\\\$blk\" || return 5$/  :/" HEF-323
+pc_ctl HEF-324; mut_run hooks/ledger-plancap.sh "the log's [DECISION] check removed — a question file without it (FR-005, R4.2)" pc_kill ledger-plancap.sh "${PC_LR}s/^  ! grep -qF '\\[DECISION\\]' <<<\"\\\$blk\" || return 5$/  :/" HEF-324
+pc_ctl HEF-304; mut_run hooks/ledger-plancap.sh "the marker check removed (FR-006)" pc_kill ledger-plancap.sh '/^au_cap_markers()/,/^}/s/^    ! grep -qi .*$/    :/' HEF-304
+pc_ctl HEF-306; mut_run hooks/ledger-plancap.sh "the spec.md [DECISION] check removed (FR-006)" pc_kill ledger-plancap.sh '/^au_cap_markers()/,/^}/s/^    ! grep -qF .*$/    :/' HEF-306
+pc_ctl HEF-307; mut_run hooks/ledger-plancap.sh "the tag verdict removed (FR-006)" pc_kill ledger-plancap.sh 's/^  \[ -z "\$t" \] || { au_line "\$(au_tags_verdict <<<"\$t")"; return; }$/  :/' HEF-307
+pc_ctl HEF-319; mut_run hooks/ledger-plancap.sh "the non-none tag rule narrowed to kind 1 — {kind: 2} (FR-006, R4.3)" pc_kill ledger-plancap.sh 's/\$2 != "none"/$2 == "1"/' HEF-319
+pc_ctl HEF-320; mut_run hooks/ledger-plancap.sh "the non-none tag rule narrowed to kind 1 — {kind: maybe} (FR-006, R4.3)" pc_kill ledger-plancap.sh 's/\$2 != "none"/$2 == "1"/' HEF-320
+pc_ctl HEF-305; mut_run hooks/ledger-plancap.sh "the question file's [DECISION] check removed (FR-006)" pc_kill ledger-plancap.sh 's/^  au_cap_decision_file "\$e" || return$/  :/; /^au_cap_markers()/,/^}/s/^    ! grep -qF .*$/    :/' HEF-305
 # T2: the empty list routed through au_tags_verdict ("names no question") refuses the admitted control
 pc_item HEF-346 "$PC_SPEC" -; pc_ctl_ok() { [ "$(pc_cls HEF-346)" = delegable:plan-cap ] || { bad "control: HEF-346 (no question line) must classify delegable:plan-cap"; au_fail=1; }; }; pc_ctl_ok
 # (a here-string would feed one blank line, which au_tags_verdict reads as all none — the empty list goes through a pipe)
-au_mut ledger-plancap.sh 's/^  \[ -z "\$t" \] || { au_line "\$(au_tags_verdict <<<"\$t")"; return; }$/  { au_line "$(printf "%s" "$t" | au_tags_verdict)"; return; }/'; au_kill "$([ -z "$(pc_pass HEF-346)" ] && echo caught)" "the marker check on an empty tag list, yet a plan with no question line was still admitted (FR-006, R1.2)"; AU_LG=""
+if mut_begin hooks/ledger-plancap.sh "the marker check on an empty tag list (FR-006, R1.2)"; then
+  au_mut ledger-plancap.sh 's/^  \[ -z "\$t" \] || { au_line "\$(au_tags_verdict <<<"\$t")"; return; }$/  { au_line "$(printf "%s" "$t" | au_tags_verdict)"; return; }/'
+  au_kill "$([ -z "$(pc_pass HEF-346)" ] && echo caught)" "the marker check on an empty tag list, yet a plan with no question line was still admitted (FR-006, R1.2)"
+  AU_LG=""; mut_end; fi
 # T4 / T6: the answer's rules
-pc_kill ledger-plancap.sh 's/if \[ "\$t" = "\$AU_CAP_A1" \]; then/if [[ "$t" == $AU_CAP_A1* ]]; then/' HEF-330 "the fixed-answer compare as a pattern (FR-008)" "$au_t/pc-more.md"
-pc_kill ledger-plancap.sh 's/^  t=\$(<"\$f"); /  t=$(<"$f"); t="${t#"${t%%[![:space:]]*}"}"; /' HEF-330 "a full trim instead of a trailing one (FR-008)" "$au_t/pc-lead.md"
-pc_kill ledger-plancap.sh 's/ && \[ ! -L "\$f" \]//' HEF-330 "the answer file's symlink check removed (FR-008)" "$au_t/pc-link.md"
-pc_kill ledger-plancap.sh 's/-le 1024 \]/-le 999999 ]/' HEF-330 "the 1 KB check removed (FR-008)" "$au_t/pc-big.md"
-pc_kill ledger-plancap.sh 's/^    && \[ "\$(tr -d .*$/    || { au_line "$AU_CAP_FREE"; return; }/' HEF-330 "the NUL-byte check removed (FR-008, review of HEF-84)" "$au_t/pc-nul.md"
+pc_ctl HEF-330 "$au_t/pc-more.md"; mut_run hooks/ledger-plancap.sh "the fixed-answer compare as a pattern (FR-008)" pc_kill ledger-plancap.sh 's/if \[ "\$t" = "\$AU_CAP_A1" \]; then/if [[ "$t" == $AU_CAP_A1* ]]; then/' HEF-330 "$au_t/pc-more.md"
+pc_ctl HEF-330 "$au_t/pc-lead.md"; mut_run hooks/ledger-plancap.sh "a full trim instead of a trailing one (FR-008)" pc_kill ledger-plancap.sh 's/^  t=\$(<"\$f"); /  t=$(<"$f"); t="${t#"${t%%[![:space:]]*}"}"; /' HEF-330 "$au_t/pc-lead.md"
+pc_ctl HEF-330 "$au_t/pc-link.md"; mut_run hooks/ledger-plancap.sh "the answer file's symlink check removed (FR-008)" pc_kill ledger-plancap.sh 's/ && \[ ! -L "\$f" \]//' HEF-330 "$au_t/pc-link.md"
+pc_ctl HEF-330 "$au_t/pc-big.md"; mut_run hooks/ledger-plancap.sh "the 1 KB check removed (FR-008)" pc_kill ledger-plancap.sh 's/-le 1024 \]/-le 999999 ]/' HEF-330 "$au_t/pc-big.md"
+pc_ctl HEF-330 "$au_t/pc-nul.md"; mut_run hooks/ledger-plancap.sh "the NUL-byte check removed (FR-008, review of HEF-84)" pc_kill ledger-plancap.sh 's/^    && \[ "\$(tr -d .*$/    || { au_line "$AU_CAP_FREE"; return; }/' HEF-330 "$au_t/pc-nul.md"
 # review of HEF-84: the decision: no match, the plain-log check before the size read, the question file named by role
-pc_kill ledger-plancap.sh 's/ && grep -qx .decision: no. <<<"\$blk"//' HEF-326 "the decision: no match removed — a decision: maybe line (FR-005)"
-pc_unkill ledger-plancap.sh '/^  au_cap_log_plain "\$AU_RSD\/plan-review.md" || return$/d' HEF-327 "no plain plan-review.md" "the plain-log check before the size read removed (FR-004)"
+pc_ctl HEF-326; mut_run hooks/ledger-plancap.sh "the decision: no match removed — a decision: maybe line (FR-005)" pc_kill ledger-plancap.sh 's/ && grep -qx .decision: no. <<<"\$blk"//' HEF-326
+pc_uctl HEF-327 "no plain plan-review.md"; mut_run hooks/ledger-plancap.sh "the plain-log check before the size read removed (FR-004)" pc_unkill ledger-plancap.sh '/^  au_cap_log_plain "\$AU_RSD\/plan-review.md" || return$/d' HEF-327 "no plain plan-review.md"
 pc_esc() { case "$(pc_cls HEF-328)" in *$'\033'*|*$'\a'*) echo caught ;; esac; }
 [ -z "$(pc_esc)" ] || { bad "control: HEF-328's refusal must print no control byte"; au_fail=1; }
-au_mut ledger-plancap.sh 's/ — \$n holds/ — ${f##*\/} holds/'; au_kill "$(pc_esc)" "the question file named by its own name, yet no control byte reached the output (FR-006)"; AU_LG=""
-au_mut ledger-plancap.sh '/^au_cap_answer_id()/,/^}/s/^  while \[ \$# -gt 0 \].*$/  f="${2:-}"/'; au_kill "$([ -z "$(pc_pass HEF-330)" ] && echo caught)" "--file read by position, yet --by orchestrator --file f still classified (FR-008, R1.4)"; AU_LG=""
+if mut_begin hooks/ledger-plancap.sh "the question file named by its own name (FR-006)"; then
+  au_mut ledger-plancap.sh 's/ — \$n holds/ — ${f##*\/} holds/'; au_kill "$(pc_esc)" "the question file named by its own name, yet no control byte reached the output (FR-006)"
+  AU_LG=""; mut_end; fi
+if mut_begin hooks/ledger-plancap.sh "--file read by position (FR-008, R1.4)"; then
+  au_mut ledger-plancap.sh '/^au_cap_answer_id()/,/^}/s/^  while \[ \$# -gt 0 \].*$/  f="${2:-}"/'; au_kill "$([ -z "$(pc_pass HEF-330)" ] && echo caught)" "--file read by position, yet --by orchestrator --file f still classified (FR-008, R1.4)"
+  AU_LG=""; mut_end; fi
 # T20: the pre-gate moved after the read waits on stdin; an inherited DG_PRE no longer reset skips the classifier
-au_mut ledger-lanes.sh '/^  DG_PRE=1 decider_gate "\$k" answer$/d; s/^  lanes_take_text "\$1" "\$st" answer$/&\n  DG_PRE=1 decider_gate "$k" answer/'
-au_kill "$(pc_t20)" "the text-independent gate moved after the read, yet no decider was still refused at once (FR-009, R4.1)"; AU_LG=""
+if mut_begin hooks/ledger-lanes.sh "the text-independent gate moved after the read (FR-009, R4.1)"; then
+  au_mut ledger-lanes.sh '/^  DG_PRE=1 decider_gate "\$k" answer$/d; s/^  lanes_take_text "\$1" "\$st" answer$/&\n  DG_PRE=1 decider_gate "$k" answer/'
+  au_kill "$(pc_t20)" "the text-independent gate moved after the read, yet no decider was still refused at once (FR-009, R4.1)"
+  AU_LG=""; mut_end; fi
 # the load-time reset guards every other decider_gate caller (answer resets it itself): record --rfc after a person's
 # plan approval is kind 1 — an inherited DG_PRE=1 must not skip that classifier
 au_entry HEF-11 '.phase = "plan-review" | .reviewed = [{kind: "human:plan-approval", by: "Ana"}]'
 AU_ENV="DG_PRE=1"; grep -qF 'a person approved the plan' <<<"$(au_lg record HEF-11 --rfc --by orchestrator 2>&1)" \
   || { bad "control: an inherited DG_PRE=1 must not skip record --rfc's classifier (plan-review-cap-delegation/FR-009)"; au_fail=1; }
-au_mut ledger-autonomy.sh 's/^DG_PRE=""$/:/'
-au_kill "$(au_lg record HEF-11 --rfc --by orchestrator >/dev/null 2>&1 && echo caught)" "the DG_PRE reset removed, yet an inherited DG_PRE=1 did not skip the classifier (FR-009)"; AU_ENV=""; AU_LG=""
+if mut_begin hooks/ledger-autonomy.sh "the load-time DG_PRE reset removed (FR-009)"; then
+  au_mut ledger-autonomy.sh 's/^DG_PRE=""$/:/'
+  au_kill "$(au_lg record HEF-11 --rfc --by orchestrator >/dev/null 2>&1 && echo caught)" "the DG_PRE reset removed, yet an inherited DG_PRE=1 did not skip the classifier (FR-009)"
+  mut_end; fi
+AU_ENV=""; AU_LG=""
 # only where this bash keeps a function call's prefix assignment in POSIX mode (bash 5.3 does not; older ones did):
 # elsewhere the mutant is equivalent, as the cut-under-pipefail mutant of part 11 is on macOS
-if [ "$PC_POSIX_OK" = 1 ] && [ "$(POSIXLY_CORRECT=1 bash -c 'X=; f() { :; }; X=1 f; printf %s "$X"')" = 1 ]; then
-  pc_item HEF-347; au_mut ledger-lanes.sh '/^  DG_PRE=""   # in POSIX mode/d'; AU_ENV="POSIXLY_CORRECT=1"
-  au_kill "$(au_lg answer HEF-347 --file "$au_t/pc-more.md" --by orchestrator >/dev/null 2>&1 && echo caught)" "the DG_PRE reset after the pre-gate removed, yet POSIX mode did not skip the classifier (FR-009, review F1)"; AU_ENV=""; AU_LG=""
-else ok "the POSIX-mode DG_PRE mutant is equivalent on this bash (a function call's prefix does not persist) — not run"; fi
+if mut_begin hooks/ledger-lanes.sh "the DG_PRE reset after the pre-gate removed, in POSIX mode (FR-009, review F1)"; then
+  if [ "$PC_POSIX_OK" = 1 ] && [ "$(POSIXLY_CORRECT=1 bash -c 'X=; f() { :; }; X=1 f; printf %s "$X"')" = 1 ]; then
+    pc_item HEF-347; au_mut ledger-lanes.sh '/^  DG_PRE=""   # in POSIX mode/d'; AU_ENV="POSIXLY_CORRECT=1"
+    au_kill "$(au_lg answer HEF-347 --file "$au_t/pc-more.md" --by orchestrator >/dev/null 2>&1 && echo caught)" "the DG_PRE reset after the pre-gate removed, yet POSIX mode did not skip the classifier (FR-009, review F1)"
+  else mut_skip "equivalent on this bash: a function call's prefix assignment does not persist in POSIX mode"; fi
+  AU_ENV=""; AU_LG=""; mut_end; fi
 rm -rf -- "${au_md:?}"
-[ "$au_fail" -eq 0 ] && ok "$au_mc mutants caught — item kind, phase, open round, symlinked and oversized log, segment parse, cap count, segment kind, the decision line, verdict, decision: yes, NEEDS_DISCUSSION, the log's [DECISION], marker, [DECISION] in spec.md and the question, the tag verdict and its empty list, a narrowed tag rule, the fixed compare, the trim, the answer file's link, size and NUL byte, the decision: no match, the plain-log check's place, the question file named by role, --file by position, the pre-gate's place and the DG_PRE reset (plan-review-cap-delegation/FR-016, SC-004)"
+[ "$au_fail" -eq 0 ] && ok "plan-cap controls: the real ledger refuses every mutated row's scope, names the kind 1 line, prints no control byte, admits a plan with no question line, and an inherited DG_PRE=1 never skips record --rfc's classifier (plan-review-cap-delegation/FR-016, SC-004)"
 
 # --- T15, T16: the orchestrator text, the docs, and the fixed texts byte-identical ---------------------------------------
 # plan-review-cap-delegation/FR-002 plan-review-cap-delegation/FR-013 plan-review-cap-delegation/FR-014 plan-review-cap-delegation/FR-015 plan-review-cap-delegation/FR-008
@@ -289,17 +320,18 @@ pc_texts() { # pc_texts <plancap> <hef.orchestrate.md> <install.md> <hef.review.
 }
 au_fail=0; PC_P="$REPO/hooks/ledger-plancap.sh"; PC_O="$REPO/commands/hef.orchestrate.md"; PC_I="$REPO/docs/install.md"; PC_R="$REPO/commands/hef.review.md"
 pc_texts "$PC_P" "$PC_O" "$PC_I" "$PC_R" || { bad "the orchestrator text, install.md and hef.review.md must carry the cap rules and both fixed texts byte for byte (plan-review-cap-delegation/FR-013..FR-015)"; au_fail=1; }
-pc_tmut() { # pc_tmut <which: p|o|i|r> <phrase deleted, or a sed program for p> <what>
+pc_tmut() { # pc_tmut <which: p|o|i|r> <phrase deleted, or a sed program for p>
   local m="$au_t/pc-tmut" p="$PC_P" o="$PC_O" i="$PC_I" r="$PC_R"
   case "$1" in p) sed "$2" "$PC_P" > "$m"; p="$m" ;; o) grep -vF -- "$2" "$PC_O" > "$m"; o="$m" ;; i) grep -vF -- "$2" "$PC_I" > "$m"; i="$m" ;; r) grep -vF -- "$2" "$PC_R" > "$m"; r="$m" ;; esac
-  if pc_texts "$p" "$o" "$i" "$r"; then bad "mutation survived: $3"; au_fail=1; fi
+  if pc_texts "$p" "$o" "$i" "$r"; then bad "mutation survived: pc_texts still holds with '$2' applied"; fi
 }
-pc_tmut r 'Prefix a suggested change with `[OPTIONAL]`' "the [OPTIONAL] definition deleted (FR-002)"
-pc_tmut o 'Write the fixed answer file' "the write-the-file-first step deleted (FR-013)"
-pc_tmut o 'autonomy classify answer <id> --by orchestrator --file <f>' "the classify step deleted (FR-013)"
-pc_tmut o 'plan approved at the review cap by the orchestrator' "the merge form's cap line deleted (FR-014)"
-pc_tmut i '`{kind: …}` tag other than `none`' "install.md's tag clause deleted (FR-015)"
-pc_tmut i 'Under `merge_by: auto` there is no merge form' "install.md's merge_by: auto note deleted (FR-015)"
-pc_tmut p 's/^AU_CAP_A1="apply the last/AU_CAP_A1="apply all the last/' "one word changed in the fixed answer (FR-008)"
-[ "$au_fail" -eq 0 ] && ok "hef.orchestrate.md writes the fixed answer file before it classifies, and the merge form shows the cap; install.md says what stays the person's and the merge_by: auto note; both fixed texts byte-identical in both — 7 mutants caught (plan-review-cap-delegation/FR-002, FR-008, FR-013..FR-015)"
+mut_helper pc_tmut
+mut_run commands/hef.review.md "the [OPTIONAL] definition deleted (FR-002)" pc_tmut r 'Prefix a suggested change with `[OPTIONAL]`'
+mut_run commands/hef.orchestrate.md "the write-the-file-first step deleted (FR-013)" pc_tmut o 'Write the fixed answer file'
+mut_run commands/hef.orchestrate.md "the classify step deleted (FR-013)" pc_tmut o 'autonomy classify answer <id> --by orchestrator --file <f>'
+mut_run commands/hef.orchestrate.md "the merge form's cap line deleted (FR-014)" pc_tmut o 'plan approved at the review cap by the orchestrator'
+mut_run docs/install.md "install.md's tag clause deleted (FR-015)" pc_tmut i '`{kind: …}` tag other than `none`'
+mut_run docs/install.md "install.md's merge_by: auto note deleted (FR-015)" pc_tmut i 'Under `merge_by: auto` there is no merge form'
+mut_run hooks/ledger-plancap.sh "one word changed in the fixed answer (FR-008)" pc_tmut p 's/^AU_CAP_A1="apply the last/AU_CAP_A1="apply all the last/'
+[ "$au_fail" -eq 0 ] && ok "hef.orchestrate.md writes the fixed answer file before it classifies, and the merge form shows the cap; install.md says what stays the person's and the merge_by: auto note; both fixed texts byte-identical in both (plan-review-cap-delegation/FR-002, FR-008, FR-013..FR-015)"
 AU_LG=""; au_cfg "$AU_POL"

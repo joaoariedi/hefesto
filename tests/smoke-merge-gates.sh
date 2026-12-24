@@ -23,7 +23,7 @@ fi
 
 head_ "Delta gates in a merge commit (HEF-68 merge-commit-delta-gates)"
 # merge-commit-delta-gates/FR-007 — the fixture helpers
-mg_t="$(cd "$(mktemp -d)" && pwd -P)"; mg_b="$mg_t/bin"; mg_elsewhere="$mg_t/elsewhere"; mg_fail=0; mg_caught=0
+mg_t="$(cd "$(mktemp -d)" && pwd -P)"; mg_b="$mg_t/bin"; mg_elsewhere="$mg_t/elsewhere"; mg_fail=0
 mkdir -p "$mg_b" "$mg_elsewhere"
 # the stub lizard of the "Complexity delta gate" block: one warning per LIZARD_VIOLATION marker
 printf '#!/bin/bash\nf="${@: -1}"; n=$(grep -c LIZARD_VIOLATION "$f" 2>/dev/null || true); i=0; while [ "$i" -lt "${n:-0}" ]; do i=$((i+1)); echo "$f:$i: warning: fn$i has 60 NLOC, 12 CCN"; done; exit 0\n' > "$mg_b/lizard"
@@ -261,37 +261,41 @@ mg_md="$mg_t/mut"; mkdir -p "$mg_md"
 for mg_h in speckit-helper.sh lane-lib.sh host-limits.sh; do ln -s "$REPO/hooks/$mg_h" "$mg_md/$mg_h"; done
 mg_mut() { # $1 name, $2 input, $3 output, $4 sed program, $5 case function that must go red
   sed "$4" "$2" > "$3"
-  if cmp -s "$2" "$3"; then bad "mutant $1 did not apply"; mg_fail=1; return 1; fi
-  if "$5" "$3"; then bad "mutant survived: $1 — $5 still passed (rc=$rc)"; mg_fail=1; return 1; fi
-  mg_caught=$((mg_caught + 1))
+  if cmp -s "$2" "$3"; then bad "mutant $1 did not apply"; return 1; fi
+  if "$5" "$3"; then bad "mutant survived: $1 — $5 still passed (rc=$rc)"; return 1; fi
 }
+mut_helper mg_mut
 # M1 (spec D9): the identity rule off AND the maximum at HEAD only — two staged copies, each checked against its input
-sed '/dg_from_merge "\$f" && continue/d' "$QBC" > "$mg_md/m1a.sh"
-if cmp -s "$QBC" "$mg_md/m1a.sh"; then bad "mutant M1 (identity off) did not apply"; mg_fail=1
-else mg_mut "M1 (identity off, parents HEAD only)" "$mg_md/m1a.sh" "$mg_md/m1.sh" 's/^DG_PARENTS="HEAD \$DG_MERGE"$/DG_PARENTS="HEAD"/' mg_c1; fi
-mg_mut "M2 (parents HEAD only)" "$QBC" "$mg_md/m2.sh" 's/^DG_PARENTS="HEAD \$DG_MERGE"$/DG_PARENTS="HEAD"/' mg_c10
+if mut_begin hooks/quality-before-commit.sh "M1 (identity off, parents HEAD only)"; then
+  sed '/dg_from_merge "\$f" && continue/d' "$QBC" > "$mg_md/m1a.sh"
+  if cmp -s "$QBC" "$mg_md/m1a.sh"; then bad "mutant M1 (identity off) did not apply"
+  else mg_mut "M1 (identity off, parents HEAD only)" "$mg_md/m1a.sh" "$mg_md/m1.sh" 's/^DG_PARENTS="HEAD \$DG_MERGE"$/DG_PARENTS="HEAD"/' mg_c1; fi
+  mut_end; fi
+# suite-tiers D11: M2's copy is also T12's input (a behaviour check below), so it is built outside any block
+sed 's/^DG_PARENTS="HEAD \$DG_MERGE"$/DG_PARENTS="HEAD"/' "$QBC" > "$mg_md/m2.sh"
+mut_run hooks/quality-before-commit.sh "M2 (parents HEAD only)" mg_mut "M2 (parents HEAD only)" "$QBC" "$mg_md/m2.sh" 's/^DG_PARENTS="HEAD \$DG_MERGE"$/DG_PARENTS="HEAD"/' mg_c10
 # T12 (spec D9), the other half: with the parents at HEAD only and the identity rule INTACT, the base's file still
 # passes — only the identity rule can pass it there, so a dg_from_merge that never matches turns this red
 if [ ! -f "$mg_md/m2.sh" ] || ! mg_c1 "$mg_md/m2.sh"; then
   bad "T12: with the parents at HEAD only and the identity rule intact, the base's own big.py must still pass (rc=$rc: ${mg_o:0:400})"; mg_fail=1
 fi
-mg_mut "M3 (parents MERGE_HEAD only)" "$QBC" "$mg_md/m3.sh" 's/^DG_PARENTS="HEAD \$DG_MERGE"$/DG_PARENTS="$DG_MERGE"/' mg_c11
-mg_mut "M4 (merge detection off)" "$QBC" "$mg_md/m4.sh" 's/^if \[ -n "\$dg_mh" \] && \[ -f "\$dg_mh" \]; then/if false; then/' mg_c1
-mg_mut "M5 (first MERGE_HEAD line only)" "$QBC" "$mg_md/m5.sh" 's/grep -E "\$DG_HEX" "\$dg_mh"/head -n 1 "$dg_mh" | grep -E "$DG_HEX"/' mg_c4
-mg_mut "M6 (identity on the staged copy alone, working tree ignored)" "$QBC" "$mg_md/m6.sh" '/^  \[ "\$wt" = "\$idx" \] || return 1/d' mg_c14
-mg_mut "M7 (working-tree copy not measured)" "$QBC" "$mg_md/m7.sh" '/^  if \[ "\${w:-0}" -gt "\$DG_NOW" \]; then DG_NOW="\$w"; DG_WT_WORSE=1; fi$/d' mg_c14
-mg_mut "M8 (symlink read through)" "$QBC" "$mg_md/m8.sh" 's/^  if \[ -L "\$DG_WT\/\$1" \]; then/  if false; then/; s/ && \[ ! -L "\$DG_WT\/\$1" \]; then/; then/' mg_c15
-mg_mut "M9 (working-tree-only and unmerged files not listed)" "$QBC" "$mg_md/m9.sh" 's/"\$(dg_git -C "\$CWD" diff --name-only 2>\/dev\/null || true)"/""/' mg_c21
-mg_mut "M10 (length gate on STAGED only)" "$QBC" "$mg_md/m10.sh" 's/^LEN_FILES=\$(echo "\$DG_FILES"/LEN_FILES=$(echo "$STAGED"/' mg_c21
-mg_mut "M11 (complexity gate on STAGED only)" "$QBC" "$mg_md/m11.sh" 's/^CX_FILES=\$(echo "\$DG_FILES"/CX_FILES=$(echo "$STAGED"/' mg_c21
-mg_mut "M12 (staged copy not measured)" "$QBC" "$mg_md/m12.sh" 's/^    s="\$("\$2" "\$d\/staged\.\$3" "\$3" || true)"; rm -rf "\$d"$/    s=0; rm -rf "$d"/' mg_c22
-mg_mut "M13 (a file missing from the working tree skipped)" "$QBC" "$mg_md/m13.sh" 's/ || \[ -n "\$DG_MERGE" \] || continue/ || continue/' mg_c22
-mg_mut "M14 (unmerged path not judged)" "$QBC" "$mg_md/m14.sh" 's/^  if \[ -f "\$DG_WT\/\$1" \] && \[ ! -L "\$DG_WT\/\$1" \]; then w=/  if false; then w=/' mg_c19
+mut_run hooks/quality-before-commit.sh "M3 (parents MERGE_HEAD only)" mg_mut "M3 (parents MERGE_HEAD only)" "$QBC" "$mg_md/m3.sh" 's/^DG_PARENTS="HEAD \$DG_MERGE"$/DG_PARENTS="$DG_MERGE"/' mg_c11
+mut_run hooks/quality-before-commit.sh "M4 (merge detection off)" mg_mut "M4 (merge detection off)" "$QBC" "$mg_md/m4.sh" 's/^if \[ -n "\$dg_mh" \] && \[ -f "\$dg_mh" \]; then/if false; then/' mg_c1
+mut_run hooks/quality-before-commit.sh "M5 (first MERGE_HEAD line only)" mg_mut "M5 (first MERGE_HEAD line only)" "$QBC" "$mg_md/m5.sh" 's/grep -E "\$DG_HEX" "\$dg_mh"/head -n 1 "$dg_mh" | grep -E "$DG_HEX"/' mg_c4
+mut_run hooks/quality-before-commit.sh "M6 (identity on the staged copy alone, working tree ignored)" mg_mut "M6 (identity on the staged copy alone, working tree ignored)" "$QBC" "$mg_md/m6.sh" '/^  \[ "\$wt" = "\$idx" \] || return 1/d' mg_c14
+mut_run hooks/quality-before-commit.sh "M7 (working-tree copy not measured)" mg_mut "M7 (working-tree copy not measured)" "$QBC" "$mg_md/m7.sh" '/^  if \[ "\${w:-0}" -gt "\$DG_NOW" \]; then DG_NOW="\$w"; DG_WT_WORSE=1; fi$/d' mg_c14
+mut_run hooks/quality-before-commit.sh "M8 (symlink read through)" mg_mut "M8 (symlink read through)" "$QBC" "$mg_md/m8.sh" 's/^  if \[ -L "\$DG_WT\/\$1" \]; then/  if false; then/; s/ && \[ ! -L "\$DG_WT\/\$1" \]; then/; then/' mg_c15
+mut_run hooks/quality-before-commit.sh "M9 (working-tree-only and unmerged files not listed)" mg_mut "M9 (working-tree-only and unmerged files not listed)" "$QBC" "$mg_md/m9.sh" 's/"\$(dg_git -C "\$CWD" diff --name-only 2>\/dev\/null || true)"/""/' mg_c21
+mut_run hooks/quality-before-commit.sh "M10 (length gate on STAGED only)" mg_mut "M10 (length gate on STAGED only)" "$QBC" "$mg_md/m10.sh" 's/^LEN_FILES=\$(echo "\$DG_FILES"/LEN_FILES=$(echo "$STAGED"/' mg_c21
+mut_run hooks/quality-before-commit.sh "M11 (complexity gate on STAGED only)" mg_mut "M11 (complexity gate on STAGED only)" "$QBC" "$mg_md/m11.sh" 's/^CX_FILES=\$(echo "\$DG_FILES"/CX_FILES=$(echo "$STAGED"/' mg_c21
+mut_run hooks/quality-before-commit.sh "M12 (staged copy not measured)" mg_mut "M12 (staged copy not measured)" "$QBC" "$mg_md/m12.sh" 's/^    s="\$("\$2" "\$d\/staged\.\$3" "\$3" || true)"; rm -rf "\$d"$/    s=0; rm -rf "$d"/' mg_c22
+mut_run hooks/quality-before-commit.sh "M13 (a file missing from the working tree skipped)" mg_mut "M13 (a file missing from the working tree skipped)" "$QBC" "$mg_md/m13.sh" 's/ || \[ -n "\$DG_MERGE" \] || continue/ || continue/' mg_c22
+mut_run hooks/quality-before-commit.sh "M14 (unmerged path not judged)" mg_mut "M14 (unmerged path not judged)" "$QBC" "$mg_md/m14.sh" 's/^  if \[ -f "\$DG_WT\/\$1" \] && \[ ! -L "\$DG_WT\/\$1" \]; then w=/  if false; then w=/' mg_c19
 # M15–M18: review round 4 — FR-005's file list, the filter drivers (F2), renames (F3), the top of the work tree (F1)
-mg_mut "M15 (the merge file list outside a merge too)" "$QBC" "$mg_md/m15.sh" '/^DG_FILES="\$STAGED"$/{n;s/^if \[ -n "\$DG_MERGE" \]; then$/if true; then/;}' mg_c26
-mg_mut "M16 (the repository's filter drivers left on)" "$QBC" "$mg_md/m16.sh" 's/^  DG_FILTER_KEYS="\$(git .*$/  DG_FILTER_KEYS=""/' mg_c24
-mg_mut "M17 (renames not followed)" "$QBC" "$mg_md/m17.sh" 's/^  dg_renames$/  true/' mg_c25
-mg_mut "M18 (working tree read from the cwd)" "$QBC" "$mg_md/m18.sh" 's/^  DG_WT="\$(git -C "\$CWD" rev-parse --show-toplevel.*$/  DG_WT="$CWD"/' mg_c23
+mut_run hooks/quality-before-commit.sh "M15 (the merge file list outside a merge too)" mg_mut "M15 (the merge file list outside a merge too)" "$QBC" "$mg_md/m15.sh" '/^DG_FILES="\$STAGED"$/{n;s/^if \[ -n "\$DG_MERGE" \]; then$/if true; then/;}' mg_c26
+mut_run hooks/quality-before-commit.sh "M16 (the repository's filter drivers left on)" mg_mut "M16 (the repository's filter drivers left on)" "$QBC" "$mg_md/m16.sh" 's/^  DG_FILTER_KEYS="\$(git .*$/  DG_FILTER_KEYS=""/' mg_c24
+mut_run hooks/quality-before-commit.sh "M17 (renames not followed)" mg_mut "M17 (renames not followed)" "$QBC" "$mg_md/m17.sh" 's/^  dg_renames$/  true/' mg_c25
+mut_run hooks/quality-before-commit.sh "M18 (working tree read from the cwd)" mg_mut "M18 (working tree read from the cwd)" "$QBC" "$mg_md/m18.sh" 's/^  DG_WT="\$(git -C "\$CWD" rev-parse --show-toplevel.*$/  DG_WT="$CWD"/' mg_c23
 
 # --- US2: after the merge is committed, the branch's own growth is judged exactly as before ---
 # merge-commit-delta-gates/FR-004 merge-commit-delta-gates/FR-005 — T5 complexity blocks 3 → 4; T6 the length gate
@@ -320,5 +324,4 @@ mg_doc="$(sed -n '/^## \[Unreleased\]/,/^## \[10\.0\.1\]/p' "$REPO/CHANGELOG.md"
   || { bad "FR-009: .claude/rules/code-quality.md's delta-gate paragraph must state the merge rule (a merge commit, the worse parent, a file identical to its merged-in copy skipped)"; mg_fail=1; }
 
 rm -rf -- "${mg_t:?}"
-[ "$mg_fail" -eq 0 ] && [ "$mg_caught" -eq 18 ] && ok "merge commit delta gates: the base's own file passes (T1, git -C T2, linked worktree T3, octopus T4); the branch's growth is still judged (T5 3 → 4 blocks, T6 543 → 560 advises); a resolution is judged on the worse parent (T7–T11); identity proven with parents at HEAD (T12); no command parsing, both copies judged (A1): a grown working tree is blocked under commit -a (T13) and a plain commit, with the way out named (T14); a base-only symlink passes (T15); an unmerged file is judged by its working tree (T19); working-tree-only files are judged by both gates (T21), also from a subdirectory (T23); a staged copy missing from the working tree is judged (T22); the repository's clean filter never runs (T24); a renamed base file is found under its old name (T25, T27); outside a merge an unstaged edit is not judged (T26); 18 mutants caught"
-[ "$mg_fail" -eq 0 ] && [ "$mg_caught" -ne 18 ] && bad "merge commit delta gates: $mg_caught of 18 mutants caught"
+[ "$mg_fail" -eq 0 ] && ok "merge commit delta gates: the base's own file passes (T1, git -C T2, linked worktree T3, octopus T4); the branch's growth is still judged (T5 3 → 4 blocks, T6 543 → 560 advises); a resolution is judged on the worse parent (T7–T11); identity proven with parents at HEAD (T12); no command parsing, both copies judged (A1): a grown working tree is blocked under commit -a (T13) and a plain commit, with the way out named (T14); a base-only symlink passes (T15); an unmerged file is judged by its working tree (T19); working-tree-only files are judged by both gates (T21), also from a subdirectory (T23); a staged copy missing from the working tree is judged (T22); the repository's clean filter never runs (T24); a renamed base file is found under its old name (T25, T27); outside a merge an unstaged edit is not judged (T26)"

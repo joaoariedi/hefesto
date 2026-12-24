@@ -43,8 +43,8 @@ only this plugin's own manifests.
    why; keep the one-sentence thesis line honest; delete noise. Do not add anything that is not in
    the diff — an entry that is fluent, plausible, and false is worse than none.
 
-4. Run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/tests/smoke.sh` — the version-consistency block
-   is the check that all declarations moved.
+4. Run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/tests/smoke.sh --all` — both tiers, every behaviour
+   and every mutation check; the version-consistency block is the check that all declarations moved.
 
 5. Stop. Tell the user the entry is ready to review, and that the remaining steps are theirs:
    `git commit`, `git tag -a vX.Y.Z`, `git push origin vX.Y.Z`, and the GitHub Release. The tag goes

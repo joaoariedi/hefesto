@@ -1,0 +1,28 @@
+head_ "no judge"
+if mut_begin tgt/a.sh "judges nothing"; then
+  : nothing
+  mut_end; fi
+if mut_begin tgt/a.sh "judge only in a comment"; then
+  # [ 1 = 1 ] || bad "x"
+  mut_end; fi
+if mut_begin tgt/a.sh "bad words in the label: a no-op judge"; then
+  : bad "a no-op"
+  mut_end; fi
+if mut_begin tgt/a.sh "the guard, else bad "; then
+  true
+  mut_end; fi
+if mut_begin tgt/a.sh "judge only in a trailing comment"; then
+  true   # was: [ 1 = 1 ] || bad "x"
+  mut_end; fi
+if mut_begin tgt/a.sh "judge only in a message"; then
+  echo "nothing here; bad luck" >/dev/null
+  mut_end; fi
+if mut_begin tgt/a.sh "judge only in a comment naming mut_end"; then
+  true   # was: [ 1 = 1 ] || bad "x", then mut_end
+  mut_end; fi
+if mut_begin tgt/a.sh "judge only in a comment ending in a backslash"; then
+  true   # was: bad "x" \
+  mut_end; fi
+if mut_begin tgt/a.sh "a quoted hash before its judge"; then
+  echo "a # b" >/dev/null; [ 1 = 1 ] || bad "x"
+  mut_end; fi

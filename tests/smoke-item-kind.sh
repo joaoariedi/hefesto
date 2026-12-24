@@ -92,44 +92,58 @@ am_case "a signed downgrade, four gates PASS" HEF-42 0 none "merged"
 
 # --- FR-008: each guard half, mutated, turns the suite red -----------------------------------------------------------------
 head_ "item-kind-downgrade mutations: the record guard, the launcher marker, the signature, and each kind in automerge's union (HEF-54 FR-008 SC-003)"
-x_fail=0
+mut_fixture_of smoke-item-kind.sh
 # item-kind-downgrade/FR-008
 ik_mutant() { # ik_mutant <name> <sed program> → IK_LG: a ledger.sh whose ledger-automerge.sh is mutated (a temp hooks folder)
   local d="$am_t/mut-$1" f
   mkdir -p "$d"; for f in "$REPO"/hooks/*; do ln -s "$f" "$d/${f##*/}"; done
   rm -f "$d/ledger.sh" "$d/ledger-automerge.sh"; cp "$REPO/hooks/ledger.sh" "$d/ledger.sh"
   sed "$2" "$REPO/hooks/ledger-automerge.sh" > "$d/ledger-automerge.sh"
-  cmp -s "$REPO/hooks/ledger-automerge.sh" "$d/ledger-automerge.sh" && { bad "item-kind mutation $1 did not apply"; x_fail=1; }
+  cmp -s "$REPO/hooks/ledger-automerge.sh" "$d/ledger-automerge.sh" && bad "item-kind mutation $1 did not apply"
   IK_LG="$d/ledger.sh"
 }
 ik_mut_records() { # ik_mut_records <label> <id> <ledger args…> — the mutant's own outcome: the call passes and the entry changes
   local l="$1" id="$2"; shift 2
   cp "$am_ld/$id.json" "$am_t/ik.before"
   if AM_LG="$IK_LG" am "$@" >/dev/null 2>&1 </dev/null && ! cmp -s "$am_t/ik.before" "$am_ld/$id.json"; then :
-  else bad "mutation survived ($l): the mutant still refused it"; x_fail=1; fi
+  else bad "mutation survived ($l): the mutant still refused it"; fi
 }
+mut_helper ik_mut_records
 ik_mut_merges() { # ik_mut_merges <label> <id> — the mutant's own outcome: automerge exits 0 and gh pr merge ran
   local o; : > "$am_t/gh.log"
   if o="$(AM_LG="$IK_LG" am automerge "$2" 2>&1 </dev/null)" && am_merged; then :
-  else bad "mutation survived ($1): the mutant still did not merge — got: $(head -c 300 <<<"$o")"; x_fail=1; fi
+  else bad "mutation survived ($1): the mutant still did not merge — got: $(head -c 300 <<<"$o")"; fi
 }
-ik_mutant M1 '/drops the \$cur gate/d'
-am_entry HEF-48 48 ik4 "$ik_inc"; ik_mut_records "M1: the record guard deleted" HEF-48 record HEF-48 --item-kind feature
-ik_mutant M3 '/^am_is_launcher()/s/ && \[ -z "\${CLAUDE_CODE_SESSION_ID:-}" \]//'
-am_entry HEF-48 48 ik4 "$ik_inc"
-HEFESTO_LAUNCHER=1 CLAUDE_CODE_SESSION_ID=sid-ik-0001 ik_mut_records "M3: the session-id half of the launcher marker dropped" HEF-48 record HEF-48 --item-kind feature
-ik_mutant M4 '/^item_kind_signer()/,/^}/s/\[ "\$REVIEWED" = 1 \] && //'
-# HEF-61: record's decider gate (record_decider in ledger-lanes.sh, decider_gate_person_only) now refuses the half
-# signature first, so the --reviewed-by-human test has two layers; the mutant drops both, or it would be equivalent
-# (autonomy-policy/FR-001). The decider gate's own refusals are pinned in part 21 (tests/smoke-autonomy.sh).
-rm -f "$am_t/mut-M4/ledger-lanes.sh"
-sed 's/^  if \[ "\$kind" = 1 \] && \[ "\$HAVE_SIG" = 1 \]; then decider_gate_person_only human:record record$/  if false; then :/' "$REPO/hooks/ledger-lanes.sh" > "$am_t/mut-M4/ledger-lanes.sh"
-cmp -s "$REPO/hooks/ledger-lanes.sh" "$am_t/mut-M4/ledger-lanes.sh" && { bad "item-kind mutation M4 (record_decider's person gate) did not apply"; x_fail=1; }
-am_entry HEF-48 48 ik4 "$ik_inc"; ik_mut_records "M4: the --reviewed-by-human test dropped" HEF-48 record HEF-48 --item-kind feature --by Ana
-ik_mutant M2 's/\[\.item_kind, \.intake_kind\]/[.item_kind]/'
-am_pr 47 ik2 "$(am_sha ik2)"   # the fake holds one PR: the signed-downgrade case above left it MERGED
-ik_mut_merges "M2: intake_kind dropped from automerge's union" HEF-47
-ik_mutant M5 's/\[\.item_kind, \.intake_kind\]/[.intake_kind]/'
-am_pr 46 ik3 "$(am_sha ik3)"
-ik_mut_merges "M5: item_kind dropped from automerge's union" HEF-46
-[ "$x_fail" -eq 0 ] && ok "item-kind mutations: the record guard, the launcher marker's session-id half, the --reviewed-by-human test, intake_kind and item_kind in automerge's union — each applied and caught (item-kind-downgrade/FR-008)"
+mut_helper ik_mut_merges
+# suite-tiers: each mutant is its own registered block (the aggregate "each applied and caught" line is gone, D12)
+if mut_begin hooks/ledger-automerge.sh "M1: the record guard deleted"; then
+  ik_mutant M1 '/drops the \$cur gate/d'
+  am_entry HEF-48 48 ik4 "$ik_inc"; ik_mut_records "M1: the record guard deleted" HEF-48 record HEF-48 --item-kind feature
+  mut_end; fi
+if mut_begin hooks/ledger-automerge.sh "M3: the session-id half of the launcher marker dropped"; then
+  ik_mutant M3 '/^am_is_launcher()/s/ && \[ -z "\${CLAUDE_CODE_SESSION_ID:-}" \]//'
+  am_entry HEF-48 48 ik4 "$ik_inc"
+  # the launcher marker for this one call, in a subshell (its verdict still reaches the block, D13); the judge stays
+  # in command position for the static judge check (D15)
+  ( export HEFESTO_LAUNCHER=1 CLAUDE_CODE_SESSION_ID=sid-ik-0001; ik_mut_records "M3: the session-id half of the launcher marker dropped" HEF-48 record HEF-48 --item-kind feature )
+  mut_end; fi
+if mut_begin hooks/ledger-automerge.sh "M4: the --reviewed-by-human test dropped"; then
+  ik_mutant M4 '/^item_kind_signer()/,/^}/s/\[ "\$REVIEWED" = 1 \] && //'
+  # HEF-61: record's decider gate (record_decider in ledger-lanes.sh, decider_gate_person_only) now refuses the half
+  # signature first, so the --reviewed-by-human test has two layers; the mutant drops both, or it would be equivalent
+  # (autonomy-policy/FR-001). The decider gate's own refusals are pinned in part 21 (tests/smoke-autonomy.sh).
+  rm -f "$am_t/mut-M4/ledger-lanes.sh"
+  sed 's/^  if \[ "\$kind" = 1 \] && \[ "\$HAVE_SIG" = 1 \]; then decider_gate_person_only human:record record$/  if false; then :/' "$REPO/hooks/ledger-lanes.sh" > "$am_t/mut-M4/ledger-lanes.sh"
+  cmp -s "$REPO/hooks/ledger-lanes.sh" "$am_t/mut-M4/ledger-lanes.sh" && bad "item-kind mutation M4 (record_decider's person gate) did not apply"
+  am_entry HEF-48 48 ik4 "$ik_inc"; ik_mut_records "M4: the --reviewed-by-human test dropped" HEF-48 record HEF-48 --item-kind feature --by Ana
+  mut_end; fi
+if mut_begin hooks/ledger-automerge.sh "M2: intake_kind dropped from automerge's union"; then
+  ik_mutant M2 's/\[\.item_kind, \.intake_kind\]/[.item_kind]/'
+  am_pr 47 ik2 "$(am_sha ik2)"   # the fake holds one PR: the signed-downgrade case above left it MERGED
+  ik_mut_merges "M2: intake_kind dropped from automerge's union" HEF-47
+  mut_end; fi
+if mut_begin hooks/ledger-automerge.sh "M5: item_kind dropped from automerge's union"; then
+  ik_mutant M5 's/\[\.item_kind, \.intake_kind\]/[.intake_kind]/'
+  am_pr 46 ik3 "$(am_sha ik3)"
+  ik_mut_merges "M5: item_kind dropped from automerge's union" HEF-46
+  mut_end; fi

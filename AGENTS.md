@@ -21,5 +21,7 @@ Read, in this order:
    bugs. Principle 1 is the one outsiders break first: the plugin payload lives at the repo root,
    never under `.claude/`.
 
-Verification: `tests/smoke.sh` (structural + regression, no auth) and `node --test` (workflow
-behaviour). Both must be green before any claim of "done".
+Verification: `bash tests/smoke.sh --changed` on a branch — the builder, the verify stage and the
+orchestrator all run it (the behaviour tier plus the mutation checks the branch touches, no auth) —
+`tests/smoke.sh --all` before a release, and `node --test` (workflow behaviour). They must be green
+before any claim of "done".
