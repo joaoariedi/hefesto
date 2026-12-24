@@ -53,11 +53,23 @@ The spec's requirements are unchanged; each point below was a reproduced defect 
 ## Orchestrator note (2026-12-23, after the build): one more pass, once HEF-85 is on dev
 
 Do not start before `origin/dev` holds HEF-85 (the suite in two tiers: `tests/smoke-tiers.sh` exists there).
-- [ ] Merge `origin/dev` into this branch (a merge commit, never a rebase). Conflicts expected in `CHANGELOG.md`,
+- [x] Merge `origin/dev` into this branch (a merge commit, never a rebase). Conflicts expected in `CHANGELOG.md`,
   `tests/smoke-lane-driver.sh` and `tests/smoke.sh`. Keep both sides; every mutation check of this item, the new part
   `tests/smoke-worktree-base.sh` included, moves into a registered mutation block with its target, as HEF-85's docs say.
   Run the behaviour tier and `tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not run.
-- [ ] The lizard delta (`lizard -C 10 -L 50 -w`, compared with `origin/dev`): `wb_ssh` and `wb_app` in
+- [x] The lizard delta (`lizard -C 10 -L 50 -w`, compared with `origin/dev`): `wb_ssh` and `wb_app` in
   `tests/smoke-worktree-base.sh` have CCN 11 — split each. `dr_waitl` (`tests/smoke-lane-driver.sh:95`) and
   `wb_ran_in_wt` are misparses: an apostrophe in a comment. Use a typographic apostrophe there.
 - Run ONE self-review round over the merge, fix only what it reproduces, then push.
+
+### The self-review round (2026-12-24, five finders and one verifier over merge cc8d2f1)
+- Reproduced and fixed: `git ls-remote origin refs/heads/dev` also matches a branch literally named `refs/heads/dev`, so a
+  remote without `dev` passed the check (FR-005). The answer must now hold the exact ref; case `wb_decoy`, mutant M47.
+- `tests/smoke.sh --changed origin/dev` on b789cc1: 946 passed, 0 failed; mutants 240 caught, 0 survived, 0 not run.
+  The fix was not read by a fresh reviewer (one round only), and the round's verdict line was not computed.
+- The PR description could not be edited from the headless session: it still describes the state before this merge.
+- Suggestions taken: the part's `head_` sits above its cases, so `--changed` selects the mutants when a case changes;
+  `dr_why75` is unset with the other helpers.
+- Not done, follow-up items (older than this branch, or not reproduced): `credential.helper` in the clone's own config runs in
+  the launcher's fetch; a partial clone's lazy fetch during the checkout may run `remote.origin.uploadpack` (not run); the
+  relayed git error can carry text chosen through the remote's URL.
