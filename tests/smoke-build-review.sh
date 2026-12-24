@@ -70,6 +70,10 @@ br_h="$(br_wt BR-FORWARD)"; br_entry BR-FORWARD '.phase = "pr"'
 jq -nc --arg u "$br_url" --arg h "$br_h" '{state: "OPEN", mergeStateStatus: "BEHIND", mergeable: "MERGEABLE", url: $u, number: 9, headRefName: "b-BR-FORWARD", headRefOid: $h, baseRefName: "main", title: "t", isDraft: false, statusCheckRollup: [], reviewDecision: "", isCrossRepository: false}' > "$br_t/pr.json"
 br_o="$(br_lg forward BR-FORWARD --verdict behind 2>&1)" || br_bad "fixture: ledger forward BR-FORWARD — $br_o"
 br_entry BR-NOWT .; br_o="$(br_lg rework BR-NOWT 2>&1)" || br_bad "fixture: ledger rework BR-NOWT — $br_o"   # a rework entry whose worktree is missing
+# a planned entry whose pinned RFC changed: the launcher blocks it on human:plan-approval, the arm's first ledger write
+printf '# RFC\n' > "$br_w/tasks/rfc.md"; br_wt BR-DRIFT >/dev/null; mkdir -p "$br_w/.claude/worktrees/BR-DRIFT/.specify/specs"
+cp -R "$br_w/.claude/worktrees/BR-PLANNED/.specify/specs/x" "$br_w/.claude/worktrees/BR-DRIFT/.specify/specs/x"   # that block needs a plan to approve
+br_entry BR-DRIFT '.phase = "tasks" | .pr = null | .prs = [] | .verdicts = [] | .spec_dir = ".specify/specs/x" | .source.rfc = {path: "tasks/rfc.md", sha256: "0000"}'
 br_wt BR-VERIFY >/dev/null; br_entry BR-VERIFY '.verdicts = []'
 
 br_mut() { # br_mut <case> <hook file> <sed script>: the case under a hooks copy with that file mutated must go red
@@ -88,8 +92,9 @@ br_refused() { # br_refused <value> <id> <mode args…>: refused, naming key, va
   o="$(br_sl implement "$id" "$@" 2>&1)" && br_bad "build_review_rounds $v: implement $id $* must be refused (build-review-limit/FR-002)"
   { grep -qF 'orchestrate.build_review_rounds must be an integer from 0 to 5 (default 1)' <<<"$o" && grep -qF -- "$v'" <<<"$o"; } \
     || br_bad "build_review_rounds $v: the refusal of $id $* must name the key, the value, the range and the default (build-review-limit/FR-002) — got: $(head -c 300 <<<"$o")"
-  { [ "$(cksum < "$br_ld/$id.json")" = "$ck" ] && [ "$(ls -a "$br_ld")" = "$ls" ] && [ "$(wc -l < "$br_t/claude.log")" = "$n" ]; } \
-    || br_bad "build_review_rounds $v: $id $* must leave the entry and the ledger folder unchanged and start no worker (build-review-limit/FR-002)"
+  { [ "$(cksum < "$br_ld/$id.json")" = "$ck" ] && [ "$(ls -a "$br_ld")" = "$ls" ]; } \
+    || br_bad "build_review_rounds $v: $id $* must leave the entry and the ledger folder unchanged (build-review-limit/FR-002)"
+  [ "$(wc -l < "$br_t/claude.log")" = "$n" ] || br_bad "build_review_rounds $v: $id $* must start no worker (build-review-limit/FR-002)"
 }
 br_case_refuse() { # build-review-limit/FR-001 build-review-limit/FR-002 SC-003
   local v
@@ -97,11 +102,24 @@ br_case_refuse() { # build-review-limit/FR-001 build-review-limit/FR-002 SC-003
     br_cfg "$v"; br_refused "$v" BR-NOWT; br_refused "$v" BR-PLANNED --dry-run
     br_cfg "$v" interactive; br_refused "$v" BR-PLANNED --prepare --lane app-builder   # --prepare is an interactive stage's only
   done
+  # real runs on the entries of the two controls below: one the RFC drift would block first, one that starts a worker
+  br_cfg 6; br_refused 6 BR-DRIFT; br_refused 6 BR-PLANNED
   for v in 0 5; do br_cfg "$v"; br_sl implement BR-PLANNED --dry-run >/dev/null 2>&1 || br_bad "build_review_rounds $v must be accepted (build-review-limit/FR-001)"; done
 }
 # the mutants launch for real where the check is gone: each starts from the same entries, and leaves them behind
-br_mut_refuse() { rm -rf "$br_t/keep"; cp -Rp "$br_ld" "$br_t/keep"; br_mut br_case_refuse "$@"; rm -rf "${br_ld:?}"; cp -Rp "$br_t/keep" "$br_ld"; }
+br_keep() { rm -rf "$br_t/keep"; cp -Rp "$br_ld" "$br_t/keep"; }; br_back() { rm -rf "${br_ld:?}"; cp -Rp "$br_t/keep" "$br_ld"; }   # save the ledger folder; put it back
+br_mut_refuse() { br_keep; br_mut br_case_refuse "$@"; br_back; }
 mut_helper br_mut_refuse
+# controls: with a valid value the same two real runs do what a refusal must prevent, so br_refused can fail on them
+br_control_worker() {
+  local n; n="$(wc -l < "$br_t/claude.log")"; br_sl implement BR-PLANNED >/dev/null 2>&1
+  [ "$(wc -l < "$br_t/claude.log")" -gt "$n" ] || br_bad "control: BR-PLANNED with a valid value must start the fake worker (build-review-limit/FR-002)"
+}
+br_control_drift() {
+  br_sl implement BR-DRIFT >/dev/null 2>&1
+  [ "$(jq -r '.blocked_on.kind // empty' "$br_ld/BR-DRIFT.json")" = human:plan-approval ] || br_bad "control: BR-DRIFT with a valid value must block on human:plan-approval (build-review-limit/FR-002)"
+}
+br_cfg 1; br_keep; br_control_worker; br_back; br_control_drift; br_back
 br_case_refuse
 mut_run hooks/session-launch-rework.sh "build-review-limit/FR-001 false read as absent" br_mut_refuse session-launch-rework.sh "s#build_review_rounds | if .*tojson end'#build_review_rounds // 1'#"
 mut_run hooks/session-launch-rework.sh "build-review-limit/FR-002 the range up to 9" br_mut_refuse session-launch-rework.sh 's/=~ ^\[0-5\]\$/=~ ^[0-9]$/'
@@ -110,7 +128,9 @@ mut_run hooks/session-launch-rework.sh "build-review-limit/FR-002 the die droppe
 mut_run hooks/session-launch-rework.sh "build-review-limit/FR-002 the message without the value" br_mut_refuse session-launch-rework.sh "/orchestrate.build_review_rounds must be/s/ — got '.*'\"/\"/"
 mut_run hooks/session-launch-rework.sh "build-review-limit/FR-002 the message without the range" br_mut_refuse session-launch-rework.sh '/orchestrate.build_review_rounds must be/s/ from 0 to 5//'
 mut_run hooks/session-launch.sh "build-review-limit/FR-002 the check after forward_prompt" br_mut_refuse session-launch.sh '/^    build_review_rounds_check/d; s/^    TXT_N="\$(text_snapshot_n)"/    build_review_rounds_check; &/'
-[ "$x_fail" -eq 0 ] && ok "build_review_rounds -1, 6, 1.5, \"1\", false and [] refuse a run, a dry run and a prepare, naming the value, the range and the default, with the ledger unchanged (a rework with no worktree too) and no worker; 0 and 5 pass (build-review-limit/FR-001 build-review-limit/FR-002)"
+mut_run hooks/session-launch.sh "build-review-limit/FR-002 the check after the RFC drift block" br_mut_refuse session-launch.sh '/^    build_review_rounds_check/d; s/^    FWP="\$(forward_prompt)"/    build_review_rounds_check; &/'
+mut_run hooks/session-launch.sh "build-review-limit/FR-002 a worker started before the check" br_mut_refuse session-launch.sh 's/^    build_review_rounds_check/    claude; &/'
+[ "$x_fail" -eq 0 ] && ok "build_review_rounds -1, 6, 1.5, \"1\", false and [] refuse a run, a dry run and a prepare, naming the value, the range and the default, with the ledger unchanged (a rework with no worktree and a drifted RFC too) and no worker; 0 and 5 pass (build-review-limit/FR-001 build-review-limit/FR-002)"
 
 # --- the limit in the four prompts -----------------------------------------------------------------------------------
 br_prompts() { local r; for r in $br_kinds; do br_sl implement "BR-$r" --dry-run > "$br_t/$r.out" 2>&1 || br_bad "BR-$r: the dry run must pass — got: $(tail -c 300 "$br_t/$r.out")"; done; }
@@ -157,6 +177,9 @@ br_text_shared() { # build-review-limit/FR-004 build-review-limit/FR-008 build-r
     br_has "$r" "Suggestions and unreproduced blockers go into the summary, never into the change." "build-review-limit/FR-004"
     br_has "$r" "A reproduced blocker still open does not stop $close; the verify stage decides." "build-review-limit/FR-009"
     br_has "$r" "Start the summary with this line: Self-review: <rounds run> of $1 round(s); open reproduced blockers: <none, or file:line and the failure of each>." "build-review-limit/FR-008"
+    # the instruction itself, not only the parenthesis after it: a prompt that said to ignore the blockers stayed green (verify round 1)
+    if [ "$r" = FORWARD ]; then br_has "$r" "Fix a blocker a round reproduced (status REPRODUCED;" "build-review-limit/FR-004 FR-007"
+    else br_has "$r" "Fix the blockers a round reproduced (status REPRODUCED;" "build-review-limit/FR-004"; fi
     [ "$r" = FORWARD ] || br_has "$r" "and check each fix with its own test." "build-review-limit/FR-004"
     if [ "$1" = 1 ]; then br_not "$r" "Start another round" "one round, build-review-limit/FR-004"
     else br_has "$r" "Start another round only when the last one reproduced a blocker." "build-review-limit/FR-004"; fi
@@ -186,6 +209,8 @@ mut_run hooks/session-launch-rework.sh "build-review-limit/FR-006 another kind's
 mut_run hooks/session-launch-forward.sh "build-review-limit/FR-007 another kind's text in the forward prompt" br_mut br_case_text session-launch-forward.sh 's/\${BR_FORWARD}/${BR_REWORK}/'
 mut_run hooks/session-launch.sh "build-review-limit/FR-003 the review step dropped from the planned chain" br_mut br_case_text session-launch.sh 's/\${BR_STEP}//'
 mut_run hooks/session-launch-rework.sh "build-review-limit/FR-003 the definition of a round dropped" br_mut br_case_text session-launch-rework.sh 's/ one run of \/hefesto:hef.review in code mode is one round, whatever its verdict\.//'
+mut_run hooks/session-launch-rework.sh "build-review-limit/FR-004 the fix instruction replaced" br_mut br_case_text session-launch-rework.sh 's/fix="Fix the blockers a round reproduced/fix="Ignore the blockers a round reproduced/'
+mut_run hooks/session-launch-rework.sh "build-review-limit/FR-007 the forward fix instruction replaced" br_mut br_case_text session-launch-rework.sh 's/fix="Fix a blocker a round reproduced/fix="Ignore a blocker a round reproduced/'
 mut_run hooks/session-launch-rework.sh "build-review-limit/FR-004 the fix and its own test dropped" br_mut br_case_text session-launch-rework.sh 's/, and check each fix with its own test\././'
 mut_run hooks/session-launch-rework.sh "build-review-limit/FR-004 another round with no condition" br_mut br_case_text session-launch-rework.sh 's/ only when the last one reproduced a blocker\././'
 mut_run hooks/session-launch-rework.sh "build-review-limit/FR-004 another round offered at a limit of 1" br_mut br_case_text session-launch-rework.sh 's/\[ "\$BRR" = 1 \] || again=/again=/'
