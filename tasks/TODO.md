@@ -887,7 +887,9 @@ single-lane driver from claiming the next item.
 
 ## HEF-73 — JSON read commands for a UI: the board with category and priority, pending decisions, the run stream
 
-Owner decision 2026-12-24: next after HEF-89, before HEF-62. The pipeline UI is in use and shows only ids until this ships.
+Owner decisions 2026-12-24: next after HEF-90, before HEF-62; the pipeline UI is in use and shows only ids until this
+ships. Split in two: this item delivers `status-board.sh --json` and `decisions --json`; HEF-91 takes the run history, the
+run stream, `lanes`, `branches` and `watch`. The spec's owner amendments (`.specify/specs/ui-read-contract/`) say so.
 
 Owner decision 2026-12-11 (kind: feature; the framework side of the pipeline UI, HEF-74). A UI must read the pipeline
 through commands, never by parsing ledger files or column files. Most of it exists (`ledger.sh list`, `show`,
@@ -1378,7 +1380,7 @@ independent review anyway, and still found blockers on two of the three. A rewor
 
 ## HEF-90 — asking for one item can answer with another item's text
 
-Owner decision 2026-12-24 (kind: bug; next after HEF-73). `status-board.sh --item <id>` and `--item-priority <id>` take the
+Owner decision 2026-12-24 (kind: bug; next after HEF-89, before HEF-73). `status-board.sh --item <id>` and `--item-priority <id>` take the
 first heading that mentions the id, not the heading the id owns. On a board whose TODO holds `## AB-2 — P0 the follow-up
 of AB-1` above `## AB-1 — P3 the first one`, `--item AB-1` prints AB-2's heading and body, and `--item-priority AB-1`
 answers 0 (reproduced on 11.1.0). A worker is then given the wrong item to plan or build, its body hash is the wrong
@@ -1389,7 +1391,7 @@ one, and `next` orders the queue by the wrong priority. A real board of 394 head
   (`--item`, `--item-raw`, `--item-priority`, `--item-kind`, `--item-repo`) uses that one lookup.
 - An id that owns no heading and is only mentioned in one is "no such item", as an unknown id is today.
 - An id that owns two headings is refused with both places named.
-- HEF-73's board read uses the same lookup, and its `problems` row for this case goes away.
+- HEF-73's board read, built after this item, uses the same lookup.
 - An entry registered earlier from the wrong text shows as drift on the next pass, through the body hash.
 
 **Done when:**
@@ -1397,3 +1399,17 @@ one, and `next` orders the queue by the wrong priority. A real board of 394 head
 - An id that is only mentioned is refused, and nothing is registered for it.
 - The GitHub board is unchanged.
 - Each rule has a mutant that is caught.
+
+## HEF-91 — JSON reads of what is running: runs, the run stream, lanes, environments, changes
+
+Owner decision 2026-12-24 (kind: feature; next after HEF-73, before HEF-62). The second half of HEF-73, with its plan
+approved there: `ledger.sh runs <id> --json` with each run's stored summary, `run-follow.sh --json`, `ledger.sh lanes --json`,
+`ledger.sh branches --json` and `ledger.sh watch --json`, under the same contract (`schema_version`, `as_of`, no writes).
+
+**Change:** as the spec HEF-73's branch leaves in `.specify/specs/ui-live-reads/`, whose approved plan is
+`.specify/specs/ui-read-contract/plan.md`.
+
+**Done when:**
+- Every requirement of that spec is covered, and each rule has a mutant that is caught.
+- No read writes to the ledger.
+- A lane whose session cannot be read is reported as unknown, never as not running.
