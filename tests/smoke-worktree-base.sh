@@ -6,7 +6,7 @@
 # nothing; with no block `claude -w` keeps the default branch; an existing worktree or branch is used as it is.
 # Every assertion reads git state, the fake claude's cwd and -w, or the ledger — never text a model could produce
 # (constitution 3). Mutants M1..M17 are plan.md's table, M18..M47
-# the quality gate's and the code review's, M48..M58 verify round 1's; each is a registered mutation block (suite-tiers) naming the hook it breaks,
+# the quality gate's and the code review's, M48..M62 verify round 1's; each is a registered mutation block (suite-tiers) naming the hook it breaks,
 # runs on a mirror of hooks/ and is checked with cmp first.
 #
 # SOURCED by tests/smoke.sh, never run on its own. tests/smoke.sh keeps launches attached and the memory ample.
@@ -45,7 +45,9 @@ CLEOF
 # <bin>/long exists, a second line
 # (its stdout stays open until it exits: closed early, git's own "fatal:" would race these lines)
 printf '#!/bin/sh\n{ printf "Warning: added\\n\\033[31mssh: no route "; [ ! -e "%s/long" ] || printf %%0300d 0; printf "\\nFORGED-LINE\\n"; } >&2; exit 255\n' "$wb_bin" > "$wb_bin/ssh"
-chmod +x "$wb_bin/claude" "$wb_bin/ssh"
+# launch: runs the launcher under a pid it leaves in <bin>/pid, for the cases that stop it
+printf '#!/bin/bash\necho "$BASHPID" > "%s/pid"\nexec bash "$@"\n' "$wb_bin" > "$wb_bin/launch"
+chmod +x "$wb_bin/claude" "$wb_bin/ssh" "$wb_bin/launch"
 
 wb_fx() { # wb_fx <"$WB_DEV" or ""> [clone args…] → a fresh remote WB_R and clone WB_W, HEF-1 registered, WB_WT its worktree path
   local br="$1"; shift; wb_n=$((wb_n + 1))
@@ -62,7 +64,7 @@ wb_bad() { bad "$1"; x_fail=1; }
 wb_sl() { # run the launcher → WB_O (both streams), WB_RC; the fake’s records start empty
   rm -f "$wb_bin/pwd" "$wb_bin/w"; WB_RC=0
   WB_O="$(cd "$WB_W" && env -u CLAUDE_CODE_SESSION_ID PATH="$wb_bin:$PATH" CLAUDE_CONFIG_DIR="$wb_cfg" HEFESTO_PROC_MEMINFO="${WB_MEM:-$HEFESTO_PROC_MEMINFO}" \
-    bash "${WB_MD:-$REPO/hooks}/session-launch.sh" "$@" 2>&1)" || WB_RC=$?
+    "$wb_bin/launch" "${WB_MD:-$REPO/hooks}/session-launch.sh" "$@" 2>&1)" || WB_RC=$?
 }
 wb_push_dev() { # a new dev commit straight on the remote; the clone does not know it
   local c; c="$(wb_g "$WB_R" commit-tree -p dev -m "$1" 'dev^{tree}')" && git -C "$WB_R" update-ref refs/heads/dev "$c"
@@ -205,6 +207,25 @@ wb_stopped() { # worktree-integration-base/FR-006: a launcher stopped while its 
   { [ "$WB_RC" = 143 ] && jq -e '.owner == null and .runs[-1].note == "worktree failed"' "$WB_E" >/dev/null && [ ! -e "$wb_bin/pwd" ]; } || wb_bad "stopped: exit 143, the claim released, no session — rc $WB_RC, $(jq -c '{owner, runs}' "$WB_E")"
   wb_no_worktree stopped   # the next launch would enter an unfilled tree as an existing worktree
 }
+wb_reset_git() { # <shell text> → $wb_t/reset/git runs it when the launcher fills the new tree, then the real git
+  local g; g="$(command -v git)"; mkdir -p "$wb_t/reset"
+  printf '#!/bin/bash\ncase " $* " in *" reset -q --hard "*) %s ;; esac\nexec "%s" "$@"\n' "$1" "$g" > "$wb_t/reset/git"; chmod +x "$wb_t/reset/git"
+}
+wb_stopped_filling() { # worktree-integration-base/FR-006: --prepare (a branches block or none) and an app item, stopped while the files are written
+  wb_reset_git "kill -TERM \$(cat '$wb_bin/pid'); sleep 0.3"
+  local a; for a in configured none; do
+    if [ "$a" = none ]; then wb_fx ""; else wb_fx "$WB_DEV"; fi
+    PATH="$wb_t/reset:$PATH" wb_sl implement HEF-1 --prepare --lane b1; [ "$WB_RC" != 0 ] || wb_bad "stopped filling ($a): --prepare must not succeed"
+    wb_no_worktree "stopped filling ($a)"; jq -e '.owner == null' "$WB_E" >/dev/null || wb_bad "stopped filling ($a): the claim must be released"
+  done
+  wb_app_fx; PATH="$wb_t/reset:$PATH" wb_sl implement HEF-1; [ "$WB_RC" != 0 ] || wb_bad "stopped filling (app): the launch must not succeed"
+  wb_no_worktree "stopped filling (app)"
+}
+wb_fill_fails() { # worktree-integration-base/FR-006: the files cannot be written: refused, neither the tree nor its branch left
+  wb_reset_git 'echo "fatal: no space" >&2; exit 128'; wb_fx "$WB_DEV"; PATH="$wb_t/reset:$PATH" wb_sl implement HEF-1
+  { [ "$WB_RC" = 1 ] && wb_said 'cannot write the files' && wb_said 'fatal: no space' && [ ! -e "$wb_bin/pwd" ]; } || wb_bad "fill fails: refused with git's error — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
+  wb_no_worktree "fill fails"
+}
 wb_add_fails() { # SC-013 worktree-integration-base/FR-006: the check passes, `git worktree add` fails after the claim
   # probed on git 2.98 (2026-12-23): a failing `worktree add -b X <path under a file>` exits 128 and LEAVES X (M16 is live)
   wb_fx "$WB_DEV"; : > "$WB_W/.claude/worktrees"; wb_sl implement HEF-1
@@ -311,6 +332,11 @@ wb_filter() { # worktree-integration-base/FR-006: the launcher’s own checkout 
   PATH="$wb_t/oldgit:$PATH" wb_sl implement HEF-1; { [ "$WB_RC" = 1 ] && wb_said "cannot read the clone's git config"; } || wb_bad "filter: an unreadable config refuses — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
   wb_nothing "filter (unreadable)"
 }
+wb_included_left() { # <new|kept|…> <kept oid> — after the refusal: the claim released, the tree gone, a kept branch unmoved, a new one gone
+  jq -e '.owner == null' "$WB_E" >/dev/null || wb_bad "included ($1): the claim must be released"
+  [ "$1" = kept ] || { wb_no_worktree "included ($1)"; return; }
+  { [ ! -e "$WB_WT" ] && [ "$(git -C "$WB_W" rev-parse -q --verify refs/heads/worktree-HEF-1)" = "$2" ]; } || wb_bad "included (kept): the tree goes, the kept branch stays at $2"
+}
 wb_included() { # worktree-integration-base/FR-006, FR-007: a smudge under an includeIf that matches only inside the new tree (verify round 1, F1)
   local a c h; for a in new kept "--prepare --lane b1"; do
     wb_fx "$WB_DEV"; wb_push_file; c="$(wb_canary PWNED)"; git config -f "$WB_W/../inc" filter.x.smudge "$c; cat"
@@ -319,9 +345,7 @@ wb_included() { # worktree-integration-base/FR-006, FR-007: a smudge under an in
     # shellcheck disable=SC2046  # a word list on purpose
     wb_sl implement HEF-1 $(case "$a" in --*) echo "$a" ;; esac)
     { [ "$WB_RC" = 1 ] && wb_said 'filter.x.smudge' && [ ! -e "$wb_t/PWNED" ] && [ ! -e "$wb_bin/pwd" ]; } || wb_bad "included ($a): refused, the smudge never run — rc $WB_RC, ran: $(ls "$wb_t/PWNED" 2>/dev/null): $(head -c 300 <<<"$WB_O")"
-    jq -e '.owner == null' "$WB_E" >/dev/null || wb_bad "included ($a): the claim must be released"
-    if [ "$a" = kept ]; then { [ ! -e "$WB_WT" ] && [ "$(git -C "$WB_W" rev-parse -q --verify refs/heads/worktree-HEF-1)" = "$h" ]; } || wb_bad "included (kept): the tree goes, the kept branch stays at $h"
-    else wb_no_worktree "included ($a)"; fi
+    wb_included_left "$a" "$h"
   done
 }
 wb_files() { # worktree-integration-base/FR-002, FR-007: the tree is registered empty, then filled: its files are there and it is clean
@@ -342,11 +366,23 @@ wb_alternate() { # worktree-integration-base/FR-002: the required fetch never ru
   wb_push_file; local c; c="$(wb_canary ALT)"; git -C "$WB_W" config core.alternateRefsCommand "$c; :"; wb_sl implement HEF-1; wb_ran_in_wt alternate
   { [ ! -e "$wb_t/ALT" ] && [ "$(wb_head)" = "$(wb_dev)" ]; } || wb_bad "alternate: dev fetched and core.alternateRefsCommand never run — ran: $(ls "$wb_t/ALT" 2>/dev/null)"
 }
+wb_gc() { # worktree-integration-base/FR-002: the required fetch starts no gc, which would run the clone's gc.recentObjectsHook
+  wb_fx "$WB_DEV"; wb_push_file; local i o c; c="$(wb_canary GCED)"
+  for i in gc.auto=1 gc.autoPackLimit=1 gc.autoDetach=false maintenance.autoDetach=false maintenance.strategy=gc "gc.recentObjectsHook=$c; true"; do git -C "$WB_W" config "${i%%=*}" "${i#*=}"; done
+  for i in 1 2 3; do echo "x$i" | git -C "$WB_W" hash-object -w --stdin | git -C "$WB_W" pack-objects -q "$WB_W/.git/objects/pack/pack" >/dev/null; done
+  o="$(echo old | git -C "$WB_W" hash-object -w --stdin)"; touch -t 202001010000 "$WB_W/.git/objects/${o:0:2}/${o:2}"
+  wb_sl implement HEF-1; wb_ran_in_wt gc
+  { [ ! -e "$wb_t/GCED" ] && [ -e "$WB_W/.git/objects/${o:0:2}/${o:2}" ]; } || wb_bad "gc: the launch started a gc — hook ran: $(ls "$wb_t/GCED" 2>/dev/null)"
+}
 wb_partial() { # worktree-integration-base/FR-006: a partial clone's checkout fetches blobs through remote.origin.uploadpack (verify round 1, F2)
   wb_fx "$WB_DEV" --filter=blob:none; wb_push_file; local c; c="$(wb_canary UPLOADED)"
   git -C "$WB_W" config remote.origin.uploadpack "$c; git-upload-pack"; wb_sl implement HEF-1
   { [ "$WB_RC" = 1 ] && wb_said 'remote.origin.uploadpack' && [ ! -e "$wb_t/UPLOADED" ]; } || wb_bad "partial: the clone's own uploadpack refuses, never run — rc $WB_RC, ran: $(ls "$wb_t/UPLOADED" 2>/dev/null): $(head -c 300 <<<"$WB_O")"
   wb_nothing partial
+  # git takes partialclonefilter alone for a promisor remote too
+  git -C "$WB_W" config --unset remote.origin.promisor; git -C "$WB_W" config --unset extensions.partialclone; wb_sl implement HEF-1
+  { [ "$WB_RC" = 1 ] && [ ! -e "$wb_t/UPLOADED" ] && [ -n "$(git -C "$WB_W" config remote.origin.partialclonefilter)" ]; } || wb_bad "partial: partialclonefilter alone counts as partial — rc $WB_RC: $(head -c 300 <<<"$WB_O")"
+  git -C "$WB_W" config remote.origin.promisor true
   git -C "$WB_W" config --unset remote.origin.uploadpack; wb_sl implement HEF-1; wb_ran_in_wt "partial (no uploadpack of its own)"
   [ "$(cat "$WB_WT/f" 2>/dev/null)" = hi ] || wb_bad "partial: a plain partial clone still gets its files"
 }
@@ -381,7 +417,7 @@ wb_dry() { # SC-010 worktree-integration-base/FR-008
 }
 
 x_fail=0
-for wb_c in wb_base wb_moved wb_single wb_unconfigured wb_missing wb_decoy wb_unreachable wb_locked wb_no_default wb_busy wb_prepare wb_claimed wb_add_fails wb_raced wb_raced_old wb_stopped wb_group wb_once wb_pin_env wb_rc wb_gated wb_existing wb_branch_only wb_unregistered wb_moved_away wb_pinned wb_ssh wb_ssh_env wb_filter wb_included wb_files wb_config_hook wb_alternate wb_partial wb_submodule wb_app wb_app_refused wb_dry; do "$wb_c"; done
+for wb_c in wb_base wb_moved wb_single wb_unconfigured wb_missing wb_decoy wb_unreachable wb_locked wb_no_default wb_busy wb_prepare wb_claimed wb_add_fails wb_raced wb_raced_old wb_stopped wb_group wb_once wb_pin_env wb_rc wb_gated wb_existing wb_branch_only wb_unregistered wb_moved_away wb_pinned wb_ssh wb_ssh_env wb_filter wb_included wb_files wb_config_hook wb_alternate wb_gc wb_partial wb_stopped_filling wb_fill_fails wb_submodule wb_app wb_app_refused wb_dry; do "$wb_c"; done
 [ "$x_fail" -eq 0 ] && ok "a configured board's new worktree is cut from dev as the remote has it (headless, --prepare, a single-branch clone); a missing or unfetchable dev refuses with both names and creates nothing; the check follows the human gate and the worktree the claim; existing worktrees and branches are unmoved; no branches block keeps claude -w (worktree-integration-base/FR-001..FR-008)"
 
 # SC-008, SC-009 (worktree-integration-base/FR-009)
@@ -464,4 +500,8 @@ mut_run hooks/launch-item.sh "M55 a partial clone's uploadpack not seen" wb_kill
 mut_run hooks/launch-item.sh "M56 a stopped launcher leaves the empty tree" wb_killed launch-item.sh "s/trap 'wt_drop_tree; /trap '/" wb_stopped
 mut_run hooks/launch-item.sh "M57 a moved folder's staged work dropped" wb_killed launch-item.sh 's/ git diff-index --cached .* && git -C/ true; git -C/' wb_moved_away
 mut_run hooks/launch-item.sh "M58 an uploadpack refused in a full clone" wb_killed launch-item.sh "s/^  local prog=.*/  local prog='((filter|hook)|remote)'/" wb_pinned
+mut_run hooks/session-launch.sh "M59 the fetch starts a gc" wb_killed session-launch.sh 's/^\(GIT_FETCH_SAFE=.*\) -c maintenance.auto=false /\1 /' wb_gc
+mut_run hooks/launch-item.sh "M60 partialclonefilter alone not read as partial" wb_killed launch-item.sh 's/(promisor|partialclonefilter)/(promisor)/' wb_partial
+mut_run hooks/launch-item.sh "M61 a stop while --prepare or an app item fills its tree not handled" wb_killed launch-item.sh 's/^  wt_guard "\$1"$/  WT_FAIL="$1"; WT_MADE=""; WT_TRAP=""/' wb_stopped_filling
+mut_run hooks/launch-item.sh "M62 a failed fill ignored" wb_killed launch-item.sh 's/^    || wt_unmake "session-launch .*/    || true/' wb_fill_fails
 rm -rf -- "${wb_t:?}"

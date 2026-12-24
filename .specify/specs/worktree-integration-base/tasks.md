@@ -109,5 +109,11 @@ a prepared `worktree-<id>` branch to its own base, so preparing only the branch 
 - New in the re-run review: `wt_add` dropped the git entry of a missing folder even when it held staged work (a folder moved,
   not deleted). Kept now, and the launch refuses (`wb_moved_away`, M57).
 - A tree registered and not yet filled is removed when the launcher is stopped (`wb_stopped`, M56).
+- The self-review round over 96cf995 reproduced three more, fixed after it and not read by a fresh reviewer: a fetch's gc ran
+  the clone's `gc.recentObjectsHook` (`wb_gc`, M59); `partialclonefilter` alone makes a clone partial (`wb_partial`, M60);
+  `--prepare` and an app item left a half-made tree when stopped (`wb_stopped_filling`, M61). Its verdict was not computed.
+- Suggestions left: `--no-tags` on the base's fetch (a moved tag under `tagOpt=--tags` refuses with 75 each time);
+  `wt_forget` keeps the entry for staged work only, and matches absolute `gitdir` paths only; a driver case that relays
+  "cannot be fetched"; the orchestrator's text keys on that wording, not on exit 75.
 - Follow-ups, older than this branch: `lane-lib.sh`'s `hef_fetch_origin` has the same `core.alternateRefsCommand` gap, and the
   merge check worktree (HEF-67) the same config-hook one; `credential.helper` and `core.askPass` run in the launcher's fetch.

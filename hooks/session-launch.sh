@@ -122,8 +122,9 @@ for kv in core.fsmonitor=false core.hooksPath=/dev/null protocol.ext.allow=never
   GCN=$((GCN + 1))
 done; export "GIT_CONFIG_COUNT=$GCN"
 # a path remote's upload-pack runs here; the repo's own value never does. core.alternateRefsCommand is a program a fetch
-# runs in a clone with an alternates file (HEF-87 verify round 1): `true` lists no refs, which only costs a larger fetch
-GIT_FETCH_SAFE=(-c core.alternateRefsCommand=true fetch --upload-pack=git-upload-pack)
+# runs in a clone with an alternates file (HEF-87 verify round 1): `true` lists no refs, which only costs a larger fetch.
+# maintenance.auto: the gc a fetch ends in runs the clone's gc.recentObjectsHook
+GIT_FETCH_SAFE=(-c core.alternateRefsCommand=true -c maintenance.auto=false fetch --upload-pack=git-upload-pack)
 # GIT_RESTORE (HEF-25): the detached copy gets the person's GIT_CONFIG_* back and nothing else — never the worker
 # cache vars added below, which would move its RUNDIR into the worker sandbox's writable cache
 if [ -n "$GC0" ]; then WORKER_ENV+=("GIT_CONFIG_COUNT=$GC0"); else WORKER_ENV+=(-u GIT_CONFIG_COUNT); fi; GIT_RESTORE=("${WORKER_ENV[@]}")

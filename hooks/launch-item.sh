@@ -304,9 +304,9 @@ wt_ssh_note() { # $1 the remote's url: nothing for one ssh does not serve
 wt_filters() {
   local out rc=0 k; WT_RC=""   # the first step of every checked launch: never the environment's
   local prog='(filter|hook)\.'
-  out="$(git -C "${2:-$TOP}" config --show-scope --includes --get-regexp '^(filter\..*\.(smudge|process)|hook\..*\.command|remote\..*\.(uploadpack|promisor)|extensions\.partialclone)$' 2>&1)" || rc=$?
+  out="$(git -C "${2:-$TOP}" config --show-scope --includes --get-regexp '^(filter\..*\.(smudge|process)|hook\..*\.command|remote\..*\.(uploadpack|promisor|partialclonefilter)|extensions\.partialclone)$' 2>&1)" || rc=$?
   [ "$rc" -le 1 ] || "$1" "session-launch $ROLE $ID: cannot read the clone's git config for filter programs ($(wt_errline "$out"))"   # 1: none
-  if LC_ALL=C grep -qaE '^[a-z]+[[:space:]](remote\..*\.promisor|extensions\.partialclone)( |$)' <<<"$out"; then prog='((filter|hook)\.|remote\..*\.uploadpack( |$))'; fi
+  if LC_ALL=C grep -qaE '^[a-z]+[[:space:]](remote\..*\.(promisor|partialclonefilter)|extensions\.partialclone)( |$)' <<<"$out"; then prog='((filter|hook)\.|remote\..*\.uploadpack( |$))'; fi
   k="$(LC_ALL=C grep -aE '^(local|worktree)[[:space:]]'"$prog" <<<"$out" | head -n 1 | LC_ALL=C cut -f2 | LC_ALL=C cut -d' ' -f1)"
   [ -n "$k" ] || return 0
   "$1" "session-launch $ROLE $ID: the clone's own config defines $(wt_errline "$k"), a program the checkout of a new worktree would run outside the sandbox — move it to your global git config (git config --global) or remove it"
@@ -317,20 +317,27 @@ wt_filters() {
 wt_add() {
   local err
   WT_AT=""   # the base of a branch THIS call makes (wt_drop_branch)
+  wt_guard "$1"
   [ -z "${BR_CONF:-}" ] || [ "${2:-}" = checked ] || wt_filters "$1"   # checked: wt_check asked already
   wt_forget
   if git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" >/dev/null 2>&1; then
     err="$(git -C "$TOP" worktree add -q --no-checkout "$WT" "worktree-$ID" 2>&1)" || "$1" "session-launch $ROLE $ID: cannot add the worktree $WT on worktree-$ID ($(wt_errline "$err"))"
-    wt_fill "$1"; return 0
+    wt_fill; return 0
   fi
   # checked: wt_check fetched the base moments ago. Asking the remote again here, after the claim, would record a failed
   # run for an outage — and exit 75 means nothing was recorded
   { [ "${2:-}" = checked ] && [ -n "$BASE" ]; } || wt_base "$1"
   WT_AT="$(git -C "$TOP" rev-parse "$BASE^{commit}" 2>/dev/null)"
   # --no-track: with origin/<integration> as upstream, a bare `git push` under push.default=upstream would target it
-  err="$(git -C "$TOP" worktree add -q --no-checkout ${BR_CONF:+--no-track} -b "worktree-$ID" "$WT" "$BASE" 2>&1)" && { wt_fill "$1"; return 0; }
+  err="$(git -C "$TOP" worktree add -q --no-checkout ${BR_CONF:+--no-track} -b "worktree-$ID" "$WT" "$BASE" 2>&1)" && { wt_fill; return 0; }
   wt_drop_branch
   "$1" "session-launch $ROLE $ID: cannot create the worktree $WT from $BASE ($(wt_errline "$err"))"
+}
+# wt_guard <fail-fn>: a stop between the registration and the last file must not leave a tree the next launch would enter as
+# an existing worktree. --prepare and the app arm have no trap of their own; wt_make sets its own first, and keeps it
+wt_guard() {
+  WT_FAIL="$1"; WT_MADE=""; WT_TRAP=""; [ -z "$(trap -p TERM)" ] || return 0
+  WT_TRAP=1; trap 'wt_unmake "session-launch $ROLE $ID: stopped while its worktree was made"' TERM INT HUP
 }
 # a worktree folder deleted by hand is still registered, and `worktree add` then refuses its path: drop that one entry (git
 # refuses a locked one, so another launch's half-made worktree is safe); the branch stays. Not when its index holds staged
@@ -343,16 +350,16 @@ wt_forget() {
     GIT_DIR="${a%/gitdir}" git diff-index --cached --quiet HEAD -- 2>/dev/null && git -C "$TOP" worktree remove "$WT" >/dev/null 2>&1
   done; return 0
 }
-# wt_fill <fail-fn>: write the files of the tree wt_add just registered with --no-checkout. An [includeIf "gitdir:…"]
+# wt_fill (after wt_guard): write the files of the tree wt_add just registered with --no-checkout. An [includeIf "gitdir:…"]
 # matches only the tree's own git dir, so the clone-side read misses a program under it: read again from inside the tree
 # before any file is written (HEF-67's order, checkwt_add_verify in ledger-recipes.sh; HEF-87 verify round 1, F1). A
 # refusal leaves neither the tree nor a branch this call made.
 wt_fill() {
-  local err; WT_MADE=1; WT_FAIL="$1"
+  local err; WT_MADE=1
   [ -z "${BR_CONF:-}" ] || wt_filters wt_unmake "$WT"
-  err="$(git -C "$WT" -c core.alternateRefsCommand=true reset -q --hard --no-recurse-submodules 2>&1)" \
+  err="$(git -C "$WT" -c core.alternateRefsCommand=true -c maintenance.auto=false reset -q --hard --no-recurse-submodules 2>&1)" \
     || wt_unmake "session-launch $ROLE $ID: cannot write the files of the new worktree $WT ($(wt_errline "$err"))"
-  WT_MADE=""
+  WT_MADE=""; [ -z "$WT_TRAP" ] || trap - TERM INT HUP
 }
 wt_unmake() { wt_drop_tree; wt_drop_branch; "$WT_FAIL" "$1"; }
 # only a tree this call is filling, or one with no index yet: a stop that arrives during `worktree add` is handled right
