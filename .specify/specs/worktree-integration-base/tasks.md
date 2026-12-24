@@ -150,3 +150,16 @@ from spec.md. Expect about 40 lines of shell. If it grows past 80, stop and say 
   `dev`, and in the new `git symbolic-ref`. Follow-up, with the merge check's.
 - Follow-ups: `lane-driver.sh` prints `busy` for a 75 without its reason, so an unreachable remote loops unexplained in
   single-lane mode; a remote branch literally named `refs/heads/dev` stands in for a missing `dev`.
+
+## Rework after verify round 3 (orchestrator note, 2026-12-24)
+
+- [ ] A006 [FR-001] [SC-010] Review F11: pin `worktree.baseRef` to its fresh value in the `--settings` the launcher passes
+  (`hooks/session-launch.sh`; it is at 496 of 500 code lines, so put it in the existing `SETTINGS` line). `launch-920.txt`
+  changes only if the owner's fixture rule allows it: pin on a configured board only, if that keeps it byte-identical.
+- [ ] A007 [FR-002] [SC-003] Review F12: the check that `origin/HEAD` is never written on an unconfigured board cannot fail. Point
+  it elsewhere first, compare after, and prove it with a registered mutant.
+- [ ] A008 [FR-007] [SC-009] The rule in `.claude/rules/llm-security.md` and `docs/install.md`; the doctor check, in the helper the
+  command already runs (read-only: `test -w` on the clone's config, only meaningful inside the sandbox, and it says so).
+- F1 and F2 are answered by A3: no code for them. Take back the comment on `GIT_FETCH_SAFE` that calls them a gap.
+- ONE self-review round, then push. `tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not run.
+

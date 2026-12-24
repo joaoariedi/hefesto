@@ -88,6 +88,7 @@ Design A2 (owner, 2026-12-24; Clarifications). It replaces the first design, in 
 | FR-003 | On a configured board, a remote that cannot be reached refuses the launch with exit 75, and an integration branch the remote does not have refuses it with exit 1. Both name the integration branch and what the worktree would otherwise have started from | P1 | US3 |
 | FR-004 | The check stands after the human gate and before the claim. A refusal leaves no claim, no run, no worktree, no branch, and `origin/HEAD` where it was | P1 | US3 |
 | FR-005 | An existing item worktree is entered as it is, with no fetch and no write. A `worktree-<id>` branch with no folder, holding a commit its base lacks, refuses the launch and names the branch: `claude -w` would reset it | P1 | US4 |
+| FR-007 | The clone's own git configuration (`.git/config`, `.git/hooks`) is the person's and trusted (Clarifications, A3). `.claude/rules/llm-security.md` states the rule and its reason beside the sandbox boundary, `docs/install.md` names it where it describes the sandbox, and `/hefesto:hef.doctor` reports when a sandboxed command could write `.git/config` | P1 | US3 |
 | FR-006 | `docs/hooks.md` says where a new worktree starts on both kinds of board, the refusals, and that in this clone `origin` alone then means `origin/<integration>` | P2 | US5 |
 
 `--dry-run` on a configured board prints today's line, fetches nothing and writes nothing (part of FR-001). `--prepare` and
@@ -104,6 +105,8 @@ app-folder items keep their own path (`wt_add`) unchanged: HEF-88.
 | SC-005 | An item blocked on `human:*` with an unreachable remote is refused by the human gate | new smoke part |
 | SC-006 | FR-005's two cases; a leftover branch with no commit of its own does not refuse | new smoke part |
 | SC-007 | FR-001 to FR-005 each have a registered mutant that is caught | `tests/smoke.sh --changed origin/dev` |
+| SC-009 | FR-007: the two texts are present; doctor's check says "protected" for a read-only `.git/config` and warns for a writable one, on a fixture | new checks, one with a mutant |
+| SC-010 | FR-001: the worker's `--settings` pin Claude Code's worktree base, so a user setting of `head` does not change where a new worktree starts | the settings JSON in the launch the fake `claude` saw |
 | SC-008 | `session-launch.sh` stays at 500 code lines or fewer; the logic lives in `hooks/launch-item.sh` | the commit hook's file limit |
 
 ## Clarifications
@@ -133,3 +136,15 @@ post-checkout hook planted in its config: `claude -w` starts from the commit `re
 fetched here (it does not fetch), and runs neither program; a plain `git worktree add` runs both. After
 `git remote set-head origin dev` the new worktree held `dev`'s files. A `worktree-<id>` branch that exists is reset to that
 base. D1 to D6, the plan and its review log describe the first design and are kept as history.
+
+### A3: the clone's git configuration is trusted (owner, 2026-12-24, answered on a form; kind 1, security)
+**Asked (verify round 3, F1 and F2):** the launcher's git runs outside the sandbox and starts programs the clone's config
+names (a login helper, a configured hook). Trust that file, distrust it, or decide per item?
+
+**Answered: trust it, and write that down.** Measured on Claude Code 2.1.357 in a throwaway clone: a sandboxed worker in a
+worktree could write its own files, and every attempt on the clone's `.git/config`, `.git/hooks`, `.git/config.worktree`, or
+to move the config away, failed with "Read-only file system". So what stands there came from the person, whose login
+helpers the launcher needs. `refs/remotes/origin/HEAD` was writable, and is therefore set on every launch (FR-001).
+The protections already in place stay (hooks path, ssh command, upload-pack, alternate refs, auto-gc) as a second layer; a
+finding that needs a changed clone config is out of scope for this item.
+
