@@ -92,7 +92,7 @@ dr_run() { # dr_run <seconds> <driver args…>: the driver bounded → DR_RC (12
   if ! dr_waitpid "$DR_PID" $(( $1 * 10 )); then kill -TERM "$DR_PID" 2>/dev/null; dr_waitpid "$DR_PID" 20 || kill -9 "$DR_PID" 2>/dev/null; DR_RC=124; dr_reap; fi
 }
 dr_waitf() { local i=0; while [ ! -e "$1" ] && [ "$i" -lt "$2" ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$1" ]; }   # <file> <tenths>
-dr_waitl() { # dr_waitl <tenths> <text>… → 0 once the driver’s stdout holds every text, 1 when it ended or the time ran out
+dr_waitl() { # dr_waitl <tenths> <text>… → 0 once the driver's stdout holds every text, 1 when it ended or the time ran out
   local i=0 n=$1 s t; shift
   while [ "$i" -lt "$n" ]; do
     s=0; for t in "$@"; do grep -qF -- "$t" "$dr_t/out" 2>/dev/null || s=1; done
@@ -413,14 +413,6 @@ dr_g5="$(dr_gap 'DR-[WX]a')"; [ "$dr_g5" -ge 5 ] || { bad "SC-003: no pass start
 { [ "$DR_RC" = 0 ] && grep -qx '⏸ DR-Wa · human:clarify' "$dr_t/out" && grep -qx '⏸ DR-Xa · human:clarify' "$dr_t/out" && [ "$(dr_n 'session-launch.sh implement DR-Wa')" = 2 ] \
   && [ "$(dr_n 'session-launch.sh verify DR-Xa')" = 1 ] && dr_j DR-Wa '[.runs[].role] == ["implement"]'; } \
   || { bad "SC-003/SC-017: the next pass with room launches the busy item (N+1 = 2 launches over one interval); the one a person blocked leaves the set and the driver stops with ⏸ (single-lane-driver/FR-006) — $(dr_why)"; x_fail=1; }
-# worktree-integration-base/FR-004 (HEF-87): a 75 can also be a remote nobody will fix unread — its reason is relayed, sanitised
-dr_why75() { grep -qF "lane-driver: implement DR-W$1 stderr | session-launch implement DR-W$1: busy: memory" "$dr_t/out.err"; }
-dr_why75 a || { bad "a 75 relays the launcher's reason on stderr (worktree-integration-base/FR-004) — $(dr_why)"; x_fail=1; }
-if mut_begin hooks/lane-driver.sh "driver: the relay of a 75's reason removed"; then
-  if dr_mut lane-driver.sh 's/^        \[ -z "\$err" \] || relay_err .*/        :/'; then
-    dr_busy e; sleep 1; dr_stop; { [ "$DR_BUSY" = 0 ] && ! dr_why75 e; } || dr_survived "the relay on 75 removed, yet the reason reached stderr"
-  fi; dr_hk
-  mut_end; fi
 if mut_begin hooks/lane-driver.sh "driver: 75 treated as a failure"; then
   if dr_mut lane-driver.sh 's/^    75) busy_add/    75x) busy_add/'; then
     dr_busy b; [ "$DR_BUSY" = 0 ] && dr_survived "75 treated as a failure, yet both items were kept busy"; dr_stop
@@ -549,4 +541,4 @@ dr_reap
 # dr_survived stays defined: a mut_helper is checked at the end of the run (suite-tiers D15)
 unset -f dr_g dr_vso dr_cfg dr_entry dr_wt dr_vent dr_put dr_j dr_clean dr_trace dr_hk dr_mut dr_bg dr_reap dr_waitpid dr_run dr_waitf dr_waitl dr_stop dr_n \
   dr_atl dr_poll dr_until dr_dead dr_lock_fresh dr_no_child dr_mtime dr_gap \
-  dr_why dr_blk dr_ago dr_sc002 dr_sc009 dr_sc010 dr_sc010s dr_sc014 dr_gate_open dr_gate_close dr_sc019 dr_cap dr_sc020 dr_taken dr_busy dr_static dr_chd dr_refused3 dr_noledger dr_race dr_forge dr_ino dr_trim dr_po_calls dr_why75
+  dr_why dr_blk dr_ago dr_sc002 dr_sc009 dr_sc010 dr_sc010s dr_sc014 dr_gate_open dr_gate_close dr_sc019 dr_cap dr_sc020 dr_taken dr_busy dr_static dr_chd dr_refused3 dr_noledger dr_race dr_forge dr_ino dr_trim dr_po_calls

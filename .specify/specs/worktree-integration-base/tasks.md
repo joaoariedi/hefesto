@@ -120,3 +120,22 @@ a prepared `worktree-<id>` branch to its own base, so preparing only the branch 
   "cannot be fetched"; the orchestrator's text keys on that wording, not on exit 75.
 - Follow-ups, older than this branch: `lane-lib.sh`'s `hef_fetch_origin` has the same `core.alternateRefsCommand` gap, and the
   merge check worktree (HEF-67) the same config-hook one; `credential.helper` and `core.askPass` run in the launcher's fetch.
+
+## Design A2 (owner, 2026-12-24): the only open tasks
+
+`hooks/`, `commands/`, `docs/`, `tests/` and the CHANGELOG are back at `origin/dev`; nothing of the first design is left. Build
+from spec.md. Expect about 40 lines of shell. If it grows past 80, stop and say why.
+- [ ] A001 [FR-001] [FR-002] [FR-003] [FR-004] One function in `hooks/launch-item.sh`: fetch the explicit refspec, tell a
+  missing branch (git's "couldn't find remote ref", `LC_ALL=C`) from an unreachable remote, then
+  `git symbolic-ref refs/remotes/origin/HEAD …`. Call it from `session-launch.sh` after the human gate and before the claim. On a
+  configured board it replaces the best-effort fetch before `-w`.
+- [ ] A002 [FR-005] The leftover-branch refusal, in the same function.
+- [ ] A003 [FR-001] Add `-c core.alternateRefsCommand=true -c maintenance.auto=false` to `GIT_FETCH_SAFE` (programs a fetch can start
+  from the clone's config), with a check.
+- [ ] A004 [SC-001] [SC-002] [SC-003] [SC-004] [SC-005] [SC-006] [SC-007] A new part `tests/smoke-worktree-base.sh`, wired in `tests/smoke.sh`; every mutant in a
+  registered block. Each check looks at what the fake `claude` saw, not at the launcher's words alone.
+- [ ] A005 [FR-006] `docs/hooks.md`, `commands/hef.orchestrate.md` where it speaks of the default branch, and the CHANGELOG under
+  `[Unreleased]`.
+- `credential.helper` and `core.askPass` stay as today: a person's login needs them, and the sandbox keeps a worker from
+  writing `.git/config`. Out of scope, named so that no review measures it here.
+- ONE self-review round, then push. `tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not run.

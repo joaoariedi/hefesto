@@ -79,58 +79,32 @@ not exist it must refuse, and create nothing.
 
 ## Functional Requirements
 
+Design A2 (owner, 2026-12-24; Clarifications). It replaces the first design, in which the launcher made the worktree itself.
+
 | ID | Requirement | Priority | Scenario |
 |----|-------------|----------|----------|
-| FR-001 | On a configured board (`ledger.sh branches --configured` exits 0), a headless `plan`/`implement` launch with no existing worktree creates the worktree itself through `wt_add` and starts the session inside it, with no `-w` | P1 | US1 |
-| FR-002 | On a configured board, `wt_add` fetches `origin` and cuts a new `worktree-<id>` branch from `origin/<integration>` as just fetched | P1 | US1 |
-| FR-003 | On an unconfigured board, the headless path keeps `-w <id>` from `$TOP`, `wt_add` keeps its `origin/$INTEG` → `HEAD` fallback, and the dry-run output is byte-identical | P1 | US2 |
-| FR-004 | On a configured board, a failed `git fetch origin` refuses the launch, naming the integration branch and the default branch | P1 | US3 |
-| FR-005 | On a configured board, an integration branch absent from the remote (`git ls-remote`, never a stale tracking ref) refuses the launch with both names | P1 | US3 |
-| FR-006 | A refusal under FR-004/FR-005 creates no worktree directory, no `worktree-<id>` branch and no `git worktree` entry. A headless or `--prepare` refusal comes before the claim and makes none; a `--prepare` whose `git worktree add` fails after it goes through `undo`. A headless run with no app folder creates the worktree only after its claim, so a launch refused by the gate, the memory floor or the claim leaves none (D6). A `git worktree add` that fails leaves no `worktree-<id>` branch it just made. Out of scope: the app arm (`app_enter`, before the gate and the claim) keeps its placement and becomes strict only through `wt_add`. A refused app launch may still leave a worktree, and offline it may report the remote before its human gate (a follow-up item) | P1 | US3 |
-| FR-007 | An existing item worktree is entered as it is: no fetch-and-reset, no rebase, no `-w`. An existing `worktree-<id>` branch is checked out without being moved | P1 | US4 |
-| FR-008 | `--dry-run` on a configured board prints the command line with no `-w`, preceded by `# cwd: <top>/.claude/worktrees/<id>`. It fetches nothing and creates nothing | P2 | US1 |
-| FR-009 | `docs/hooks.md` states where a new worktree starts, configured and unconfigured, the refusal, and the reuse rule | P2 | US5 |
-| FR-010 | Each of FR-001, FR-002, FR-004, FR-005, FR-006 and FR-007 has a named mutant in the new test part that turns it red (constitution 3) | P1 | US1–US4 |
+| FR-001 | On a configured board (`ledger.sh branches --configured` exits 0), a headless `plan` or `implement` launch of an item with no worktree and no app folder fetches the integration branch into `refs/remotes/origin/<integration>` (explicit refspec, `GIT_FETCH_SAFE`), points `refs/remotes/origin/HEAD` at it when it points elsewhere or nowhere, and then starts `claude -w <id>` from `$TOP` as today. The launcher runs no `git worktree add` and no checkout on this path | P1 | US1 |
+| FR-002 | On an unconfigured board nothing changes: the best-effort fetch, `-w <id>`, no write to `origin/HEAD`, a byte-identical dry run | P1 | US2 |
+| FR-003 | On a configured board, a remote that cannot be reached refuses the launch with exit 75, and an integration branch the remote does not have refuses it with exit 1. Both name the integration branch and what the worktree would otherwise have started from | P1 | US3 |
+| FR-004 | The check stands after the human gate and before the claim. A refusal leaves no claim, no run, no worktree, no branch, and `origin/HEAD` where it was | P1 | US3 |
+| FR-005 | An existing item worktree is entered as it is, with no fetch and no write. A `worktree-<id>` branch with no folder, holding a commit its base lacks, refuses the launch and names the branch: `claude -w` would reset it | P1 | US4 |
+| FR-006 | `docs/hooks.md` says where a new worktree starts on both kinds of board, the refusals, and that in this clone `origin` alone then means `origin/<integration>` | P2 | US5 |
+
+`--dry-run` on a configured board prints today's line, fetches nothing and writes nothing (part of FR-001). `--prepare` and
+app-folder items keep their own path (`wt_add`) unchanged: HEF-88.
 
 ## Success Criteria
 
 | ID | Criterion | Validation Method |
 |----|-----------|-------------------|
-| SC-001 | A fixture with `branches.integration: dev`, default branch `main` and `origin/dev` ≠ `origin/main` gets a worktree whose `HEAD` equals `origin/dev` after the launch (fake `claude`) | new smoke part, `git -C <wt> rev-parse HEAD` vs the remote's `dev` |
-| SC-002 | The same fixture with `dev` advanced on the remote after the last local fetch gets the advanced tip | same part, with a commit pushed to the bare remote before launching |
-| SC-003 | A fixture with no `branches` block: the fake `claude` sees `-w <id>`, and `launch-920.txt` still matches | existing `tests/smoke.sh` assertions (2249, 2340, 2361) + the fixture diff |
-| SC-004 | `origin/dev` missing → exit ≠ 0, the message contains `dev` and `main`, and no worktree dir, no `worktree-<id>` branch and no ledger claim exist afterwards | new smoke part |
-| SC-005 | An unreachable remote on a configured board → the same refusal shape and nothing created | new smoke part (remote URL pointing at a missing path) |
-| SC-006 | A pre-existing worktree on a commit ≠ `origin/dev` keeps its HEAD and branch across a launch | new smoke part |
-| SC-007 | Every mutant listed in the part (base → HEAD, configured path → `-w`, fetch `|| true` restored, missing-ref fallback restored, creation before the check, existing worktree reset) turns the part red | mutation loop in the part, as other parts do |
-| SC-008 | `session-launch.sh` stays ≤ 500 code lines | the commit hook's file-limit gate, plus a check in the part |
-| SC-009 | `docs/hooks.md` carries the new sentence | grep check in the part |
-| SC-010 | FR-008: a configured dry run prints `# cwd: <top>/.claude/worktrees/<id>` first and no `-w`. It creates no worktree or branch and leaves `refs/remotes/origin/dev` unmoved | new smoke part |
-| SC-011 | FR-006: a configured launch refused after the check (memory floor, exit 75) leaves no worktree and no branch. The next launch gets the newer `dev` tip | new smoke part |
-| SC-012 | FR-002/FR-006 on `--prepare`: base `origin/dev`. With `dev` missing, a refusal before the claim: no claim, no run | new smoke part |
-| SC-004b | A single-branch clone of `main` still gets `origin/dev` (explicit refspec fetch) | new smoke part |
-| SC-006b | A `worktree-<id>` branch with no directory is checked out unmoved, with `dev` present and with the remote unreachable | new smoke part |
-| SC-013 | FR-006: a `git worktree add` that fails after the claim releases the claim, records a failed run and leaves no branch | new smoke part (`.claude/worktrees` as a regular file) |
-| SC-015 | FR-004: `ls-remote` succeeds but the explicit-refspec fetch fails → "cannot be fetched", nothing created | new smoke part (a `dev.lock` in the clone's tracking refs) |
-| SC-016 | D3: with `origin/HEAD` unset the message says "the default branch" | new smoke part |
-| SC-014 | FR-006: on a configured board, an item blocked on `human:*` with an unreachable remote is refused by the human gate, not by the remote check | new smoke part |
-
-## Decisions (made from the code, no clarification needed)
-- **D1: the unconfigured path keeps `claude -w`.** The item says "with no `branches` block it keeps today's base, the
-  default branch". Keeping `-w` keeps that exactly and leaves every existing fixture (`launch-920.txt`, the
-  `-w HEF-1/-3/-8` assertions) intact. Unconfigured, `INTEG` is `main` and equals the default branch, so the
-  conflict this item fixes cannot occur there.
-- **D2: strictness is scoped to configured boards, in `wt_add`.** That gives the headless, `--prepare` and app paths
-  one rule, and removes the same silent `HEAD` fallback from the two paths that already use `wt_add`.
-- **D3: "both names" = the integration branch and the default branch** it would otherwise have fallen to. The default
-  branch is read from `refs/remotes/origin/HEAD` when set; when it is not, the message says "the default branch".
-- **D4: a dry run does no git work** (it claims nothing and fetches nothing today), so it cannot test the refusal. It only shows
-  the cwd and the missing `-w`.
-- **D5: the logic lives in `hooks/launch-item.sh`**: `session-launch.sh` is at 490 of 500 code lines.
-- **D6: check before the claim, create after it** (plan review round 1). `hooks/launch-item.sh:42-43` records the
-  launcher's rule (HEF-25 B1): a launch refused as busy must write nothing. So a headless run checks the remote before
-  its claim (after the human gate, plan review round 2) and creates the worktree right after the claim. The owner
-  confirmed this on 2026-12-23 (Clarifications).
+| SC-001 | Fixture: `branches.integration: dev`, remote default `main`, `dev` advanced on the remote after the clone's last fetch. When the fake `claude` starts it sees `-w <id>`, `origin/HEAD` names `origin/dev`, and `origin/dev` is the advanced commit | new smoke part |
+| SC-002 | The same holds in a single-branch clone of `main`, and in one with no `origin/HEAD` | new smoke part |
+| SC-003 | No `branches` block: `origin/HEAD` is not written and `launch-920.txt` still matches | existing checks, plus one |
+| SC-004 | Remote unreachable → 75; `dev` missing on the remote while a stale `origin/dev` exists here → 1. Each names both branches, and nothing FR-004 lists has changed | new smoke part |
+| SC-005 | An item blocked on `human:*` with an unreachable remote is refused by the human gate | new smoke part |
+| SC-006 | FR-005's two cases; a leftover branch with no commit of its own does not refuse | new smoke part |
+| SC-007 | FR-001 to FR-005 each have a registered mutant that is caught | `tests/smoke.sh --changed origin/dev` |
+| SC-008 | `session-launch.sh` stays at 500 code lines or fewer; the logic lives in `hooks/launch-item.sh` | the commit hook's file limit |
 
 ## Clarifications
 ### Session 2026-12-23 (owner, plan review round 1, finding 2)
@@ -149,3 +123,13 @@ not exist it must refuse, and create nothing.
   → A: No, it stays out of scope (FR-006); it is filed as its own board item after HEF-87.
 - Note: plan review and verify run on Opus until Fable's limit resets on 2026-12-28 (owner decision; a setting,
   reported here, not changed by this run).
+
+### A2: the simple design (owner, 2026-12-24, answered on a form; kind 1, architecture)
+**Asked (verify rounds 1 and 2: 3 blockers, then 5, all in the launcher's own checkout):** keep patching, park, or keep
+`claude -w` and point `origin/HEAD` at the integration branch?
+
+**Answered: the simple design.** Measured with Claude Code 2.1.357 in a throwaway clone with a smudge filter and a
+post-checkout hook planted in its config: `claude -w` starts from the commit `refs/remotes/origin/HEAD` names, as last
+fetched here (it does not fetch), and runs neither program; a plain `git worktree add` runs both. After
+`git remote set-head origin dev` the new worktree held `dev`'s files. A `worktree-<id>` branch that exists is reset to that
+base. D1 to D6, the plan and its review log describe the first design and are kept as history.

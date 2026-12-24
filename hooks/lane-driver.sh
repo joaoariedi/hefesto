@@ -197,7 +197,6 @@ child_exit() { # $1 "pid|kind|id|seq" of an exited child → its code handled (F
   case "$rc" in
     0)  busy_del "$id"; EARLY=1 ;;
     75) busy_add "$id" "$(date +%s)"; echo "busy $id — retry in ${INTERVAL}s"   # never EARLY: one launch per interval
-        [ -z "$err" ] || relay_err "$role" "$id" "$err"   # why: a remote that cannot be fetched stays so until a person reads it (HEF-87)
         [ "$NEXT_AT" -ge $(( $(date +%s) + INTERVAL )) ] || NEXT_AT=$(( $(date +%s) + INTERVAL )) ;;
     *)  busy_del "$id"; EARLY=1; [ -z "$err" ] || relay_err "$role" "$id" "$err"
         if [ -n "$dig" ] && [ "$(entry_digest "$id")" = "$dig" ]; then fail_add "$id" "$rc" "$err"; fi ;;

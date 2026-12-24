@@ -4764,7 +4764,7 @@ eb_o="$(ebx "$eb_ops" implement UI-1 --dry-run)"
 { [ "$(head -1 <<<"$eb_o")" = "# cwd: $eb_ui" ] && grep -qE '^env .* HEFESTO_WORKER=1 claude -p ' <<<"$eb_o" && grep -qF -- '-w UI-1' <<<"$eb_o" && grep -qF -- '--model sonnet' <<<"$eb_o" && ! grep -qF 'gh pr create --base' <<<"$eb_o"; } \
   || { bad "implement UI-1 --dry-run from ops must run in ui with the board's tier and no --base: $(head -c 400 <<<"$eb_o")"; eb_lfail=1; }
 eb_o="$(ebx "$eb_wt" implement OPS-2 --dry-run)"
-{ [ "$(head -1 <<<"$eb_o")" = "# cwd: $eb_ops/.claude/worktrees/OPS-2" ] && ! grep -qF -- '-w OPS-2' <<<"$eb_o" && grep -qF 'gh pr create --base dev' <<<"$eb_o" && grep -qF 'push to a protected branch (dev, main, master)' <<<"$eb_o"; } \
+{ [ "$(head -1 <<<"$eb_o")" = "# cwd: $eb_ops" ] && grep -qF 'gh pr create --base dev' <<<"$eb_o" && grep -qF 'push to a protected branch (dev, main, master)' <<<"$eb_o"; } \
   || { bad "implement OPS-2 --dry-run from the ops worktree must run in ops on dev: $(head -c 400 <<<"$eb_o")"; eb_lfail=1; }
 # the real path on a FAKE claude (records its cwd and HEFESTO_BOARD_TOP, makes the -w worktree like the CLI)
 cat > "$eb_bin/claude" <<CLEOF
@@ -4893,6 +4893,7 @@ if mut_begin hooks/status-board.sh "two-repo refusal removed"; then
 ebl "$eb_ops" init UI-9 --kind tasks-repo --ref t --repo ui >/dev/null 2>&1 || { bad "fixture: init UI-9 failed"; eb_mfail=1; }; printf '\n## UI-9 — nine\nrepo: ui\n' >> "$eb_k/tasks/TODO.md"
 if mut_begin hooks/session-launch.sh "cd TOP before new-worktree launch removed"; then
   ebm session-launch.sh 's/else cd "\$TOP" || die "session-launch: cannot enter \$TOP"; CMD+=(-w/else CMD+=(-w/'
+  eb_o="$(EB_SL="$eb_md/session-launch.sh" ebx "$eb_ops" implement OPS-2 --dry-run)"; grep -qF -- '-w OPS-2' <<<"$eb_o" || bad "cd mutant produced no launch line: $(head -c 200 <<<"$eb_o")"
   eb_o="$(EB_SL="$eb_md/session-launch.sh" ebx "$eb_ops" implement UI-9 --dry-run)"
   [ "$(head -1 <<<"$eb_o")" = "# cwd: $eb_ops" ] && grep -qF -- '-w UI-9' <<<"$eb_o" || bad "cd mutant must launch the ui item from ops (# cwd: $eb_ops) — the mutation survived or crashed: $(head -c 200 <<<"$eb_o")"
   mut_end; fi
@@ -7783,7 +7784,6 @@ else printf '  \033[33mWARN\033[0m SC-018: the three driver parts took %s s, ove
 . "$REPO/tests/smoke-next-priority-security.sh"  # part 24s: prioritize is the person's, --lane pinning, the pinned repo lists (HEF-40 next-priority)
 . "$REPO/tests/smoke-destructive-security.sh"      # part 25s: the destructive prefix is a person's, the floor is nobody's (HEF-75 destructive-floor)
 . "$REPO/tests/smoke-destructive-security-mut.sh"  # part 25m: the floor's mutants, then part 25s's fixture removed (HEF-75 destructive-floor)
-. "$REPO/tests/smoke-worktree-base.sh"             # part 26: a new item worktree starts from origin/<integration>, or the launch refuses (HEF-87 worktree-integration-base)
 # suite-tiers (HEF-85) FR-016, FR-017: one command per actor, written where each actor reads it, and the tiers
 # documented where a contributor looks. Each text is asserted by td_lacks; each assertion has a deletion mutant.
 head_ "One test command per actor, and the tiers documented (suite-tiers FR-016 FR-017)"

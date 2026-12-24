@@ -4,9 +4,9 @@
 # ledger. The evidence behind every line is in reports/17-multi-agent-session-orchestration.md §5b;
 # the plan and deploy roles are report 18 addendum A2 (feature stage-roles).
 #
-#   session-launch.sh plan      <id> [--dry-run]   planner: claude -p [-w <id>] …/hefesto:hef.spec → /hefesto:hef.plan →
+#   session-launch.sh plan      <id> [--dry-run]   planner: claude -p -w <id> … /hefesto:hef.spec → /hefesto:hef.plan →
 #                                                  /hefesto:hef.review → /hefesto:hef.tasks, writes under .specify/ only
-#   session-launch.sh implement <id> [--dry-run]   worker: claude -p [-w <id>] …/hefesto:hef.agent on the item, or
+#   session-launch.sh implement <id> [--dry-run]   worker: claude -p -w <id> … /hefesto:hef.agent on the item, or
 #                                                  /hefesto:hef.implement onward when a plan stage ran first
 #   session-launch.sh verify    <id> [--dry-run]   verifier: a SEPARATE process on the recorded
 #                                                  worktree, read-only, never sees the author's transcript
@@ -112,8 +112,7 @@ fi
 # that execute a program on an ordinary read (core.fsmonitor, core.hooksPath) or on a fetch (the ext:: and git://
 # transports, core.sshCommand — the list lane-lib.sh's HEF_GIT_NEUTRAL pins for ledger.sh; this file does not source
 # it), and its fetches pass --upload-pack (GIT_FETCH_SAFE); the worker gets the keys unset, its git hooks are the
-# project's business. Nothing here runs git inside an existing worktree (wt_branch
-# below); launch-item.sh's wt_fill does, only in the one this launcher has just made.
+# project's business. Nothing here runs git inside a worktree (wt_branch below).
 # Appended after any GIT_CONFIG_* the person set; the worker gets exactly theirs back (WORKER_ENV, below).
 GC0="${GIT_CONFIG_COUNT:-}"; case "$GC0" in ''|*[!0-9]*) GCN=0 ;; *) GCN="$GC0" ;; esac
 WORKER_ENV=()
@@ -121,10 +120,7 @@ for kv in core.fsmonitor=false core.hooksPath=/dev/null protocol.ext.allow=never
   export "GIT_CONFIG_KEY_$GCN=${kv%%=*}" "GIT_CONFIG_VALUE_$GCN=${kv#*=}"; WORKER_ENV+=(-u "GIT_CONFIG_KEY_$GCN" -u "GIT_CONFIG_VALUE_$GCN")
   GCN=$((GCN + 1))
 done; export "GIT_CONFIG_COUNT=$GCN"
-# a path remote's upload-pack runs here; the repo's own value never does. core.alternateRefsCommand is a program a fetch
-# runs in a clone with an alternates file (HEF-87 verify round 1): `true` lists no refs, which only costs a larger fetch.
-# maintenance.auto: the gc a fetch ends in runs the clone's gc.recentObjectsHook
-GIT_FETCH_SAFE=(-c core.alternateRefsCommand=true -c maintenance.auto=false fetch --upload-pack=git-upload-pack)
+GIT_FETCH_SAFE=(fetch --upload-pack=git-upload-pack)   # a path remote's upload-pack runs here; the repo's own value never does
 # GIT_RESTORE (HEF-25): the detached copy gets the person's GIT_CONFIG_* back and nothing else — never the worker
 # cache vars added below, which would move its RUNDIR into the worker sandbox's writable cache
 if [ -n "$GC0" ]; then WORKER_ENV+=("GIT_CONFIG_COUNT=$GC0"); else WORKER_ENV+=(-u GIT_CONFIG_COUNT); fi; GIT_RESTORE=("${WORKER_ENV[@]}")
@@ -264,7 +260,6 @@ esac
 CALLER_PWD="$PWD"; cd "$TOP" || die "session-launch: cannot enter $TOP"
 BM="$("$LEDGER" branches)" || exit 1
 INTEG="$(jq -r .integration <<<"$BM")"; PROT="$(jq -r '.protected | join(", ")' <<<"$BM")"
-BR_CONF="$(jq -r 'if .source == "default" then "" else "1" end' <<<"$BM")"   # HEF-87: a branches block is declared — a new worktree starts from origin/$INTEG (launch-item.sh)
 # The explicit PR base only when a branches block is declared: unconfigured, `gh pr create` keeps the
 # repository's default branch (a `master` trunk has no `main`) — code review B2.
 PR_BASE_RULE=""; "$LEDGER" branches --configured 2>/dev/null && PR_BASE_RULE="Open the PR against $INTEG (gh pr create --base $INTEG). "
@@ -282,9 +277,8 @@ if [ "$LANE_MODE" = 1 ] && [ -n "$WORKTREE" ]; then
 fi
 WT="$TOP/.claude/worktrees/$ID"
 # monorepo-spec-roots (#172): an app's item works in its app folder. No spec_roots: APPDIR is empty, and every line
-# below is as in 9.2.0 (tests/fixtures/launch-920.txt). RFC_PIN: every refusal removes that file, so it is never the
-# environment's (HEF-87 review); only the plan arm sets it.
-APPDIR=""; APP_CWD=""; WT_NEW=""; RFC_PIN=""; APP_NEW=""; case "$ROLE" in plan|implement|verify) app_dir ;; esac
+# below is as in 9.2.0 (tests/fixtures/launch-920.txt).
+APPDIR=""; APP_CWD=""; APP_NEW=""; case "$ROLE" in plan|implement|verify) app_dir ;; esac
 WHERE_RULE="run every command from this worktree's root — never cd into a subfolder"; APP_RULE=""
 if [ -n "$APPDIR" ]; then
   WHERE_RULE="run every command from the app folder $APPDIR/ of this worktree (its own .specify/) — never cd out of it"
@@ -507,7 +501,7 @@ EOF
     [[ "$PBK" != human:* ]] || die "session-launch plan $ID: blocked on $PBK — the person clears it first (it names the command); no session is launched over a human gate"
     PR_MODE="$(cfg '.orchestrate.plan_review // "agent"')"
     case "$PR_MODE" in agent|human) ;; *) die "session-launch plan $ID: orchestrate.plan_review must be \"human\" (a person approves every plan) or \"agent\" (the reviewer's verdict suffices) — got '$PR_MODE'" ;; esac
-    RFC_PIN="$(mktemp "${TMPDIR:-/tmp}/hef-pin.XXXXXX")" || die "session-launch plan $ID: mktemp failed"; RFCBLK="$(rfc_as_data)" || { rm -f "$RFC_PIN"; exit 1; }
+    RFC_PIN="$(mktemp)" || die "session-launch plan $ID: mktemp failed"; RFCBLK="$(rfc_as_data)" || { rm -f "$RFC_PIN"; exit 1; }
     # HEF-21 (plan-review-rounds FR-004): the round cap, validated before anything is launched. Not `// 5`: jq's
     # alternative operator treats false as absent, and `false` must be refused.
     . "$HERE/plan-review-lib.sh" || die "session-launch plan $ID: cannot source $HERE/plan-review-lib.sh"
@@ -622,7 +616,7 @@ if [ "$MODE" = prepare ]; then
   EBK="$(jq -r '.blocked_on.kind // empty' <<<"$E")"
   if [[ "$EBK" == human:* ]] && ! { [ "$ROLE" = deploy ] && [ "$EBK" = human:merge ]; }; then
     die "session-launch $ROLE $ID --prepare: blocked on $EBK — the person clears it first, in the orchestrator"
-  fi; wt_precheck   # launch-item.sh (HEF-87): the remote's integration branch, before the claim
+  fi
   # HEF-27 FR-010: the launcher marker per call, never exported (the claude worker would inherit it)
   HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$LANE" --role "$ROLE" --mode interactive >/dev/null || { rm -f "${RFC_PIN:-}"; exit 1; }
   # the RFC pin, recorded after the claim here too (HEF-25 verify: the prepare path had lost it)
@@ -636,7 +630,7 @@ if [ "$MODE" = prepare ]; then
     implement|plan)
       if [ -e "$WT" ] || [ -L "$WT" ]; then
         [ "$LANE_MODE" = 0 ] || { [ ! -L "$WT" ] && wt_branch "$WT" >/dev/null; } || undo "session-launch $ROLE $ID --prepare: $WT is not a worktree of this repository (a symlink, or its git pointer was changed) — remove it and run again"
-      else wt_add undo checked; fi   # launch-item.sh
+      else wt_add undo; fi   # launch-item.sh
       [ -z "$APPDIR" ] || app_check "$WT" undo
       if [ "$LANE_MODE" = 1 ]; then BR="$(wt_branch "$WT")" || undo "session-launch $ROLE $ID --prepare: the worktree's branch is not usable"
       else BR="$(git -C "$WT" branch --show-current 2>/dev/null)"; fi
@@ -676,14 +670,11 @@ CMD=(env "${WORKER_ENV[@]}" HEFESTO_WORKER=1 claude -p "$PROMPT" --name "$NAME" 
 CMD+=(--output-format stream-json --verbose --json-schema "$SCHEMA" --allowedTools "$ALLOWED" --permission-prompts none)
 case "$ROLE" in
   implement|plan)
-    # a retry reuses the worktree. A new one: on a board with a branches block the launcher makes it, after the claim
-    # (HEF-87); with none, `claude -w` makes it in its cwd — so the entry's repo, explicitly
+    # a retry reuses the worktree; a new one is made by `claude -w` in its cwd — so the entry's repo, explicitly
     if [ -n "$APPDIR" ]; then app_enter "$WT"   # #172: the launcher makes the worktree; claude starts in the app folder
     elif [ -e "$WT" ] || [ -L "$WT" ]; then [ "$LANE_MODE" = 0 ] || { [ ! -L "$WT" ] && wt_branch "$WT" >/dev/null; } || die "session-launch $ROLE $ID: $WT is not a worktree of this repository (a symlink, or its git pointer was changed) — remove it and re-run"
-      cd "$WT" || die "session-launch: cannot enter existing worktree $WT"
-    elif [ -n "$BR_CONF" ]; then wt_enter   # HEF-87: from origin/<integration>, never the default branch `claude -w` takes
-    else cd "$TOP" || die "session-launch: cannot enter $TOP"; CMD+=(-w "$ID")
-      # `claude -w` starts from the default branch as this checkout last saw it: fetch first, or an item
+      cd "$WT" || die "session-launch: cannot enter existing worktree $WT"; else cd "$TOP" || die "session-launch: cannot enter $TOP"; CMD+=(-w "$ID")
+      # a new worktree starts from the remote's branch as this checkout last saw it: fetch first, or an item
       # planned after a merge starts from before it (lanes-v3 trial 2026-10-22). Offline: as before.
       [ "$DRY" = 1 ] || git -C "$TOP" "${GIT_FETCH_SAFE[@]}" -q origin 2>/dev/null || true; fi
     if [ "$ROLE" = plan ]; then CMD+=(--permission-mode default); else CMD+=(--permission-mode acceptEdits); fi ;;
@@ -698,9 +689,9 @@ esac
 # --dry-run prints a copy-pasteable line: bare tokens as-is, anything else single-quoted (printf %q
 # would escape commas and parentheses, which is correct for bash but unreadable and unassertable).
 q() { if [[ "$1" =~ ^[A-Za-z0-9_./:=,@+-]+$ ]]; then printf '%s ' "$1"; else printf "'%s' " "${1//\'/\'\\\'\'}"; fi; }
-# A first line `# cwd: <dir>` (a shell comment: the output stays copy-pasteable) on an external board, for an app's
-# item, and for a worktree the launcher makes (HEF-87); any other in-repo output is byte-identical to before.
-if [ "$DRY" = 1 ]; then { [ "$EXT" = 1 ] || [ -n "${APP_CWD:-}" ]; } && echo "# cwd: ${APP_CWD:-$PWD}"; for a in "${CMD[@]}"; do q "$a"; done; echo; exit 0; fi
+# External only, a first line `# cwd: <dir>` (a shell comment: the output stays copy-pasteable); in-repo output
+# is byte-identical to before.
+if [ "$DRY" = 1 ]; then { [ "$EXT" = 1 ] || [ -n "$APPDIR" ]; } && echo "# cwd: ${APP_CWD:-$PWD}"; for a in "${CMD[@]}"; do q "$a"; done; echo; exit 0; fi
 
 # --- run and transcribe (FR-011) -------------------------------------------------------------------
 # A person's gate is never worked around by a launch (code review 2026-10-13): refuse a human:* block before
@@ -709,7 +700,6 @@ EBK="$(jq -r '.blocked_on.kind // empty' <<<"$E")"
 if [[ "$EBK" == human:* ]] && ! { [ "$ROLE" = deploy ] && [ "$EBK" = human:merge ]; }; then
   die "session-launch $ROLE $ID: blocked on $EBK — the person clears it first (it names the command); no session is launched over a human gate"
 fi
-[ -z "$WT_NEW" ] || wt_check   # HEF-87: the remote's integration branch, after the gate and before the claim; creates nothing
 # The run's files live where no sandboxed session can write (~/.cache, not the temp folder): the launcher reads
 # the outcome back from them, and a lane must not be able to swap it (lanes-in-lane review 2026-10-23). The
 # event stream (stream-json) is what run-follow.sh narrates in the stage lane while the run goes on.
@@ -730,7 +720,6 @@ MEMMSG="$(hl_memory_gate "$MIN_FREE" "$MEMINFO" "$PSI")" || { rm -f "${RFC_PIN:-
 # is the per-repository stage limit (max_builders, one planner): both are "try again later" (single-lane-driver US3, FR-006).
 CLERR="$(HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$NAME" --role "$ROLE" --pid "$$" 2>&1 >/dev/null)" && { [ -z "$CLERR" ] || echo "$CLERR" >&2; rfc_pin_record; } || { rm -f "${RFC_PIN:-}"; echo "$CLERR" >&2; case "$CLERR" in *": busy: "*|*": the repository is busy with "*) exit 75 ;; esac; exit 1; }
 [ -z "$APP_NEW" ] || "$LEDGER" record "$ID" --spec-root "$APP_NEW" >/dev/null || exit 1   # #172: after the gate and the claim
-[ -z "$WT_NEW" ] || wt_make   # HEF-87: only once claimed — a launch refused as busy leaves no worktree (HEF-25 B1)
 case "$ROLE:$PHASE" in
   implement:queued|implement:tasks) "$LEDGER" advance "$ID" implement >/dev/null || exit 1 ;;
   plan:queued)                      "$LEDGER" advance "$ID" intake >/dev/null || exit 1 ;;
