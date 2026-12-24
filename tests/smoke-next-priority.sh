@@ -403,4 +403,8 @@ grep -qF 'prioritize <id> [--first] --reviewed-by-human --by' "$np_or" || { bad 
 grep -qF 'prioritize <id> --first --reviewed-by-human --by' "$np_sh" || { bad "hef.ship.md pins an item already on the board with --first (next-priority/FR-016)"; x_fail=1; }
 [ "$x_fail" -eq 0 ] && ok "hef.orchestrate.md: register --board, steering only, --lane in the stage pass and the ring rule, --all in the brief, prioritize on the person's form; hef.ship.md: prioritize --first (next-priority/FR-016)"
 
+# item-heading-owner (HEF-90): the single-item lookup, on this part's boards, runners and mutant helper
+# shellcheck source=tests/smoke-item-lookup.sh
+. "$REPO/tests/smoke-item-lookup.sh"
+
 rm -rf -- "${np_t:?}" "${np_wd:?}" "${np_kd:?}"

@@ -43,6 +43,20 @@ it is what caught the hand-bumped era:
   behaviour checks only; `--mutants` runs the mutation checks, `--all` both (what a release runs), and `--changed` a
   branch's own check. CI runs the tiers as parallel jobs. Nothing changes for an installed plugin.
 
+### Fixed
+
+- **An item on a tasks board answers with its own heading (HEF-90; `hooks/status-board.sh`, `hooks/board-mark.sh`,
+  `docs/hooks.md`).** `--item` and the other single-item reads, `--mark` and `--locate` took the first heading that
+  mentioned the id, so AB-1 could get the text, hash, kind and priority of an "AB-2 — follow-up of AB-1" above it. An
+  id now owns the heading in which it is the first id, the rule `--list` already used; an id that is only mentioned is
+  "no such item", and `register` creates no entry for it.
+  - **What may now be refused:** an id that owns two headings, such as one kept in TODO and also recorded in DONE, or
+    a `### AB-1 notes` under `## AB-1`. The message names each `file:line`; reword or remove all but one.
+  - An entry registered earlier from another item's text is refused at launch and at publish as "item text changed
+    since claim": read the item, then re-hash it with `ledger.sh record <id> --body-file <raw text>`. Its recorded
+    kind may be the other item's too: correct it with `ledger.sh record <id> --item-kind <kind>`.
+  - `--mark` refuses a marker that itself matches `id_pattern`.
+
 ## [11.1.0] - 2026-12-23
 
 **The board's priority now decides what runs next, a builder hears the person's answers, the orchestrator settles a mechanical plan-review cap, and two security fixes close the destructive-command prefix to non-person sessions and treat CI logs as untrusted data.**
