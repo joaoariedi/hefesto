@@ -431,7 +431,11 @@ For the short path — install, one lane or four, a new or a running project —
    absent, never over yours; the orchestrator then never asks your name); `deploy.recipes.<env>` and `deploy.trains.<name>`, the
    deploy and release-train scopes a request is built from (8c); `plan_review_rounds` (default 5, an integer
    from 1 to 20) the plan-review rounds the planner works through on its own before it asks you — a product or
-   design question still stops it on the round it appears; `verify_rounds` (default 3, an integer from 0 to 10)
+   design question still stops it on the round it appears;
+   `build_review_rounds` (default 1, an integer from 0 to 5) the self-review rounds one build run makes before its
+   pull request, a rework and a merge forward included — it fixes what a round reproduced and opens the pull request
+   even with a blocker still open, named in its summary; `0` leaves the code review to the verify stage;
+   `verify_rounds` (default 3, an integer from 0 to 10)
    the rework rounds a verify FAIL gets on its own — the item goes back to the builder with a hashed brief of the
    failed gates' findings (`ledger.sh rework`), and past the cap one `verdict` block whose findings
    `ledger.sh questions <id>` shows, with **Another round** (`--past-cap --by <name>`, a signature) · **Re-verify** ·

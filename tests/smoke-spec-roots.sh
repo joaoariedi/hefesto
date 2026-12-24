@@ -58,6 +58,9 @@ sr_launch_lines() { # hooks-dir → the normalised plan + implement dry runs of 
   local fg_rule fg_sch=',"infra_cause":{"enum":["push-refused","host-denied","credential-helper-missing",null]},"infra_host":{"type":["string","null"],"maxLength":253}'
   fg_rule="$(. "$hd/forge-lib.sh" && printf '%s' "$FORGE_INFRA_RULE")"
   [ -z "$fg_rule" ] || out="${out//"$fg_rule"/}"; out="${out//"$fg_sch"/}"
+  # HEF-89 (build-review-limit FR-003) added the self-review limit to the routed prompt: taken out by exact string too
+  local br_new='On the light and full routes, run /hefesto:hef.review (code mode) before /hefesto:hef.pr; on the fix route a round is optional. SELF-REVIEW LIMIT: at most 1 round(s) in this whole run; one run of /hefesto:hef.review in code mode is one round, whatever its verdict. Fix the blockers a round reproduced (status REPRODUCED; in a report without statuses, one whose cited evidence you re-ran and saw fail), and check each fix with its own test. Past the limit, do not review again, not even the fixes. Suggestions and unreproduced blockers go into the summary, never into the change. A reproduced blocker still open does not stop the pull request: open or update it; the verify stage decides. Start the summary with this line: Self-review: <rounds run> of 1 round(s); open reproduced blockers: <none, or file:line and the failure of each>. '
+  out="${out//"$br_new"/}"
   # 9.3.0 spells every command the way Claude Code resolves a plugin component (/hefesto:hef.<name>); the fixture is
   # 9.2.0's, so the spelling is mapped back: everything else must still be byte-identical
   local ns_full="/hefesto:hef." ns_bare="/hef."; out="${out//"$ns_full"/$ns_bare}"   # no backslash: bash 3.2 keeps it in the replacement

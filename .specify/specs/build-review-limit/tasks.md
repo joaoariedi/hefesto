@@ -11,33 +11,33 @@ Each test cites its requirement as `build-review-limit/FR-NNN`. Each mutant goes
 with one declared target (`docs/contributing.md`). The mutants per rule are in the plan's mutant table.
 
 ## Phase 1: Setup
-- [ ] T001 [FR-012] Create part 18c with its fixture, on the model of `tests/smoke-rework.sh`: a bare origin, a fake `gh` and `claude`, and the entries `BR-ROUTED`, `BR-PLANNED` (a `tasks.md` in its worktree), `BR-REWORK` (an open row made by `ledger.sh rework`), `BR-FORWARD` (an open row made by `ledger.sh forward`) and one verify entry; helpers `br_cfg`, `br_want`, `br_prompts`, `br_mut`; cleanup at the end `tests/smoke-build-review.sh`
-- [ ] T002 [FR-012] Source part 18c right after part 18b (`:7763`) `tests/smoke.sh`
+- [x] T001 [FR-012] Create part 18c with its fixture, on the model of `tests/smoke-rework.sh`: a bare origin, a fake `gh` and `claude`, and the entries `BR-ROUTED`, `BR-PLANNED` (a `tasks.md` in its worktree), `BR-REWORK` (an open row made by `ledger.sh rework`), `BR-FORWARD` (an open row made by `ledger.sh forward`) and one verify entry; helpers `br_cfg`, `br_want`, `br_prompts`, `br_mut`; cleanup at the end `tests/smoke-build-review.sh`
+- [x] T002 [FR-012] Source part 18c right after part 18b (`:7763`) `tests/smoke.sh`
 
 ## Phase 2: Foundational
-- [ ] T003 [US3] [FR-001] [FR-002] Test first, `br_case_refuse`: `-1`, `6`, `1.5`, `"1"`, `false`, `[]` refused on a run, `--dry-run` and `--prepare`, naming the value, the range and the default, with the entry's checksum and the fake `claude` calls unchanged, also for a rework entry with no worktree; 0 and 5 accepted. Then `build_review_rounds_check` (Sketch 1) `hooks/session-launch-rework.sh`
-- [ ] T004 [US1] [US2] [FR-004] [FR-005] [FR-008] [FR-009] `build_review_rule` with its four kinds and its 0 branch, no apostrophe in the text (Sketch 2) `hooks/session-launch-rework.sh`
-- [ ] T005 [US3] [FR-002] Call `build_review_rounds_check` as the first line of the implement arm (Sketch 3); mutants of FR-001 and FR-002, with `[0-5]` → `[0-4]` as well as `[0-9]`, and the check moved after `forward_prompt` `hooks/session-launch.sh`
+- [x] T003 [US3] [FR-001] [FR-002] Test first, `br_case_refuse`: `-1`, `6`, `1.5`, `"1"`, `false`, `[]` refused on a run, `--dry-run` and `--prepare`, naming the value, the range and the default, with the entry's checksum and the fake `claude` calls unchanged, also for a rework entry with no worktree; 0 and 5 accepted. Then `build_review_rounds_check` (Sketch 1) `hooks/session-launch-rework.sh`
+- [x] T004 [US1] [US2] [FR-004] [FR-005] [FR-008] [FR-009] `build_review_rule` with its four kinds and its 0 branch, no apostrophe in the text (Sketch 2) `hooks/session-launch-rework.sh`
+- [x] T005 [US3] [FR-002] Call `build_review_rounds_check` as the first line of the implement arm (Sketch 3); mutants of FR-001 and FR-002, with `[0-5]` → `[0-4]` as well as `[0-9]`, and the check moved after `forward_prompt` `hooks/session-launch.sh`
 
 ## Phase 3: User Stories (by priority)
 ### P1 — Must Have
-- [ ] T006 [US1] [FR-003] Test first: the planned and routed parts of `br_case_limit` (absent, `null`, 3) and `br_case_text`. Then `${BR_STEP}` and `${BR_PLANNED}` in the planned prompt, `${BR_ROUTED}` in the routed one (Sketch 3); mutants: text dropped, another kind's text, review step dropped `hooks/session-launch.sh`
-- [ ] T007 [US1] [FR-003] Remove the routed sentences from `sr_launch_lines`'s output by exact string, as the HEF-21 block does; `tests/fixtures/launch-920.txt` stays unchanged `tests/smoke-spec-roots.sh`
-- [ ] T008 [US4] [FR-006] Test first: the rework parts of `br_case_limit` and `br_case_text`; the dispute, waiver and push sentences still present. Then steps (1) and (2) of `rework_rule` and `${BR_REWORK}` (Sketch 4); mutants: each step back to naming every gate, the cut-short sentence dropped, text dropped, another kind's text `hooks/session-launch-rework.sh`
-- [ ] T009 [US4] [FR-007] Test first: the forward parts of the same cases; steps (1) to (6) still present. Then `${BR_FORWARD}` in `forward_rule` (Sketch 5); mutants: text dropped, another kind's text, the mechanical-classes condition dropped `hooks/session-launch-forward.sh`
-- [ ] T010 [US1] [US5] [FR-004] [FR-008] [FR-009] The shared sentences in `br_case_text`: fix and own test, another round only after a reproduced blocker (at 3, absent at 1), none past the limit, suggestions to the summary, open blocker, summary line; one mutant each on `hooks/session-launch-rework.sh` `tests/smoke-build-review.sh`
-- [ ] T011 [US2] [FR-005] `br_case_zero`: with 0, no `/hefesto:hef.review` and no `SELF-REVIEW LIMIT` in any of the four prompts, and the left-to-verify sentence in each; mutants: the 0 branch dropped, `BR_STEP` kept at 0 `tests/smoke-build-review.sh`
-- [ ] T012 [US2] [FR-010] `br_case_verify`: verify's dry run is byte-identical with the setting absent, 0 and 5, and passes with 6; `commands/hef.review.md` does not name the setting; mutants: the verify arm calls the check, `hef.review.md` names the setting `tests/smoke-build-review.sh`
-- [ ] T013 [US5] [FR-009] Test first: the `hef.pr.md` part of `br_case_docs`. Then the exception in step 1, its last two sentences on their own lines (Sketch 6); three mutants `commands/hef.pr.md`
+- [x] T006 [US1] [FR-003] Test first: the planned and routed parts of `br_case_limit` (absent, `null`, 3) and `br_case_text`. Then `${BR_STEP}` and `${BR_PLANNED}` in the planned prompt, `${BR_ROUTED}` in the routed one (Sketch 3); mutants: text dropped, another kind's text, review step dropped `hooks/session-launch.sh`
+- [x] T007 [US1] [FR-003] Remove the routed sentences from `sr_launch_lines`'s output by exact string, as the HEF-21 block does; `tests/fixtures/launch-920.txt` stays unchanged `tests/smoke-spec-roots.sh`
+- [x] T008 [US4] [FR-006] Test first: the rework parts of `br_case_limit` and `br_case_text`; the dispute, waiver and push sentences still present. Then steps (1) and (2) of `rework_rule` and `${BR_REWORK}` (Sketch 4); mutants: each step back to naming every gate, the cut-short sentence dropped, text dropped, another kind's text `hooks/session-launch-rework.sh`
+- [x] T009 [US4] [FR-007] Test first: the forward parts of the same cases; steps (1) to (6) still present. Then `${BR_FORWARD}` in `forward_rule` (Sketch 5); mutants: text dropped, another kind's text, the mechanical-classes condition dropped `hooks/session-launch-forward.sh`
+- [x] T010 [US1] [US5] [FR-004] [FR-008] [FR-009] The shared sentences in `br_case_text`: fix and own test, another round only after a reproduced blocker (at 3, absent at 1), none past the limit, suggestions to the summary, open blocker, summary line; one mutant each on `hooks/session-launch-rework.sh` `tests/smoke-build-review.sh`
+- [x] T011 [US2] [FR-005] `br_case_zero`: with 0, no `/hefesto:hef.review` and no `SELF-REVIEW LIMIT` in any of the four prompts, and the left-to-verify sentence in each; mutants: the 0 branch dropped, `BR_STEP` kept at 0 `tests/smoke-build-review.sh`
+- [x] T012 [US2] [FR-010] `br_case_verify`: verify's dry run is byte-identical with the setting absent, 0 and 5, and passes with 6; `commands/hef.review.md` does not name the setting; mutants: the verify arm calls the check, `hef.review.md` names the setting `tests/smoke-build-review.sh`
+- [x] T013 [US5] [FR-009] Test first: the `hef.pr.md` part of `br_case_docs`. Then the exception in step 1, its last two sentences on their own lines (Sketch 6); three mutants `commands/hef.pr.md`
 
 ### P2 — Should Have
-- [ ] T014 [P] [US1] [FR-011] `build_review_rounds` after `plan_review_rounds` in the `orchestrate` keys: range, default, what 0 does, rework and merge forward included `docs/install.md` owns: docs/install.md
-- [ ] T015 [P] [US1] [FR-011] The `session-launch-rework.sh` row names the check and the rule; the `session-launch-forward.sh` row names the ceiling `docs/hooks.md` owns: docs/hooks.md
-- [ ] T016 [P] [US1] [FR-011] `[Unreleased]`, Changed: one self-review round by default, the setting, what 0 does, the `/hefesto:hef.pr` exception `CHANGELOG.md` owns: CHANGELOG.md
-- [ ] T017 [US1] [FR-011] The docs part of `br_case_docs`, with one mutant per file. The CHANGELOG check reads everything above `[11.1.0]`, so it still passes after the release `tests/smoke-build-review.sh`
+- [x] T014 [P] [US1] [FR-011] `build_review_rounds` after `plan_review_rounds` in the `orchestrate` keys: range, default, what 0 does, rework and merge forward included `docs/install.md` owns: docs/install.md
+- [x] T015 [P] [US1] [FR-011] The `session-launch-rework.sh` row names the check and the rule; the `session-launch-forward.sh` row names the ceiling `docs/hooks.md` owns: docs/hooks.md
+- [x] T016 [P] [US1] [FR-011] `[Unreleased]`, Changed: one self-review round by default, the setting, what 0 does, the `/hefesto:hef.pr` exception `CHANGELOG.md` owns: CHANGELOG.md
+- [x] T017 [US1] [FR-011] The docs part of `br_case_docs`, with one mutant per file. The CHANGELOG check reads everything above `[11.1.0]`, so it still passes after the release `tests/smoke-build-review.sh`
 
 ## Phase 4: Polish
-- [ ] T018 [FR-012] Run `bash tests/smoke.sh --changed` and show that each mutant in the plan's table is caught; confirm `hooks/session-launch.sh` stays at or under 500 code lines; run `graphify update .` if `graphify-out/` exists `tests/smoke-build-review.sh`
+- [~] T018 [FR-012] Run `bash tests/smoke.sh --changed` and show that each mutant in the plan's table is caught; confirm `hooks/session-launch.sh` stays at or under 500 code lines; run `graphify update .` if `graphify-out/` exists `tests/smoke-build-review.sh`
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement

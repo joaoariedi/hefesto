@@ -7761,6 +7761,7 @@ grep -qF '/sandbox' "$REPO/docs/install.md" || { bad "install.md no longer tells
 . "$REPO/tests/smoke-forward-routing.sh"   # part 17b: the routing mutations, then part 17's fixture removed (HEF-31 merge-forward FR-017)
 . "$REPO/tests/smoke-rework.sh"            # part 18: a verify FAIL goes back to the build stage, up to verify_rounds (HEF-57 verify-fix-loop)
 . "$REPO/tests/smoke-rework-ruling.sh"     # part 18b: a disputed finding, the person's ruling, and the verify it reaches (HEF-57 verify-fix-loop)
+. "$REPO/tests/smoke-build-review.sh"      # part 18c: a build run reviews its own work at most build_review_rounds times (HEF-89 build-review-limit)
 . "$REPO/tests/smoke-code-review.sh"       # part 19: the exhaustive review round's check, route and shape (HEF-58 exhaustive-review)
 . "$REPO/tests/smoke-code-review-security.sh"  # part 19s: review-repro.sh and the lane-guard heredoc exception (HEF-58 exhaustive-review)
 sm_drv_t0=$SECONDS   # SC-018 (amendment A1): the three driver parts are timed and the time is printed
