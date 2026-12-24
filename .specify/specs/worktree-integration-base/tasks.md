@@ -125,17 +125,28 @@ a prepared `worktree-<id>` branch to its own base, so preparing only the branch 
 
 `hooks/`, `commands/`, `docs/`, `tests/` and the CHANGELOG are back at `origin/dev`; nothing of the first design is left. Build
 from spec.md. Expect about 40 lines of shell. If it grows past 80, stop and say why.
-- [ ] A001 [FR-001] [FR-002] [FR-003] [FR-004] One function in `hooks/launch-item.sh`: fetch the explicit refspec, tell a
+- [x] A001 [FR-001] [FR-002] [FR-003] [FR-004] One function in `hooks/launch-item.sh`: fetch the explicit refspec, tell a
   missing branch (git's "couldn't find remote ref", `LC_ALL=C`) from an unreachable remote, then
   `git symbolic-ref refs/remotes/origin/HEAD …`. Call it from `session-launch.sh` after the human gate and before the claim. On a
   configured board it replaces the best-effort fetch before `-w`.
-- [ ] A002 [FR-005] The leftover-branch refusal, in the same function.
-- [ ] A003 [FR-001] Add `-c core.alternateRefsCommand=true -c maintenance.auto=false` to `GIT_FETCH_SAFE` (programs a fetch can start
+- [x] A002 [FR-005] The leftover-branch refusal, in the same function.
+- [x] A003 [FR-001] Add `-c core.alternateRefsCommand=true -c maintenance.auto=false` to `GIT_FETCH_SAFE` (programs a fetch can start
   from the clone's config), with a check.
-- [ ] A004 [SC-001] [SC-002] [SC-003] [SC-004] [SC-005] [SC-006] [SC-007] A new part `tests/smoke-worktree-base.sh`, wired in `tests/smoke.sh`; every mutant in a
+- [x] A004 [SC-001] [SC-002] [SC-003] [SC-004] [SC-005] [SC-006] [SC-007] A new part `tests/smoke-worktree-base.sh`, wired in `tests/smoke.sh`; every mutant in a
   registered block. Each check looks at what the fake `claude` saw, not at the launcher's words alone.
-- [ ] A005 [FR-006] `docs/hooks.md`, `commands/hef.orchestrate.md` where it speaks of the default branch, and the CHANGELOG under
+- [x] A005 [FR-006] `docs/hooks.md`, `commands/hef.orchestrate.md` where it speaks of the default branch, and the CHANGELOG under
   `[Unreleased]`.
 - `credential.helper` and `core.askPass` stay as today: a person's login needs them, and the sandbox keeps a worker from
   writing `.git/config`. Out of scope, named so that no review measures it here.
 - ONE self-review round, then push. `tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not run.
+
+### What the build did (2026-12-24)
+- `wt_point_base` and `wt_base_refuse` in `hooks/launch-item.sh`, called once, after the memory gate and before the claim.
+  Verify round 2: F1, F2, F6 and F7 were in the launcher's own checkout, which is gone; F3 is out of scope (above).
+- Beyond the letter of A001: a repository with no `origin` exits 1, not 75; the fetch passes
+  `--no-recurse-submodules`; git's own error text is not relayed.
+- The self-review round (one fresh reviewer, by reading and with git alone; it could not run the launcher): no new
+  blocker. It reproduced one older gap: config-defined hooks (`hook.<name>.command`) run in the launcher's fetches, as on
+  `dev`, and in the new `git symbolic-ref`. Follow-up, with the merge check's.
+- Follow-ups: `lane-driver.sh` prints `busy` for a 75 without its reason, so an unreachable remote loops unexplained in
+  single-lane mode; a remote branch literally named `refs/heads/dev` stands in for a missing `dev`.

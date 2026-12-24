@@ -120,7 +120,9 @@ for kv in core.fsmonitor=false core.hooksPath=/dev/null protocol.ext.allow=never
   export "GIT_CONFIG_KEY_$GCN=${kv%%=*}" "GIT_CONFIG_VALUE_$GCN=${kv#*=}"; WORKER_ENV+=(-u "GIT_CONFIG_KEY_$GCN" -u "GIT_CONFIG_VALUE_$GCN")
   GCN=$((GCN + 1))
 done; export "GIT_CONFIG_COUNT=$GCN"
-GIT_FETCH_SAFE=(fetch --upload-pack=git-upload-pack)   # a path remote's upload-pack runs here; the repo's own value never does
+# HEF-87: nor do core.alternateRefsCommand and, in the fetch's auto-gc, gc.recentObjectsHook. Not stopped: config-defined hooks
+# (hook.<name>.command, git 2.98), which core.hooksPath does not cover and no single key turns off
+GIT_FETCH_SAFE=(-c core.alternateRefsCommand=true -c maintenance.auto=false fetch --upload-pack=git-upload-pack)   # a path remote's upload-pack runs here; the repo's own value never does
 # GIT_RESTORE (HEF-25): the detached copy gets the person's GIT_CONFIG_* back and nothing else — never the worker
 # cache vars added below, which would move its RUNDIR into the worker sandbox's writable cache
 if [ -n "$GC0" ]; then WORKER_ENV+=("GIT_CONFIG_COUNT=$GC0"); else WORKER_ENV+=(-u GIT_CONFIG_COUNT); fi; GIT_RESTORE=("${WORKER_ENV[@]}")
@@ -676,7 +678,8 @@ case "$ROLE" in
       cd "$WT" || die "session-launch: cannot enter existing worktree $WT"; else cd "$TOP" || die "session-launch: cannot enter $TOP"; CMD+=(-w "$ID")
       # a new worktree starts from the remote's branch as this checkout last saw it: fetch first, or an item
       # planned after a merge starts from before it (lanes-v3 trial 2026-10-22). Offline: as before.
-      [ "$DRY" = 1 ] || git -C "$TOP" "${GIT_FETCH_SAFE[@]}" -q origin 2>/dev/null || true; fi
+      # With a branches block (PR_BASE_RULE), wt_point_base fetches the integration branch before the claim (HEF-87).
+      [ "$DRY" = 1 ] || [ -n "$PR_BASE_RULE" ] || git -C "$TOP" "${GIT_FETCH_SAFE[@]}" -q origin 2>/dev/null || true; fi
     if [ "$ROLE" = plan ]; then CMD+=(--permission-mode default); else CMD+=(--permission-mode acceptEdits); fi ;;
   verify)
     [ "$LANE_MODE" = 0 ] || { [ ! -L "$WORKTREE" ] && wt_branch "$WORKTREE" >/dev/null; } || die "session-launch verify $ID: $WORKTREE is not a worktree of this repository (a symlink, or its git pointer was changed)"
@@ -715,6 +718,7 @@ if [ "$RUN_COPY" = 0 ]; then read -r -a PRE <<<"$(hl_detacher "$ID" "$ROLE" "$LA
   [ "${#PRE[@]}" -eq 0 ] || { rm -f "${RFC_PIN:-}"; hl_run_detached "$RUNDIR/$ID.$ROLE.$(date -u +%Y%m%dT%H%M%SZ).$$.launcher" "$LAUNCH_CWD" "$HERE/session-launch.sh" "$ROLE" "$ID" "${GIT_RESTORE[@]}" -- "${PRE[@]}"; exit $?; }; fi; unset HEFESTO_RUN_DETACHED
 # D6/D7: measured in the copy that claims, at the moment that matters — the detach marker grants no way around it
 MEMMSG="$(hl_memory_gate "$MIN_FREE" "$MEMINFO" "$PSI")" || { rm -f "${RFC_PIN:-}"; echo "session-launch $ROLE $ID: $MEMMSG — retry on the next pass" >&2; exit 75; }
+wt_point_base   # HEF-87: after the human gate and in the copy that claims (one fetch per launch), before the claim (a refusal leaves none)
 # HEF-27 FR-010: claim/run carry the launcher marker per call, never exported — the claude worker launched below
 # would inherit an exported one, and its own session could then claim. A `busy:` refusal (the run cap) is exit 75, and so
 # is the per-repository stage limit (max_builders, one planner): both are "try again later" (single-lane-driver US3, FR-006).

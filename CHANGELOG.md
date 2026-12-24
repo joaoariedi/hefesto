@@ -43,6 +43,18 @@ it is what caught the hand-bumped era:
   behaviour checks only; `--mutants` runs the mutation checks, `--all` both (what a release runs), and `--changed` a
   branch's own check. CI runs the tiers as parallel jobs. Nothing changes for an installed plugin.
 
+### Fixed
+
+- **A new item worktree starts from the integration branch, not the default branch (HEF-87).** On a board with a
+  `branches` block, a headless `plan` or `implement` launch now fetches `origin/<branches.integration>` and points this
+  clone's `origin/HEAD` at it before `claude -w` makes the worktree; it used to start every item from the last release
+  on `main`. With no `branches` block nothing changes, and `--prepare` and app items keep their own path.
+
+  **Behaviour change, on a board with a `branches` block:** a new item cannot start offline (exit 75, nothing claimed),
+  nor when the remote lacks the integration branch, nor over a leftover `worktree-<id>` branch that has work of its own
+  (exit 1). `origin` alone in that clone means `origin/<integration>` afterwards. A remote that needs a
+  `core.sshCommand` must be reached through `~/.ssh/config` or `GIT_SSH_COMMAND`: the launcher never runs that key.
+
 ## [11.1.0] - 2026-12-23
 
 **The board's priority now decides what runs next, a builder hears the person's answers, the orchestrator settles a mechanical plan-review cap, and two security fixes close the destructive-command prefix to non-person sessions and treat CI logs as untrusted data.**
