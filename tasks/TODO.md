@@ -1330,28 +1330,25 @@ merges forward had to move HEF-40's, HEF-75's and HEF-84's changes in by hand.
 - A missing integration branch refuses the launch with both names in the message, and creates nothing.
 - Each rule has a mutant that is caught.
 
-## HEF-88 — an app-folder launch checks the integration branch first, and creates its worktree after the claim
+## HEF-88 — an app-folder launch refuses instead of starting from an old or a wrong base
 
-Owner decision 2026-12-23 (kind: bug; next after HEF-87). HEF-87 gives a plain headless launch the right order: ask the
-remote for the integration branch before the claim, create the worktree after it. An item with an app folder takes
-another path, left out of HEF-87's scope (its FR-006): `app_enter` in `hooks/launch-item.sh` creates the worktree through
-`wt_add` before the claim. In 11.1.0 that path has two gaps:
-- `wt_add` ignores a failed fetch, and when `origin/<integration>` does not resolve it uses the checkout's own `HEAD`
-  without saying so. The worktree can start from an old or a wrong base.
-- A launch refused afterwards (the memory floor, a busy claim) leaves a worktree behind, and the retry reuses it with
-  its old base. A launch refused as busy must write nothing (HEF-25).
+Owner decision 2026-12-23 (kind: bug; next after HEF-87), rewritten 2026-12-24 for HEF-87's simple design. HEF-87 makes a
+plain headless launch fetch the integration branch and refuse when it cannot. An item with an app folder takes another
+path, because its session starts inside that folder and `claude -w` starts at the worktree's root: `app_enter` in
+`hooks/launch-item.sh` makes the worktree through `wt_add`. `--prepare` (interactive lanes) uses `wt_add` too. It ignores a
+failed fetch, and when `origin/<integration>` does not resolve it takes the checkout's own `HEAD` without saying so.
 
 **Change:**
-- The app-folder launch uses the check and the creation step HEF-87 adds, in the same order, with the same refusals and
-  exit codes. One implementation, not a second copy.
-- The app folder is checked inside the new worktree after its creation. When the folder is missing there, the launch is
-  refused, the claim is released, and the worktree and branch made for it are removed.
-- An existing worktree is used as it is.
+- On a board with a `branches` block, both callers of `wt_add` first run HEF-87's fetch and refusals
+  (`wt_point_base`): one implementation, the same sentences and exit codes, before the claim.
+- `wt_add` then cuts from `origin/<integration>` only. The fall back to `HEAD` stays for a board with no `branches` block.
+- Nothing else in `wt_add` changes. Its checkout already runs in the launcher today; what the clone's config can start
+  there is a separate question (the follow-ups HEF-87 names) and is not measured here.
 
 **Done when:**
-- An app-folder item on a board with `branches.integration: dev` starts from the current `origin/dev`.
-- With the remote unreachable or the branch missing, the launch is refused naming the branch, and creates nothing.
-- A launch refused by the memory floor or a busy claim leaves no worktree and no branch.
+- An app-folder item and a `--prepare` on a board with `branches.integration: dev` start from the current `origin/dev`.
+- With the remote unreachable or the branch missing, both refuse as a plain launch does, and create nothing.
+- An existing worktree is used as it is.
 - Each rule has a mutant that is caught.
 
 ## HEF-89 — a build run reviews its own work once, and leaves the rest to verify
