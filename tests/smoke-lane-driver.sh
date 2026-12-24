@@ -509,17 +509,23 @@ if mut_begin hooks/lane-driver.sh "static: a person-only subcommand added to the
 # a child runs leaves the trace file in place (same inode: no tail > tmp && mv) and over 1000 lines; the trim follows
 # once no child is left (≤1000 lines at exit). Prefilled with 1200 lines, so every pass has something to trim.
 x_fail=0
-dr_ino() { stat -c %i "$dr_tf" 2>/dev/null || stat -f %i "$dr_tf"; }
-dr_trim() { # dr_trim <suffix> → DR_I0/DR_I1 the trace's inode at the launch and after the next pass with the child alive, DR_TL its lines then
-  local cp; dr_clean; dr_wt "DR-G$1"; dr_entry "DR-G$1" tasks; echo 12 > "$dr_t/sleep.impl"; dr_blk human:clarify > "$dr_t/q.impl"
+# The passes are counted from the moment the child runs: counted from the driver's start, a launch slower than --interval
+# had two passes behind it already, so no pass was watched — the mutant survived on a slow macOS runner (2026-12-24) and
+# the behaviour check held without looking. Two more reaps, not one: a pass trims before it reaps, so the first reap can
+# belong to a trim taken before the look. A hard link holds the first inode, or a second rewrite could be given it again.
+dr_ino() { stat -c %i "$1" 2>/dev/null || stat -f %i "$1"; }
+dr_trim() { # dr_trim <suffix> → DR_I0/DR_I1 the trace's inode once the child (DR_CP) runs and after a whole pass with it alive, DR_TL its lines then
+  local n; dr_clean; rm -f "$dr_t/trace.keep"; dr_wt "DR-G$1"; dr_entry "DR-G$1" tasks; echo 120 > "$dr_t/sleep.impl"; dr_blk human:clarify > "$dr_t/q.impl"
   ( umask 077; seq 1 1200 | sed 's/^/2026-01-01T00:00:00Z prefill /' > "$dr_tf" ); DR_I0=x; DR_I1=y; DR_TL=0; DR_ALIVE=0
   dr_bg "$dr_t/out" run --interval 5
   dr_waitf "$dr_t/claude.impl.pid" 600 || { bad "B3: the implement run never started (single-lane-driver/FR-011) — $(dr_why)"; x_fail=1; return; }
-  cp="$(cat "$dr_t/claude.impl.pid")"; DR_I0="$(dr_ino)"
-  dr_until 100 dr_atl 'ledger\.sh reap' 2; DR_I1="$(dr_ino)"; DR_TL="$(wc -l < "$dr_tf" | tr -d ' ')"
-  kill -0 "$cp" 2>/dev/null && DR_ALIVE=1
+  DR_CP="$(cat "$dr_t/claude.impl.pid")"; ln "$dr_tf" "$dr_t/trace.keep"; DR_I0="$(dr_ino "$dr_t/trace.keep")"; n="$(dr_n 'ledger\.sh reap')"
+  dr_until 600 dr_atl 'ledger\.sh reap' "$((n + 2))" || { bad "B3: no whole pass with the implement child alive (single-lane-driver/FR-011) — $(dr_why)"; x_fail=1; return; }
+  DR_I1="$(dr_ino "$dr_tf")"; DR_TL="$(wc -l < "$dr_tf" | tr -d ' ')"
+  kill -0 "$DR_CP" 2>/dev/null && DR_ALIVE=1
 }
-dr_trim a; dr_waitpid "$DR_PID" 300 || { dr_stop; DR_RC=124; }
+dr_trim a; pkill -P "${DR_CP:-0}" sleep   # looked at: the child may end now, whatever is left of its sleep
+dr_waitpid "$DR_PID" 300 || { dr_stop; DR_RC=124; }
 { [ "$DR_ALIVE" = 1 ] && [ "$DR_I0" = "$DR_I1" ] && [ "$DR_TL" -gt 1000 ] && [ "$DR_RC" = 0 ] && [ "$(wc -l < "$dr_tf" | tr -d ' ')" -le 1000 ] \
   && [ "$(stat -c %a "$dr_tf" 2>/dev/null || stat -f %Lp "$dr_tf")" = 600 ]; } \
   || { bad "B3: a pass while the implement child lives does not rewrite the trace (same inode, over 1000 lines); it is trimmed to 1000 once no child is left, chmod 600 (single-lane-driver/FR-011) — child alive $DR_ALIVE, inode $DR_I0 → $DR_I1, $DR_TL lines then, $(wc -l < "$dr_tf") at exit; $(dr_why)"; x_fail=1; }
