@@ -9,8 +9,9 @@
   single-item read and the board read call. The kind lookup gets the same treatment.
 - The kind, options and commands of a decision exist only as prose in `commands/hef.orchestrate.md`. They become one
   JSON constant, and a test holds its labels to that table.
-- A session record cannot say whether a session is alive. `claude agents --json` can; its shape was not measured here
-  (research.md), so the parser treats anything unexpected as unknown.
+- A session record cannot say whether a session is alive. `claude agents --json` can: the orchestrator measured it
+  (research.md, last section). It is an array of the live sessions, matched to a lane by `name`. The parser treats
+  anything else as unknown.
 
 ## Affected Files
 | File | Change Type | Description |
@@ -61,7 +62,7 @@ added; a removal or a changed meaning raises it.
 |---|---|
 | `status-board.sh --json` | `source, ledger: bool, columns: [{key, label}], subjects: [{id, label, rank, sub: [{id, label, rank}]}], items, unplaced: [id], problems: [{id, field, why}]` |
 | — an item | `id, title, column, position, category: {glyph, label}, priority, kind, repo, app, rfc, subject: {id, sub}, size, blocked_kind, pr: {number, url}, waits_on: {name}, trusted` |
-| `ledger.sh decisions --json [--commands]` | `decisions: [row], delegated: <n>`; a row as FR-011, plus with `--commands` `question_path` and `options[].command` |
+| `ledger.sh decisions --json [--commands]` | `decisions: [row], delegated: <n>`; a row as FR-011, plus with `--commands` `question_path` and `options[].command`, always a list of command lines (step 5) |
 | `ledger.sh runs <id> --json` | `id, runs: [FR-016]` |
 | `ledger.sh lanes --json` | `sessions: {read: bool, why}, lanes: [FR-018], unattributed: [{entry, stage, since, stale, lease}]` |
 | `ledger.sh branches --json [--repo n]` | `repos: [{name, integration, final, fetched_at, environments: [{name, ref, head, version, ahead}]}]` |
@@ -70,7 +71,8 @@ added; a removal or a changed meaning raises it.
 | `run-follow.sh <id> --json` | `replay: bool`, `event` = `started`, `skill`, `write`, `edit`, `run`, `agent`, `says`, `done`, with `text`; `done` adds `usd, outcome` |
 
 **For a browser:** all but `decisions --commands` and the `events` path of `runs`, which the UI's server uses and does
-not forward. Titles, evidence, summaries and stream text come from item text or a model: a reader renders them as text.
+not forward. Only `decisions` without `--commands` is filtered: a run's summary and `run-follow` text may hold commands
+and state paths, and `docs/hooks.md` says so. Titles, evidence, summaries and stream text come from item text or a model: a reader renders them as text.
 
 ## Implementation Approach
 
@@ -85,11 +87,15 @@ not forward. Titles, evidence, summaries and stream text come from item text or 
    `--item-repo` and `--item-app` for every fixture item.
    **An id found more than once** is merged after all four columns are split, in the jq step that builds `items`. The
    single-item reads take their two answers from different copies, and the board read does the same, so each value equals
-   its own: `column` and `position` come from the first of doing, todo, backlog, done (`steer_position`); the text, and
-   so priority, kind and every body line, from the first of todo, doing, backlog, done (`item_body`). Inside one column
-   the first heading wins. A `problems` row, field `column`, names the other places. One difference is deliberate: a
-   single-item read also accepts another item's heading that mentions the id, while the board read takes only the heading
-   whose first id it is.
+   its own. An item exists when a heading's first id is its id; its `title`, `column` and `position` come from that
+   heading, in the first of doing, todo, backlog, done (`steer_position`). A `problems` row, field `column`, names the
+   other places.
+   **The text**, and so priority, category, kind and every body line, comes from the first heading that *mentions* the id
+   anywhere, in todo, doing, backlog, done order, with the boundary `item_body` and `item_kind` use
+   (`(^|[^A-Z0-9-])<id>([^A-Z0-9-]|$)`). Inside one column the first heading wins. When that heading's first id is
+   another item's, a `problems` row, field `text`, names that item and its column. So the UI shows the priority `next`
+   uses, flaw included; the flaw itself is the single-item reads' and is reported to the owner as its own item, not
+   changed here. A plain substring test runs before the regex, so 300 ids against 300 headings stay cheap.
 4. **Ledger join.** The board read calls `ledger.sh list` and `ledger.sh decisions --json` once each and joins by id. A
    refusal of either refuses the board read. With no ledger folder both answer empty. When the board context has no
    ledger at all (`ledger_dir` null: a board outside a repository), neither is called, the ledger fields are null, and the
@@ -111,6 +117,25 @@ not forward. Titles, evidence, summaries and stream text come from item text or 
      for which `au_classify_approve` does. With no matching grant each is a row, for the ledger then refuses the
      delegated form and the person is asked. The grant is compared once per call. The cap test hands the classifier a
      fixed answer in a temp file outside the ledger folder.
+   - **`options[].command` is always a list of strings**, one command line each, run in order, stopping at the first
+     failure; `[]` when the option runs nothing (**Later**, **I merged it**, a merge with no draft). So intake's **It is
+     safe** is two strings: the `record … --body-from-board`, then the `unblock`. No string joins commands with `&&`.
+     - **Path:** each starts with the absolute path of the running `ledger.sh` (`$HERE/ledger.sh`), never
+       `${CLAUDE_PLUGIN_ROOT}`, which a terminal does not set.
+     - **Filled in**, because the ledger knows them: the entry id, action id, lane, PR number, first 12 of the action's
+       sha256, scope title and decision kind. The path and the title are shell-quoted (`@sh`) when they hold anything but
+       `[A-Za-z0-9_./+@-]`: a title is written by a model, and it must stay one argument.
+     - **Left as placeholders**, for the caller to fill: `<name>` (the decider), `<verdict>` (the live verdict of a
+       conflict) and `<file>` (a file holding the person's words, or the new scope of an action). `<file>` serves
+       **Answer**, **Request changes** and **Ask again** alike; the option's description says what goes in it. Placeholders
+       are printed without quotes, so a shell reads them as a redirection from a missing file and fails; the caller
+       replaces each with a shell-quoted value.
+     - An irreversible action other than a merge omits `--irreversible-confirmed`; the description says it is added only
+       after the person confirms each step.
+     - **SC-011's check** brings both sides to one form before comparing: `${CLAUDE_PLUGIN_ROOT}/hooks/` and the absolute
+       folder are removed, quotes around a placeholder dropped, `<f>` and `<scratchpad>/scope.json` read as `<file>`,
+       `<it>` as `<verdict>`, and the constant's templates (`{id}`, `{aid}`, …) as the table's (`<id>`, `<aid>`, …).
+       Where the table elides with `…`, the parts around it must appear in that order.
    - Clarify and plan-review take the highest tag of their questions, an untagged one counting as 4, and with no question
      found the classifier's own line. A pending action takes the classifier's; a stopped one is 4.
 6. **Evidence**, by source: the question text (clarify, plan-review, conflict, verdict cap, intake reason); the spec's
@@ -140,11 +165,11 @@ not forward. Titles, evidence, summaries and stream text come from item text or 
    so their kept streams are not matched by guess.
 9. **Lanes.** A lane holds the entry whose owner carries its name. A background run belongs to a lane only when one lane
    of that role runs, or the map has one; otherwise it is unattributed. The session list is asked once, bounded to five
-   seconds. **If the measurement shows that the list cannot tell a lane's session by name, `running` stays null for every
-   lane, `sessions.why` says so, and FR-018 is amended and reported to the owner**; nothing else is inferred from.
-   The measurement is the first step of the lanes work, not of the build, and nothing else waits for it. A headless
-   builder may be refused the command: it then ships the same fallback, with no invented fixture, and its summary asks
-   the orchestrator to record the output from its own session; the parser and its fixture follow in the rework round.
+   seconds, without `--all`, which would add completed sessions. **Measured** (research.md): an array of rows with
+   `pid`, `cwd`, `kind`, `startedAt`, `sessionId`, `name`, `status`, and `waitingFor` on some. `running` is true when a
+   row's `name` is the lane's, false when the list was read and none is. A refused or timed-out command (it may fail in a
+   sandbox), output that is not an array, or a row without a string `name` makes `running` null for every lane, with the
+   reason in `sessions.why`. The fixture is built from the recorded fields, with neutral names.
 10. **Branches.** Per repository (`au_repos`) and environment, `ref` is `origin/<env>` when it resolves, else the local
     branch, since the remote is where a promotion lands. `head` is `git rev-parse <ref>^{commit}`; `version` is
     `git describe --tags --abbrev=0 --match 'v[0-9]*' <ref>`; `ahead` is `git rev-list --count <final ref>..<ref>`, 0 for
@@ -223,8 +248,9 @@ BJ_PLACE='def holds($m): . as $i | ($m // {}) != {} and ($m | to_entries | all(.
 
 ```bash
 DC_BLOCKS='{"human:plan-approval": {"kind": 1, "options": [
-    {"label": "Approve", "description": "The plan is built as written", "command": "ledger.sh unblock {id} --reviewed-by-human --by \"<name>\" --decision-kind 1"},
-    {"label": "Request changes", …}, {"label": "Later", "description": "Nothing changes", "command": null}]}, …}'
+    {"label": "Approve", "description": "The plan is built as written", "command": ["ledger.sh unblock {id} --reviewed-by-human --by <name> --decision-kind 1"]},
+    {"label": "Request changes", "description": "Your notes go in the file", "command": ["ledger.sh revise {id} --reviewed-by-human --by <name> --notes-file <file> --decision-kind 1"]},
+    {"label": "Later", "description": "Nothing changes", "command": []}]}, …}'   # "ledger.sh" → $HERE/ledger.sh, {…} filled, by DC_ASSEMBLE
 decisions_cmd() { # [--json] [--commands]
   [ "$cmds" = 0 ] || dc_commands_allowed            # am_not_worker, and am_lane_role is "" or orchestrator, else die
   rows=$( { dc_block_rows && dc_action_rows; } ) || exit 1          # one JSON object per line; a bad file dies naming it
@@ -247,7 +273,7 @@ dc_browser_safe() { # stdin the full object → the browser's; dies when anythin
   local o roots; roots=$(printf '%s\n' "$DIR" "$(store_dir)" "$(hef_cache)" "${XDG_CACHE_HOME:-$HOME/.cache}/hefesto" | jq -Rsc 'split("\n") | map(select(. != "")) | unique') || return 1
   o=$(jq -c --argjson roots "$roots" "$DC_SAFE"' del(.decisions[].question_path, .decisions[].options[].command)
     | walk(if type != "string" then . else split("\n") | map(if cmdline then "[a command — it is shown in the orchestrator session]"
-        elif statepath then [splits("(?=[\\s\"`()])")] | map(if statepath then "<pipeline state>" else . end) | join("") else . end)
+        elif statepath then gsub("(?<t>[^\\s\"`()]+)"; .t | if statepath then "<pipeline state>" else . end) else . end)   # no zero-width split: jq 1.6
       | map(if statepath then "<pipeline state>" else . end) | join("\n") end)') || return 1   # a root holding a space: the whole line goes
   jq -e --argjson roots "$roots" "$DC_SAFE"' [.. | strings | select(cmdline or statepath)] == []' <<<"$o" >/dev/null \
     || die "ledger decisions: a signature form or a state path was left in the output — nothing printed"
@@ -285,7 +311,7 @@ watch_cmd() { # --json
   local fp="" now st next
   st=$(wt_digest) || exit 1; wt_emit '{event: "ready"}' || exit 0
   while sleep "$WT_TICK"; do
-    now=$(cksum "$DIR"/*.json "$DIR"/actions/*.json "${WT_COLS[@]}" 2>/dev/null)
+    now=$(cksum "$DIR"/*.json "$DIR"/actions/*.json ${WT_COLS[@]+"${WT_COLS[@]}"} 2>/dev/null)   # bash 3.2: an empty array is unset under -u
     if [ "$now" != "$fp" ] && next=$(wt_digest); then        # a file gone mid-read: keep fp, try again
       wt_diff "$st" "$next" | wt_lines || exit 0; st="$next"; fp="$now"
     fi
@@ -324,7 +350,7 @@ runs_cmd() { # <id> --json
   kept=$(cd "$RD" 2>/dev/null && ls -1 | grep -E "^$1\.[A-Za-z0-9.]+\.events\.jsonl$" | jq -Rsc 'split("\n") | map(select(. != ""))') || kept='[]'
   jq --argjson cur "$cur" --argjson kept "$kept" --arg rd "$RD" '.id as $i
     | def ev: "\($i).\(.tag).events.jsonl" as $f | if .tag != null and ($kept | index([$f])) then "\($rd)/\($f)" else null end;
-    ((.runs // []) | map({state: "ended"} + .)) + (if .owner.pid == null then [] else [{state: "running", role: .owner.role, started: .owner.started,
+    ((.runs // []) | map({state: "ended"} + .)) + (if .owner.pid == null then [] else [{state: "running", role: .owner.role, session_name: .owner.session_name, started: .owner.started,
         tag: (if $cur.started == .owner.started then ($cur.file | ltrimstr("\($i).") | rtrimstr(".events.jsonl")) else null end)}] end)
     | map({role, session_name, state, exit, usd, started, at, summary, note, tag, events: ev})' <<<"$e"
 }
@@ -339,8 +365,14 @@ No sketch — trivial: `lanes --json` and `branches --json` (steps 9 and 10 name
 
 - Fixtures follow `tests/smoke-next-priority.sh`: an in-repo and an external board, entries written as files, a mutated
   copy of the hooks per mutant. The launcher runs use the existing fake `claude`. The one that answers `agents --json`
-  replays output **recorded from the real command** when the lanes work starts, names replaced; it is never written by
-  hand. Until it exists, the lanes checks cover the unreadable list only.
+  prints rows with exactly the fields and value types measured in research.md, names replaced.
+- **A heading that mentions another item's id** (`## HEF-2 — follow-up of HEF-1 [P1]` in todo, HEF-1's own heading in
+  doing): HEF-1's priority, category, kind and body lines equal the single-item reads, its title, column and position are
+  its own, and `problems` names HEF-2. The mutant takes the text from the item's own heading.
+- **Command contract:** each option's `command` is a list; **It is safe** has two entries; a scope title with a quote, a
+  space and `$(…)` stays one argument when the line is parsed. Mutants: the title unquoted; the two commands joined.
+- One watch check runs on a board with no column files. The filter's checks include a state path between quotes,
+  backticks and parentheses, so a jq whose `gsub` differs fails the suite.
 - **At least one mutant per rule:** the category read after the id; a publish marker taken as category; priority from a
   comment; a problem dropped; parent tried before sub; a default subject; the parent's rank lost; delegated rows shown;
   a merge action as a second row; an infrastructure stall as a row; the filter limited to `evidence`; the final search
@@ -378,13 +410,15 @@ No sketch — trivial: `lanes --json` and `branches --json` (steps 9 and 10 name
 | Risk | Impact | Mitigation |
 |------|--------|------------|
 | Moving `steer_priority` into jq changes an answer | `next` reorders work | The existing behaviour checks stay as they are; only their mutants are re-pointed |
-| `claude agents --json` has another shape | Lanes show as unknown | The lanes work measures it first; the parser never turns an unknown shape into "not running" |
+| `claude agents --json` has another shape in a later Claude Code | Lanes show as unknown | Measured on 2.1.357 (research.md); the parser never turns an unknown shape into "not running" |
 | The option table drifts from `hef.orchestrate.md` | The UI offers an option that does not exist | SC-011's check |
 | The filter hides useful question text | A card lacks a line | The note says where to read it; the orchestrator's read is unfiltered |
-| `session-launch.sh` (about 495 code lines), `hefesto-setup.sh` (493) and `status-board.sh` (470) are near the 500 limit; `ledger.sh` is past it | The commit hook blocks a file that goes over | `record_run` lives in `launch-item.sh`, so the launcher's calls stay one line each. In setup, the three subcommands join an existing list line and the `--json` rule an existing `allow+=` line: no new line. The board's logic is in `board-json.sh`; `kinds_map` moves there if `status-board.sh` needs the room |
+| `session-launch.sh` (about 495 code lines), `hefesto-setup.sh` (493) and `status-board.sh` (470) are near the 500 limit; `ledger.sh` is past it | The commit hook blocks a file that goes over | `record_run` lives in `launch-item.sh`, so the launcher's calls stay one line each. In `ledger.sh`, each new arm is one dispatch line into the two new parts. In setup, the three subcommands join an existing list line and the `--json` rule an existing `allow+=` line: no new line. The board's logic is in `board-json.sh`; `kinds_map` moves there if `status-board.sh` needs the room |
 | jq 1.6 on some hosts | A missing function | Only `walk`, `capture`, `gsub`, `--rawfile`, `--slurpfile`, all in 1.6 |
 
 ## Quick Start
 1. Move the priority and kind rules to jq with their mutants, and run `bash tests/smoke.sh --changed`.
 2. Write `hooks/board-json.sh` against the fixture board.
-3. Before the lanes work, measure `claude agents --json` and record its fields in research.md.
+3. For the lanes work, use the measured shape of `claude agents --json` in research.md; do not measure it again.
+
+## Reviewed 2026-12-24 — approved at the plan-review cap by the orchestrator (round 3)
