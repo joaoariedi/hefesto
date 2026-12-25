@@ -364,6 +364,12 @@ wb2_unmade() { # SC-005 app-folder-launch-base/FR-004: .claude/worktrees is a fi
 wb2_noapp() { # app-folder-launch-base/FR-004: the remote's dev has no backend/.specify
   wb_app "$WB_DEV"; wb_push dev hi; wb_sl implement HEF-1; wb_undone "no app folder on dev" 'has no .specify/'
 }
+wb2_vanished() { # app-folder-launch-base/FR-004: git says the worktree was made and there is none: no session in the top instead
+  wb_app "$WB_DEV"
+  # FakeGitNoWorktree: `worktree add` exits 0 and makes nothing; everything else is the real git
+  printf '#!/bin/bash\ncase " $* " in *" worktree add "*) exit 0 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$wb_bin/git"; chmod +x "$wb_bin/git"
+  wb_sl implement HEF-1; rm -f "$wb_bin/git"; wb_undone "a worktree that vanished" 'has no .specify/'
+}
 wb2_existing() { wb_two wb2_existing_; }
 wb2_existing_() { # SC-006 app-folder-launch-base/FR-005: used as it is, offline, origin/HEAD unwritten
   local h; wb_new "$WB_DEV"; git -C "$WB_W" worktree add -q --no-track -b worktree-HEF-1 "$WB_WT" origin/main 2>/dev/null; h="$(git -C "$WB_WT" rev-parse HEAD)"
@@ -394,7 +400,7 @@ wb2_docs() { # app-folder-launch-base/FR-008
 }
 
 x_fail=0
-for wb_c in wb2_base wb2_missing wb2_unreachable wb2_leftover wb2_tag wb2_gated wb2_busy wb2_memory wb2_unmade wb2_noapp wb2_existing wb2_unconfigured wb2_dry wb2_docs; do "$wb_c"; done
+for wb_c in wb2_base wb2_missing wb2_unreachable wb2_leftover wb2_tag wb2_gated wb2_busy wb2_memory wb2_unmade wb2_noapp wb2_vanished wb2_existing wb2_unconfigured wb2_dry wb2_docs; do "$wb_c"; done
 [ "$x_fail" -eq 0 ] && ok "an app item's launch and --prepare start from the integration branch as the remote has it, or refuse before the claim; an app item's worktree is made only after its claim, which a failure releases; existing worktrees, dry runs and boards with no branches block are as before (app-folder-launch-base/FR-001..FR-008)"
 
 mut_run hooks/session-launch.sh "HEF-88 FR-001 --prepare never checks the base" wb_killed session-launch.sh '/^  wt_point_base /d' wb2_base
@@ -415,8 +421,7 @@ mut_run hooks/session-launch.sh "HEF-88 FR-004 a missing app folder keeps the cl
 mut_run hooks/launch-item.sh "HEF-88 FR-005 an existing worktree needs the remote" wb_killed launch-item.sh 's/ && \[ ! -e "\$WT" \] && \[ ! -L "\$WT" \]; }/; }/' wb2_existing
 mut_run hooks/launch-item.sh "HEF-88 FR-006 every board counts as configured in wt_add" wb_killed launch-item.sh 's/^  if \[ -n "\$PR_BASE_RULE" \]; then/  if true; then/' wb2_unconfigured
 mut_run hooks/launch-item.sh "HEF-88 FR-007 a dry run defers the worktree" wb_killed launch-item.sh 's/ && \[ "\$DRY" = 0 \] && \[ ! -e "\$w" \]/ \&\& [ ! -e "$w" ]/' wb2_dry
-# The [ -z "$APP_LATER" ] guard of app_enter has no mutant: only a `git worktree add` that exits 0 and makes no folder
-# reaches the second call with the worktree still missing.
+mut_run hooks/launch-item.sh "HEF-88 FR-004 a missing worktree deferred twice" wb_killed launch-item.sh 's/^  if \[ -z "\$APP_LATER" \] && /  if /' wb2_vanished
 wb2_doc_cut() { # <variable of the copy> <file> <sentence> — wb2_docs must go red on a copy without the sentence's line
   local t="$wb_t/cut.md"
   grep -vF -- "$3" "$REPO/$2" > "$t"
