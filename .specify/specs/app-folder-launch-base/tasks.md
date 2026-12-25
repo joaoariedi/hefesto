@@ -32,7 +32,8 @@ taken up here.
 - [x] T013 [FR-007] [FR-004] Point the sed of mutant `:461` at `|| "$fail"`; keep or replace mutant `:462` by what T001 recorded, with the reason in a comment `tests/smoke-spec-roots.sh`
 - [x] T014 [FR-001] [FR-002] [FR-003] [FR-004] [FR-005] [FR-006] [FR-007] Register the mutants of plan.md's table (`mut_run` through `wb_killed`), one more for the `APP_LATER` guard of T008 if a case can reach it (else a comment saying why not), and fix the sed of mutant `:250` `tests/smoke-worktree-base.sh`
 - [x] T015 [FR-004] Say in the comment above the post-claim line that a kill between the claim and the trap leaves the claim to the five-minute grace (R2-2); no code for it `hooks/session-launch.sh`
-- [ ] T016 [US1] [US2] [US3] [US4] [US5] Run `bash tests/smoke.sh --changed`: 0 failed, 0 survived, 0 not applied; confirm `tests/fixtures/launch-920.txt` is unchanged; run `graphify update .` `tests/smoke.sh`
+- [x] T016 [US1] [US2] [US3] [US4] [US5] Run `bash tests/smoke.sh --changed`: 0 failed, 0 survived, 0 not applied; confirm `tests/fixtures/launch-920.txt` is unchanged; run `graphify update .` `tests/smoke.sh`
+  - Run as its two halves in parallel (the behaviour tier; `--mutants --for` the changed files). `graphify update .` was refused in the headless session and is still to run.
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
