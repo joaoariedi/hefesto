@@ -331,6 +331,27 @@ wb2_leftover_() { # SC-003 app-folder-launch-base/FR-001 app-folder-launch-base/
   { [ "$WB_RC" = 1 ] && wb_said 'the branch worktree-HEF-1 has commits'; } || wb_bad "SC-003 $WB_P: a leftover branch with its own commit refuses — rc $WB_RC: $(wb_short)"
   wb_nothing "SC-003 $WB_P"; [ "$(git -C "$WB_W" rev-parse refs/heads/worktree-HEF-1)" = "$h" ] || wb_bad "SC-003 $WB_P: the leftover branch must stay at $h"
 }
+wb2_planned() { # → a fresh item planned on a pushed worktree-HEF-1 whose folder is gone; WB_H the commit with the spec
+  local s=.specify/specs/x; [ "$WB_P" = prepare ] || s="backend/$s"
+  wb_new "$WB_DEV"
+  git -C "$WB_W" worktree add -q --no-track -b worktree-HEF-1 "$WB_WT" origin/dev >/dev/null 2>&1
+  { mkdir -p "$WB_WT/$s" && echo spec > "$WB_WT/$s/spec.md" \
+    && wb_g "$WB_WT" add "$s" && wb_g "$WB_WT" commit -q -m spec && git -C "$WB_WT" push -q origin worktree-HEF-1 \
+    && (cd "$WB_W" && bash "$REPO/hooks/ledger.sh" record HEF-1 --worktree "$WB_WT" --branch worktree-HEF-1 --spec-dir "$s") \
+    && WB_H="$(git -C "$WB_WT" rev-parse HEAD)" && git -C "$WB_W" worktree remove "$WB_WT"; } >/dev/null 2>&1 || wb_bad "spec fixture $WB_P: the planned branch could not be made"
+}
+wb2_spec() { wb_two wb2_spec_; }
+wb2_spec_() { # app-folder-launch-base/FR-001: a reset would take the item’s spec from under it, though origin holds the commit
+  wb2_planned; wb_go plan
+  { [ "$WB_RC" = 1 ] && wb_said "holds the item's spec" && wb_said "worktree add $WB_WT worktree-HEF-1"; } || wb_bad "$WB_P: a leftover branch with the item's spec refuses and says how to restore it — rc $WB_RC: $(wb_short)"
+  wb_nothing "a planned item $WB_P"; [ "$(git -C "$WB_W" rev-parse refs/heads/worktree-HEF-1)" = "$WB_H" ] || wb_bad "$WB_P: the branch with the spec must stay at $WB_H"
+  # the remedy it names works
+  git -C "$WB_W" worktree add -q "$WB_WT" worktree-HEF-1 >/dev/null 2>&1; wb_go plan; wb_made "the restored worktree" "$WB_H"
+}
+wb2_spec_on_dev() { wb_two wb2_spec_on_dev_; }
+wb2_spec_on_dev_() { # app-folder-launch-base/FR-002: a spec the integration branch holds too is no reason to refuse
+  wb2_planned; git -C "$WB_R" update-ref refs/heads/dev "$WB_H"; wb_push dev; wb_go plan; wb_made "a spec dev holds" "$(wb_tip dev)"
+}
 wb2_tag() { wb_two wb2_tag_; }
 wb2_tag_() { # app-folder-launch-base/FR-002: a local branch named origin/dev is not the base
   wb_new "$WB_DEV"; git -C "$WB_W" branch -q --no-track origin/dev refs/remotes/origin/main; wb_go implement; wb_made "a local origin/dev" "$(wb_tip dev)"
@@ -400,7 +421,7 @@ wb2_docs() { # app-folder-launch-base/FR-008
 }
 
 x_fail=0
-for wb_c in wb2_base wb2_missing wb2_unreachable wb2_leftover wb2_tag wb2_gated wb2_busy wb2_memory wb2_unmade wb2_noapp wb2_vanished wb2_existing wb2_unconfigured wb2_dry wb2_docs; do "$wb_c"; done
+for wb_c in wb2_base wb2_missing wb2_unreachable wb2_leftover wb2_spec wb2_spec_on_dev wb2_tag wb2_gated wb2_busy wb2_memory wb2_unmade wb2_noapp wb2_vanished wb2_existing wb2_unconfigured wb2_dry wb2_docs; do "$wb_c"; done
 [ "$x_fail" -eq 0 ] && ok "an app item's launch and --prepare start from the integration branch as the remote has it, or refuse before the claim; an app item's worktree is made only after its claim, which a failure releases; existing worktrees, dry runs and boards with no branches block are as before (app-folder-launch-base/FR-001..FR-008)"
 
 mut_run hooks/session-launch.sh "HEF-88 FR-001 --prepare never checks the base" wb_killed session-launch.sh '/^  wt_point_base /d' wb2_base
@@ -411,6 +432,8 @@ mut_run hooks/session-launch.sh "HEF-88 FR-003 an app launch checks after the wo
 mut_run hooks/launch-item.sh "HEF-88 FR-003 a failed fetch ignored" wb_killed launch-item.sh 's/^    wt_base_refuse 75 /    : /' wb2_unreachable
 mut_run hooks/launch-item.sh "HEF-88 FR-002 a leftover branch reused, not reset" wb_killed launch-item.sh 's/ worktree add -q -B "worktree-\$ID" "\$WT" "refs\/remotes\/\$BASE"/ worktree add -q "$WT" "worktree-$ID"/' wb2_leftover
 mut_run hooks/launch-item.sh "HEF-88 FR-001 a leftover branch with work reset" wb_killed launch-item.sh 's/^  if git -C "\$TOP" rev-parse -q --verify "refs\/heads\/worktree-\$ID" .*rev-list.*/  if false; then/' wb2_leftover
+mut_run hooks/launch-item.sh "HEF-88 FR-001 a leftover branch with the item’s spec reset" wb_killed launch-item.sh '/^  ! wt_spec_only_here || /d' wb2_spec
+mut_run hooks/launch-item.sh "HEF-88 FR-001 a spec dev holds refused" wb_killed launch-item.sh '/^  ! git -C "\$TOP" cat-file -e "refs\/remotes/s/.*/  return 0/' wb2_spec_on_dev
 mut_run hooks/launch-item.sh "HEF-88 FR-002 a local origin/dev taken as the base" wb_killed launch-item.sh 's/"refs\/remotes\/\$BASE"/"$BASE"/' wb2_tag
 mut_run hooks/session-launch.sh "HEF-88 FR-001 --prepare checks before its human gate" wb_killed session-launch.sh '/^  wt_point_base /d; s/^  EBK="\$(jq -r/  wt_point_base; &/' wb2_gated
 mut_run hooks/launch-item.sh "HEF-88 FR-004 the worktree made before the claim" wb_killed launch-item.sh 's/^  APP_LATER=1; .*/  wt_add die; return 1/' wb2_busy

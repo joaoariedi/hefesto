@@ -70,6 +70,8 @@ it is what caught the hand-bumped era:
   `origin/<branches.integration>` only. **Behaviour change there:**
   neither path starts a new item offline any more (exit 75, nothing claimed),
   and a leftover `worktree-<id>` branch whose work is all on `origin` is reset to the integration branch, not reused.
+  A leftover that holds the item's spec, when the integration branch does not, is never reset: every launch refuses and
+  names the `git worktree add` that restores the folder.
 
   On every board, a headless launch of an app item makes its new worktree after the claim. A launch refused by a person's
   block, the memory floor or a busy repository no longer leaves a worktree that the retry would enter at an old base.

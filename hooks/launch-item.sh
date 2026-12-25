@@ -294,6 +294,13 @@ wt_base_refuse() { # <exit code> <why> <what `claude -w` would start from> — c
   echo "session-launch $ROLE $ID: branches.integration is $INTEG, but $2 — nothing was launched: a new worktree would start from $3 instead" >&2
   exit "$1"
 }
+# wt_spec_only_here → 0 when the entry's spec folder is on the leftover worktree-$ID branch and not on origin/$INTEG: a reset
+# would keep every commit (origin holds them) and still take the spec from under the entry, whose prompt says it is there
+wt_spec_only_here() {
+  local s; s="$(jq -r '.spec_dir // empty' <<<"$E")"; s="${s#"$WT"/}"
+  [ -n "$s" ] && git -C "$TOP" cat-file -e "refs/heads/worktree-$ID:$s" 2>/dev/null || return 1
+  ! git -C "$TOP" cat-file -e "refs/remotes/origin/$INTEG:$s" 2>/dev/null
+}
 wt_point_base() { # origin/HEAD → origin/$INTEG, just fetched; nothing on an unconfigured board or when no worktree is made
   local ref="refs/remotes/origin/$INTEG" was from err
   case "$ROLE" in implement|plan) ;; *) return 0 ;; esac
@@ -316,6 +323,7 @@ wt_point_base() { # origin/HEAD → origin/$INTEG, just fetched; nothing on an u
   if git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" >/dev/null && [ -n "$(git -C "$TOP" rev-list -n 1 "refs/heads/worktree-$ID" --not --remotes=origin 2>&1)" ]; then
     wt_base_refuse 1 "the branch worktree-$ID has commits no branch of origin holds and no worktree, and claude -w would reset it (keep it: git -C $TOP worktree add $WT worktree-$ID; or delete the branch)" "$from"
   fi
+  ! wt_spec_only_here || wt_base_refuse 1 "the branch worktree-$ID holds the item's spec, which origin/$INTEG does not have, and no worktree (restore it: git -C $TOP worktree add $WT worktree-$ID)" "$from"
   [ "$was" = "$ref" ] || git -C "$TOP" symbolic-ref refs/remotes/origin/HEAD "$ref" || wt_base_refuse 1 "origin/HEAD cannot be pointed at origin/$INTEG" "$from"
 }
 

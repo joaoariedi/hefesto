@@ -33,6 +33,9 @@ must run the same check, before the claim, and start from `origin/<integration>`
 - **Edge**: a single-branch clone of `main` still gets `dev`.
 - **Edge**: a leftover `worktree-<id>` branch with no folder, all of whose commits `origin` holds, is reset to that base,
   as `claude -w` does on a plain launch.
+- **Edge** (verify round 2): when that branch holds the entry's recorded `spec_dir` and the integration branch does not,
+  the launch refuses before the claim and names the `git worktree add` that restores the folder. The reset would lose no
+  commit, but the prompt would name a spec that is not there. The check is the shared one, so a plain launch has it too.
 - **Negative**: the base is never the checkout's `HEAD`, `main`, or `origin/dev` as last fetched here.
 
 ### US2: The launch refuses as a plain one does [P1]
