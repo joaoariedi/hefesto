@@ -1,0 +1,292 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2016  # jq programs are single-quoted on purpose
+# ledger-reads.sh — `ledger.sh decisions --json [--commands]`: every decision that waits on the person, one row each
+# (ui-read-contract FR-010..FR-014; docs/hooks.md documents the fields). SOURCED by ledger.sh when present; never run on
+# its own. Uses ledger.sh's globals and helpers (DIR, HERE, BCTX, die, usage, cfgp, entry_repo_top, entry_spec_dir),
+# the store (store_get, store_dir, hef_cache), the caller checks (am_not_worker, am_lane_role), merge_by_resolve and the
+# classifiers (au_*). It writes nothing in the ledger folder or the approval store (FR-021).
+#
+# Two forms. The plain one is safe for a browser: no command, no signature flag, no path into hefesto's state, whatever
+# the texts it quotes hold. `--commands` is the orchestrator's and a person's in a terminal: the exact command lines too.
+#
+# This helper runs OUTSIDE the sandbox, and the texts it quotes are written INSIDE it, by a session that read untrusted
+# text. So a file is read only through dc_file_read, and the classifiers, which read the same files, run after it.
+
+DC_NOT_SHOWN="not shown: the file is not where the pipeline writes it"
+DC_HIDDEN="[not shown here: read it in the orchestrator session]"
+DC_EVIDENCE_MAX=4000
+DC_KIND_NAMES='{"1": "architecture/security", "2": "task kind/priority", "3": "promotion", "4": "dangerous step"}'
+# What each decision offers, the recommended option first: step 2's tables of commands/hef.orchestrate.md as data. The
+# suite holds every label and command to that text (SC-011), so change both together. A command starts at `ledger.sh`;
+# {…} is filled from the ledger, <…> is left for the caller, and no shell runs it as it stands (FR-014).
+DC_OPTIONS='{
+ "plan-approval": [
+  {"label": "Approve", "description": "The plan is built as written", "command": ["ledger.sh unblock {id} --reviewed-by-human --by <name> --decision-kind 1"]},
+  {"label": "Request changes", "description": "The plan goes back to the planner with your notes; <file> holds them", "command": ["ledger.sh revise {id} --reviewed-by-human --by <name> --notes-file <file> --decision-kind 1"]},
+  {"label": "Later", "description": "Nothing changes", "command": []}],
+ "questions": [
+  {"label": "Answer", "description": "Your answers go to the session that asked; <file> holds them", "command": ["ledger.sh answer {id} --reviewed-by-human --by <name> --file <file> --decision-kind {kind}"]},
+  {"label": "Later", "description": "Nothing changes", "command": []}],
+ "intake": [
+  {"label": "It is safe", "description": "You read the item text: it is recorded as read, and the item enters the pipeline", "command": ["ledger.sh record {id} --body-from-board", "ledger.sh unblock {id} --reviewed-by-human --by <name> --decision-kind 1"]},
+  {"label": "Leave it", "description": "The item stays blocked", "command": []}],
+ "merge-person": [
+  {"label": "I merged it", "description": "Merge it on GitHub with a merge commit; the deploy stage then records it", "command": []},
+  {"label": "Later", "description": "Nothing changes", "command": []}],
+ "merge-lane": [
+  {"label": "Merge", "description": "Irreversible: the deploy lane merges the pinned head {head}", "command": ["ledger.sh approve {aid} --sha {sha} --to {to} --title {title} --reviewed-by-human --by <name> --decision-kind 3 --irreversible-confirmed"]},
+  {"label": "Later", "description": "Nothing changes; the draft stays pending", "command": []}],
+ "merge-undrafted": [
+  {"label": "Merge", "description": "The orchestrator drafts the merge first, so the head you see is the head that is pinned", "command": []},
+  {"label": "Later", "description": "Nothing changes", "command": []}],
+ "retry": [
+  {"label": "Retry", "description": "The stage runs again (a budget block: split the item or raise the cap first)", "command": ["ledger.sh unblock {id}"]},
+  {"label": "Later", "description": "Nothing changes", "command": []}],
+ "verdict-cap": [
+  {"label": "Another round", "description": "Back to the build stage with the open findings", "command": ["ledger.sh rework {id} --past-cap --by <name>"]},
+  {"label": "Re-verify", "description": "The verifier runs again on the same head", "command": ["ledger.sh unblock {id}"]},
+  {"label": "Later", "description": "Nothing changes", "command": []}],
+ "conflict": [
+  {"label": "Merge forward", "description": "When the PR now reads conflict or behind; <verdict> is which", "command": ["ledger.sh forward {id} --verdict <verdict> --past-cap --by <name>"]},
+  {"label": "Retry", "description": "When the PR now reads anything else", "command": ["ledger.sh unblock {id}"]},
+  {"label": "Later", "description": "Nothing changes", "command": []}],
+ "action-pending": [
+  {"label": "Approve", "description": "The lane {to} carries out exactly this scope{irreversible}", "command": ["ledger.sh approve {aid} --sha {sha} --to {to} --title {title} --reviewed-by-human --by <name> --decision-kind {kind}"]},
+  {"label": "Request changes", "description": "The orchestrator writes a new scope from your words, <file>, and asks again", "command": ["ledger.sh request {id} --to {to} --scope-file <file> --supersedes {aid}"]},
+  {"label": "Later", "description": "Nothing changes", "command": []}],
+ "action-stopped": [
+  {"label": "Ask again", "description": "The orchestrator writes a new scope, <file>, and asks again", "command": ["ledger.sh request {id} --to {to} --scope-file <file> --supersedes {aid}"]},
+  {"label": "Drop it", "description": "Nothing more is done", "command": []},
+  {"label": "Later", "description": "Nothing changes", "command": []}]}'
+
+# --- reading (FR-012) ---------------------------------------------------------------------------------------------------
+dc_load() { # $1 entry|action, then the files → one JSON array; a file that is not one object refuses, naming it
+  local what="$1" f out; shift
+  [ $# -gt 0 ] || { echo '[]'; return 0; }
+  # the count: an empty file is valid input to jq and would only make the list one short
+  if out=$(jq -sc . "$@" 2>/dev/null) && jq -e --argjson n $# 'length == $n and all(type == "object")' <<<"$out" >/dev/null 2>&1; then
+    printf '%s\n' "$out"; return 0
+  fi
+  for f in "$@"; do
+    jq -se 'length == 1 and (.[0] | type) == "object"' "$f" >/dev/null 2>&1 \
+      || die "ledger decisions: the $what file ${f##*/} is not valid JSON — repair or remove it"
+  done
+  die "ledger decisions: the ledger changed during the read — run it again"
+}
+dc_file_read() { # $1 a file, $2 the entry's worktree or repository top → its text, or 1 when it may not be read. A link, a
+  # big file, or a path that resolves elsewhere is refused: a sandboxed session could have planted it (plan Sketch 8)
+  local p r
+  [ -f "$1" ] && [ ! -L "$1" ] && [ "$(wc -c < "$1" | tr -d ' ')" -le 32768 ] || return 1
+  p=$(au_realpath "$1") && [ -n "$p" ] || return 1
+  for r in "$2" "$DIR"; do
+    [ -n "$r" ] && r=$(au_realpath "$r") && [ -n "$r" ] && [ "${p#"$r"/}" != "$p" ] && { head -c 32768 "$p"; return 0; }
+  done
+  return 1
+}
+dc_there() { [ -e "$1" ] || [ -L "$1" ]; }   # a dangling link is there too, and is refused
+dc_base() { # $1 entry → the folder its files must lie in: its worktree, or its repository's top when it has none
+  local w; w=$(jq -r '.worktree // empty' <<<"$1"); [ -n "$w" ] || w=$(entry_repo_top "$1" 2>/dev/null) || w=""
+  printf '%s' "$w"
+}
+dc_plain() { # stdin a text → the same without HTML comments
+  au_strip_comments -
+}
+dc_shown() { # $1 a file, $2 base → its text without comments, or the fixed note
+  local t; if t=$(dc_file_read "$1" "$2"); then dc_plain <<<"$t"; else printf '%s\n' "$DC_NOT_SHOWN"; fi
+}
+
+# --- evidence by source ---------------------------------------------------------------------------------------------------
+dc_question_text() { # $1 entry, $2 base → the open questions: spec.md's markers (a planner's block), then the question file
+  local sd qp t
+  case "$(jq -r '.blocked_on.kind' <<<"$1")" in human:clarify|human:plan-review)
+    sd=$(entry_spec_dir "$1" 2>/dev/null) || sd=""
+    if [ -n "$sd" ] && dc_there "$sd/spec.md"; then t=$(dc_shown "$sd/spec.md" "$2"); grep -F -e 'NEEDS CLARIFICATION' -e "$DC_NOT_SHOWN" <<<"$t"; fi ;;
+  esac
+  qp=$(jq -r '.blocked_on.question_path // empty' <<<"$1")
+  [ -z "$qp" ] || dc_shown "$qp" "$2"
+}
+dc_overview_text() { # $1 entry, $2 base → the spec's Overview section
+  local sd t; sd=$(entry_spec_dir "$1" 2>/dev/null) || sd=""
+  [ -n "$sd" ] && dc_there "$sd/spec.md" || { echo "the entry records no spec to read"; return 0; }
+  t=$(dc_file_read "$sd/spec.md" "$2") || { printf '%s\n' "$DC_NOT_SHOWN"; return 0; }
+  t=$(dc_plain <<<"$t" | awk '/^## /{ f = ($0 ~ /^## Overview/); next } f')
+  printf '%s\n' "${t:-the spec has no Overview section}"
+}
+dc_merge_text() { # $1 entry → the PR and the latest verdict of each gate
+  jq -r '"PR \(.pr.url // "not recorded")", ((.verdicts // []) | group_by(.gate) | .[] | last | "\(.gate): \(.verdict)")' <<<"$1"
+}
+dc_run_text() { # $1 entry → what the last run left, and the latest FAIL
+  jq -r '((.runs // [])[-1] | if . == null then "no run is recorded" else "last run: \(.role // "unknown"), exit \(.exit // "unknown")", (.summary // empty), (.note // empty) end),
+    ([(.verdicts // [])[] | select(.verdict == "FAIL")][-1] | if . == null then empty else "latest FAIL: \(.gate) — \(.evidence // "no evidence recorded")" end)' <<<"$1" | dc_plain
+}
+dc_action_text() { # $1 action → its scope: these commands are what the person is asked to allow, so they are evidence. A
+  # comment is stripped as anywhere else, so a command that holds one is named instead of shown shorter than it is
+  jq -r 'def shown: if contains("<!--") then "(a line that holds an HTML comment: read it in the orchestrator session)" else . end;
+    .scope as $s | "for the lane \(.to): \($s.title)", ($s.steps // [] | to_entries[] | "\(.key + 1). \(.value | shown)"),
+    ($s.commands // [] | .[] | "command: \((if type == "string" then . else .cmd end) | shown)"), ($s.heads // {} | to_entries[] | "head: \(.key) \(.value)"),
+    ($s.stop_checks // [] | .[] | "stop if: \(shown)"), ($s.not_covered // [] | .[] | "not covered: \(shown)"),
+    (if .status == "stopped" then "stopped at step \(.outcome.step // "unknown"): \(.outcome.reason // "no reason recorded" | shown)" else empty end)' <<<"$1"
+}
+
+# --- the kind of a decision, and what the ledger delegates (FR-010, FR-011) --------------------------------------------------
+DC_GRANT=0; DC_CAP_FILE=""; DC_MERGE_BY=""
+dc_line_kind() { # $1 a classifier's line → 1-4 or an added kind's name; 4 for anything else
+  local n='^kind ([1-4])[: ]' a='^kind ([a-z][a-z0-9_-]{0,31}) '
+  if [[ "$1" =~ $n ]] || [[ "$1" =~ $a ]]; then echo "${BASH_REMATCH[1]}"; else echo 4; fi
+}
+dc_top_tag() { # stdin au_question_tags' lines → the highest kind among them (an untagged question counts as 4), or nothing
+  awk '{ t = ($2 == "unclassified") ? 4 : $2 } t ~ /^[1-4]$/ { if (t + 0 > n) n = t + 0; next } t != "none" && added == "" { added = t }
+    END { if (n) print n; else if (added != "") print added }'
+}
+dc_question_kind() { # $1 entry, $2 base → "delegated", or the row's kind. The classifiers read the files, so each is checked first
+  local k sd qp f l rc t
+  k=$(jq -r '.blocked_on.kind' <<<"$1"); qp=$(jq -r '.blocked_on.question_path // empty' <<<"$1"); sd=$(entry_spec_dir "$1" 2>/dev/null) || sd=""
+  for f in ${sd:+"$sd/spec.md"} ${sd:+"$sd/plan-review.md"} ${qp:+"$qp"}; do
+    ! dc_there "$f" || dc_file_read "$f" "$2" >/dev/null || { echo 4; return 0; }
+  done
+  if [ "$k" = human:clarify ]; then l=$(au_classify_answer "$1" 2>/dev/null); rc=$?
+  else l=$(au_classify_plan_cap "$1" --file "$DC_CAP_FILE" 2>/dev/null); rc=$?; fi
+  if [ "$DC_GRANT" = 1 ] && [ "$rc" = 0 ] && [[ "$l" =~ ^delegable:[a-z-]+$ ]]; then echo delegated; return 0; fi
+  t=$(au_question_tags "${sd:+$sd/spec.md}" "$qp" "$(au_kinds_added)" | dc_top_tag)
+  if [ -n "$t" ]; then echo "$t"; else dc_line_kind "$l"; fi
+}
+dc_action_kind() { # $1 action → "delegated", or the row's kind
+  local l rc
+  [ "$(jq -r .status <<<"$1")" = pending ] || { echo 4; return 0; }
+  case "$(jq -r '.scope.kind // empty' <<<"$1")" in merge|train) echo 3; return 0 ;; esac   # never delegated, grant or not
+  l=$(au_classify_approve "$1" 2>/dev/null); rc=$?
+  if [ "$DC_GRANT" = 1 ] && [ "$rc" = 0 ] && [[ "$l" =~ ^delegable:[a-z-]+$ ]]; then echo delegated; else dc_line_kind "$l"; fi
+}
+
+# --- rows -------------------------------------------------------------------------------------------------------------------
+dc_row() { # $1 entry (or {}), $2 action (or null), $3 source, $4 kind, $5 option set; stdin the evidence → one raw row
+  jq -Rsc --slurpfile e <(printf '%s' "$1") --slurpfile a <(printf '%s' "$2") --arg src "$3" --arg k "$4" --arg set "$5" '
+    $e[0] as $e | $a[0] as $a
+    | {source: $src, kind: $k, set: $set, entry: ($e.id // $a.entry), block: (if $src == "block" then $e.blocked_on.kind else null end), action: $a.aid,
+       since: (if $src == "block" then $e.blocked_on.since elif $a.status == "stopped" then ($a.outcome.at // $a.at) else $a.at end),
+       pr: (if ($e.pr.url // "") == "" then null else {number: ([$e.pr.url | capture("/(pull|merge_requests)/(?<n>[0-9]+)").n | tonumber][0]), url: $e.pr.url} end),
+       question_path: $e.blocked_on.question_path,
+       fill: {aid: $a.aid, to: $a.to, sha: ($a.sha256 // "" | .[0:12]), title: $a.scope.title, head: ([$a.scope.heads // {} | .[]][0] // "of the PR"),
+         irreversible: ($a.scope.irreversible == true)},
+       evidence: (gsub("[\u0001-\u0008\u000b-\u001f\u007f-\u009f]"; "") | sub("\n+\\z"; "") | if . == "" then "no reason is recorded" else . end)}'
+}
+dc_block_row() { # $1 a blocked entry, $2 the actions → its raw row, or {"delegated": true}
+  local k base kd set draft=null
+  k=$(jq -r '.blocked_on.kind' <<<"$1"); base=$(dc_base "$1")
+  case "$k" in
+    human:plan-approval) dc_overview_text "$1" "$base" | dc_row "$1" null block 1 plan-approval ;;
+    human:clarify|human:plan-review)
+      kd=$(dc_question_kind "$1" "$base")
+      [ "$kd" != delegated ] || { echo '{"delegated": true}'; return 0; }
+      dc_question_text "$1" "$base" | dc_row "$1" null block "$kd" questions ;;
+    human:intake) dc_question_text "$1" "$base" | dc_row "$1" null block 1 intake ;;
+    human:merge)
+      # a pending merge action is this decision, not a second one (FR-010)
+      draft=$(jq -c --arg e "$(jq -r .id <<<"$1")" '[.[] | select(.entry == $e and .status == "pending" and .scope.kind == "merge")] | sort_by(.at) | last' <<<"$2")
+      set=merge-person; if [ "$DC_MERGE_BY" = lane ]; then set=merge-lane; [ "$draft" != null ] || set=merge-undrafted; fi
+      dc_merge_text "$1" | dc_row "$1" "$draft" block 3 "$set" ;;
+    conflict) dc_question_text "$1" "$base" | dc_row "$1" null block 2 conflict ;;
+    verdict) if [ -n "$(jq -r '.blocked_on.question_path // empty' <<<"$1")" ]; then dc_question_text "$1" "$base" | dc_row "$1" null block 2 verdict-cap
+      else dc_run_text "$1" | dc_row "$1" null block 2 retry; fi ;;
+    ci|budget|stall) dc_run_text "$1" | dc_row "$1" null block 2 retry ;;
+    *) die "ledger decisions: entry $(jq -r .id <<<"$1") waits on a block kind this version does not know — update hefesto" ;;
+  esac
+}
+dc_action_row() { # $1 a pending or stopped action, $2 the entries → its raw row, or {"delegated": true}
+  local kd set e
+  kd=$(dc_action_kind "$1"); [ "$kd" != delegated ] || { echo '{"delegated": true}'; return 0; }
+  set=$(jq -r 'if .status == "stopped" then "action-stopped" elif .scope.kind == "merge" then "merge-lane" else "action-pending" end' <<<"$1")
+  e=$(jq -c --arg e "$(jq -r .entry <<<"$1")" '[.[] | select(.id == $e)][0] // {}' <<<"$2")
+  dc_action_text "$1" | dc_plain | dc_row "$e" "$1" action "$kd" "$set"
+}
+dc_rows() { # $1 entries, $2 actions → the raw rows, one per line; dies on anything it cannot answer
+  local l r out=""
+  while IFS= read -r l; do
+    [ -n "$l" ] || continue
+    r=$(dc_block_row "$l" "$2") && [ -n "$r" ] || exit 1
+    out+="$r"$'\n'
+  done < <(jq -c '.[] | select(.blocked_on != null) | select((.blocked_on.kind == "stall" and (.blocked_on.cause // "") != "") | not)' <<<"$1")   # an infrastructure stall is a fix to run, not a decision
+  while IFS= read -r l; do
+    [ -n "$l" ] || continue
+    r=$(dc_action_row "$l" "$1") && [ -n "$r" ] || exit 1
+    out+="$r"$'\n'
+  done < <(jq -c --slurpfile e <(printf '%s' "$1") '([$e[0][] | select(.blocked_on.kind == "human:merge") | .id]) as $m | .[] | select(.status == "stopped"
+      or (.status == "pending" and ((.scope.kind == "merge" and (.entry as $x | $m | index([$x]) != null)) | not)))' <<<"$2")
+  printf '%s' "$out"
+}
+
+# --- assembly, and the browser's filter -----------------------------------------------------------------------------------------
+# one spelling per value: quoted for a shell when it holds anything but plain characters (a title is a model's text)
+DC_ASSEMBLE='def arg: tostring | if test("^[A-Za-z0-9_./+@-]+\\z") then . else @sh end;
+  def put($k; $v): split("{" + $k + "}") | join($v);
+  def cut_evidence: if (.evidence | length) > $max then .evidence |= .[0:$max] | .evidence_truncated = true else . end;
+  def line_for($r): put("id"; $r.entry | arg) | put("aid"; $r.fill.aid // "" | arg) | put("to"; $r.fill.to // "" | arg) | put("sha"; $r.fill.sha | arg)
+    | put("kind"; $r.kind | arg) | put("title"; $r.fill.title // "" | arg) | ($ledger | arg) + .[("ledger.sh" | length):];
+  def irreversible_note($r): if $r.fill.irreversible | not then "" else "; it is irreversible: the person confirms each irreversible step"
+    + (if $cmds then ", and only then --irreversible-confirmed is added" else "" end) end;
+  def option_for($r; $first): {label, description: (.description | put("head"; $r.fill.head) | put("to"; $r.fill.to // "") | put("irreversible"; irreversible_note($r))), recommended: $first}
+    + (if $cmds then {command: [.command[] | line_for($r)]} else {} end);
+  def row: . as $r | {id: (if .source == "action" then .action else "\(.entry):\(.block)" end), entry, source, block, action,
+      kind: {id: (.kind | tonumber? // .), name: ($names[.kind] // .kind)}, since, waits_on: {name: $who}, answer_in: {session: $session, how: "form"},
+      evidence, evidence_truncated: false, pr, options: [$options[.set] | to_entries[] | .key as $n | .value | option_for($r; $n == 0)]}
+    + (if $cmds then {question_path} else {} end) | cut_evidence;
+  {schema_version: 1, as_of: (now | todate), decisions: (map(select(.delegated | not)) | sort_by([.since, .entry]) | map(row)), delegated: (map(select(.delegated)) | length)}'
+# FR-013, owner amendment A1: one list of the forms hefesto writes (they hold as written and inside simple quotes) and one
+# of its folders, any letter case. A line that holds one is dropped whole. What only a shell decodes is out of scope.
+DC_WORDS='["--reviewed-by-human", "--past-cap", "ledger.sh"]'
+DC_SAFE='def hidden: ascii_downcase as $s | any(($words + $roots)[]; . as $w | $s | contains($w));'
+dc_roots() { # → hefesto's state folders as a JSON list, lower-cased, each as spelled and as resolved
+  local r p
+  for r in "$DIR" "$(store_dir)" "$(hef_cache)" "${XDG_CACHE_HOME:-$HOME/.cache}/hefesto" .cache/hefesto; do
+    printf '%s\n' "$r"; case "$r" in /*) if p=$(au_realpath "$r"); then printf '%s\n' "$p"; fi ;; esac
+  done | jq -Rsc 'split("\n") | map(select(. != "") | ascii_downcase) | unique'
+}
+dc_browser_safe() { # stdin the object → the same with every matching line replaced; dies when one is left (a defect here)
+  local o roots; roots=$(dc_roots) && [ -n "$roots" ] || return 1
+  o=$(jq -c --argjson roots "$roots" --argjson words "$DC_WORDS" --arg note "$DC_HIDDEN" --argjson max "$DC_EVIDENCE_MAX" "$DC_SAFE"'
+    walk(if type == "string" then split("\n") | map(if hidden then $note else . end) | join("\n") else . end)
+    | .decisions |= map(if (.evidence | length) > $max then .evidence |= .[0:$max] | .evidence_truncated = true else . end)') || return 1
+  jq -e --argjson roots "$roots" --argjson words "$DC_WORDS" "$DC_SAFE"' [.. | strings | select(hidden)] == []' <<<"$o" >/dev/null \
+    || die "ledger decisions: a signature form or a state path was left in the output — nothing printed"
+  printf '%s\n' "$o"
+}
+
+dc_commands_allowed() { # FR-014: the commands are for the session that asks the person, and for the person
+  local role
+  am_not_worker "decisions --commands"
+  role=$(am_lane_role)
+  [ -z "$role" ] || [ "$role" = orchestrator ] || die "ledger decisions --commands: only the orchestrator lane asks the person (this session is a $role lane) — read decisions --json"
+}
+dc_decider() { # → orchestrate.decider when it is a person's name, else nothing
+  local n; n=$(cfgp '.orchestrate.decider // empty | strings') || n=""
+  ! au_person_name_ok "$n" || printf '%s' "$n"
+}
+dc_prepare() { # $1 entries → DC_GRANT, DC_MERGE_BY and DC_CAP_FILE, each settled once per call
+  DC_GRANT=0; ( au_grant_match decisions ) >/dev/null 2>&1 && DC_GRANT=1
+  if jq -e 'any(.[]; .blocked_on.kind == "human:merge")' <<<"$1" >/dev/null; then
+    DC_MERGE_BY=$(merge_by_resolve >/dev/null; printf '%s' "$MB_EFF") && [ -n "$DC_MERGE_BY" ] || exit 1
+  fi
+  # the plan-review cap's classifier wants an answer to judge: one of its own two, outside the ledger folder
+  DC_CAP_FILE=$(mktemp "${TMPDIR:-/tmp}/hef-cap.XXXXXX") || die "ledger decisions: cannot create a temp file"
+  trap 'rm -f "$DC_CAP_FILE"' EXIT
+  printf '%s\n' "$AU_CAP_A2" > "$DC_CAP_FILE"
+}
+decisions_cmd() { # --json [--commands]
+  local json=0 cmds=false entries actions rows out lm ef af
+  while [ $# -gt 0 ]; do case "$1" in --json) json=1 ;; --commands) cmds=true ;; *) usage ;; esac; shift; done
+  [ "$json" = 1 ] || usage
+  [ "$cmds" = false ] || dc_commands_allowed
+  shopt -s nullglob; ef=("$DIR"/*.json); af=("$DIR"/actions/*.json); shopt -u nullglob
+  entries=$(dc_load entry ${ef[@]+"${ef[@]}"}) || exit 1
+  actions=$(dc_load action ${af[@]+"${af[@]}"}) || exit 1
+  dc_prepare "$entries"
+  lm=$(steer_lane_map) || exit 1
+  rows=$(dc_rows "$entries" "$actions") || exit 1
+  # every row is complete before anything is printed, so a refusal leaves stdout empty (constitution 5)
+  out=$(jq -sc --argjson cmds "$cmds" --argjson max "$DC_EVIDENCE_MAX" --argjson names "$DC_KIND_NAMES" --argjson options "$DC_OPTIONS" --arg ledger "$HERE/ledger.sh" \
+    --argjson who "$(dc_decider | jq -Rsc 'if . == "" then null else . end')" \
+    --argjson session "$(jq -c 'to_entries | map(select(.value == "orchestrator") | .key) | .[0]' <<<"$lm")" "$DC_ASSEMBLE" <<<"$rows") && [ -n "$out" ] \
+    || die "ledger decisions: the rows could not be assembled"
+  if [ "$cmds" = false ]; then out=$(dc_browser_safe <<<"$out") && [ -n "$out" ] || exit 1; fi
+  printf '%s\n' "$out"
+}

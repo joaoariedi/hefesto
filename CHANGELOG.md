@@ -37,6 +37,17 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+### Added
+
+- **The board and the pending decisions as JSON, for a UI (HEF-73; `docs/hooks.md`, "The read contract").**
+  `status-board.sh --json` prints every item of a tasks board or a GitHub Project with its category, priority, kind,
+  repository, app, RFC, subject, size, block and pull request, and names each value it could not read.
+  `ledger.sh decisions --json` prints one row per decision that waits on you, with its evidence and options, and leaves out
+  anything that could sign one: a UI may show it. `--commands` adds the command lines, for the orchestrator session and a
+  terminal only. Both are versioned and write nothing. Run `hefesto-setup.sh` again to allow them without a dialog.
+- **Labels and subjects in the board config (HEF-73; `docs/install.md`).** A `kinds` or `kinds_labels` value may be
+  `{"kind", "label"}`, `subjects` groups items by rules, and an item may carry `subject:` and `size:` lines.
+
 ### Changed
 
 - **This repository's suite runs in two tiers (HEF-85; `docs/contributing.md`).** `tests/smoke.sh` alone now runs the
@@ -51,6 +62,8 @@ it is what caught the hand-bumped era:
 
 ### Fixed
 
+- **A configured 🛡 is no longer overridden by the default one (HEF-73).** `kinds` with `🛡` spelled without the emoji
+  variation selector lost to the built-in `🛡️`, so mapping it to another kind had no effect.
 - **A new item worktree starts from the integration branch, not the default branch (HEF-87).** On a board with a
   `branches` block, a headless `plan` or `implement` launch now fetches `origin/<branches.integration>` and points this
   clone's `origin/HEAD` at it before `claude -w` makes the worktree; it used to start every item from the last release

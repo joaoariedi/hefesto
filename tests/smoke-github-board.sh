@@ -505,4 +505,52 @@ mut_run hooks/ledger-priority.sh "the trust check in steer_apply_trust dropped (
 mut_run hooks/board-steer.sh "a failed trust read answered trusted, at register (next-priority/FR-018)" gb_mut "a failed trust read answered trusted, at register (next-priority/FR-018)" 's/^    0) echo /    0|1|2) echo /' board-steer.sh np_gb_reg
 [ "$x_fail" -eq 0 ] && ok "github-project steering: body line and title token read in one issue query, no position, an untrusted issue neither steers nor refuses, a trust read that cannot be made refuses (next-priority/FR-001, next-priority/FR-002, next-priority/FR-018)"
 
+# --- ui-read-contract (HEF-73): the whole board as one object --------------------------------------------------------------
+# ui-read-contract/FR-003 ui-read-contract/FR-004 ui-read-contract/FR-024
+head_ "GitHub Project board: --json from paged reads, trust kept per login, an untrusted issue gives no value (ui-read-contract FR-003, FR-004, FR-024)"
+x_fail=0
+uj_card() { # $1 issue number, $2 Status → its card, with the issue's own fixture as the content
+  jq -c --arg s "$2" '{content: (.data.repository.issue | del(.projectItems) + {__typename: "Issue", repository: {nameWithOwner: "Acme/App"}}), fieldValueByName: {name: $s}}' "$gb_fx/issue-$1.json"
+}
+uj_fx() {
+  rm -f "$gb_fx"/items-*; gb_cfg '+ {kinds_labels: {bug: "incident", security: {kind: "vulnerability", label: "Security"}, infra: {kind: "feature", label: "Infrastructure"}}}'
+  gb_issue 41 "Export orders as CSV [P2]" $'size: m\nrfc: docs/rfcs/BC-41.md\r\nbody' MEMBER alice "" "infra"
+  gb_issue 42 "Crash" 'priority: P1' COLLABORATOR bob carol "docs,bug,security"
+  gb_issue 44 "Outsider idea [P0]" $'priority: P0\nsubject: x\nsize: L\napp: backend\nrfc: docs/rfcs/BC-41.md' NONE mallory "" security
+  gb_issue 45 "Edited by an outsider" $'priority: P0\nsize: S' MEMBER alice mallory; gb_issue 46 "Edited by a teammate" 'priority: P4' MEMBER alice carol
+  gb_page items-0.json true C1 "$(uj_card 41 Todo)" "$(gb_node 90 Todo DraftIssue)" "$(uj_card 42 Todo)" "$(uj_card 44 "In Progress")"
+  gb_page items-C1.json false "" "$(uj_card 45 Todo)" "$(uj_card 46 "In Review")" "$(uj_card 41 Icebox)"
+}
+uj_is() { jq -e "$2" <<<"$UJ" >/dev/null 2>&1 || { bad "$1 — got $(head -c 1500 <<<"$UJ") $(head -c 300 "$gb_t/err")"; x_fail=1; }; }
+uj_json() {
+  local i a b; uj_fx; : > "$gb_log"; UJ="$(gb --json 2>"$gb_t/err")"
+  uj_is "every page's issues, in the config's column order (ui-read-contract/FR-024)" '.source == "github-project" and [.columns[].key] == ["todo", "doing", "review", "done"] and .columns[1].label == "In Progress"
+    and [.items[] | "\(.column) \(.position) \(.id)"] == ["todo 1 BC-41", "todo 2 BC-42", "todo 3 BC-45", "doing 1 BC-44", "review 1 BC-46"]'
+  uj_is "the category is the first label kinds_labels maps, the kind the strongest (ui-read-contract/FR-003)" '[.items[] | [.category.label, .kind]] == [["Infrastructure", "feature"], ["Incident", "vulnerability"], [null, "feature"], ["Security", "vulnerability"], [null, "feature"]]'
+  uj_is "a trusted issue's values are read (ui-read-contract/FR-004)" '(.items[0] | .trusted and .priority == 2 and .size == "M" and .rfc == "docs/rfcs/BC-41.md" and .title == "Export orders as CSV [P2]") and .items[1].priority == 1 and .items[4].priority == 4'
+  [ "$(grep -c 'collaborators/carol' "$gb_log")" = 1 ] || { bad "one collaborator check per login (ui-read-contract/FR-024) — got $(grep -c 'collaborators/carol' "$gb_log")"; x_fail=1; }
+  for i in BC-41 BC-42 BC-44 BC-45 BC-46; do
+    a="$(gb --item-priority "$i" 2>/dev/null)"; b="$(jq -r --arg i "$i" '.items[] | select(.id == $i) | .priority // ""' <<<"$UJ" 2>/dev/null)"; [ "$a" = "$b" ] || { bad "$i: --json's priority is --item-priority's (ui-read-contract/FR-004) — '$b' and '$a'"; x_fail=1; }
+    a="$(gb --item-kind "$i" 2>/dev/null)"; b="$(jq -r --arg i "$i" '.items[] | select(.id == $i) | .kind' <<<"$UJ" 2>/dev/null)"; [ "$a" = "$b" ] || { bad "$i: --json's kind is --item-kind's (ui-read-contract/FR-004) — '$b' and '$a'"; x_fail=1; }
+  done
+}
+uj_untrusted() { # an outsider's issue, and one an outsider edited: no value of its body or title steers
+  uj_fx; UJ="$(gb --json 2>"$gb_t/err")"
+  uj_is "an untrusted issue: trusted false, no value from its text (ui-read-contract/FR-004)" '[.items[] | select(.id == "BC-44" or .id == "BC-45")] | length == 2 and all(.[]; .trusted == false and [.priority, .size, .app, .rfc, .subject] == [null, null, null, null, null])'
+  uj_is "and no problem row repeats it (ui-read-contract/FR-004)" '.problems == []'
+}
+uj_fails() { # a page or a check that fails refuses: never a short list, never "untrusted" by default
+  uj_fx; : > "$gb_fx/items-C1.fail"; gb_no "a failed second page (ui-read-contract/FR-024)" "gh api graphql failed" --json
+  uj_fx; gb_issue 46 "x" 'x' MEMBER alice boom; gb_page items-C1.json false "" "$(uj_card 46 Todo)"; gb_no "a collaborator check that fails (ui-read-contract/FR-024)" "could not check whether boom" --json
+  uj_fx; gb_cfg '| .columns.todo = "Nowhere"'; gb_no "a column the Project does not have (ui-read-contract/FR-024)" "'Nowhere'" --json
+  uj_fx; gb_cfg '+ {kinds_labels: {bug: {kind: "incident"}}}'; gb_no "a bad kinds_labels value (ui-read-contract/FR-003)" "status-board --json: kinds_labels" --json; gb_no "a bad kinds_labels value (ui-read-contract/FR-003)" "status-board --item-kind: kinds_labels" --item-kind BC-41
+}
+uj_json; uj_untrusted; uj_fails
+mut_run hooks/board-github.sh "a failed page read as the end of the list (ui-read-contract/FR-024)" gb_mut "a failed page read as the end of the list (ui-read-contract/FR-024)" 's/^  pages="\$(ghb_json_pages)" || exit 1/  pages="$(ghb_json_pages 2>\/dev\/null)"/' board-github.sh uj_fails
+mut_run hooks/board-github.sh "a failed collaborator check read as an answer (ui-read-contract/FR-024)" gb_mut "a failed collaborator check read as an answer (ui-read-contract/FR-024)" 's/rc=0; ghb_editor_ok "\$v" --json || rc=\$?/rc=0; ( ghb_editor_ok "$v" --json ) || rc=$?/' board-github.sh uj_fails
+mut_run hooks/board-json.sh "an untrusted issue's values shown (ui-read-contract/FR-004)" gb_mut "an untrusted issue's values shown (ui-read-contract/FR-004)" 's/(.trusted and .places == null) as \$readable/(.places == null) as $readable/' board-json.sh uj_untrusted
+mut_run hooks/board-github.sh "an outsider's edit trusted (ui-read-contract/FR-004)" gb_mut "an outsider's edit trusted (ui-read-contract/FR-004)" 's/(.editor == "" or .editor == .author or /(true or /' board-github.sh uj_untrusted
+mut_run hooks/board-github.sh "the category taken from the last label (ui-read-contract/FR-003)" gb_mut "the category taken from the last label (ui-read-contract/FR-003)" 's/mapped(\$m)\[0\]/mapped($m)[-1]/' board-github.sh uj_json
+[ "$x_fail" -eq 0 ] && ok "github --json: every page or a refusal, columns, kind and category from the labels, one collaborator check per login, an untrusted issue with no value (ui-read-contract/FR-003, FR-004, FR-024)"
+
 rm -rf -- "${gb_t:?}"

@@ -709,6 +709,23 @@ For the short path — install, one lane or four, a new or a running project —
     report that gate, and a missing or SKIPPED one blocks the entry on `verdict`. `/hefesto:hef.status` reads
     a heading's first token as its sub-state, so add the kind glyphs to `states` if you want them
     labelled.
+    - **Labels and subjects for a UI** (optional, HEF-73; read by `status-board.sh --json`, see
+      [`hooks.md`](hooks.md#the-read-contract-json-for-a-ui)). A `kinds` value may also be `{"kind", "label"}`; the label
+      is the item's category, and a plain kind is its own label. `subjects` groups the items:
+
+      ```json
+      { "kinds": { "🐞": "incident", "🏗": { "kind": "feature", "label": "Infrastructure" } },
+        "subjects": [
+          { "id": "operations", "label": "Operations", "rank": 1, "match": { "category": ["Infrastructure"] },
+            "sub": [ { "id": "backend-ops", "label": "Backend", "match": { "category": ["Infrastructure"], "app": ["backend"] } } ] },
+          { "id": "safety", "label": "Safety", "rank": 2, "match": { "kind": ["incident", "vulnerability"] } } ] }
+      ```
+
+      `match` takes lists under `category` (labels), `kind`, `repo` and `app`, and every key given must hold. Subjects are
+      tried in order, each one's `sub` before itself, and the first that holds places the item. Ids are `a-z`, `0-9` and
+      `-`, each used once. `rank` is a whole number from 1, and a sub without one takes its parent's.
+    - **Body lines of an item**: `subject: <id>` or `subject: <id>/<sub>` places it by hand, before any rule;
+      `size: S|M|L|XL` gives its size.
 11. **Providers: other vendors as arena readers and as a second opinion** (optional, HEF-13). Declare
     the model access you already have in `.claude/project-status.json`:
 
@@ -889,7 +906,7 @@ For the short path — install, one lane or four, a new or a running project —
     - **The RFC** is still a file in the repo, linked from the issue body by an `rfc: docs/rfcs/<ID>.md` line.
       `/hefesto:hef.ship` writes that line.
     - **Kinds** come from labels (`kinds_labels`; by default `bug` and `incident` → incident, `security` →
-      vulnerability).
+      vulnerability). A value may also be `{"kind", "label"}`, as in `kinds` (step 10).
     - **Author trust.** An issue opened by an account that is not an owner, member or collaborator of the repo,
       or last edited by someone other than its author who is not a collaborator, is registered already blocked
       `human:intake`. You read it before any stage takes it. Widen the set with

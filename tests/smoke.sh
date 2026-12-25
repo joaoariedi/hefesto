@@ -4045,7 +4045,7 @@ if mut_begin hooks/session-launch.sh "kind-gate synthesis removed"; then
   IK_SL="$ik_md/session-launch.sh" iks verify HEF-27 >/dev/null 2>&1; ikj HEF-27 '.blocked_on.kind == "human:merge"' || bad "mutation survived: the synthesis removed, a missing gate still blocked"
   mut_end; fi
 if mut_begin hooks/status-board.sh "kind scan limited to first token"; then
-  cp "$SB" "$ik_md/sb.sh"; sed_i 's/set -f; for t in \$pre; do/set -f; for t in ${pre%% *}; do/' "$ik_md/sb.sh"
+  cp "$SB" "$ik_md/sb.sh"; sed_i 's/ \] | first(\.\[\] | select/ ] | first(.[0] | select/' "$ik_md/sb.sh"
   cmp -s "$SB" "$ik_md/sb.sh" && bad "item-kinds mutation (first token only) did not apply"
   [ "$(IK_SB="$ik_md/sb.sh" ikb --item-kind HEF-22 2>/dev/null)" = vulnerability ] && bad "mutation survived: the scan limited to the first token still finds 🛡 behind ⏸"
   mut_end; fi
@@ -7786,6 +7786,8 @@ else printf '  \033[33mWARN\033[0m SC-018: the three driver parts took %s s, ove
 . "$REPO/tests/smoke-destructive-security.sh"      # part 25s: the destructive prefix is a person's, the floor is nobody's (HEF-75 destructive-floor)
 . "$REPO/tests/smoke-destructive-security-mut.sh"  # part 25m: the floor's mutants, then part 25s's fixture removed (HEF-75 destructive-floor)
 . "$REPO/tests/smoke-worktree-base.sh"             # part 26: claude -w starts from origin/<integration>, or the launch refuses (HEF-87 worktree-integration-base)
+. "$REPO/tests/smoke-ui-reads.sh"                  # part 27: the board and the pending decisions as JSON (HEF-73 ui-read-contract)
+. "$REPO/tests/smoke-ui-reads-security.sh"         # part 27s: planted files, the browser filter, --commands' callers, no write (HEF-73 ui-read-contract)
 # suite-tiers (HEF-85) FR-016, FR-017: one command per actor, written where each actor reads it, and the tiers
 # documented where a contributor looks. Each text is asserted by td_lacks; each assertion has a deletion mutant.
 head_ "One test command per actor, and the tiers documented (suite-tiers FR-016 FR-017)"

@@ -1,0 +1,161 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2016,SC2154  # jq programs and sed scripts are single-quoted on purpose; the ur_ and gb_ names are their parts'
+#
+# ui-read-contract (HEF-73) security checks: what a file planted by a sandboxed session can reach through the decisions
+# read (FR-012), what the browser's form may hold (FR-013, owner amendment A1), who may read the commands (FR-014), an
+# untrusted GitHub issue (FR-004), and that no read writes (FR-021). Each rule has its mutant.
+#
+# SOURCED by tests/smoke.sh right after tests/smoke-ui-reads.sh, whose fixture and helpers it uses and removes.
+
+if ! declare -F ur_lg ur_sb ur_put ur_act ur_killed ur_is ur_no head_ ok bad >/dev/null || [ -z "${ur_t:-}" ]; then
+  if declare -F bad >/dev/null; then bad "tests/smoke-ui-reads-security.sh: source it after tests/smoke-ui-reads.sh (needs its ur_ fixture)"
+  else echo "tests/smoke-ui-reads-security.sh: source it from tests/smoke.sh" >&2; fi
+  # shellcheck disable=SC2317  # reached when the file is executed instead of sourced
+  return 0 2>/dev/null || exit 1
+fi
+
+# --- FR-012: evidence stays where the pipeline writes it ---------------------------------------------------------------------
+# ui-read-contract/FR-012
+head_ "ui-reads security: evidence is read from the entry's worktree or the ledger only, cut and cleaned (ui-read-contract FR-012)"
+x_fail=0
+US_NOTE='not shown: the file is not where the pipeline writes it'
+us_clarify() { ur_put "$ur_wd" HEF-1 "$(ur_block human:clarify "${2:-null}") | .spec_dir = \"$1\" | .phase = \"spec\""; }   # $1 spec_dir, $2 question_path as JSON
+us_hidden() { # $1 label: the row stands, its evidence is the note and its kind is 4, and the secret is nowhere
+  local o; o="$(ur_dec)"
+  ur_is "$1: the fixed note, kind 4 (ui-read-contract/FR-012)" ".decisions[0] | (.evidence | contains(\"$US_NOTE\")) and .kind.id == 4" "$o"
+  ! grep -qF 'TOP-SECRET' <<<"$o" || ur_red "$1: the text of the file is shown (ui-read-contract/FR-012)"
+}
+us_files() {
+  local d="$ur_w/.specify/specs" big; ur_clean; printf 'NEEDS CLARIFICATION: TOP-SECRET {kind: 2}\n' > "$ur_t/outside.md"; mkdir -p "$ur_t/outdir"; cp "$ur_t/outside.md" "$ur_t/outdir/spec.md"
+  rm -rf "$d/s6" "$d/s7"; mkdir -p "$d/s6"; ln -s "$ur_t/outside.md" "$d/s6/spec.md"; us_clarify .specify/specs/s6; us_hidden "a linked spec.md"
+  ln -s "$ur_t/outdir" "$d/s7"; us_clarify .specify/specs/s7; us_hidden "a linked spec folder"
+  ur_spec s8 '# Spec'; us_clarify .specify/specs/s8 "\"$ur_t/outside.md\""; us_hidden "a question file outside the worktree and the ledger"
+  big="$(printf '%034000d' 0)"; ur_spec s9 "NEEDS CLARIFICATION: TOP-SECRET {kind: 2} $big"; us_clarify .specify/specs/s9; us_hidden "a file over 32 KB"
+  ur_put "$ur_wd" HEF-1 "$(ur_block human:plan-approval) | .spec_dir = \".specify/specs/s7\" | .phase = \"tasks\""; printf '## Overview\nTOP-SECRET\n' > "$ur_t/outdir/spec.md"
+  ur_is "an overview behind a linked folder (ui-read-contract/FR-012)" ".decisions[0].evidence == \"$US_NOTE\"" "$(ur_dec)"
+  rm -rf "$d/s6" "$d/s7" "$d/s9"
+}
+us_worktree() { # an entry with a worktree: its files lie there, and the project's other folders do not count
+  local o wt="$ur_t/wt"; ur_clean; mkdir -p "$wt/.specify/specs/s1"; printf '# Spec\n\n## Overview\nin the worktree\n' > "$wt/.specify/specs/s1/spec.md"
+  ur_put "$ur_wd" HEF-1 "$(ur_block human:plan-approval) | .worktree = \"$wt\" | .spec_dir = \".specify/specs/s1\" | .phase = \"tasks\""
+  o="$(ur_dec)"; ur_is "a file under the entry's worktree is read (ui-read-contract/FR-012)" '.decisions[0].evidence == "in the worktree"' "$o"
+}
+us_text() { # cut at 4,000 characters, no control characters, no comment
+  local o; ur_clean; mkdir -p "$ur_wd"; { printf 'red \033[31mtext\a <!-- hidden words --> end\n'; printf '%05000d\n' 0; } > "$ur_wd/q.md"
+  ur_put "$ur_wd" HEF-1 "$(ur_block human:intake "\"$ur_wd/q.md\"")"; o="$(ur_dec)"
+  ur_is "evidence is cut at 4,000 characters and says so (ui-read-contract/FR-012)" '.decisions[0] | (.evidence | length) == 4000 and .evidence_truncated == true' "$o"
+  ur_is "no control character and no comment in the evidence (ui-read-contract/FR-012)" '.decisions[0].evidence | startswith("red [31mtext  end\n")' "$o"
+}
+us_files; us_worktree; us_text
+mut_run hooks/ledger-reads.sh "a linked file read (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ && \[ "\${p#"\$r"\/}" != "\$p" \] && {/ \&\& {/; s/\[ -f "\$1" \] && \[ ! -L "\$1" \]/[ -f "$1" ]/' us_files
+mut_run hooks/ledger-reads.sh "the resolved path not checked: a linked folder (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ && \[ "\${p#"\$r"\/}" != "\$p" \] && {/ \&\& {/' us_files
+mut_run hooks/ledger-reads.sh "a file over 32 KB read (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ -le 32768 \]/ -le 99999999 ]/' us_files
+mut_run hooks/ledger-reads.sh "the classifiers run on an unchecked file (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^    ! dc_there "\$f" || dc_file_read.*/    :/' us_files
+mut_run hooks/ledger-reads.sh "evidence uncut (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^DC_EVIDENCE_MAX=4000/DC_EVIDENCE_MAX=99999/' us_text
+mut_run hooks/ledger-reads.sh "control characters kept (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/evidence: (gsub([^)]*) | /evidence: (/' us_text
+mut_run hooks/ledger-reads.sh "comments kept (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^  au_strip_comments -$/  cat/' us_text
+[ "$x_fail" -eq 0 ] && ok "evidence: a linked file or folder, a path outside the worktree and the ledger, and a file over 32 KB give the fixed note and kind 4; the rest is cut at 4,000 characters, with no comment or control character (ui-read-contract/FR-012)"
+
+# --- FR-013: the browser's form -------------------------------------------------------------------------------------------------------
+# ui-read-contract/FR-013
+head_ "ui-reads security: without --commands no signature form and no state path leaves (ui-read-contract FR-013, SC-004)"
+x_fail=0
+us_leaks() { # $1 the output → 0 when a signature form or a state root is in it, in any letter case
+  local r s; s="$(tr 'A-Z' 'a-z' <<<"$1")"
+  for r in --reviewed-by-human --past-cap ledger.sh "$ur_wd" "$ur_st" "$HOME/.cache/hefesto" "$XDG_CACHE_HOME/hefesto" .cache/hefesto; do
+    r="$(tr 'A-Z' 'a-z' <<<"$r")"; grep -qF -- "$r" <<<"$s" && { US_LEAK="$r"; return 0; }
+  done
+  return 1
+}
+us_filter() {
+  local o q="$ur_wd/q.md" up; ur_clean; mkdir -p "$ur_wd"; up="$(tr 'a-z' 'A-Z' <<<"$ur_wd")"
+  { printf 'keep this line\n'; printf 'type --reviewed-by-human here\nuse '"'"'--past-cap'"'"' too\nrun /x/hooks/ledger.sh unblock HEF-1\nRun LEDGER.SH now\n'
+    printf 'a path %s/HEF-1.json\nin "%s"\nin `%s`\nin (%s/runs)\nin %s\ntilde ~/.cache/hefesto/x\nstore %s\n' "$ur_wd" "$ur_wd" "$HOME/.cache/hefesto" "$XDG_CACHE_HOME/hefesto" "$up" "$ur_st"; printf 'and this one\n'; } > "$q"
+  ur_put "$ur_wd" HEF-1 "$(ur_block human:intake "\"$q\"")"; o="$(ur_dec)"
+  ! us_leaks "$o" || ur_red "a question that names $US_LEAK shows it (ui-read-contract/FR-013)"
+  ur_is "each such line is one fixed note, the others stay (ui-read-contract/FR-013)" '.decisions[0].evidence | split("\n") | .[0] == "keep this line" and .[-1] == "and this one" and length == 13 and (.[1:12] | unique) == ["[not shown here: read it in the orchestrator session]"]' "$o"
+  o="$(ur_dec --commands)"; ur_is "the orchestrator's form is unfiltered (ui-read-contract/FR-014)" '.decisions[0].evidence | contains("--reviewed-by-human")' "$o"
+}
+us_anywhere() { # the filter runs over every string, not over the evidence alone
+  local o; ur_clean; ur_put "$ur_wd" HEF-2 "$(ur_block human:merge) | .pr = {url: \"https://github.com/acme/ledger.sh/pull/4\"}"; o="$(ur_dec)"
+  ! us_leaks "$o" || ur_red "a string outside the evidence shows $US_LEAK (ui-read-contract/FR-013)"
+  ur_is "and the row stands (ui-read-contract/FR-013)" '.decisions | length == 1' "$o"
+}
+us_boundary() { # owner amendment A1: only what hefesto itself writes is covered; a spelling only a shell decodes passes
+  local o; ur_clean; mkdir -p "$ur_wd"; printf 'type --reviewed-by-hu""man\nin /srv/app/logs\n' > "$ur_wd/q.md"
+  ur_put "$ur_wd" HEF-1 "$(ur_block human:intake "\"$ur_wd/q.md\"")"; o="$(ur_dec)"
+  ur_is "a shell-decoded spelling and another path of the machine are out of scope (ui-read-contract/FR-013, A1)" '.decisions[0].evidence == "type --reviewed-by-hu\"\"man\nin /srv/app/logs"' "$o"
+}
+US_ONLY_EVIDENCE='s/^    walk(if type == "string" then split("\\n") | map(if hidden then \$note else . end) | join("\\n") else . end)/    (.decisions[].evidence |= (split("\\n") | map(if hidden then $note else . end) | join("\\n")))/'
+us_last_search() { # with a filter that misses a string, the final search refuses and prints nothing
+  ur_clean; ur_put "$ur_wd" HEF-2 "$(ur_block human:merge) | .pr = {url: \"https://github.com/acme/ledger.sh/pull/4\"}"
+  ur_no "a string the filter missed (ui-read-contract/FR-013)" "was left in the output" ur_dec
+}
+us_filter; us_anywhere; us_boundary
+if ur_mut ledger-reads.sh "$US_ONLY_EVIDENCE"; then us_last_search; else x_fail=1; fi; unset UR_HOOKS
+mut_run hooks/ledger-reads.sh "the filter dropped, and the final search with it (ui-read-contract/FR-013)" ur_killed ledger-reads.sh 's/if \[ "\$cmds" = false \]; then out=/if false; then out=/' us_filter
+mut_run hooks/ledger-reads.sh "the filter limited to the evidence (ui-read-contract/FR-013)" ur_killed ledger-reads.sh "$US_ONLY_EVIDENCE" us_anywhere
+mut_run hooks/ledger-reads.sh "the final search removed (ui-read-contract/FR-013)" ur_killed ledger-reads.sh "$US_ONLY_EVIDENCE; "'s/|| die "ledger decisions: a signature form or a state path/|| : "/' us_last_search
+mut_run hooks/ledger-reads.sh "a letter case that passes (ui-read-contract/FR-013)" ur_killed ledger-reads.sh 's/def hidden: ascii_downcase as \$s/def hidden: . as $s/' us_filter
+mut_run hooks/ledger-reads.sh "a signature flag left out of the list (ui-read-contract/FR-013)" ur_killed ledger-reads.sh 's/^DC_WORDS=.*/DC_WORDS='"'"'["--reviewed-by-human", "ledger.sh"]'"'"'/' us_filter
+[ "$x_fail" -eq 0 ] && ok "the browser's form: a line with a signature flag, a ledger.sh command or a state folder is dropped whole, in any string and letter case; one the filter misses refuses the output (ui-read-contract/FR-013)"
+
+# --- FR-014: who may read the commands --------------------------------------------------------------------------------------------------
+# ui-read-contract/FR-014
+head_ "ui-reads security: --commands is refused from a worker and from each stage lane (ui-read-contract FR-014, SC-005)"
+x_fail=0
+us_as() { # $1 NAME=value, then ledger args → the call as that caller
+  local e="$1"; shift; (cd "$ur_w" && ur_env env "$e" bash "${UR_HOOKS:-$REPO/hooks}/ledger.sh" "$@")
+}
+us_session() { mkdir -p "$HOME/.cache/hefesto/sessions"; jq -nc --arg r "$1" --arg l "$ur_wd" '{title: "t", role: $r, name: "ur-\($r)", lanes: true, worker: false, ledger: $l, excluded: []}' > "$HOME/.cache/hefesto/sessions/sid-ur-$1-0001.json"; }
+us_worker() { ur_dec_fx; ur_no "a launched worker (ui-read-contract/FR-014)" "never from inside a launched worker" us_as HEFESTO_WORKER=1 decisions --json --commands; }
+us_lanes() {
+  local r o; ur_dec_fx
+  for r in plan build deploy; do us_session "$r"; ur_no "the $r lane (ui-read-contract/FR-014)" "only the orchestrator lane" us_as "CLAUDE_CODE_SESSION_ID=sid-ur-$r-0001" decisions --json --commands; done
+  o="$(us_as CLAUDE_CODE_SESSION_ID=sid-ur-plan-0001 decisions --json 2>"$ur_t/err")"; ur_is "a stage lane reads the plain form (ui-read-contract/FR-014)" '(.decisions | length) == 5' "$o"
+  us_session orchestrator; o="$(us_as CLAUDE_CODE_SESSION_ID=sid-ur-orchestrator-0001 decisions --json --commands 2>"$ur_t/err")"; ur_is "the orchestrator lane reads the commands (ui-read-contract/FR-014)" 'all(.decisions[].options[]; has("command"))' "$o"
+}
+us_worker; us_lanes
+mut_run hooks/ledger-reads.sh "--commands open to a worker (ui-read-contract/FR-014)" ur_killed ledger-reads.sh 's/^  am_not_worker "decisions --commands"/  :/' us_worker
+mut_run hooks/ledger-reads.sh "--commands open to a stage lane (ui-read-contract/FR-014)" ur_killed ledger-reads.sh 's/^  \[ -z "\$role" \] || \[ "\$role" = orchestrator \] || die/  true || die/' us_lanes
+rm -f "$HOME"/.cache/hefesto/sessions/sid-ur-*.json
+[ "$x_fail" -eq 0 ] && ok "--commands: refused with an empty stdout from a worker and the plan, build and deploy lanes; the orchestrator lane and a terminal read it (ui-read-contract/FR-014)"
+
+# --- FR-001, FR-021: every read of the contract, versioned, dated, and writing nothing --------------------------------------------------------
+# ui-read-contract/FR-001 ui-read-contract/FR-021 ui-read-contract/FR-022
+head_ "ui-reads security: every read is versioned and dated, and writes nothing (ui-read-contract FR-001, FR-021, FR-022, SC-006)"
+x_fail=0
+US_READS=("sb --json" "lg decisions --json" "lg decisions --json --commands")   # one row per read of the contract
+us_sum() { # → one hash over the names, bytes and link targets of the ledger folder and the approval store; "absent" for a missing one
+  local d; for d in "$ur_wd" "$ur_st"; do
+    if [ -d "$d" ]; then (cd "$d" && find . | LC_ALL=C sort | while IFS= read -r f; do printf '%s %s\n' "$f" "$([ ! -f "$f" ] || cksum < "$f")"; done); else echo "absent $d"; fi
+  done | cksum
+}
+us_call() { # $1 a row of US_READS
+  # shellcheck disable=SC2086  # the row is a command line on purpose
+  case "$1" in "sb "*) ur_sb "$ur_w" ${1#sb } ;; *) ur_lg ${1#lg } ;; esac
+}
+us_table() {
+  local r o s; ur_board
+  for r in "${US_READS[@]}"; do
+    ur_dec_fx; mkdir -p "$ur_st"; printf '{}\n' > "$ur_st/x.json"; s="$(us_sum)"; o="$(us_call "$r" 2>"$ur_t/err")"
+    ur_is "$r: schema_version 1 and as_of (ui-read-contract/FR-001)" '.schema_version == 1 and (.as_of | test("^20[0-9-]+T[0-9:]+Z$"))' "$o"
+    [ "$s" = "$(us_sum)" ] || ur_red "$r: the ledger folder and the approval store are byte-identical after it (ui-read-contract/FR-021)"
+    ur_clean; o="$(us_call "$r" 2>"$ur_t/err")"; ur_is "$r: with no ledger folder it answers (ui-read-contract/FR-021)" '.schema_version == 1' "$o"
+    [ ! -e "$ur_wd" ] && [ ! -e "$ur_st" ] || ur_red "$r: an absent ledger folder stays absent (ui-read-contract/FR-021)"
+  done
+}
+us_setup() { # setup allows the two reads and nothing broader; never the board's writing mode
+  local su="${UR_HOOKS:-$REPO/hooks}/hefesto-setup.sh" l
+  grep -qF '"Bash($h/status-board.sh --json:*)"' "$su" || ur_red "setup allows status-board.sh --json (ui-read-contract/FR-022)"
+  l="$(sed -n '/^LEDGER_ALLOW=(/,/)/p' "$su")"; grep -qE '(^|[[:space:](])decisions([[:space:])]|$)' <<<"$l" || ur_red "setup allows ledger.sh decisions (ui-read-contract/FR-022)"
+}
+us_table; us_setup
+mut_run hooks/ledger.sh "decisions left out of the no-mkdir list (ui-read-contract/FR-021)" ur_killed ledger.sh 's/^case "\$SUB" in dir|show|where|list|decisions|/case "$SUB" in dir|show|where|list|/' us_table
+mut_run hooks/ledger-reads.sh "decisions without schema_version (ui-read-contract/FR-001)" ur_killed ledger-reads.sh 's/{schema_version: 1, as_of: (now | todate), decisions:/{as_of: (now | todate), decisions:/' us_table
+mut_run hooks/board-json.sh "the board without as_of (ui-read-contract/FR-001)" ur_killed board-json.sh 's/{schema_version: 1, as_of: (now | todate), source:/{schema_version: 1, source:/' us_table
+mut_run hooks/ledger-reads.sh "a read that leaves a file in the ledger (ui-read-contract/FR-021)" ur_killed ledger-reads.sh 's/^  DC_CAP_FILE=\$(mktemp .*/  DC_CAP_FILE="$DIR\/cap.txt"/; /^  trap .*DC_CAP_FILE/d' us_table
+mut_run hooks/hefesto-setup.sh "setup allows no board read (ui-read-contract/FR-022)" ur_killed hefesto-setup.sh 's/ "Bash(\$h\/status-board.sh --json:\*)"//' us_setup
+[ "$x_fail" -eq 0 ] && ok "each read prints schema_version and as_of, changes no file of the ledger or the store and creates neither; setup allows both (ui-read-contract/FR-001, FR-021, FR-022)"
+
+rm -rf -- "${ur_t:?}" "${ur_wd:?}" "${ur_kd:?}" "${ur_st:?}"

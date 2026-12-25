@@ -23,18 +23,32 @@ steer_uncomment() {
     print out }'
 }
 
+# The rules as jq definitions, so the board read (board-json.sh) and the single-item reads evaluate the same text and
+# cannot disagree (ui-read-contract FR-004). `visible` is steer_uncomment and `lines_of` is key_lines, word for word:
+# a <!-- opens a comment, the first --> after it closes it, and a commented line comes out empty. `values_of` is every
+# distinct value of a key, lower-cased. `priority_of` answers {value} or {why, bad}; its caller words the refusal.
+# shellcheck disable=SC2016  # a jq program
+STEER_JQ='def newlines: [split("\n")[1:][] | "\n"] | add // "";
+  def visible: split("<!--") | (.[0] // "") + ([.[1:][] | split("-->") | (.[0] // "" | newlines) + (.[1:] | join("-->"))] | add // "");
+  def lines_of($k): visible | gsub("\r"; "") | split("\n")[] | select(ascii_downcase | contains($k + ":"))
+    | capture("^[ \t\u000b\f]*([-*][ \t\u000b\f]+)?" + $k + ":[ \t\u000b\f]*(?<v>.*?)[ \t\u000b\f]*$"; "i").v | select(. != "");
+  def values_of($k): [lines_of($k) | ascii_downcase] | unique;
+  def heading_level($id): (split("\n")[0] // "") | split($id) | join(" ")
+    | [match("(^|[^A-Za-z0-9])P([0-9])([^A-Za-z0-9]|$)").captures[1].string][0] | if . then tonumber else null end;
+  def priority_of($id): values_of("priority") as $v
+    | if ($v | length) > 1 then {why: "several", bad: $v}
+      elif ($v | length) == 0 then {value: heading_level($id)}
+      elif ($v[0] | test("^p[0-9]$")) then {value: ($v[0][1:] | tonumber)}
+      else {why: "shape", bad: $v} end;'
 steer_priority() { # $1 id, $2 raw text → 0-9, or "" at exit 0; dies on a malformed or conflicting priority: line
-  local v n h tok
-  v="$(steer_uncomment <<<"$2" | key_lines priority | tr 'A-Z' 'a-z' | sed '/^$/d' | sort -u)"   # p1 and P1 are one value
-  n="$(grep -c . <<<"$v" || true)"
-  [ "$n" -le 1 ] || die "status-board --item-priority $1: $n different priority: lines ($(safe_list <<<"$v")) — keep one, P0–P9"
-  if [ -n "$v" ]; then
-    [[ "$v" =~ ^p([0-9])$ ]] || die "status-board --item-priority $1: priority: '$(safe_name "$v")' is not P0–P9"
-    echo "${BASH_REMATCH[1]}"; return 0
-  fi
-  h="$(head -n 1 <<<"$2")"; h="${h//"$1"/ }"                    # the item's own id never counts as a P-level
-  tok="$(grep -oE '(^|[^A-Za-z0-9])P[0-9]([^A-Za-z0-9]|$)' <<<"$h" || true)"
-  tok="${tok%%$'\n'*}"; printf '%s\n' "${tok//[^0-9]/}"
+  local r bad
+  r="$(jq -Rsc --arg id "$1" "$STEER_JQ"' priority_of($id)' <<<"$2")" && [ -n "$r" ] || die "status-board --item-priority $1: jq could not read the item's text"
+  bad="$(jq -r '.bad // [] | .[]' <<<"$r")"
+  case "$(jq -r '.why // ""' <<<"$r")" in
+    several) die "status-board --item-priority $1: $(grep -c . <<<"$bad") different priority: lines ($(safe_list <<<"$bad")) — keep one, P0–P9" ;;
+    shape) die "status-board --item-priority $1: priority: '$(safe_name "$bad")' is not P0–P9" ;;
+  esac
+  jq -r '.value // empty' <<<"$r"
 }
 
 steer_owners() { # $1 raw text → every distinct owner: value, one per line ("" when none). Never refuses: which of them

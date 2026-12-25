@@ -10,109 +10,85 @@ assertions it re-runs; `docs/contributing.md`), as the plan's Test Plan lists th
 Checks run with `bash tests/smoke.sh --changed`. Bash 3.2 and BSD tools must work; no file goes over 500 code lines.
 
 ## Phase 1: Setup
-- [ ] T001 [US1] [US3] [US5] Create the three test parts with their fixtures (an in-repo and an external board, entries
+- [x] T001 [US1] [US3] [US5] Create the three test parts with their fixtures (an in-repo and an external board, entries
   and actions written as files, a mutated-copy helper as `np_mut`, a settled-ledger hash helper), source them from
   `tests/smoke.sh`. `tests/smoke-ui-reads.sh`, `tests/smoke-ui-reads-live.sh`, `tests/smoke-ui-reads-security.sh`,
   `tests/smoke.sh`
 
 ## Phase 2: Foundational
-- [ ] T002 [FR-004] Move the priority rule into the jq definition `STEER_JQ`; `steer_priority` calls it with its refusal
+- [x] T002 [FR-004] Move the priority rule into the jq definition `STEER_JQ`; `steer_priority` calls it with its refusal
   texts unchanged (Sketch 1, step 2). The behaviour checks of `np_reads` stay as they are; re-point only the mutants of
   the moved rule. `hooks/board-steer.sh`, `tests/smoke-next-priority.sh`
-- [ ] T003 [FR-003] [FR-004] Extract `kinds_map`, accept `{kind, label}` beside a plain kind (label: the kind's name,
+- [x] T003 [FR-003] [FR-004] Extract `kinds_map`, accept `{kind, label}` beside a plain kind (label: the kind's name,
   capitalised), and make `item_kind` use the shared glyph lookup `KIND_JQ` (Sketch 3). Mutants: `{kind, label}` refused
   by `--item-kind`, and by `register`; the category read after the id; a publish marker taken as category.
   `hooks/status-board.sh`, `hooks/board-json.sh`, `tests/smoke-ui-reads.sh`
-- [ ] T004 [FR-001] [FR-021] Wire the two new ledger parts: `ledger.sh` sources them only when present, one dispatch line
+- [x] T004 [FR-001] [FR-021] Wire the two new ledger parts: `ledger.sh` sources them only when present, one dispatch line
   per arm (`decisions`, `runs`, `watch`), all three in the no-mkdir list, usage text, and `schema_version` + `as_of`
   on `metrics --json`. Mutant: a new read missing from the no-mkdir list. `hooks/ledger.sh`, `hooks/ledger-reads.sh`,
   `hooks/ledger-reads-live.sh`, `tests/smoke-ui-reads-live.sh`
 
 ## Phase 3: User Stories (by priority)
 ### P1 — Must Have
-- [ ] T005 [US1] [FR-001] [FR-002] [FR-004] `status-board.sh --json`: the one-pass column split with its missing-file and
+- [x] T005 [US1] [FR-001] [FR-002] [FR-004] `status-board.sh --json`: the one-pass column split with its missing-file and
   count checks (Sketch 2), columns in config order, and per item `id`, `title`, `column`, `position`, `category`,
   `priority`, `kind`; a done item by the same glyph rule (step 13); a bad config refuses with empty stdout, the key
   named. Every fixture item's priority and kind equal the single-item reads (SC-001). `hooks/board-json.sh`,
   `hooks/status-board.sh`, `tests/smoke-ui-reads.sh`
-- [ ] T006 [US1] [FR-005] Merge an id found more than once (step 3): `title`, `column`, `position` from its own heading
+- [x] T006 [US1] [FR-005] Merge an id found more than once (step 3): `title`, `column`, `position` from its own heading
   (doing, todo, backlog, done); the text from the first heading that mentions the id (todo, doing, backlog, done), with
   a `problems` row `column` for the other places and `text` when the heading is another item's. Fixtures: doing and
   todo; twice in todo; a heading mentioning another item's id. Mutants: listed twice; the text from the doing copy; the
   text from the item's own heading. `hooks/board-json.sh`, `tests/smoke-ui-reads.sh`
-- [ ] T007 [US1] [FR-002] [FR-005] [FR-008] The body lines `repo:`, `app:`, `rfc:`, `size:` through one line grammar
+- [x] T007 [US1] [FR-002] [FR-005] [FR-008] The body lines `repo:`, `app:`, `rfc:`, `size:` through one line grammar
   outside comments; a value a single-item read would refuse is null plus a `problems` row through the safe-name filter;
   `repo` and `app` equal `--item-repo` and `--item-app` for every fixture item. Mutants: priority from a comment; a
   problem dropped. `hooks/board-json.sh`, `tests/smoke-ui-reads.sh`
-- [ ] T008 [US2] [FR-006] [FR-007] Subjects: validate the `subjects` block (step "Data Model"), place items (Sketch 3),
+- [x] T008 [US2] [FR-006] [FR-007] Subjects: validate the `subjects` block (step "Data Model"), place items (Sketch 3),
   `subject:` line first, ranks inherited or own, `unplaced`. Mutants: parent before sub; a default subject; the
   parent's rank lost; the `subject:` line losing to a rule; an unknown id placed. `hooks/board-json.sh`,
   `tests/smoke-ui-reads.sh`
-- [ ] T009 [US3] [FR-010] [FR-011] `ledger.sh decisions --json`: the option constant and its variants (`verdict`,
+- [x] T009 [US3] [FR-010] [FR-011] `ledger.sh decisions --json`: the option constant and its variants (`verdict`,
   `human:merge` by `merge_by`, `conflict`), rows from blocks and actions, the merge action joined to its entry's row,
   the infrastructure stall skipped, delegated rows counted only under a matching grant, the row's kind (step 5, Sketch
   4). A broken entry or action file refuses, named, with empty stdout. Mutants: delegated rows shown; a merge action
   as a second row; an infrastructure stall as a row; the verify-cap block given the plain verdict's options; a broken
   file skipped. `hooks/ledger-reads.sh`, `tests/smoke-ui-reads.sh`
-- [ ] T010 [US3] [FR-012] Evidence by source, cut at 4,000 characters, comment-stripped, no control characters; every
+- [x] T010 [US3] [FR-012] Evidence by source, cut at 4,000 characters, comment-stripped, no control characters; every
   file read through `dc_file_read`, checked before any classifier reads it (step 6, Sketch 8). Security cases, each with
   its mutant: a linked `spec.md`, a linked spec folder, a file over 32 KB, over-long evidence, control characters.
   `hooks/ledger-reads.sh`, `tests/smoke-ui-reads-security.sh`
-- [ ] T011 [US3] [FR-013] The browser filter over every string, last, with one root list for replacement and final search
+- [x] T011 [US3] [FR-013] The browser filter over every string, last, with one root list for replacement and final search
   (step 7, Sketch 5). Cases: a question naming each state root (also between quotes, backticks and parentheses, and in
   another letter case), `--reviewed-by-human`, `--past-cap`, a `ledger.sh` command (SC-004). Mutants: the filter limited
   to `evidence`; the final search removed. `hooks/ledger-reads.sh`, `tests/smoke-ui-reads-security.sh`
-- [ ] T012 [US4] [FR-014] `--commands` (step 5, the command contract): `question_path`; `command` always a list, `[]` when
+- [x] T012 [US4] [FR-014] `--commands` (step 5, the command contract): `question_path`; `command` always a list, `[]` when
   nothing runs; the absolute path of the running `ledger.sh`; `<name>`, `<verdict>`, `<file>` unquoted; the title
   `@sh`-quoted. Refused with empty stdout from a worker and from each stage lane (SC-005). Mutants: open to a worker, to
   a stage lane; `<name>` filled from `orchestrate.decider`; the title unquoted; intake's two commands joined.
   `hooks/ledger-reads.sh`, `tests/smoke-ui-reads-security.sh`
-- [ ] T013 [US3] [US4] [FR-011] [FR-014] Name the clarify row's option **Answer** and let step 2 read
+- [x] T013 [US3] [US4] [FR-011] [FR-014] Name the clarify row's option **Answer** and let step 2 read
   `decisions --json --commands`; add SC-011's check of labels and command strings, with the plan's normalisation, and
   its mutant. `commands/hef.orchestrate.md`, `tests/smoke-ui-reads.sh`
-- [ ] T014 [US1] [FR-009] Join the ledger into the board read: `ledger.sh list` and `decisions --json` once each,
+- [x] T014 [US1] [FR-009] Join the ledger into the board read: `ledger.sh list` and `decisions --json` once each,
   `blocked_kind`, `pr`, `waits_on`; a refusal of either refuses; no ledger at all → nulls and `"ledger": false` (step
   4). Print the time of a 300-item board with 100 entries, not gating (SC-010). `hooks/board-json.sh`,
   `tests/smoke-ui-reads.sh`
-- [ ] T015 [US5] [FR-015] `ledger.sh run --tag --summary-stdin` and `record_run` (step 8, Sketch 6): summary, `started`
-  and `tag` on the row; `--finish` stores the summary; the stop trap and prepare undo never read stdin; the tier 1
-  failure order with `$OUT.sum`. Mutants: the summary uncut; the summary read in the stop trap; an unreadable summary,
-  or an unwritable `$OUT.sum`, stopping the run record. `hooks/launch-item.sh`, `hooks/session-launch.sh`,
-  `hooks/session-launch-tests.sh`, `hooks/ledger.sh`, `tests/smoke-ui-reads-live.sh`
-- [ ] T016 [US5] [FR-016] `ledger.sh runs <id> --json` (Sketch 9): rows, the running one, `events` by tag only; six runs
-  leave six summaries and five streams (SC-007). Mutants: a pruned stream still given a path; a running run left out.
-  `hooks/ledger-reads-live.sh`, `tests/smoke-ui-reads-live.sh`
-- [ ] T017 [US6] [FR-001] [FR-017] `run-follow.sh --json` and `--run <tag>`: same events as the text form, replay marked
-  with the file's time (step 12); the text output byte-identical (SC-008). Security cases with mutants: a tag with a
-  slash or `..`, a stream outside the runs folder. Mutant: a narrated event missing from `--json`.
-  `hooks/run-follow.sh`, `tests/smoke-ui-reads-live.sh`, `tests/smoke-ui-reads-security.sh`
-- [ ] T018 [US3] [FR-022] Setup: `decisions runs watch` in `LEDGER_ALLOW`, the `status-board.sh --json` rule on an
+- [x] T018 [US3] [FR-022] Setup: `decisions runs watch` in `LEDGER_ALLOW`, the `status-board.sh --json` rule on an
   existing `allow+=` line, no new code line; `tests/smoke-signatures.sh` stays green. `hooks/hefesto-setup.sh`
 
 ### P2 — Should Have
-- [ ] T019 [US7] [FR-018] `ledger.sh lanes --json` against the measured shape in research.md (step 9; do not measure
-  again): `running`, `holds`, `unattributed`, `sessions`. The fake `claude agents --json` prints the measured fields,
-  neutral names. Mutants: `running: false` for an unreadable list; an unattributed run assigned.
-  `hooks/ledger-reads-live.sh`, `hooks/ledger-notes.sh`, `tests/smoke-ui-reads-live.sh`
-- [ ] T020 [US8] [FR-019] `ledger.sh branches --json [--repo]` (step 10); no fetch, and the plain form's output
-  unchanged. Mutants: `ahead` counted the other way; a fetch added. `hooks/ledger-reads-live.sh`,
-  `hooks/board-lib.sh`, `tests/smoke-ui-reads-live.sh`
-- [ ] T021 [US9] [FR-020] `ledger.sh watch --json` (step 11, Sketch 7): the five change types, `ready`, heartbeat, retry
-  on a file caught mid-write, exit when the reader closes, `HEFESTO_WATCH_TICK` and `HEFESTO_WATCH_BEAT`; one check at
-  the default tick holds the five-second bound, one runs on a board with no column files (SC-009). Mutants: a watch
-  that never notices its reader is gone; the heartbeat dropped. `hooks/ledger-reads-live.sh`,
-  `tests/smoke-ui-reads-live.sh`
-- [ ] T022 [US1] [FR-003] [FR-004] [FR-024] The GitHub board: one paged query, category from `kinds_labels` (which accepts
+- [x] T022 [US1] [FR-003] [FR-004] [FR-024] The GitHub board: one paged query, category from `kinds_labels` (which accepts
   `{kind, label}`), the trust answer kept per login, `trusted: false` with no value from body lines (step 14). Mutants:
   a failed page, or a failed collaborator check, read as an answer; an untrusted issue's `priority:`, `subject:`,
   `size:`, `app:` and `rfc:` values shown (security part). `hooks/board-github.sh`, `hooks/board-json.sh`,
   `tests/smoke-github-board.sh`, `tests/smoke-ui-reads-security.sh`
 
 ## Phase 4: Polish
-- [ ] T023 [US1] [US3] [US5] [US7] [US8] [US9] [FR-001] [FR-021] The two tables over every read of the contract: `schema_version`
+- [x] T023 [US1] [US3] [US5] [US7] [US8] [US9] [FR-001] [FR-021] The two tables over every read of the contract: `schema_version`
   and `as_of` present in each object and stream line; the hash of the ledger folder and approval store unchanged after
   each, and an absent ledger folder still absent (SC-006). Each with its mutant. `tests/smoke-ui-reads-security.sh`
-- [ ] T024 [P] [FR-023] Document the contract: commands, fields, `schema_version`'s promise, which reads a browser may
+- [x] T024 [P] [FR-023] Document the contract: commands, fields, `schema_version`'s promise, which reads a browser may
   get, that only `decisions` without `--commands` is filtered, that evidence, titles and summaries are untrusted text;
   the config keys; the CHANGELOG entry under `[Unreleased]`. `docs/hooks.md` owns: docs/hooks.md, docs/install.md,
   CHANGELOG.md
@@ -127,7 +103,7 @@ Checks run with `bash tests/smoke.sh --changed`. Bash 3.2 and BSD tools must wor
 ## Orchestrator note (2026-12-24): the split, the limit, the order (spec, Owner amendments A1 to A3)
 
 Do not start before `origin/dev` holds HEF-90; merge `origin/dev` first.
-- [ ] T000 The split (A2), before any code: move US5 to US9, FR-015 to FR-020, the success criteria that validate only
+- [x] T000 The split (A2), before any code: move US5 to US9, FR-015 to FR-020, the success criteria that validate only
   them, and T015, T016, T017, T019, T020, T021 to a new folder `.specify/specs/ui-live-reads/` (spec.md, tasks.md), text
   unchanged, with a line naming this plan.md and research.md as their approved plan. Keep the ids. The shared rules
   (FR-001, FR-021, FR-022, FR-023) stay here for the reads of this item, and are cited there for the others.
@@ -143,4 +119,7 @@ Do not start before `origin/dev` holds HEF-90; merge `origin/dev` first.
 
 - `owned_heading` in `hooks/status-board.sh` is the one lookup for the heading an id owns (T006, A3).
 - `hooks/status-board.sh` is at 495 of 500 code lines. The board read goes into its own sourced part; leave one dispatch line.
+- Builder's reading of A3 (T006): every single-item read now refuses an id that owns two headings, so the board read lists
+  it once, where `--item-position` looks first, with every value read from its text null and one `column` problem that
+  names the places. The two T006 mutants about whose text is taken no longer apply.
 - On macOS `mktemp` without a template ignores `TMPDIR`: always pass one, `"${TMPDIR:-/tmp}/hef-….XXXXXX"`.
