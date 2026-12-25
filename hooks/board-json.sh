@@ -154,6 +154,11 @@ bj_subjects() { # → the normalised subjects block, or a refusal naming the key
   printf '%s' "$out"
 }
 
+bj_tasks_read() { # a tasks board → board_json’s own columns, kinds, repos and rows (its locals), or the refusal
+  bj_tasks_config_ok; kinds="$(kinds_map --json)" || exit 1; columns="$(bj_tasks_columns)" && [ -n "$columns" ] || bj_die "columns in $CONFIG must map column names to file names"
+  [ -z "$BCTX" ] || repos="$(jq -c '.repos // null' <<<"$BCTX")"
+  rows="$(bj_tasks_rows)" || exit 1
+}
 board_json() { # the board as one object on stdout (FR-001, FR-002), or nothing there and the reason on stderr
   local columns kinds='{}' repos=null subjects rfc rows ledger conf
   [ -n "${STEER_JQ:-}" ] || bj_die "hooks/board-steer.sh must sit beside status-board.sh"
@@ -161,9 +166,7 @@ board_json() { # the board as one object on stdout (FR-001, FR-002), or nothing 
   if [ "$SOURCE" = github-project ]; then
     columns="$(ghb_json_columns)" || exit 1; rows="$(ghb_json_rows "$columns")" || exit 1
   else
-    bj_tasks_config_ok; kinds="$(kinds_map --json)" || exit 1; columns="$(bj_tasks_columns)" && [ -n "$columns" ] || bj_die "columns in $CONFIG must map column names to file names"
-    [ -z "$BCTX" ] || repos="$(jq -c '.repos // null' <<<"$BCTX")"
-    rows="$(bj_tasks_rows)" || exit 1
+    bj_tasks_read
   fi
   ledger="$(bj_ledger)" && [ -n "$ledger" ] || exit 1
   conf="$(jq -nc --argjson k "$kinds" --argjson r "$repos" --argjson s "$subjects" --arg d "$rfc" '{kinds: $k, repos: $r, subjects: $s, rfc_dir: $d}')" || exit 1

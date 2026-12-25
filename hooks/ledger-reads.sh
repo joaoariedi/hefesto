@@ -287,22 +287,28 @@ dc_prepare() { # $1 entries → DC_GRANT, DC_MERGE_BY and DC_CAP_FILE, each sett
   trap 'rm -f "$DC_CAP_FILE"' EXIT
   printf '%s\n' "$AU_CAP_A2" > "$DC_CAP_FILE"
 }
-decisions_cmd() { # --json [--commands]
-  local json=0 cmds=false entries actions rows out lm ef af
-  while [ $# -gt 0 ]; do case "$1" in --json) json=1 ;; --commands) cmds=true ;; *) usage ;; esac; shift; done
-  [ "$json" = 1 ] || usage
-  [ "$cmds" = false ] || dc_commands_allowed
+dc_assemble() { # $1 true with --commands, $2 the lane map, $3 the raw rows → the object the UI reads
+  jq -sc --argjson cmds "$1" --argjson max "$DC_EVIDENCE_MAX" --argjson names "$DC_KIND_NAMES" --argjson options "$DC_OPTIONS" --arg ledger "$HERE/ledger.sh" \
+    --argjson who "$(dc_decider | jq -Rsc 'if . == "" then null else . end')" \
+    --argjson session "$(jq -c 'to_entries | map(select(.value == "orchestrator") | .key) | .[0]' <<<"$2")" "$DC_ASSEMBLE" <<<"$3"
+}
+dc_load_all() { # every entry and action of the ledger → decisions_cmd’s own entries and actions (its locals)
+  local ef af
   shopt -s nullglob; ef=("$DIR"/*.json); af=("$DIR"/actions/*.json); shopt -u nullglob
   entries=$(dc_load entry ${ef[@]+"${ef[@]}"}) || exit 1
   actions=$(dc_load action ${af[@]+"${af[@]}"}) || exit 1
+}
+decisions_cmd() { # --json [--commands]
+  local json=0 cmds=false entries actions rows out lm
+  while [ $# -gt 0 ]; do case "$1" in --json) json=1 ;; --commands) cmds=true ;; *) usage ;; esac; shift; done
+  [ "$json" = 1 ] || usage
+  [ "$cmds" = false ] || dc_commands_allowed
+  dc_load_all
   dc_prepare "$entries"
   lm=$(steer_lane_map) || exit 1
   rows=$(dc_rows "$entries" "$actions") || exit 1
   # every row is complete before anything is printed, so a refusal leaves stdout empty (constitution 5)
-  out=$(jq -sc --argjson cmds "$cmds" --argjson max "$DC_EVIDENCE_MAX" --argjson names "$DC_KIND_NAMES" --argjson options "$DC_OPTIONS" --arg ledger "$HERE/ledger.sh" \
-    --argjson who "$(dc_decider | jq -Rsc 'if . == "" then null else . end')" \
-    --argjson session "$(jq -c 'to_entries | map(select(.value == "orchestrator") | .key) | .[0]' <<<"$lm")" "$DC_ASSEMBLE" <<<"$rows") && [ -n "$out" ] \
-    || die "ledger decisions: the rows could not be assembled"
+  out=$(dc_assemble "$cmds" "$lm" "$rows") && [ -n "$out" ] || die "ledger decisions: the rows could not be assembled"
   if [ "$cmds" = false ]; then out=$(dc_browser_safe <<<"$out") && [ -n "$out" ] || exit 1; fi
   printf '%s\n' "$out"
 }
