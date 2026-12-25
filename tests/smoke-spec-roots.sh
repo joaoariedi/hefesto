@@ -407,8 +407,14 @@ sr_sl() { (cd "$sr_l" && CLAUDE_CONFIG_DIR="$sr_lcfg" bash "${SR_HOOKS:-$REPO/ho
 # a fake claude that records where it was started: a real (non-dry) run must never reach it from a wrong folder
 sr_fb="$(mktemp -d)"; printf '#!/bin/sh\npwd -P > "%s/claude.cwd"\nexit 1\n' "$sr_fb" > "$sr_fb/claude"; chmod +x "$sr_fb/claude"
 sr_run() { (cd "$sr_l" && PATH="$sr_fb:$PATH" CLAUDE_CONFIG_DIR="$sr_lcfg" bash "${SR_HOOKS:-$REPO/hooks}/session-launch.sh" "$@" 2>&1); }
+# Every mutant below re-runs sr_launch_tests, so it starts from an undecided HEF-2: the migration case records a spec_dir,
+# and with it left over the FR-008 case failed on every re-run, so each mutant read as caught (HEF-88, T001).
+sr_undecide_hef2() {
+  rm -f "$(sld "$sr_l")/HEF-2.json"; (cd "$sr_l" && bash "$REPO/hooks/ledger.sh" init HEF-2 --kind tasks-repo --ref "tasks/TODO.md#HEF-2") >/dev/null 2>&1
+}
 sr_launch_tests() {
   local o wt="$sr_l/.claude/worktrees/HEF-1"
+  sr_undecide_hef2
   o="$(sr_sl plan HEF-1 --dry-run)"
   [ "$(head -1 <<<"$o")" = "# cwd: $wt/backend" ] || { bad "FR-009 a plan dry run of an app item names the app folder as its cwd — got: $(head -c 200 <<<"$o")"; x_fail=1; }
   grep -qF "Edit(/$sr_l/.claude/worktrees/HEF-1/backend/.specify/**)" <<<"$o" || { bad "FR-009 the planner's absolute edit rule names the app's .specify/"; x_fail=1; }
@@ -455,11 +461,14 @@ sr_launch_mut() { # label file sed-expr
 }
 mut_helper sr_launch_mut
 mut_run hooks/launch-item.sh "FR-008 app_dir lets an undecided item through" sr_launch_mut "FR-008 app_dir lets an undecided item through" launch-item.sh 's/\[ -n "\$name" \] || die "session-launch \$ROLE \$ID: the repository declares apps/[ -n "$name" ] || return 0; die "x/'
-mut_run hooks/launch-item.sh "FR-009 app_dir accepts an undeclared name" sr_launch_mut "FR-009 app_dir accepts an undeclared name" launch-item.sh 's/^  spec_root_folder "\$TOP" "\$name" >\/dev\/null || exit 1$/  :/'
+mut_run hooks/launch-item.sh "FR-009 app_dir accepts an undeclared name" sr_launch_mut "FR-009 app_dir accepts an undeclared name" launch-item.sh 's/^  spec_root_folder "\$TOP" "\$name" >\/dev\/null || exit 1$/  :/; s/|| APPDIR="\$(spec_root_folder "\$TOP" "\$sr")" || exit 1/|| APPDIR="$sr"/'   # both lookups: either one refuses alone
 mut_run hooks/launch-item.sh "FR-009 an app folder with no .specify/ accepted" sr_launch_mut "FR-009 an app folder with no .specify/ accepted" launch-item.sh 's/\[ -d "\$base\/\$APPDIR\/.specify" \] ||/true ||/'
 mut_run hooks/launch-item.sh "FR-009 an app folder resolving outside the worktree accepted" sr_launch_mut "FR-009 an app folder that resolves outside the worktree accepted" launch-item.sh 's/"\$(cd "\$base" \&\& pwd -P)"\/?\*) ;;/*) ;;/'
-mut_run hooks/launch-item.sh "FR-009 the worktree pointer check dropped" sr_launch_mut "FR-009 the worktree pointer check dropped on the app path" launch-item.sh 's/\[ "\$LANE_MODE" = 0 \] || { \[ ! -L "\$w" \] \&\& wt_branch "\$w" >\/dev\/null; } || die/true || die/'
-mut_run hooks/launch-item.sh "FR-009 the cd skipped for any missing worktree" sr_launch_mut "FR-009 the cd skipped for any missing worktree, not only on a dry run (review B1)" launch-item.sh 's/\[ "\$DRY" = 1 \] \&\& \[ ! -e "\$w" \] \&\& return 0/[ ! -e "$w" ] \&\& return 0/'
+mut_run hooks/launch-item.sh "FR-009 the worktree pointer check dropped" sr_launch_mut "FR-009 the worktree pointer check dropped on the app path" launch-item.sh 's/\[ "\$LANE_MODE" = 0 \] || { \[ ! -L "\$w" \] \&\& wt_branch "\$w" >\/dev\/null; } || "\$fail"/true || "$fail"/'
+# "The cd skipped for any missing worktree" (review B1) is gone: app_check refuses a dangling link before that cd, so the
+# mutant changed nothing, and it had read as caught only through the leftover HEF-2 (HEF-88, T001). What a missing worktree
+# does on a real and on a dry run is held by smoke-worktree-base.sh: "FR-004 the worktree never made after the claim" and
+# "FR-007 a dry run defers the worktree".
 mut_run hooks/launch-item.sh "FR-019 the .specify link-out check dropped in app_check" sr_launch_mut "FR-019 the .specify link-out check dropped in app_check (review S5)" launch-item.sh 's/"\$(cd "\$base\/\$APPDIR\/.specify" \&\& pwd -P)\/"/"$base\/x\/"/'
 mut_run hooks/launch-item.sh "FR-007 the migration refused" sr_launch_mut "FR-007 the migration refused (owner from spec_dir dropped)" launch-item.sh 's/^  if \[ -z "\$sr" \] \&\& \[ -n "\$sd" \]; then/  if false; then/'
 # FR-011: the byte-identity check above must catch a change to the no-app planner rules (a mutant of the default)

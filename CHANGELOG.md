@@ -54,7 +54,7 @@ it is what caught the hand-bumped era:
 - **A new item worktree starts from the integration branch, not the default branch (HEF-87).** On a board with a
   `branches` block, a headless `plan` or `implement` launch now fetches `origin/<branches.integration>` and points this
   clone's `origin/HEAD` at it before `claude -w` makes the worktree; it used to start every item from the last release
-  on `main`. With no `branches` block nothing changes, and `--prepare` and app items keep their own path.
+  on `main`. With no `branches` block nothing changes; `--prepare` and app items are the next entry's.
 
   **Behaviour change, on a board with a `branches` block:** a new item cannot start offline (exit 75, nothing claimed),
   nor when the remote lacks the integration branch, nor over a leftover `worktree-<id>` branch that has work of its own
@@ -64,6 +64,18 @@ it is what caught the hand-bumped era:
 
   The clone's own `.git/config` and `.git/hooks` are now stated to be yours and trusted (`docs/install.md`), and
   `/hefesto:hef.doctor` warns when a sandboxed command could write `.git/config`.
+- **An app item and `--prepare` start from the integration branch too (HEF-88; `hooks/launch-item.sh`).** Both used to
+  ignore a failed fetch and start from a stale branch, or from whatever the checkout had. On a board with a `branches`
+  block they now make HEF-87's check before the claim, with its sentences and exit codes, and start from
+  `origin/<branches.integration>` only. **Behaviour change there:**
+  neither path starts a new item offline any more (exit 75, nothing claimed),
+  and a leftover `worktree-<id>` branch whose work is all on `origin` is reset to the integration branch, not reused.
+  A leftover that holds the item's spec, when the integration branch does not, is never reset: every launch refuses and
+  names the `git worktree add` that restores the folder.
+
+  On every board, a headless launch of an app item makes its new worktree after the claim. A launch refused by a person's
+  block, the memory floor or a busy repository no longer leaves a worktree that the retry would enter at an old base.
+  When the worktree cannot be made, the launch records a failed run, which releases the claim.
 
 ### Fixed
 
