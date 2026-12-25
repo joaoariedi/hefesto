@@ -214,6 +214,13 @@ il_bytes() { # the item ends at the next item heading, one with no id included; 
   il_raw_is AB-1 $'## 🐞 AB-1 — one\t\n\n- a \\n b\n#### deeper\n'
   il_raw_is AB-4 $'### AB-4 — last\nno newline at the end\n'
 }
+il_broken() { # item-heading-owner/FR-005: the next heading holds a byte that is no UTF-8 — the item keeps its text, both ways
+  local o LC_ALL; LC_ALL="$(locale -a 2>/dev/null | grep -iE '^(C|en_US)\.utf-?8$' | head -n 1)"; export LC_ALL   # in the C locale the old cut worked
+  il_board $'## AB-1 — P3 the first one\nbody one\n\n## AB-2 — P0 caf\xe9 follow-up\nbody two\n\n'
+  o="$(np_sb --item-raw AB-1 2>"$np_t/err")" || il_red "a broken byte in the next heading: --item-raw AB-1 must answer (item-heading-owner/FR-005) — $(head -c 200 "$np_t/err")"
+  [ "$o" = $'## AB-1 — P3 the first one\nbody one' ] || il_red "a broken byte in the next heading leaves AB-1 its text (item-heading-owner/FR-005) — got '$(head -c 200 <<<"$o")'"
+  grep -qxF 'body one' <<<"$(np_sb --item AB-1 2>/dev/null)" || il_red "a broken byte in the next heading: --item AB-1 shows its body (item-heading-owner/FR-005)"
+}
 il_escape() { # an item_heading with a backslash: the item ends where the list starts the next one (review of HEF-90)
   local cfg="$np_w/.claude/project-status.json"
   il_board $'## (AB-1) one\nbody one\n\n## (AB-2) two\nbody two\n'; cp "$cfg" "$np_t/cfg.bak"
@@ -251,8 +258,9 @@ il_done() { # item-heading-owner/FR-010
   o="$(np_sb --locate AB-1 2>&1)"; [ "$o" = "$(printf 'done\t-')" ] || il_red "--locate of a done item (item-heading-owner/FR-010) — got $o"
   o="$(np_sb --item AB-1 2>&1)"; grep -qxF 'body one' <<<"$o" || il_red "--item still prints a done item (item-heading-owner/FR-010) — got $o"
 }
-il_bytes; il_escape; il_escape_s; il_escape_t; il_same_file; il_done
+il_bytes; il_broken; il_escape; il_escape_s; il_escape_t; il_same_file; il_done
 mut_run hooks/status-board.sh "an item runs past the next heading (item-heading-owner/FR-005)" np_killed status-board.sh 's/^  \[ -z "\$e" \] || body=/  true || body=/' il_bytes
+mut_run hooks/status-board.sh "the next heading's line number cut in the locale (item-heading-owner/FR-005)" np_killed status-board.sh 's/| LC_ALL=C sed -n .2s/| sed -n '"'"'2s/' il_broken
 # The mutant prints "<n>:" as grep does and drops awk's escape warning, so it is right on a pattern with no backslash
 # (il_awk_plain) and goes red only on the text of a pattern awk rewrites.
 IL_AWK='s/e="\$(grep -naE -- "\$ITEM_HEADING" <<<"\$body"/e="$(awk -v h="$ITEM_HEADING" "\\$0 ~ h { print NR \\":\\" }" <<<"$body" 2>\/dev\/null/'
