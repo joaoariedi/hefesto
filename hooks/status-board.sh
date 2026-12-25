@@ -246,7 +246,7 @@ item_body() { # $1 id, $2 raw|clean
   check_owned "$1" --item "$(col "$c")" "$n" "${body%%$'\n'*}"
   # The end is the next heading as the lookup's own grep reads item_heading: awk -v rewrites a backslash in it (`^##\s`),
   # so an awk end rule missed every heading and ran on into the next item (review of HEF-90).
-  e="$(grep -naE -- "$ITEM_HEADING" <<<"$body" | sed -n '2s/:.*//p')"
+  e="$(grep -naE -- "$ITEM_HEADING" <<<"$body" | LC_ALL=C sed -n '2s/:.*//p')"   # C: a byte that is no UTF-8 stops the .* and the line is no number
   [ -z "$e" ] || body="$(head -n "$((e - 1))" <<<"$body")"
   if [ "$2" = raw ]; then printf '%s\n' "$body"; return 0; fi
   # A per-call nonce on both markers: a body that contains the literal closing marker cannot end
