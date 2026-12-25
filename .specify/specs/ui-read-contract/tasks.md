@@ -138,3 +138,9 @@ Do not start before `origin/dev` holds HEF-90; merge `origin/dev` first.
 - The page that reads this output today expects `version` where the plan has `schema_version`. Keep the plan's name.
 - ONE self-review round after the tasks, fix only what it reproduces, then push and open the PR against `dev`.
 
+
+## Orchestrator note (2026-12-25): `origin/dev` is merged in, with HEF-87, HEF-89 and HEF-90
+
+- `owned_heading` in `hooks/status-board.sh` is the one lookup for the heading an id owns (T006, A3).
+- `hooks/status-board.sh` is at 495 of 500 code lines. The board read goes into its own sourced part; leave one dispatch line.
+- On macOS `mktemp` without a template ignores `TMPDIR`: always pass one, `"${TMPDIR:-/tmp}/hef-….XXXXXX"`.
