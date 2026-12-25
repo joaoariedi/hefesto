@@ -407,11 +407,14 @@ sr_sl() { (cd "$sr_l" && CLAUDE_CONFIG_DIR="$sr_lcfg" bash "${SR_HOOKS:-$REPO/ho
 # a fake claude that records where it was started: a real (non-dry) run must never reach it from a wrong folder
 sr_fb="$(mktemp -d)"; printf '#!/bin/sh\npwd -P > "%s/claude.cwd"\nexit 1\n' "$sr_fb" > "$sr_fb/claude"; chmod +x "$sr_fb/claude"
 sr_run() { (cd "$sr_l" && PATH="$sr_fb:$PATH" CLAUDE_CONFIG_DIR="$sr_lcfg" bash "${SR_HOOKS:-$REPO/hooks}/session-launch.sh" "$@" 2>&1); }
+# Every mutant below re-runs sr_launch_tests, so it starts from an undecided HEF-2: the migration case records a spec_dir,
+# and with it left over the FR-008 case failed on every re-run, so each mutant read as caught (HEF-88, T001).
+sr_undecide_hef2() {
+  rm -f "$(sld "$sr_l")/HEF-2.json"; (cd "$sr_l" && bash "$REPO/hooks/ledger.sh" init HEF-2 --kind tasks-repo --ref "tasks/TODO.md#HEF-2") >/dev/null 2>&1
+}
 sr_launch_tests() {
   local o wt="$sr_l/.claude/worktrees/HEF-1"
-  # Every mutant below re-runs this function, so it starts from an undecided HEF-2: the migration case records a spec_dir,
-  # and with it left over the FR-008 case failed on every re-run, so each mutant read as caught (HEF-88, T001).
-  rm -f "$(sld "$sr_l")/HEF-2.json"; (cd "$sr_l" && bash "$REPO/hooks/ledger.sh" init HEF-2 --kind tasks-repo --ref "tasks/TODO.md#HEF-2") >/dev/null 2>&1
+  sr_undecide_hef2
   o="$(sr_sl plan HEF-1 --dry-run)"
   [ "$(head -1 <<<"$o")" = "# cwd: $wt/backend" ] || { bad "FR-009 a plan dry run of an app item names the app folder as its cwd — got: $(head -c 200 <<<"$o")"; x_fail=1; }
   grep -qF "Edit(/$sr_l/.claude/worktrees/HEF-1/backend/.specify/**)" <<<"$o" || { bad "FR-009 the planner's absolute edit rule names the app's .specify/"; x_fail=1; }

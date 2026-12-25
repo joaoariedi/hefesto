@@ -413,15 +413,15 @@ mut_run hooks/launch-item.sh "HEF-88 FR-002 a leftover branch reused, not reset"
 mut_run hooks/launch-item.sh "HEF-88 FR-001 a leftover branch with work reset" wb_killed launch-item.sh 's/^  if git -C "\$TOP" rev-parse -q --verify "refs\/heads\/worktree-\$ID" .*rev-list.*/  if false; then/' wb2_leftover
 mut_run hooks/launch-item.sh "HEF-88 FR-002 a local origin/dev taken as the base" wb_killed launch-item.sh 's/"refs\/remotes\/\$BASE"/"$BASE"/' wb2_tag
 mut_run hooks/session-launch.sh "HEF-88 FR-001 --prepare checks before its human gate" wb_killed session-launch.sh '/^  wt_point_base /d; s/^  EBK="\$(jq -r/  wt_point_base; &/' wb2_gated
-mut_run hooks/launch-item.sh "HEF-88 FR-004 the worktree made before the claim" wb_killed launch-item.sh 's/^    APP_LATER=1; .*/    wt_add die/' wb2_busy
-mut_run hooks/launch-item.sh "HEF-88 FR-004 the worktree made before the claim on an unconfigured board" wb_killed launch-item.sh 's/^  if \[ -z "\$APP_LATER" \]/  [ -n "$PR_BASE_RULE" ] || [ "$DRY" = 1 ] || [ -e "$w" ] || wt_add die; &/' wb2_busy
-mut_run hooks/launch-item.sh "HEF-88 FR-004 the worktree made before the memory floor" wb_killed launch-item.sh 's/^    APP_LATER=1; .*/    wt_add die/' wb2_memory
+mut_run hooks/launch-item.sh "HEF-88 FR-004 the worktree made before the claim" wb_killed launch-item.sh 's/^  APP_LATER=1; .*/  wt_add die; return 1/' wb2_busy
+mut_run hooks/launch-item.sh "HEF-88 FR-004 the worktree made before the claim on an unconfigured board" wb_killed launch-item.sh 's/^  \[ -z "\$APP_LATER" \] && /  [ -n "$PR_BASE_RULE" ] || [ "$DRY" = 1 ] || [ -e "$1" ] || wt_add die; &/' wb2_busy
+mut_run hooks/launch-item.sh "HEF-88 FR-004 the worktree made before the memory floor" wb_killed launch-item.sh 's/^  APP_LATER=1; .*/  wt_add die; return 1/' wb2_memory
 mut_run hooks/launch-item.sh "HEF-88 FR-004 the failed run not recorded" wb_killed launch-item.sh 's/HEFESTO_LAUNCHER=1 "\$LEDGER" run "\$ID"/true run "$ID"/' wb2_unmade
 mut_run hooks/session-launch.sh "HEF-88 FR-004 a missing app folder keeps the claim" wb_killed session-launch.sh 's/app_enter "\$WT" launch_undo/app_enter "$WT"/' wb2_noapp
 mut_run hooks/launch-item.sh "HEF-88 FR-005 an existing worktree needs the remote" wb_killed launch-item.sh 's/ && \[ ! -e "\$WT" \] && \[ ! -L "\$WT" \]; }/; }/' wb2_existing
 mut_run hooks/launch-item.sh "HEF-88 FR-006 every board counts as configured in wt_add" wb_killed launch-item.sh 's/^  if \[ -n "\$PR_BASE_RULE" \]; then/  if true; then/' wb2_unconfigured
-mut_run hooks/launch-item.sh "HEF-88 FR-007 a dry run defers the worktree" wb_killed launch-item.sh 's/ && \[ "\$DRY" = 0 \] && \[ ! -e "\$w" \]/ \&\& [ ! -e "$w" ]/' wb2_dry
-mut_run hooks/launch-item.sh "HEF-88 FR-004 a missing worktree deferred twice" wb_killed launch-item.sh 's/^  if \[ -z "\$APP_LATER" \] && /  if /' wb2_vanished
+mut_run hooks/launch-item.sh "HEF-88 FR-007 a dry run defers the worktree" wb_killed launch-item.sh 's/ && \[ "\$DRY" = 0 \] && \[ ! -e "\$1" \]/ \&\& [ ! -e "$1" ]/' wb2_dry
+mut_run hooks/launch-item.sh "HEF-88 FR-004 a missing worktree deferred twice" wb_killed launch-item.sh 's/^  \[ -z "\$APP_LATER" \] && /  /' wb2_vanished
 wb2_doc_cut() { # <variable of the copy> <file> <sentence> — wb2_docs must go red on a copy without the sentence’s line
   local t="$wb_t/cut.md"
   grep -vF -- "$3" "$REPO/$2" > "$t"

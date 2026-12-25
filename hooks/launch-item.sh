@@ -235,15 +235,19 @@ app_check() {
   case "$(cd "$base/$APPDIR/.specify" && pwd -P)/" in "$(cd "$base" && pwd -P)"/?*) ;; *) "$fail" "session-launch $ROLE $ID: $APPDIR/.specify resolves outside $base (a link) — the planner's edit rule would write through it" ;; esac
 }
 
+# app_defer <worktree> → 0 when the worktree is missing and its making is put off (APP_LATER): called before the claim, the
+# launcher makes it after the claim and calls app_enter again, so a refused launch leaves none to grow old (HEF-88). Marked
+# once: a second call that still finds none answers 1, and app_enter fails.
+app_defer() {
+  [ -z "$APP_LATER" ] && [ "$DRY" = 0 ] && [ ! -e "$1" ] && [ ! -L "$1" ] || return 1
+  APP_LATER=1; cd "$TOP" || die "session-launch: cannot enter $TOP"
+}
+
 # app_enter <worktree> [fail-fn] → cd into its app folder (APP_CWD); the worktree is made by the launcher, never by
 # `claude -w` (whose session would start at the worktree root), with the checks the -w path makes on an existing one.
-# Called before the claim, a missing worktree is only marked (APP_LATER): the launcher makes it after the claim and calls
-# again, so a refused launch leaves none to grow old (HEF-88). Marked once: a second call that still finds none fails.
 app_enter() {
   local w="$1" fail="${2:-die}"
-  if [ -z "$APP_LATER" ] && [ "$DRY" = 0 ] && [ ! -e "$w" ] && [ ! -L "$w" ]; then
-    APP_LATER=1; cd "$TOP" || die "session-launch: cannot enter $TOP"; return 0
-  fi
+  ! app_defer "$w" || return 0
   if [ -e "$w" ] || [ -L "$w" ]; then
     [ "$LANE_MODE" = 0 ] || { [ ! -L "$w" ] && wt_branch "$w" >/dev/null; } || "$fail" "session-launch $ROLE $ID: $w is not a worktree of this repository (a symlink, or its git pointer was changed) — remove it and re-run"
   fi
