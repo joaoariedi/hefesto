@@ -276,6 +276,8 @@ wt_point_base() { # origin/HEAD → origin/$INTEG, just fetched; nothing on an u
   { [ -n "$PR_BASE_RULE" ] && [ -z "$APPDIR" ] && [ ! -e "$WT" ] && [ ! -L "$WT" ]; } || return 0
   was="$(git -C "$TOP" symbolic-ref -q refs/remotes/origin/HEAD)"
   case "$was" in "") from="the default branch" ;; "$ref") from="origin/$INTEG as last fetched here" ;; *) from="${was#refs/remotes/}" ;; esac
+  # a sandboxed worker can write origin/HEAD, and this name is printed: only a plain branch name is repeated (verify round 4)
+  LC_ALL=C grep -qE '^[A-Za-z0-9 ._/-]{1,120}$' <<<"$from" || from="another branch"
   git -C "$TOP" config remote.origin.url >/dev/null || wt_base_refuse 1 "this repository has no remote named origin" "$from"
   # explicit refspec: a single-branch clone's own never fetches it. LC_ALL=C: the message is matched.
   err="$(LC_ALL=C git -C "$TOP" "${GIT_FETCH_SAFE[@]}" -q --no-recurse-submodules origin "+refs/heads/$INTEG:$ref" 2>&1)" || {
@@ -283,8 +285,11 @@ wt_point_base() { # origin/HEAD → origin/$INTEG, just fetched; nothing on an u
     # git's own text is not relayed: a remote writes into it
     wt_base_refuse 75 "origin/$INTEG cannot be fetched (git -C $TOP fetch origin $INTEG shows why; a core.sshCommand in the clone's config is never used here)" "$from"
   }
-  if git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" >/dev/null && ! git -C "$TOP" merge-base --is-ancestor "refs/heads/worktree-$ID" "$ref" 2>/dev/null; then
-    wt_base_refuse 1 "the branch worktree-$ID has commits origin/$INTEG lacks and no worktree, and claude -w would reset it (keep it: git -C $TOP worktree add $WT worktree-$ID; or delete the branch)" "$from"
+  # Only work that is nowhere else is at stake: a commit some branch of origin holds is not lost by the reset, whether or
+  # not origin/$INTEG has it (a branch cut from the default branch, or pushed and merged by squash; verify round 4). A
+  # rev-list that fails prints its error, and so refuses.
+  if git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" >/dev/null && [ -n "$(git -C "$TOP" rev-list -n 1 "refs/heads/worktree-$ID" --not --remotes=origin 2>&1)" ]; then
+    wt_base_refuse 1 "the branch worktree-$ID has commits no branch of origin holds and no worktree, and claude -w would reset it (keep it: git -C $TOP worktree add $WT worktree-$ID; or delete the branch)" "$from"
   fi
   [ "$was" = "$ref" ] || git -C "$TOP" symbolic-ref refs/remotes/origin/HEAD "$ref" || wt_base_refuse 1 "origin/HEAD cannot be pointed at origin/$INTEG" "$from"
 }

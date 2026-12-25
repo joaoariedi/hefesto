@@ -170,3 +170,13 @@ from spec.md. Expect about 40 lines of shell. If it grows past 80, stop and say 
   a sandboxed shell from another, so its line says when a `WARN` counts; `wb_doctor` needs a non-root user.
 - ONE self-review round, then push. `tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not run.
 
+## Rework after verify round 4 (by the orchestrator, 2026-12-25; past the round cap by the owner's decision on a form)
+
+- [x] A009 [FR-003] F1: `origin/HEAD` is a worker's to write, so its text is printed only when it is a plain branch name (`wb_planted`).
+- [x] A010 [FR-005] [SC-006] F3 and F4: only a commit no branch of `origin` holds refuses. A leftover cut from a `main` ahead of `dev`, or
+  one whose work is pushed, no longer does.
+- [x] A011 [FR-007] [SC-009] F2: doctor says "protected" only when the file's mode allows writing and the shell still cannot; a
+  read-only mode alone is a warning.
+- [x] A012 [FR-004] CI on macOS (run 51666677767): `mktemp` with no template ignores `TMPDIR` there, so the check for a leftover RFC pin
+  looked in a folder the pin never reaches. The pin is made with a template under `TMPDIR`.
+

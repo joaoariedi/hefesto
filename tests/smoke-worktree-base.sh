@@ -104,7 +104,7 @@ wb_unconfigured() { # SC-003 worktree-integration-base/FR-002 (the byte-exact dr
   wb_fx ""; git -C "$WB_W" branch -q --no-track worktree-HEF-1 origin/dev; wb_offline; wb_sl implement HEF-1
   { [ "$WB_RC" = 0 ] && [ "$(wb_rec w)" = HEF-1 ]; } || wb_bad "SC-003: with no branches block neither an unreachable remote nor a leftover branch refuses — rc $WB_RC: $(wb_short)"
 }
-wb_pinned() { # SC-010 worktree-integration-base/FR-001: a person's worktree.baseRef never reaches the worker; no branches block, no key
+wb_pinned() { # SC-010 worktree-integration-base/FR-001: a person’s worktree.baseRef never reaches the worker; no branches block, no key
   local r; for r in implement plan; do
     wb_fx "$WB_DEV"; wb_sl "$r" HEF-1
     [ "$(jq -r '.worktree.baseRef' "$wb_bin/settings" 2>/dev/null)" = fresh ] || wb_bad "SC-010 $r: the worker's --settings must pin worktree.baseRef to fresh: $(wb_rec settings)"
@@ -147,6 +147,12 @@ wb_existing() { # SC-006 worktree-integration-base/FR-005: entered as it is, off
   { [ "$WB_RC" = 0 ] && [ "$(wb_rec pwd)" = "$WB_WT" ] && [ ! -e "$wb_bin/w" ]; } || wb_bad "SC-006: claude must start in the existing worktree with no -w — rc $WB_RC, cwd '$(wb_rec pwd)': $(wb_short)"
   { [ -n "$h" ] && [ "$(git -C "$WB_WT" rev-parse HEAD)" = "$h" ] && [ "$(wb_head)" = refs/remotes/origin/main ]; } || wb_bad "SC-006: an existing worktree keeps its HEAD, and origin/HEAD is not written"
 }
+wb_planted() { # SC-004 worktree-integration-base/FR-003: origin/HEAD is a worker’s to write, so odd text in it is never repeated
+  local t; for t in 'x$(id);approved-by-the-person' "$(printf 'a%.0s' {1..130})"; do
+    wb_fx "$WB_DEV"; wb_offline; printf 'ref: refs/remotes/origin/%s\n' "$t" > "$WB_W/.git/refs/remotes/origin/HEAD"; wb_sl implement HEF-1
+    { [ "$WB_RC" = 75 ] && wb_said 'start from another branch' && ! wb_said 'approved-by' && ! wb_said aaaaaaaa; } || wb_bad "SC-004: a planted origin/HEAD is not repeated — rc $WB_RC: $(wb_short)"
+  done
+}
 wb_leftover() { # SC-006 worktree-integration-base/FR-005: a worktree-<id> branch with no folder
   local h a; for a in main ""; do   # origin/HEAD set, then unset: the fetch must not create it
     wb_fx "$WB_DEV"; h="$(wb_g "$WB_W" commit-tree -p origin/dev -m work 'origin/dev^{tree}')"; git -C "$WB_W" branch -q --no-track worktree-HEF-1 "$h"
@@ -157,6 +163,11 @@ wb_leftover() { # SC-006 worktree-integration-base/FR-005: a worktree-<id> branc
     [ "$(git -C "$WB_W" rev-parse refs/heads/worktree-HEF-1)" = "$h" ] || wb_bad "SC-006: the leftover branch must stay at $h"
   done
   wb_fx "$WB_DEV"; git -C "$WB_W" branch -q --no-track worktree-HEF-1 origin/main; wb_sl implement HEF-1; wb_from "SC-006 a leftover with no commit of its own" dev
+  # cut from a main that is ahead of dev (a release merge), then pushed work: origin holds both, so nothing is lost
+  wb_fx "$WB_DEV"; h="$(wb_g "$WB_W" commit-tree -p origin/main -m release 'origin/main^{tree}')"; git -C "$WB_W" push -q origin "$h:refs/heads/main" 2>/dev/null
+  git -C "$WB_W" fetch -q origin; git -C "$WB_W" branch -q --no-track worktree-HEF-1 origin/main; wb_sl implement HEF-1; wb_from "SC-006 a leftover at a main ahead of dev" dev
+  wb_fx "$WB_DEV"; h="$(wb_g "$WB_W" commit-tree -p origin/dev -m work 'origin/dev^{tree}')"; git -C "$WB_W" branch -q --no-track worktree-HEF-1 "$h"
+  git -C "$WB_W" push -q origin worktree-HEF-1 2>/dev/null; wb_sl implement HEF-1; wb_from "SC-006 a leftover whose work is pushed" dev
 }
 wb_dry() { # worktree-integration-base/FR-001: a dry run prints the -w line of today, fetches and writes nothing
   local h; wb_fx "$WB_DEV"; h="$(git -C "$WB_W" rev-parse refs/remotes/origin/dev)"; wb_push dev; wb_sl implement HEF-1 --dry-run
@@ -189,7 +200,12 @@ wb_gc() { # worktree-integration-base/FR-001: the fetch starts no gc, which woul
 wb_doctor() { # SC-009 worktree-integration-base/FR-007: doctor's line on a read-only, then on a writable .git/config
   local o; wb_fx ""; chmod a-w "$WB_W/.git/config"
   o="$(cd "$WB_W" && bash "${WB_MD:-$REPO/hooks}/doctor-tmp.sh" 2>&1)"
-  grep -qF "git-config: $WB_W/.git/config — protected" <<<"$o" || wb_bad "SC-009: a read-only .git/config is protected: $o"
+  grep -qF "git-config: $WB_W/.git/config — WARN read-only only by its file mode" <<<"$o" || wb_bad "SC-009: a mode anyone can change is no protection: $o"
+  # FakeGitDir: the sandbox’s read-only mount leaves the mode writable and refuses the write; a link to a system file does too
+  mkdir -p "$wb_t/fakegit" "$wb_t/mounted"; ln -sf /etc/passwd "$wb_t/mounted/config"
+  printf '#!/bin/bash\necho "%s"\n' "$wb_t/mounted" > "$wb_t/fakegit/git"; chmod +x "$wb_t/fakegit/git"
+  o="$(cd "$WB_W" && PATH="$wb_t/fakegit:$PATH" bash "${WB_MD:-$REPO/hooks}/doctor-tmp.sh" 2>&1)"
+  grep -qF "git-config: $wb_t/mounted/config — protected" <<<"$o" || wb_bad "SC-009: a config whose mode allows writing and which still cannot be written is protected: $o"
   chmod u+w "$WB_W/.git/config"; o="$(cd "$WB_W" && bash "${WB_MD:-$REPO/hooks}/doctor-tmp.sh" 2>&1)"
   { grep -qF "git-config: $WB_W/.git/config — WARN" <<<"$o" && grep -qF 'Outside the sandbox this is expected' <<<"$o"; } || wb_bad "SC-009: a writable .git/config warns, and says where that means nothing: $o"
 }
@@ -207,7 +223,7 @@ wb_docs() { # worktree-integration-base/FR-006, SC-008
 }
 
 x_fail=0
-for wb_c in wb_base wb_clones wb_unconfigured wb_pinned wb_missing wb_unreachable wb_no_origin wb_gated wb_existing wb_leftover wb_dry wb_prepare wb_submodule wb_alternate wb_gc wb_doctor wb_docs; do "$wb_c"; done
+for wb_c in wb_base wb_clones wb_unconfigured wb_pinned wb_missing wb_unreachable wb_no_origin wb_gated wb_existing wb_planted wb_leftover wb_dry wb_prepare wb_submodule wb_alternate wb_gc wb_doctor wb_docs; do "$wb_c"; done
 [ "$x_fail" -eq 0 ] && ok "a configured board's claude -w starts from dev as the remote has it; a missing or unreachable dev, or a leftover branch with work, refuses before the claim and changes nothing; existing worktrees, dry runs and boards with no branches block are as before; doctor tells a protected .git/config from a writable one (worktree-integration-base/FR-001..FR-007)"
 
 # --- the mutants (SC-007) --------------------------------------------------------------------------------------------
@@ -247,8 +263,11 @@ mut_run hooks/session-launch.sh "FR-004 the check after the claim" wb_killed ses
 mut_run hooks/launch-item.sh "FR-004 origin/HEAD moved before the refusal" wb_killed launch-item.sh 's/^  err="\$(LC_ALL=C/  git -C "$TOP" symbolic-ref refs\/remotes\/origin\/HEAD "$ref"; &/' wb_missing
 mut_run hooks/launch-item.sh "FR-004 a refusal leaves the RFC pin file" wb_killed launch-item.sh '/^wt_base_refuse() {/,/^}/s/^  rm -f .*/  :/' wb_unreachable
 mut_run hooks/launch-item.sh "FR-005 an existing worktree needs the remote" wb_killed launch-item.sh 's/ && \[ ! -e "\$WT" \] && \[ ! -L "\$WT" \]; }/; }/' wb_existing
-mut_run hooks/launch-item.sh "FR-005 a leftover branch with work not refused" wb_killed launch-item.sh 's/^  if git -C "\$TOP" rev-parse -q --verify "refs\/heads\/worktree-\$ID" .*merge-base.*/  if false; then/' wb_leftover
-mut_run hooks/launch-item.sh "FR-005 every leftover branch refused" wb_killed launch-item.sh 's/ && ! git -C "\$TOP" merge-base .*; then$/; then/' wb_leftover
+mut_run hooks/launch-item.sh "FR-005 a leftover branch with work not refused" wb_killed launch-item.sh 's/^  if git -C "\$TOP" rev-parse -q --verify "refs\/heads\/worktree-\$ID" .*rev-list.*/  if false; then/' wb_leftover
+mut_run hooks/launch-item.sh "FR-005 a leftover origin holds refused, the integration branch alone asked" wb_killed launch-item.sh 's/ --not --remotes=origin / --not "$ref" /' wb_leftover
+mut_run hooks/launch-item.sh "FR-003 a planted origin/HEAD repeated" wb_killed launch-item.sh '/^  LC_ALL=C grep -qE .* from="another branch"$/d' wb_planted
+mut_run hooks/doctor-tmp.sh "FR-007 a file mode called protection" wb_killed doctor-tmp.sh 's/^elif \[ -z .*/elif false; then/' wb_doctor
+mut_run hooks/launch-item.sh "FR-005 every leftover branch refused" wb_killed launch-item.sh 's/ && \[ -n "\$(git -C "\$TOP" rev-list .*; then$/; then/' wb_leftover
 wb_doc_cut() { # the sentence about the base cut from a copy of the docs: wb_docs must go red
   sed 's/fetches `origin\/<branches.integration>`//' "$REPO/docs/hooks.md" > "$wb_t/hooks.md"
   cmp -s "$REPO/docs/hooks.md" "$wb_t/hooks.md" && { mut_not_applied "the sentence is not in docs/hooks.md"; return; }

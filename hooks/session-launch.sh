@@ -504,7 +504,7 @@ EOF
     [[ "$PBK" != human:* ]] || die "session-launch plan $ID: blocked on $PBK — the person clears it first (it names the command); no session is launched over a human gate"
     PR_MODE="$(cfg '.orchestrate.plan_review // "agent"')"
     case "$PR_MODE" in agent|human) ;; *) die "session-launch plan $ID: orchestrate.plan_review must be \"human\" (a person approves every plan) or \"agent\" (the reviewer's verdict suffices) — got '$PR_MODE'" ;; esac
-    RFC_PIN="$(mktemp)" || die "session-launch plan $ID: mktemp failed"; RFCBLK="$(rfc_as_data)" || { rm -f "$RFC_PIN"; exit 1; }
+    RFC_PIN="$(mktemp "${TMPDIR:-/tmp}/hef-pin.XXXXXX")" || die "session-launch plan $ID: mktemp failed"; RFCBLK="$(rfc_as_data)" || { rm -f "$RFC_PIN"; exit 1; }
     # HEF-21 (plan-review-rounds FR-004): the round cap, validated before anything is launched. Not `// 5`: jq's
     # alternative operator treats false as absent, and `false` must be refused.
     . "$HERE/plan-review-lib.sh" || die "session-launch plan $ID: cannot source $HERE/plan-review-lib.sh"

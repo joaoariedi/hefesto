@@ -99,7 +99,7 @@ Global rules:    [N/N identical | list of differing/missing files]
 Stow-managed:    [yes → dotfiles target | no — plain files]
 Hooks:           [all parse | SYNTAX: …] · shellcheck: [clean | N findings | incomplete | not installed]
 Manifest:        [valid | errors]
-Git config:      [protected | WARN writable from the sandbox | not measured (unsandboxed shell)]
+Git config:      [protected | WARN writable from the sandbox | WARN read-only only by its file mode | not measured (unsandboxed shell)]
 Evals:           [not run (pass --eval) | N/M cases ≥ 0.8 | ablation delta …]
 
 Remediation (propose, do not run):

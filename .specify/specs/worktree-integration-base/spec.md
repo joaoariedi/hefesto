@@ -87,7 +87,7 @@ Design A2 (owner, 2026-12-24; Clarifications). It replaces the first design, in 
 | FR-002 | On an unconfigured board nothing changes: the best-effort fetch, `-w <id>`, no write to `origin/HEAD`, a byte-identical dry run | P1 | US2 |
 | FR-003 | On a configured board, a remote that cannot be reached refuses the launch with exit 75, and an integration branch the remote does not have refuses it with exit 1. Both name the integration branch and what the worktree would otherwise have started from | P1 | US3 |
 | FR-004 | The check stands after the human gate and before the claim. A refusal leaves no claim, no run, no worktree, no branch, and `origin/HEAD` where it was | P1 | US3 |
-| FR-005 | An existing item worktree is entered as it is, with no fetch and no write. A `worktree-<id>` branch with no folder, holding a commit its base lacks, refuses the launch and names the branch: `claude -w` would reset it | P1 | US4 |
+| FR-005 | An existing item worktree is entered as it is, with no fetch and no write. A `worktree-<id>` branch with no folder, holding a commit no branch of `origin` has as last fetched here, refuses the launch and names the branch: `claude -w` would reset it | P1 | US4 |
 | FR-007 | The clone's own git configuration (`.git/config`, `.git/hooks`) is the person's and trusted (Clarifications, A3). `.claude/rules/llm-security.md` states the rule and its reason beside the sandbox boundary, `docs/install.md` names it where it describes the sandbox, and `/hefesto:hef.doctor` reports when a sandboxed command could write `.git/config` | P1 | US3 |
 | FR-006 | `docs/hooks.md` says where a new worktree starts on both kinds of board, the refusals, and that in this clone `origin` alone then means `origin/<integration>` | P2 | US5 |
 

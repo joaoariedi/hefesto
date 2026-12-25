@@ -45,6 +45,9 @@ fi
 gitdir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || exit 0
 if [ -w "$gitdir/config" ]; then
   echo "git-config: $gitdir/config — WARN writable from this shell. In a sandboxed shell this means a sandboxed command could plant a program that hefesto's launcher runs outside the sandbox: add the file to sandbox.filesystem.denyWrite (docs/install.md, Turn on the sandbox). Outside the sandbox this is expected and says nothing: run the check from a sandboxed session"
+elif [ -z "$(find -H "$gitdir/config" -maxdepth 0 -perm -200 2>/dev/null)" ]; then
+  # its own mode says read-only: a command changes the mode or replaces the file, so that protects nothing (verify round 4)
+  echo "git-config: $gitdir/config — WARN read-only only by its file mode, which a command can change or get around by replacing the file. That is not the sandbox's protection (docs/install.md, Turn on the sandbox)"
 else
-  echo "git-config: $gitdir/config — protected (not writable from this shell)"
+  echo "git-config: $gitdir/config — protected (its mode allows writing, and this shell still cannot)"
 fi
