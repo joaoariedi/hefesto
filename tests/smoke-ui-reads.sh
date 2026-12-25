@@ -145,6 +145,28 @@ ur_parked() { # a heading inside a comment that opened above it: not an item, an
   o="$(ur_sb "$ur_w" --json 2>"$ur_t/err")"
   ur_is "an item inside a comment is not listed, the next one is (ui-read-contract/FR-002)" '[.items[] | select(.column == "todo") | "\(.position) \(.id)"] == ["1 HEF-1", "3 HEF-2"] and [.problems[] | "\(.id) \(.field)"] == ["HEF-9 column"]' "$o"
   ! grep -qF 'secret plan' <<<"$o" || ur_red "its title is not shown (ui-read-contract/FR-002)"
+  # the comment closes on the heading's own line, and text that looks like a heading follows it; an id that is itself commented
+  ur_col "$ur_w" TODO $'<!-- x\n## HEF-9 SECRET -->## \n\n## <!-- HEF-8 SECRET --> a note\n\n## HEF-2 — after it\n'; o="$(ur_sb "$ur_w" --json 2>"$ur_t/err")"
+  ur_is "a heading whose comment ends on its line, or whose id is commented, is not listed (ui-read-contract/FR-002)" '[.items[] | select(.column == "todo") | .id] == ["HEF-2"] and [.problems[] | "\(.id) \(.field)"] == ["HEF-9 column", "HEF-8 column"]' "$o"
+  ! grep -qF SECRET <<<"$o" || ur_red "its hidden text is no title (ui-read-contract/FR-002)"
+  # a comment inside a parked item does not end the rule: the parked heading stands before the first -->
+  ur_col "$ur_w" TODO $'<!-- parked\n## HEF-9 SECRET <!-- x -->\n\n## HEF-2 — after it\n'; o="$(ur_sb "$ur_w" --json 2>"$ur_t/err")"
+  ur_is "a comment in a parked item leaves it parked (ui-read-contract/FR-002)" '[.items[] | select(.column == "todo") | .id] == ["HEF-2"] and [.problems[].id] == ["HEF-9"]' "$o"
+}
+ur_stray() { # one item's <!-- that nothing closes hides no other item, and what it hides in its own is named
+  local o a; ur_clean; ur_board
+  ur_col "$ur_w" TODO $'## HEF-1 — drops a `<!--` mark\nthe parser drops a `<!--` mark\npriority: P1\nsize: M\n\n## HEF-2 — b\npriority: P2\n\n## HEF-3 — c\n<!-- note -->\npriority: P3\n\n## HEF-4 — d\n<!-- never closed\n\n## HEF-5 — e\npriority: P5\n'
+  ur_col "$ur_w" DOING ''; ur_col "$ur_w" BACKLOG ''; o="$(ur_sb "$ur_w" --json 2>"$ur_t/err")"; a="$(ur_sb "$ur_w" --list todo 2>/dev/null | grep -oE 'HEF-[0-9]+' | sort -u | tr '\n' ' ')"
+  ur_is "every item after it is listed with its values (ui-read-contract/FR-002, FR-005)" '[.items[] | select(.column == "todo") | [.id, .priority]] == [["HEF-1", null], ["HEF-2", 2], ["HEF-3", 3], ["HEF-4", null], ["HEF-5", 5]]' "$o"
+  [ "$a" = "HEF-1 HEF-2 HEF-3 HEF-4 HEF-5 " ] || ur_red "the same items as --list (ui-read-contract/FR-002) — '$a'"
+  ur_is "the lines it hides in its own item are named, an item that loses none has no problem (ui-read-contract/FR-005)" '[.problems[] | "\(.id) \(.field) \(.why)"] == ["HEF-1 text a <!-- in its text never closes and hides its priority:, size: line — close it, or reword it"]' "$o"
+}
+ur_blanks() { # a line of blanks is read in time linear in its length: it refuses nothing, and no value is dropped
+  local o b; ur_clean; ur_board; b="$(printf '%5000s' '')"
+  ur_col "$ur_w" TODO "## HEF-1 — a${b}b${b}"$'\n'"size: a${b}b"$'\n'"priority: P2${b}"$'\n\n'"## HEF-2 — b"$'\n'"app:${b}backend${b}"$'\n'
+  o="$(ur_sb "$ur_w" --json 2>"$ur_t/err")"
+  ur_is "long runs of blanks: every item, its values trimmed, the bad one named (ui-read-contract/FR-005)" '[.items[0:2][] | [.id, .priority, .app, .size]] == [["HEF-1", 2, null, null], ["HEF-2", null, "backend", null]] and (.items[0].title | startswith("a ") and endswith(" b")) and [.problems[] | "\(.id) \(.field)"] == ["HEF-1 size"]' "$o"
+  [ "$(ur_sb "$ur_w" --item-priority HEF-1 2>/dev/null)" = 2 ] || ur_red "--item-priority reads it too (ui-read-contract/FR-004)"
 }
 ur_badconf() { # a bad config, column or pattern refuses with nothing on stdout, naming the key
   local c='.claude/project-status.json' v; ur_clean; ur_board
@@ -162,12 +184,17 @@ ur_unreadable() { # a column that cannot be read is never an empty column
   if [ -r "$ur_w/tasks/DONE.md" ]; then :; else ur_no "an unreadable column (ui-read-contract/FR-002)" "the done column" ur_sb "$ur_w" --json; fi
   chmod 644 "$ur_w/tasks/DONE.md"
 }
-ur_reads; ur_order; ur_register; ur_twice; ur_ext; ur_parked; ur_badconf; ur_unreadable
+ur_reads; ur_order; ur_register; ur_twice; ur_ext; ur_parked; ur_stray; ur_blanks; ur_badconf; ur_unreadable
 mut_run hooks/status-board.sh "the category read after the id (ui-read-contract/FR-003)" ur_killed status-board.sh 's/| split(\$id)\[0\] \/\/ ""/| split($id) | join(" ")/' ur_reads
 mut_run hooks/status-board.sh "a publish marker taken as category (ui-read-contract/FR-003)" ur_killed status-board.sh 's/elif (\$k | keys | any(novs as \$g | \$marks | index(\$g))) then/elif false then/' ur_register
 mut_run hooks/status-board.sh "a configured glyph hidden by the default's other spelling (ui-read-contract/FR-003)" ur_killed status-board.sh 's/else \[\$d, \$k | with_entries(.key |= novs | .value |= kind_value)\] | add end/else $d + $k | with_entries(.key |= novs | .value |= kind_value) end/' ur_reads
 mut_run hooks/status-board.sh "{kind, label} refused (ui-read-contract/FR-003)" ur_killed status-board.sh 's/elif type == "object" and keys == \["kind", "label"\]/elif false/' ur_register
-mut_run hooks/board-json.sh "an item inside a comment listed (ui-read-contract/FR-002)" ur_killed board-json.sh 's/, hidden: (.* | not), text:/, text:/' ur_parked
+mut_run hooks/board-json.sh "an item inside a comment listed (ui-read-contract/FR-002)" ur_killed board-json.sh 's/hidden: (any(.*) or (\$l/hidden: (false or ($l/' ur_parked
+mut_run hooks/board-json.sh "a heading whose id is commented listed (ui-read-contract/FR-002)" ur_killed board-json.sh 's/ or (\$l\[\$n - 1\] | visible | contains(\$id) | not)),/),/' ur_parked
+mut_run hooks/board-json.sh "a comment at a line's start ended by any other <!-- (ui-read-contract/FR-002)" ur_killed board-json.sh 's/(if .open.block then \. else/(if false then . else/' ur_parked
+mut_run hooks/board-json.sh "a <!-- named in a sentence hides the items after it (ui-read-contract/FR-002)" ur_killed board-json.sh 's/block: (.before | test([^)]*))}/block: true}/' ur_stray
+mut_run hooks/board-json.sh "what a stray <!-- hides not named (ui-read-contract/FR-005)" ur_killed board-json.sh 's/then .text | stray_problem(\$r.id) else/then empty else/' ur_stray
+mut_run hooks/board-steer.sh "a line's end trimmed by a pattern that tries every blank again (ui-read-contract/FR-005)" ur_killed board-steer.sh 's/ | \.\[\$n:\] | trim_end | select/ | .[$n:] | capture("^(?<v>.*?)[ \\t]*$").v | select/' ur_blanks
 mut_run hooks/board-json.sh "a line the single-item reads do not see shown (ui-read-contract/FR-005)" ur_killed board-json.sh 's/if \$n == \[lines_of(\$k)\] then \$n | f/if true then [lines_of($k)] | f/' ur_ext
 mut_run hooks/board-steer.sh "priority read from a comment (ui-read-contract/FR-002)" ur_killed board-steer.sh 's/def lines_of(\$k): visible |/def lines_of($k):/' ur_reads
 mut_run hooks/board-json.sh "a problem dropped (ui-read-contract/FR-005)" ur_killed board-json.sh 's/select(.value.bad != null)/select(false)/' ur_reads
@@ -245,13 +272,20 @@ ur_rows() {
     and (.[3] | contains("read the logs") and contains("command: make read-logs")) and (.[4] | contains("stopped at step 2: the disk is full"))' "$o"
 }
 ur_merge() { # one row for a merge that waits and its drafted action; the options follow merge_by
-  local o cfg="$ur_w/.claude/project-status.json"; ur_dec_fx; ur_act HEF-2-A1 "$UR_MERGE"; ur_act HEF-3-A4 "$UR_MERGE"
+  local o f cfg="$ur_w/.claude/project-status.json"; ur_dec_fx; ur_act HEF-2-A1 "$UR_MERGE"; ur_act HEF-3-A4 "$UR_MERGE"
   o="$(ur_dec)"
   ur_is "a pending merge action joins its entry's human:merge row (ui-read-contract/FR-010)" '([.decisions[] | select(.entry == "HEF-2")] | length == 1 and .[0].action == "HEF-2-A1" and .[0].source == "block" and [.[0].options[].label] == ["I merged it", "Later"])
     and any(.decisions[]; .id == "HEF-3-A4" and .kind.id == 3 and [.options[].label] == ["Merge", "Later"])' "$o"
   cp "$cfg" "$ur_t/cfg.bak"; jq '.orchestrate.merge_by = "lane"' "$ur_t/cfg.bak" > "$cfg"
   o="$(ur_dec)"; ur_is "merge_by lane: the drafted merge is the option, its pinned head in the text (ui-read-contract/FR-011)" '.decisions[] | select(.entry == "HEF-2") | [.options[].label] == ["Merge", "Later"] and (.options[0].description | contains("a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5"))' "$o"
   rm -f "$ur_wd/actions/HEF-2-A1.json"; o="$(ur_dec)"; ur_is "merge_by lane, no draft: the orchestrator drafts it first (ui-read-contract/FR-011)" '.decisions[] | select(.entry == "HEF-2") | .action == null and (.options[0] | .label == "Merge" and (.description | contains("drafts the merge first")))' "$o"
+  # a draft that merges another PR is not this decision: it keeps its own row, and this one offers nothing to approve
+  for f in '.scope.pr = 7 | .scope.heads = {"acme/app#7": ("0" * 40)}' '.scope.pr = 7' '.scope.heads = {"acme/other#12": ("0" * 40)}' '.scope.pr = null | .scope.heads = {}'; do
+    ur_act HEF-2-A1 "$UR_MERGE | $f"; o="$(ur_dec --commands)"
+    ur_is "a draft for another PR ($f) never joins the merge row (ui-read-contract/FR-010)" '(.decisions[] | select(.id == "HEF-2:human:merge") | .action == null and all(.options[]; .command == [])) and any(.decisions[]; .id == "HEF-2-A1" and .source == "action")' "$o"
+  done
+  ur_act HEF-2-A1 "$UR_MERGE"; ur_act HEF-2-A2 "$UR_MERGE | .at = \"2026-12-05T00:00:00Z\""; o="$(ur_dec)"
+  ur_is "two drafts for one PR: the later joins, the other keeps its row (ui-read-contract/FR-010)" '[.decisions[] | select(.entry == "HEF-2") | [.id, .action]] == [["HEF-2:human:merge", "HEF-2-A2"], ["HEF-2-A1", "HEF-2-A1"]]' "$o"
   jq '.orchestrate.merge_by = "robot"' "$ur_t/cfg.bak" > "$cfg"; ur_no "a merge_by that is no value (ui-read-contract/FR-011)" "merge_by must be" ur_dec
   mv "$ur_t/cfg.bak" "$cfg"
 }
@@ -269,6 +303,9 @@ ur_kinds() { # the questions' tags, and the variants of verdict and conflict
   ur_is "a question's kind is the highest of its tags, an untagged one is 4, none found is the classifier's (ui-read-contract/FR-011)" '[.decisions[] | select(.entry | IN("HEF-1", "HEF-2", "HEF-7")) | .kind.id] == [2, 4, 1] and (.decisions[0].evidence | contains("which store?"))' "$o"
   ur_is "the verify cap's three options, a plain verdict's two, conflict's three, intake's two (ui-read-contract/FR-011)" '[.decisions[] | select(.entry | IN("HEF-3", "HEF-4", "HEF-5", "HEF-6")) | [.options[].label]] == [["Another round", "Re-verify", "Later"], ["Retry", "Later"], ["Merge forward", "Retry", "Later"], ["It is safe", "Leave it"]]
     and (.decisions[] | select(.entry == "HEF-3") | .evidence) == "open finding 1"' "$o"
+  # a plan-review row has the cap classifier's kind, whatever its questions' tags say
+  ur_spec s4 $'# Spec\n\nNEEDS CLARIFICATION: which store? {kind: 2}'; o="$(ur_dec --commands)"
+  ur_is "a plan-review [DECISION] beside a {kind: 2} question is kind 1, its command too (ui-read-contract/FR-011)" '.decisions[] | select(.entry == "HEF-7") | .kind.id == 1 and (.options[0].command[0] | endswith("--decision-kind 1"))' "$o"
 }
 ur_grant() { local s; s="$(ur_lg autonomy preview 2>/dev/null | sed -n 's/^sha256: //p')"; ur_lg autonomy grant --sha "$s" --reviewed-by-human --by Ana >/dev/null 2>&1; }
 ur_delegated() { # what the ledger would let the orchestrator decide is a count, only while a grant matches
@@ -289,15 +326,37 @@ ur_broken() { # a file that is not JSON refuses, named; so does an empty one
   : > "$ur_wd/HEF-9.json"; ur_no "an empty entry (ui-read-contract/FR-010)" "HEF-9.json" ur_dec
   rm -f "$ur_wd/HEF-9.json"; printf 'x' > "$ur_wd/actions/HEF-3-A9.json"; ur_no "a broken action (ui-read-contract/FR-010)" "HEF-3-A9.json" ur_dec
 }
-ur_rows; ur_merge; ur_kinds; ur_delegated; ur_broken
+ur_odd() { # a record that is JSON but holds a wrong value: named in both reads, and every other row stands
+  local o f n=0; ur_board; ur_dec_fx; o="$(ur_dec)"; ur_is "sound records give no problem (ui-read-contract/FR-010)" '.problems == [] and (.decisions | length) == 5' "$o"
+  for f in '.scope = "bad"' '.scope = null' '.scope.steps = "x"' '.scope.commands = [5]' '.scope.heads = {"a/b#1": {}}' '.scope.title = 5' '.scope.kind = {}' '.to = null' '.at = 5' '.status = "lost"' '.status = "stopped" | .outcome = "x"' 'del(.aid)'; do
+    ur_act HEF-3-A0 "$f"; o="$(ur_dec)"; n=$((n + 1))
+    ur_is "an action with $f is named and hides no row (ui-read-contract/FR-010)" '[.decisions[].id] == ["HEF-1:human:plan-approval", "HEF-2:human:merge", "HEF-5:stall", "HEF-3-A1", "HEF-3-A2"] and [.problems[] | [.id, .source]] == [["HEF-3-A0", "action"]] and (.problems[0].why | length) > 10' "$o"
+  done
+  o="$(ur_sb "$ur_w" --json 2>"$ur_t/err")"; ur_is "and named on the board (ui-read-contract/FR-009)" '[.problems[] | select(.field == "ledger") | .id] == ["HEF-3-A0"] and any(.items[]; .id == "HEF-1" and .waits_on == {name: "Ana"})' "$o"
+  rm -f "$ur_wd/actions/HEF-3-A0.json"
+  for f in '.blocked_on = "bad"' '.blocked_on = {kind: "moon"}' '.blocked_on = {kind: 5}' '.blocked_on = {kind: "ci", since: 5}' '.blocked_on = {kind: "ci"} | .runs = ["x"]' '.blocked_on = {kind: "ci"} | .verdicts = {}' '.id = 5' 'del(.id)'; do
+    ur_put "$ur_wd" HEF-0 "$f"; o="$(ur_dec)"
+    ur_is "an entry with $f is named and hides no row (ui-read-contract/FR-010)" '(.decisions | length) == 5 and [.problems[] | [.id, .source]] == [["HEF-0", "entry"]]' "$o"
+    o="$(ur_sb "$ur_w" --json 2>"$ur_t/err")"; ur_is "nor does it refuse the board, $f (ui-read-contract/FR-009)" '(.items | length) == 7 and [.problems[] | select(.field == "ledger") | .id] == ["HEF-0"]' "$o"
+  done
+  ur_put "$ur_wd" HEF-0 '.pr = "x" | .runs = "x"'; o="$(ur_dec)"; ur_is "an entry that waits on nothing is judged by its id only (ui-read-contract/FR-010)" '.problems == []' "$o"
+}
+ur_rows; ur_merge; ur_kinds; ur_delegated; ur_broken; ur_odd
+mut_run hooks/ledger-reads.sh "an odd record read as sound (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/if \$what == "entry" then entry_fault else action_fault end/null/' ur_odd
+mut_run hooks/ledger-reads.sh "an odd record dropped without a word (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/problems: \$faults\[0\]}/problems: []}/' ur_odd
+mut_run hooks/board-json.sh "a ledger problem not named on the board (ui-read-contract/FR-009)" ur_killed board-json.sh 's/ + (\$c.ledger.problems \/\/ \[\])//' ur_odd
+mut_run hooks/ledger.sh "an entry with no text id refuses the whole list (ui-read-contract/FR-009)" ur_killed ledger.sh "s/^ID_SORT='sort_by(.id | tostring | /ID_SORT='sort_by(.id | /" ur_odd
+mut_run hooks/ledger-reads.sh "a draft for another PR number joined (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/ and (.scope.pr == null or .scope.pr == \$k.n)//' ur_merge
+mut_run hooks/ledger-reads.sh "a draft for another repository joined (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/^    and (\$h == {} or any(\$h | keys\[\]; ascii_downcase == \$k.ref)));/    );/' ur_merge
+mut_run hooks/ledger-reads.sh "a plan-review row ranked by its questions' tags (ui-read-contract/FR-011)" ur_killed ledger-reads.sh 's/^  t=""; \[ "\$k" != human:clarify \] || t=/  t=/' ur_kinds
 mut_run hooks/ledger-reads.sh "delegated rows shown (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/if \[ "\$DC_GRANT" = 1 \]/if false/' ur_delegated
 mut_run hooks/ledger-reads.sh "delegated without a matching grant (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/( au_grant_match decisions ) >\/dev\/null 2>&1 && DC_GRANT=1/DC_GRANT=1/' ur_delegated
-mut_run hooks/ledger-reads.sh "a merge action as a second row (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/(.entry as \$x | \$m | index(\[\$x\]) != null)/false/' ur_merge
+mut_run hooks/ledger-reads.sh "a merge action as a second row (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/(.aid as \$x | \$joined | index(\[\$x\]) == null)/true/' ur_merge
 mut_run hooks/ledger-reads.sh "an infrastructure stall as a row (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/ | select((.blocked_on.kind == "stall" and (.blocked_on.cause \/\/ "") != "") | not)//' ur_rows
 mut_run hooks/ledger-reads.sh "the verify cap given the plain verdict's options (ui-read-contract/FR-011)" ur_killed ledger-reads.sh 's/block 2 verdict-cap/block 2 retry/' ur_kinds
 mut_run hooks/ledger-reads.sh "an untagged question not counted as 4 (ui-read-contract/FR-011)" ur_killed ledger-reads.sh 's/t = (\$2 == "unclassified") ? 4 : \$2/t = $2/' ur_kinds
-mut_run hooks/ledger-reads.sh "a broken file skipped (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/^  if out=\$(jq -sc \. "\$@" 2>.*/  if out=$(for f in "$@"; do jq -c objects "$f" 2>\/dev\/null; done | jq -sc .); then/' ur_broken
-mut_run hooks/ledger-reads.sh "an empty file not noticed (ui-read-contract/FR-010)" ur_killed ledger-reads.sh "s/length == \$n and all/all/" ur_broken
+mut_run hooks/ledger-reads.sh "a broken file skipped (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/^  if out=\$(jq -nc .*/  if out=$({ for f in "$@"; do jq -c "{file: input_filename, rec: .}" "$f" 2>\/dev\/null; done; :; } | jq -sc .) \\/; s/length == \$n and (map(.file) | unique | length) == \$n and //' ur_broken
+mut_run hooks/ledger-reads.sh "an empty file not noticed (ui-read-contract/FR-010)" ur_killed ledger-reads.sh "s/length == \$n and (map(.file) | unique | length) == \$n and all/all/" ur_broken
 [ "$x_fail" -eq 0 ] && ok "decisions --json: a row per block and pending or stopped action, a merge and its draft one row, delegated ones counted under a matching grant, kinds, variants and evidence by source; a broken file refuses (ui-read-contract/FR-010, FR-011)"
 
 # --- FR-014: the commands, and SC-011: the constant against the orchestrator's own text ------------------------------------------------

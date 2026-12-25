@@ -268,7 +268,7 @@ is_protected() { # $1 branch, $2 model JSON — glob match over the effective pr
 }
 
 # Sort ids by prefix then NUMERIC suffix: lexical order would dispatch HEF-10 before HEF-9 (review 2026-09-27).
-ID_SORT='sort_by(.id | (capture("^(?<p>.*?)(?<n>[0-9]+)$") // {p: ., n: "0"}) | [.p, (.n | tonumber)])'
+ID_SORT='sort_by(.id | tostring | (capture("^(?<p>.*?)(?<n>[0-9]+)$") // {p: ., n: "0"}) | [.p, (.n | tonumber)])'
 PHASES=(queued intake spec plan plan-review tasks implement verify quality security pr merged released)
 KINDS="human:clarify human:plan-review human:plan-approval human:merge human:intake ci conflict budget stall verdict"
 GATES="verify review quality scan mutate incident vulnerability tests"   # incident, vulnerability: item-kinds FR-002; tests: tier 1 (single-lane-driver FR-015)

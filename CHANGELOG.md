@@ -44,7 +44,7 @@ it is what caught the hand-bumped era:
   repository, app, RFC, subject, size, block and pull request, and names each value it could not read.
   `ledger.sh decisions --json` prints one row per decision that waits on you, with its evidence and options, and leaves out
   anything that could sign one: a UI may show it. `--commands` adds the command lines, for the orchestrator session and a
-  terminal only. Both are versioned and write nothing. Run `hefesto-setup.sh` again to allow them without a dialog.
+  terminal only. One bad item, entry or action hides no other: `problems` names it. Both are versioned and write nothing. Run `hefesto-setup.sh` again to allow them without a dialog.
 - **Labels and subjects in the board config (HEF-73; `docs/install.md`).** A `kinds` or `kinds_labels` value may be
   `{"kind", "label"}`, `subjects` groups items by rules, and an item may carry `subject:` and `size:` lines.
 

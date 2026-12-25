@@ -60,12 +60,42 @@ DC_OPTIONS='{
   {"label": "Later", "description": "Nothing changes", "command": []}]}'
 
 # --- reading (FR-012) ---------------------------------------------------------------------------------------------------
-dc_load() { # $1 entry|action, then the files → one JSON array; a file that is not one object refuses, naming it
+# What a record must hold for its row to be built: `entry_fault` and `action_fault` answer null, or why not, in fixed words.
+# A record that is one JSON object with a wrong value inside (a `scope` that is a string) neither hides nor refuses the
+# others (rework 1 of HEF-73, F1: one such action dropped other decisions at exit 0): it is no row, and `problems` names it.
+# An entry that waits on nothing is judged by its id only. The kinds are dc_block_row's, the statuses ledger-actions.sh's.
+DC_FAULT_JQ='def texts: all(type | IN("string", "null"));
+  def list_of(f): . == null or (type == "array" and all(f));
+  def entry_fault: if (.id | type != "string" or (test("^[A-Za-z][A-Za-z0-9_-]*\\z") | not)) then "its id is not a name like HEF-12"
+    elif .blocked_on == null then null
+    elif (.blocked_on | type) != "object" then "its blocked_on is not an object"
+    elif (.blocked_on.kind | IN("human:clarify", "human:plan-review", "human:plan-approval", "human:merge", "human:intake", "ci", "conflict", "budget", "stall", "verdict") | not)
+      then "it waits on a block kind this version does not know — update hefesto"
+    elif ([.blocked_on.since, .blocked_on.question_path, .blocked_on.cause, .worktree, .spec_dir] | texts | not) then "a field of its block, its worktree or its spec_dir is not text"
+    elif ([.runs, .verdicts] | all(list_of(type == "object")) | not) then "its runs or verdicts are not a list of objects"
+    else null end;
+  def scope_fault: if type != "object" then "its scope is not an object"
+    elif (.title | type) != "string" or ([.kind] | texts | not) then "the title or kind of its scope is not text"
+    elif ([.steps, .stop_checks, .not_covered] | all(list_of(type == "string")) | not) then "the steps, stop_checks or not_covered of its scope are not a list of texts"
+    elif (.commands | list_of(type == "string" or (type == "object" and (.cmd | type) == "string")) | not) then "the commands of its scope are not a list of commands"
+    elif (.heads | . == null or (type == "object" and all(.[]; type == "string")) | not) then "the heads of its scope are not texts by name"
+    else null end;
+  def action_fault: if (.aid | type != "string" or (test("^[A-Za-z][A-Za-z0-9_-]*-A[0-9]+\\z") | not)) then "its aid is not a name like HEF-12-A1"
+    elif (.status | IN("pending", "approved", "taken", "done", "stopped", "superseded", "withdrawn") | not) then "its status is none this version knows — update hefesto"
+    elif (.status | IN("pending", "stopped") | not) then null
+    elif (.entry | type) != "string" or (.to | type) != "string" or ([.at, .sha256] | texts | not) then "its entry, lane, time or hash is not text"
+    elif (.outcome | . == null or (type == "object" and ([.reason, .at] | texts)) | not) then "its outcome is not an object with texts"
+    else .scope | scope_fault end;
+  def sorted_out($what): map(. + {fault: (.rec | if $what == "entry" then entry_fault else action_fault end)})
+    | {sound: map(select(.fault == null) | .rec), faults: map(select(.fault != null)
+        | {id: (.file | split("/") | last | rtrimstr(".json") | gsub("[^A-Za-z0-9_-]"; "?") | .[0:64]), source: $what, why: .fault})};'
+dc_load() { # $1 entry|action, then the files → {sound: [record], faults: [{id, source, why}]}; a file that is not one object refuses, naming it
   local what="$1" f out; shift
-  [ $# -gt 0 ] || { echo '[]'; return 0; }
+  [ $# -gt 0 ] || { echo '{"sound": [], "faults": []}'; return 0; }
   # the count: an empty file is valid input to jq and would only make the list one short
-  if out=$(jq -sc . "$@" 2>/dev/null) && jq -e --argjson n $# 'length == $n and all(type == "object")' <<<"$out" >/dev/null 2>&1; then
-    printf '%s\n' "$out"; return 0
+  if out=$(jq -nc '[inputs | {file: input_filename, rec: .}]' "$@" 2>/dev/null) \
+    && jq -e --argjson n $# 'length == $n and (map(.file) | unique | length) == $n and all(.rec | type == "object")' <<<"$out" >/dev/null 2>&1; then
+    jq -c --arg what "$what" "$DC_FAULT_JQ"' sorted_out($what)' <<<"$out"; return
   fi
   for f in "$@"; do
     jq -se 'length == 1 and (.[0] | type) == "object"' "$f" >/dev/null 2>&1 \
@@ -101,7 +131,7 @@ dc_plain() { # stdin a text → the same without control characters and HTML com
 }
 # an entry's PR as a link a reader may show, or null. A worker can record any string as the URL, so only an https URL of
 # plain characters passes. board-json.sh holds the same line (the suite compares them)
-PR_LINK_JQ='def pr_link: .pr.url // "" | if test("^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~/%?#=&+-]*\\z") then {number: ([capture("/(pull|merge_requests)/(?<n>[0-9]+)").n | tonumber][0]), url: .} else null end;'
+PR_LINK_JQ='def pr_link: ((.pr | objects | .url | strings) // "") | if test("^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~/%?#=&+-]*\\z") then {number: ([capture("/(pull|merge_requests)/(?<n>[0-9]+)").n | tonumber][0]), url: .} else null end;'
 dc_shown() { # $1 a file, $2 base → its text without comments, or the fixed note
   local t; if t=$(dc_file_read "$1" "$2"); then dc_plain <<<"$t"; else printf '%s\n' "$DC_NOT_SHOWN"; fi
 }
@@ -161,7 +191,9 @@ dc_question_kind() { # $1 entry, $2 base → "delegated", or the row's kind. The
   if [ "$k" = human:clarify ]; then l=$(au_classify_answer "$1" 2>/dev/null); rc=$?
   else l=$(au_classify_plan_cap "$1" --file "$DC_CAP_FILE" 2>/dev/null); rc=$?; fi
   if [ "$DC_GRANT" = 1 ] && [ "$rc" = 0 ] && [[ "$l" =~ ^delegable:[a-z-]+$ ]]; then echo delegated; return 0; fi
-  t=$(au_question_tags "${sd:+$sd/spec.md}" "$qp" "$(au_kinds_added)" | dc_top_tag)
+  # the tags rank a clarify row only: a plan-review row has the kind of the line the cap's classifier printed (the table of
+  # commands/hef.orchestrate.md), so a {kind: 2} question never hides that the round asked for a decision, kind 1
+  t=""; [ "$k" != human:clarify ] || t=$(au_question_tags "${sd:+$sd/spec.md}" "$qp" "$(au_kinds_added)" | dc_top_tag)
   if [ -n "$t" ]; then echo "$t"; else dc_line_kind "$l"; fi
 }
 dc_action_kind() { # $1 action → "delegated", or the row's kind
@@ -171,6 +203,19 @@ dc_action_kind() { # $1 action → "delegated", or the row's kind
   l=$(au_classify_approve "$1" 2>/dev/null); rc=$?
   if [ "$DC_GRANT" = 1 ] && [ "$rc" = 0 ] && [[ "$l" =~ ^delegable:[a-z-]+$ ]]; then echo delegated; else dc_line_kind "$l"; fi
 }
+
+# --- the drafted merge of an entry -------------------------------------------------------------------------------------------
+# A pending merge action is the entry's own decision (FR-010) only when it merges the PR the entry records: its number and
+# its `<owner>/<repo>#<n>` head, each checked when given, at least one given. Joined by the entry's id alone, a stale draft
+# offered the approval of another PR's head under this one's evidence (rework 1 of HEF-73, F2). Any other pending merge
+# action, a second draft for the same PR too, keeps a row of its own.
+DC_DRAFT_JQ="$PR_LINK_JQ"'
+  def pr_key: pr_link | if . == null or .number == null then null
+    else {n: .number, ref: ([.url | capture("^https://[^/]+/(?<s>.+?)/(-/)?(pull|merge_requests)/(?<n>[0-9]+)") | "\(.s)#\(.n)" | ascii_downcase][0])} end;
+  def merges($k): $k != null and ((.scope.heads // {}) as $h | (.scope.pr != null or $h != {}) and (.scope.pr == null or .scope.pr == $k.n)
+    and ($h == {} or any($h | keys[]; ascii_downcase == $k.ref)));
+  def draft_in($actions): . as $e | pr_key as $k | if .blocked_on.kind != "human:merge" then null
+    else [$actions[] | select(.entry == $e.id and .status == "pending" and .scope.kind == "merge") | select(merges($k))] | sort_by(.at) | last end;'
 
 # --- rows -------------------------------------------------------------------------------------------------------------------
 dc_row() { # $1 entry (or {}), $2 action (or null), $3 source, $4 kind, $5 option set; stdin the evidence → one raw row
@@ -182,7 +227,7 @@ dc_row() { # $1 entry (or {}), $2 action (or null), $3 source, $4 kind, $5 optio
        question_path: $e.blocked_on.question_path,
        fill: {aid: $a.aid, to: $a.to, sha: ($a.sha256 // "" | .[0:12]), title: $a.scope.title, head: ([$a.scope.heads // {} | .[]][0] // "of the PR"),
          irreversible: ($a.scope.irreversible == true)},
-       evidence: (sub("\n+\\z"; "") | if . == "" then "no reason is recorded" else . end)}'
+       evidence: (explode | until(length == 0 or .[-1] != 10; .[:-1]) | implode | if . == "" then "no reason is recorded" else . end)}'
 }
 dc_block_row() { # $1 a blocked entry, $2 the actions → its raw row, or {"delegated": true}
   local k base kd set draft=null
@@ -195,8 +240,7 @@ dc_block_row() { # $1 a blocked entry, $2 the actions → its raw row, or {"dele
       dc_question_text "$1" "$base" | dc_row "$1" null block "$kd" questions ;;
     human:intake) dc_question_text "$1" "$base" | dc_row "$1" null block 1 intake ;;
     human:merge)
-      # a pending merge action is this decision, not a second one (FR-010)
-      draft=$(jq -c --arg e "$(jq -r .id <<<"$1")" '[.[] | select(.entry == $e and .status == "pending" and .scope.kind == "merge")] | sort_by(.at) | last' <<<"$2")
+      draft=$(jq -c --slurpfile a <(printf '%s' "$2") "$DC_DRAFT_JQ"' draft_in($a[0])' <<<"$1") && [ -n "$draft" ] || exit 1
       set=merge-person; if [ "$DC_MERGE_BY" = lane ]; then set=merge-lane; [ "$draft" != null ] || set=merge-undrafted; fi
       dc_merge_text "$1" | dc_row "$1" "$draft" block 3 "$set" ;;
     conflict) dc_question_text "$1" "$base" | dc_row "$1" null block 2 conflict ;;
@@ -214,18 +258,21 @@ dc_action_row() { # $1 a pending or stopped action, $2 the entries → its raw r
   dc_action_text "$1" | dc_plain | dc_row "$e" "$1" action "$kd" "$set"
 }
 dc_rows() { # $1 entries, $2 actions → the raw rows, one per line; dies on anything it cannot answer
-  local l r out=""
+  local l r out="" waits asks
+  # each list goes into a variable first: a jq that fails inside `done < <(…)` ends the loop early, and its rows are gone at exit 0
+  waits=$(jq -c '.[] | select(.blocked_on != null) | select((.blocked_on.kind == "stall" and (.blocked_on.cause // "") != "") | not)' <<<"$1") || exit 1   # an infrastructure stall is a fix to run, not a decision
+  asks=$(jq -c --slurpfile e <(printf '%s' "$1") "$DC_DRAFT_JQ"' . as $all | [$e[0][] | draft_in($all) | select(. != null) | .aid] as $joined
+    | .[] | select(.status == "stopped" or (.status == "pending" and (.aid as $x | $joined | index([$x]) == null)))' <<<"$2") || exit 1
   while IFS= read -r l; do
     [ -n "$l" ] || continue
     r=$(dc_block_row "$l" "$2") && [ -n "$r" ] || exit 1
     out+="$r"$'\n'
-  done < <(jq -c '.[] | select(.blocked_on != null) | select((.blocked_on.kind == "stall" and (.blocked_on.cause // "") != "") | not)' <<<"$1")   # an infrastructure stall is a fix to run, not a decision
+  done <<<"$waits"
   while IFS= read -r l; do
     [ -n "$l" ] || continue
     r=$(dc_action_row "$l" "$1") && [ -n "$r" ] || exit 1
     out+="$r"$'\n'
-  done < <(jq -c --slurpfile e <(printf '%s' "$1") '([$e[0][] | select(.blocked_on.kind == "human:merge") | .id]) as $m | .[] | select(.status == "stopped"
-      or (.status == "pending" and ((.scope.kind == "merge" and (.entry as $x | $m | index([$x]) != null)) | not)))' <<<"$2")
+  done <<<"$asks"
   printf '%s' "$out"
 }
 
@@ -233,7 +280,6 @@ dc_rows() { # $1 entries, $2 actions → the raw rows, one per line; dies on any
 # one spelling per value: quoted for a shell when it holds anything but plain characters (a title is a model's text)
 DC_ASSEMBLE='def arg: tostring | if test("^[A-Za-z0-9_./+@-]+\\z") then . else @sh end;
   def put($k; $v): split("{" + $k + "}") | join($v);
-  def cut_evidence: if (.evidence | length) > $max then .evidence |= .[0:$max] | .evidence_truncated = true else . end;
   def line_for($r): put("id"; $r.entry | arg) | put("aid"; $r.fill.aid // "" | arg) | put("to"; $r.fill.to // "" | arg) | put("sha"; $r.fill.sha | arg)
     | put("kind"; $r.kind | arg) | put("title"; $r.fill.title // "" | arg) | ($ledger | arg) + .[("ledger.sh" | length):];
   def irreversible_note($r): if $r.fill.irreversible | not then "" else "; it is irreversible: the person confirms each irreversible step"
@@ -243,8 +289,8 @@ DC_ASSEMBLE='def arg: tostring | if test("^[A-Za-z0-9_./+@-]+\\z") then . else @
   def row: . as $r | {id: (if .source == "action" then .action else "\(.entry):\(.block)" end), entry, source, block, action,
       kind: {id: (.kind | tonumber? // .), name: ($names[.kind] // .kind)}, since, waits_on: {name: $who}, answer_in: {session: $session, how: "form"},
       evidence, evidence_truncated: false, pr, options: [$options[.set] | to_entries[] | .key as $n | .value | option_for($r; $n == 0)]}
-    + (if $cmds then {question_path} else {} end) | cut_evidence;
-  {schema_version: 1, as_of: (now | todate), decisions: (map(select(.delegated | not)) | sort_by([.since, .entry]) | map(row)), delegated: (map(select(.delegated)) | length)}'
+    + (if $cmds then {question_path} else {} end);
+  {schema_version: 1, as_of: (now | todate), decisions: (map(select(.delegated | not)) | sort_by([.since, .entry]) | map(row)), delegated: (map(select(.delegated)) | length), problems: $faults[0]}'
 # FR-013, owner amendment A1: one list of the forms hefesto writes (they hold as written and inside simple quotes) and one
 # of its folders, any letter case. A line that holds one is dropped whole. What only a shell decodes is out of scope.
 DC_WORDS='["--reviewed-by-human", "--past-cap", "ledger.sh"]'
@@ -257,12 +303,15 @@ dc_roots() { # → hefesto's state folders as a JSON list, lower-cased, each as 
 }
 dc_browser_safe() { # stdin the object → the same with every matching line replaced; dies when one is left (a defect here)
   local o roots; roots=$(dc_roots) && [ -n "$roots" ] || return 1
-  o=$(jq -c --argjson roots "$roots" --argjson words "$DC_WORDS" --arg note "$DC_HIDDEN" --argjson max "$DC_EVIDENCE_MAX" "$DC_SAFE"'
-    walk(if type == "string" then split("\n") | map(if hidden then $note else . end) | join("\n") else . end)
-    | .decisions |= map(if (.evidence | length) > $max then .evidence |= .[0:$max] | .evidence_truncated = true else . end)') || return 1
+  o=$(jq -c --argjson roots "$roots" --argjson words "$DC_WORDS" --arg note "$DC_HIDDEN" "$DC_SAFE"'
+    walk(if type == "string" then split("\n") | map(if hidden then $note else . end) | join("\n") else . end)') || return 1
   jq -e --argjson roots "$roots" --argjson words "$DC_WORDS" "$DC_SAFE"' [.. | strings | select(hidden)] == []' <<<"$o" >/dev/null \
     || die "ledger decisions: a signature form or a state path was left in the output — nothing printed"
   printf '%s\n' "$o"
+}
+dc_cut() { # stdin the object → its evidence at most DC_EVIDENCE_MAX characters. Last of all: cut before the filter, a line
+  # that lost the end of a flag no longer matched, and the flag's beginning was shown (scan gate, rework 1 of HEF-73)
+  jq -c --argjson max "$DC_EVIDENCE_MAX" '.decisions |= map(if (.evidence | length) > $max then .evidence |= .[0:$max] | .evidence_truncated = true else . end)'
 }
 
 dc_commands_allowed() { # FR-014: the commands are for the session that asks the person, and for the person
@@ -287,19 +336,20 @@ dc_prepare() { # $1 entries → DC_GRANT, DC_MERGE_BY and DC_CAP_FILE, each sett
   trap 'rm -f "$DC_CAP_FILE"' EXIT
   printf '%s\n' "$AU_CAP_A2" > "$DC_CAP_FILE"
 }
-dc_assemble() { # $1 true with --commands, $2 the lane map, $3 the raw rows → the object the UI reads
-  jq -sc --argjson cmds "$1" --argjson max "$DC_EVIDENCE_MAX" --argjson names "$DC_KIND_NAMES" --argjson options "$DC_OPTIONS" --arg ledger "$HERE/ledger.sh" \
+dc_assemble() { # $1 true with --commands, $2 the lane map, $3 the raw rows, $4 the faults → the object the UI reads
+  jq -sc --argjson cmds "$1" --slurpfile faults <(printf '%s' "$4") --argjson names "$DC_KIND_NAMES" --argjson options "$DC_OPTIONS" --arg ledger "$HERE/ledger.sh" \
     --argjson who "$(dc_decider | jq -Rsc 'if . == "" then null else . end')" \
     --argjson session "$(jq -c 'to_entries | map(select(.value == "orchestrator") | .key) | .[0]' <<<"$2")" "$DC_ASSEMBLE" <<<"$3"
 }
-dc_load_all() { # every entry and action of the ledger → decisions_cmd’s own entries and actions (its locals)
-  local ef af
+dc_load_all() { # every entry and action of the ledger → decisions_cmd’s own entries, actions and faults (its locals)
+  local ef af e a
   shopt -s nullglob; ef=("$DIR"/*.json); af=("$DIR"/actions/*.json); shopt -u nullglob
-  entries=$(dc_load entry ${ef[@]+"${ef[@]}"}) || exit 1
-  actions=$(dc_load action ${af[@]+"${af[@]}"}) || exit 1
+  e=$(dc_load entry ${ef[@]+"${ef[@]}"}) || exit 1
+  a=$(dc_load action ${af[@]+"${af[@]}"}) || exit 1
+  entries=$(jq -c .sound <<<"$e") && actions=$(jq -c .sound <<<"$a") && faults=$(jq -sc 'map(.faults) | add' <<<"$e"$'\n'"$a") || exit 1
 }
 decisions_cmd() { # --json [--commands]
-  local json=0 cmds=false entries actions rows out lm
+  local json=0 cmds=false entries actions faults rows out lm
   while [ $# -gt 0 ]; do case "$1" in --json) json=1 ;; --commands) cmds=true ;; *) usage ;; esac; shift; done
   [ "$json" = 1 ] || usage
   [ "$cmds" = false ] || dc_commands_allowed
@@ -308,7 +358,7 @@ decisions_cmd() { # --json [--commands]
   lm=$(steer_lane_map) || exit 1
   rows=$(dc_rows "$entries" "$actions") || exit 1
   # every row is complete before anything is printed, so a refusal leaves stdout empty (constitution 5)
-  out=$(dc_assemble "$cmds" "$lm" "$rows") && [ -n "$out" ] || die "ledger decisions: the rows could not be assembled"
+  out=$(dc_assemble "$cmds" "$lm" "$rows" "$faults") && [ -n "$out" ] || die "ledger decisions: the rows could not be assembled"
   if [ "$cmds" = false ]; then out=$(dc_browser_safe <<<"$out") && [ -n "$out" ] || exit 1; fi
-  printf '%s\n' "$out"
+  dc_cut <<<"$out"
 }

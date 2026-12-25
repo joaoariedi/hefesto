@@ -88,17 +88,22 @@ shape may change in any release.
 
 `problems` lists `{id, field, why}` for each value a single-item read would refuse. That value is null and the rest of the
 item stands. An id that owns two headings is listed once, with no value read from its text and a problem that names the
-places. A heading inside an HTML comment is not an item; `problems` names its id and column. A `repo:`, `app:` or `rfc:`
-line that the single-item reads see differently because of a comment is null and named. `pr` is null unless the recorded URL
-is an https link. A GitHub issue whose Status no `columns` key maps is not an item. A config, column file, page or ledger that
+places. A heading inside an HTML comment is not an item; `problems` names its id and column. A `<!--` that starts its line
+comments out everything up to the next `-->`; one after other text does so only when no other `<!--` comes before that
+`-->`. Any other `<!--`, such as one that nothing closes, hides no other item; when it hides value lines of its own item, a
+problem with the field `text` names them. A `repo:`, `app:` or `rfc:`
+line that the single-item reads see differently because of a comment is null and named. A ledger entry or action that
+`decisions` could not read is a problem with the field `ledger`. `pr` is null unless the recorded URL is an https link. A GitHub issue whose Status no `columns` key maps is not an item. A config, column file, page or ledger that
 cannot be read refuses the whole read.
 
-**`ledger.sh decisions --json`**: `decisions`, and `delegated`, the number of decisions the orchestrator may take itself
-because a matching autonomy grant covers them. A row has:
+**`ledger.sh decisions --json`**: `decisions`; `delegated`, the number of decisions the orchestrator may take itself
+because a matching autonomy grant covers them; and `problems`, `{id, source, why}` for each entry or action file that is
+JSON but holds a wrong value. Such a file has no row, and the other rows stand; a file that is not one JSON object refuses
+the read. A row has:
 
 | Field | Value |
 |---|---|
-| `id`, `entry`, `source`, `block`, `action` | The source is `block` or `action`. A drafted merge joins the row of its entry's `human:merge` block |
+| `id`, `entry`, `source`, `block`, `action` | The source is `block` or `action`. A drafted merge joins the row of its entry's `human:merge` block when it merges the PR the entry records; any other draft has its own row |
 | `kind` | `{id, name}`: 1 to 4, or a kind added in `orchestrate.autonomy.kinds_add` |
 | `since`, `waits_on`, `pr` | The time it started, `{name}`, and `{number, url}` or null |
 | `answer_in` | `{session, how: "form"}`: the person answers in the orchestrator session, not in the UI |

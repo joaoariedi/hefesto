@@ -108,12 +108,18 @@ us_boundary() { # owner amendment A1: only what hefesto itself writes is covered
   ur_put "$ur_wd" HEF-1 "$(ur_block human:intake "\"$ur_wd/q.md\"")"; o="$(ur_dec)"
   ur_is "a shell-decoded spelling and another path of the machine are out of scope (ui-read-contract/FR-013, A1)" '.decisions[0].evidence == "type --reviewed-by-hu\"\"man\nin /srv/app/logs"' "$o"
 }
+us_straddle() { # the filter reads the whole evidence, then it is cut: a flag across the cut shows no beginning
+  local o; ur_clean; mkdir -p "$ur_wd"; { printf '%03970d\n' 0; printf 'type --reviewed-by-human here\n'; printf '%0200d\n' 0; } > "$ur_wd/q.md"
+  ur_put "$ur_wd" HEF-1 "$(ur_block human:intake "\"$ur_wd/q.md\"")"; o="$(ur_dec)"
+  ur_is "no part of a flag that stands across the cut is shown (ui-read-contract/FR-013)" '.decisions[0] | (.evidence | length) == 4000 and .evidence_truncated and (.evidence | contains("--rev") | not) and (.evidence | contains("[not shown here"))' "$o"
+}
 US_ONLY_EVIDENCE='s/^    walk(if type == "string" then split("\\n") | map(if hidden then \$note else . end) | join("\\n") else . end)/    (.decisions[].evidence |= (split("\\n") | map(if hidden then $note else . end) | join("\\n")))/'
 us_last_search() { # with a filter that misses a string, the final search refuses and prints nothing
   ur_clean; ur_put "$ur_wd" HEF-2 "$(ur_block human:merge) | .pr = {url: \"https://github.com/acme/ledger.sh/pull/4\"}"
   ur_no "a string the filter missed (ui-read-contract/FR-013)" "was left in the output" ur_dec
 }
-us_filter; us_anywhere; us_boundary
+us_filter; us_anywhere; us_boundary; us_straddle
+mut_run hooks/ledger-reads.sh "the evidence cut before the filter (ui-read-contract/FR-013)" ur_killed ledger-reads.sh 's/then "no reason is recorded" else \. end)}/then "no reason is recorded" else .[0:4000] end)}/' us_straddle
 if ur_mut ledger-reads.sh "$US_ONLY_EVIDENCE"; then us_last_search; else x_fail=1; fi; unset UR_HOOKS
 mut_run hooks/ledger-reads.sh "the filter dropped, and the final search with it (ui-read-contract/FR-013)" ur_killed ledger-reads.sh 's/if \[ "\$cmds" = false \]; then out=/if false; then out=/' us_filter
 mut_run hooks/ledger-reads.sh "the filter limited to the evidence (ui-read-contract/FR-013)" ur_killed ledger-reads.sh "$US_ONLY_EVIDENCE" us_anywhere

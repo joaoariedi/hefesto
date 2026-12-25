@@ -136,8 +136,12 @@ and state paths, and `docs/hooks.md` says so. Titles, evidence, summaries and st
        folder are removed, quotes around a placeholder dropped, `<f>` and `<scratchpad>/scope.json` read as `<file>`,
        `<it>` as `<verdict>`, and the constant's templates (`{id}`, `{aid}`, …) as the table's (`<id>`, `<aid>`, …).
        Where the table elides with `…`, the parts around it must appear in that order.
-   - Clarify and plan-review take the highest tag of their questions, an untagged one counting as 4, and with no question
-     found the classifier's own line. A pending action takes the classifier's; a stopped one is 4.
+   - Clarify takes the highest tag of its questions, an untagged one counting as 4, and with no question found the
+     classifier's own line. Plan-review takes the kind of the line the cap classifier printed, 1 for a decision, never its
+     questions' tags (corrected in rework 1, by the table of `commands/hef.orchestrate.md`). A pending action takes the
+     classifier's; a stopped one is 4.
+   - A draft joins the `human:merge` row only when it merges the PR the entry records; any other keeps its own row. A
+     record that is JSON but holds a wrong value is no row and is named in the top level's `problems` (rework 1).
 6. **Evidence**, by source: the question text (clarify, plan-review, conflict, verdict cap, intake reason); the spec's
    Overview (plan approval); the PR and the latest verdict per gate (merge); the last run's summary and latest FAIL
    (ci, budget, stall, verdict); title, steps, commands and heads (action), plus the stop reason (stopped). An action's

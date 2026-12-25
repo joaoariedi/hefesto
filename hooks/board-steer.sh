@@ -35,8 +35,11 @@ STEER_JQ='def newlines: [split("\n")[1:][] | "\n"] | add // "";
   def stripped: if contains("<!--") | not then . else [split("\n")[] | gsub("<!--[^>]*-->"; "")]
     | reduce .[] as $l ({off: false, out: []}; if .off then .off = ($l | contains("-->") | not) elif $l | contains("<!--") then .off = true else .out += [$l] end)
     | .out | join("\n") end;
+  # the end is trimmed by hand, never by a pattern: `.*?[ \t]*$` tries every blank of a line again from each place, so one
+  # line with 5,000 blanks hit the regex engine own limit and refused the whole board (rework 1 of HEF-73, F5)
+  def trim_end: explode | until(length == 0 or (.[-1] | IN(32, 9, 11, 12) | not); .[:-1]) | implode;
   def lines_in($k): gsub("\r"; "") | split("\n")[] | select(ascii_downcase | contains($k + ":"))
-    | capture("^[ \t\u000b\f]*([-*][ \t\u000b\f]+)?" + $k + ":[ \t\u000b\f]*(?<v>.*?)[ \t\u000b\f]*$"; "i").v | select(. != "");
+    | (match("^[ \t\u000b\f]*([-*][ \t\u000b\f]+)?" + $k + ":[ \t\u000b\f]*"; "i").length) as $n | .[$n:] | trim_end | select(. != "");
   def lines_of($k): visible | lines_in($k);
   def values_of($k): [lines_of($k) | ascii_downcase] | unique;
   def heading_level($id): (split("\n")[0] // "") | split($id) | join(" ")
