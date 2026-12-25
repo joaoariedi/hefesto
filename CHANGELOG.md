@@ -37,6 +37,10 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+## [11.2.0] - 2026-12-25
+
+**New item worktrees start from the board's integration branch, or the launch refuses before it claims anything; an item is found by its own heading only; and a build run reviews its own work once.**
+
 ### Changed
 
 - **This repository's suite runs in two tiers (HEF-85; `docs/contributing.md`).** `tests/smoke.sh` alone now runs the
@@ -72,13 +76,12 @@ it is what caught the hand-bumped era:
   and a leftover `worktree-<id>` branch whose work is all on `origin` is reset to the integration branch, not reused.
   A leftover that holds the item's spec, when the integration branch does not, is never reset: every launch refuses and
   names the `git worktree add` that restores the folder.
+  **Known limit (HEF-92):** when the integration branch holds an older copy of that spec, the branch is still reset, and a
+  newer plan or task list is missing from the new worktree. The commits stay on `origin`.
 
   On every board, a headless launch of an app item makes its new worktree after the claim. A launch refused by a person's
   block, the memory floor or a busy repository no longer leaves a worktree that the retry would enter at an old base.
   When the worktree cannot be made, the launch records a failed run, which releases the claim.
-
-### Fixed
-
 - **An item on a tasks board answers with its own heading (HEF-90; `hooks/status-board.sh`, `hooks/board-mark.sh`,
   `docs/hooks.md`).** `--item` and the other single-item reads, `--mark` and `--locate` took the first heading that
   mentioned the id, so AB-1 could get the text, hash, kind and priority of an "AB-2 — follow-up of AB-1" above it. An
@@ -99,6 +102,13 @@ it is what caught the hand-bumped era:
     earlier, because `grep -E` now finds the end of an item as well as its start. A claimed item there reports
     "item text changed since claim" once: re-hash it as above. Write `[[:space:]]` for a blank or a tab. The default
     pattern has no backslash, so nothing changes under it.
+
+### Upgrading
+
+- Nothing to rerun and nothing to sign again: the lane settings and the autonomy grant are as in 11.1.0.
+- On a board with a `branches` block, push the integration branch before the next launch, and read the two behaviour
+  changes above (offline launches, `core.sshCommand`).
+- On a tasks board, look for an id that owns two headings: its reads now refuse, naming both places.
 
 ## [11.1.0] - 2026-12-23
 
