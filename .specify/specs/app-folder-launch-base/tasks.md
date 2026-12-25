@@ -38,3 +38,14 @@ taken up here.
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
 
 No task is marked `[P]`: nearly all of them share `tests/smoke-worktree-base.sh` or `hooks/launch-item.sh`.
+
+## Orchestrator note: one self-review round
+
+- Run ONE self-review round after the tasks (owner decision 2026-12-24): fix only the blockers it reproduces, each with its
+  own check, list its suggestions in the summary, then push and open the PR against `dev`. Verify runs the full review.
+- Every mutation check goes into a registered block (`docs/contributing.md`). The final run is
+  `tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not run. You may run `lizard`.
+- The 11.1.0 guard refuses a command line whose heredoc or multi-line quote names a destructive command, even as text.
+  Write such text with the Write tool.
+- The clone's own git configuration is trusted (`.claude/rules/llm-security.md`, HEF-87 A3). What `wt_add`'s own checkout can start from it
+  is today's behaviour and out of scope here, as the item says; no finding on it belongs to this item.
