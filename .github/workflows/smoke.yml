@@ -1,9 +1,14 @@
 name: smoke
 
 on:
+  # A change to the board alone (tasks/) runs no job: no code or test changed, and a board PR waited an hour or more for
+  # a macOS runner (owner decision 2026-12-24). One file outside tasks/ runs everything. If these jobs ever become
+  # REQUIRED checks, drop this filter: a job that never starts leaves a required check pending for good.
   push:
     branches: [main, dev]
+    paths-ignore: ['tasks/**']
   pull_request:
+    paths-ignore: ['tasks/**']
   workflow_dispatch:
   schedule:
     # Weekly. The live tier rots precisely because nothing runs it: it stayed 13-red for
@@ -27,7 +32,7 @@ jobs:
       # What it needs is the `claude` BINARY, and installing it is exactly the install STEP
       # the zero-install rule below forbids. So it runs in the separate opt-in job instead,
       # not never (#56).
-      - name: Smoke test (structural + regression)
+      - name: Smoke test, behaviour tier (structural + regression)
         run: tests/smoke.sh
 
       # No `actions/setup-node`: ubuntu-latest ships node, and `node --test` is built into node >=18.
@@ -45,6 +50,18 @@ jobs:
       - name: Workflow behaviour tests
         run: node --test
 
+  # suite-tiers (HEF-85): the mutation tier as its own parallel job. It runs every fixture silently and every
+  # registered mutation check, so a PR still runs every mutant; the behaviour job above keeps its name, and with it
+  # the required-check setting. Marking this job required is a repository-settings step for the owner.
+  smoke-mutants:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Smoke test, mutation tier
+        run: tests/smoke.sh --mutants
+
   # macOS: the hooks run under #!/bin/bash, which is 3.2 there, with BSD sed/date/stat/mktemp. A
   # hook that leaned on bash 4 (declare -A, an empty array under set -u) or a GNU flag broke /hefesto:hef.status,
   # /hefesto:hef.babysit and the session-start hook for every Mac user while every Linux run stayed green.
@@ -58,6 +75,16 @@ jobs:
           fetch-depth: 0
       - name: Smoke test on macOS (/bin/bash 3.2, BSD tools)
         run: /bin/bash tests/smoke.sh
+
+  # The mutation tier on the stock macOS userland, in parallel with the behaviour job above (suite-tiers, HEF-85).
+  smoke-macos-mutants:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Smoke test on macOS, mutation tier (/bin/bash 3.2, BSD tools)
+        run: /bin/bash tests/smoke.sh --mutants
 
   # Not on the PR path: this job installs the claude CLI, which the zero-install rule keeps out
   # of the job above. It carries no credentials, so the end-to-end check self-skips; everything

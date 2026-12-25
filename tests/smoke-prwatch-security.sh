@@ -214,50 +214,57 @@ psx_pb="$REPO/commands/hef.babysit.md"
 
 # ci-log-untrusted/FR-012: the helper table, the pr-babysitter contract and the CHANGELOG describe the new shape
 # no producer piped into grep -q: under pipefail the producer's SIGPIPE fails the check at random (HEF-82 verify)
+# The CHANGELOG is read from [Unreleased] down to [11.0.0], the last release before the one that shipped HEF-82
+# (11.1.0): stopping at the first release heading failed the moment the release moved the entry (v11.1.0's cut).
 { grep -qF 'then the tail of the HTML-comment-stripped log in one nonce-delimited block' <<<"$(grep -F '`pr-watch.sh`' "$REPO/docs/hooks.md")" \
   && grep -qF '"failed-log": "<stdout line 1: absolute log path (the raw log)>\\n[<a fixed note' "$REPO/.specify/specs/pr-babysitter/contracts/pr-watch.json" \
-  && grep -qF 'A CI log is untrusted data by mechanism, not only by prose (HEF-82)' <<<"$(sed -n '/^## \[Unreleased\]/,/^## \[[0-9]/p' "$REPO/CHANGELOG.md")"; } \
-  || { bad "docs/hooks.md, the pr-babysitter contract and CHANGELOG [Unreleased] must describe the delimited failed-log shape (ci-log-untrusted/FR-012)"; psx_fail=1; }
+  && grep -qF 'A CI log is untrusted data by mechanism, not only by prose (HEF-82)' <<<"$(sed -n '/^## \[Unreleased\]/,/^## \[11\.0\.0\]/p' "$REPO/CHANGELOG.md")"; } \
+  || { bad "docs/hooks.md, the pr-babysitter contract and the CHANGELOG above [11.0.0] must describe the delimited failed-log shape (ci-log-untrusted/FR-012)"; psx_fail=1; }
 
 # Mutants (ci-log-untrusted/FR-011, SC-010): each rule reverted on a copy (pw_mut, PW_BIN) must turn its SC red.
 psx_mut() { # $1 label, $2 sed program, $3 the SC function that must now fail
-  pw_mut "$2"; cmp -s "$PW" "$PW_MUT" && { psx_fail=1; return; }
-  if PW_BIN="$PW_MUT" "$3"; then bad "mutation survived: $1 ($3 still passed)"; psx_fail=1; fi
+  pw_mut "$2"; cmp -s "$PW" "$PW_MUT" && return
+  if PW_BIN="$PW_MUT" "$3"; then bad "mutation survived: $1 ($3 still passed)"; fi
 }
-psx_mut 'M1 delimiter call removed'  's/^  delimit "run-\$run" <<<"\$body"$/  cat <<<"$body"/' psx_sc001
-psx_mut 'M2 strip removed'           's/strip_html_comments < "\$f" | tail/cat "$f" | tail/' psx_sc001
-psx_mut 'M3 nonce fixed'             's/nonce="\$(head -c 16 \/dev\/urandom.*$/nonce=deadbeef/' psx_sc001
-psx_mut 'M3 nonce fixed (SC-002)'    's/nonce="\$(head -c 16 \/dev\/urandom.*$/nonce=deadbeef/' psx_sc002
-psx_mut 'M4 tail before strip'       's/body="\$(strip_html_comments < "\$f" | tail -n "\$tail_n")"/body="$(tail -n "$tail_n" "$f" | strip_html_comments)"/' psx_sc003
-psx_mut 'M5 path after the block'    '/^  echo "\$f"$/d; s/^  delimit "run-\$run" <<<"\$body"$/&; echo "$f"/' psx_sc001
-psx_mut 'M6 digits check removed'    '/"\$tail_n" =~ /s/|| usage$/|| true/' psx_sc004
-if [ -n "$PSX_UTF8_LOCALE" ]; then
-  psx_mut 'M6b digit list back to a [0-9] range' 's/"\$run" =~ ^\[0123456789\]+\$/"$run" =~ ^[0-9]+$/' psx_sc004
-else
-  printf '  \033[33mskip\033[0m M6b: no UTF-8 locale here where [0-9] admits ½ — the regression has nothing to catch (HEF-82 verify F1)\n'
-fi
-psx_mut 'M7a safe_text removed'      's/name: (\.name | safe_text)/name: .name/' psx_sc005
-psx_mut 'M7b safe_id removed'        's/url: (\.link | safe_id)/url: .link/' psx_sc005
-psx_mut 'M8 description requested'   's/--json name,bucket,link,workflow/--json name,bucket,link,workflow,description/g' psx_sc007
-psx_mut 'M9 truncation note removed' 's/^    3) echo "\[pr-watch failed-log: [^"]*" ;;$/    3) : ;;/' psx_sc008
-psx_mut 'M10a checks relay unlimited' 's/\$(safe_line "\${again:-gh printed nothing}")/${again:-gh printed nothing}/' psx_sc006_checks
-psx_mut 'M10b failed-log relay unlimited' 's/failed: \$(safe_line "\$(tail -1 "\$f\.err")")"/failed: $(tail -1 "$f.err")"/' psx_sc006_log
-psx_mut 'M11 sanitise pipes the status' 's/^sanitise() { local t; t="\$(strip_html_comments)"; delimit "\$1" <<<"\$t"; }/sanitise() { strip_html_comments | delimit "$1"; }/' psx_sc013
+mut_helper psx_mut
+mut_run hooks/pr-watch.sh "HEF-82 M1 delimiter call removed" psx_mut 'M1' 's/^  delimit "run-\$run" <<<"\$body"$/  cat <<<"$body"/' psx_sc001
+mut_run hooks/pr-watch.sh "HEF-82 M2 strip removed" psx_mut 'M2' 's/strip_html_comments < "\$f" | tail/cat "$f" | tail/' psx_sc001
+mut_run hooks/pr-watch.sh "HEF-82 M3 nonce fixed" psx_mut 'M3' 's/nonce="\$(head -c 16 \/dev\/urandom.*$/nonce=deadbeef/' psx_sc001
+mut_run hooks/pr-watch.sh "HEF-82 M3 nonce fixed (SC-002)" psx_mut 'M3 (SC-002)' 's/nonce="\$(head -c 16 \/dev\/urandom.*$/nonce=deadbeef/' psx_sc002
+mut_run hooks/pr-watch.sh "HEF-82 M4 tail before strip" psx_mut 'M4' 's/body="\$(strip_html_comments < "\$f" | tail -n "\$tail_n")"/body="$(tail -n "$tail_n" "$f" | strip_html_comments)"/' psx_sc003
+mut_run hooks/pr-watch.sh "HEF-82 M5 path after the block" psx_mut 'M5' '/^  echo "\$f"$/d; s/^  delimit "run-\$run" <<<"\$body"$/&; echo "$f"/' psx_sc001
+mut_run hooks/pr-watch.sh "HEF-82 M6 digits check removed" psx_mut 'M6' '/"\$tail_n" =~ /s/|| usage$/|| true/' psx_sc004
+if mut_begin hooks/pr-watch.sh "HEF-82 M6b digit list back to a [0-9] range"; then
+  if [ -n "$PSX_UTF8_LOCALE" ]; then
+    psx_mut 'M6b' 's/"\$run" =~ ^\[0123456789\]+\$/"$run" =~ ^[0-9]+$/' psx_sc004
+  else mut_skip "no UTF-8 locale here where [0-9] admits ½ — the regression has nothing to catch (HEF-82 verify F1)"; fi
+  mut_end; fi
+mut_run hooks/pr-watch.sh "HEF-82 M7a safe_text removed" psx_mut 'M7a' 's/name: (\.name | safe_text)/name: .name/' psx_sc005
+mut_run hooks/pr-watch.sh "HEF-82 M7b safe_id removed" psx_mut 'M7b' 's/url: (\.link | safe_id)/url: .link/' psx_sc005
+mut_run hooks/pr-watch.sh "HEF-82 M8 description requested" psx_mut 'M8' 's/--json name,bucket,link,workflow/--json name,bucket,link,workflow,description/g' psx_sc007
+mut_run hooks/pr-watch.sh "HEF-82 M9 truncation note removed" psx_mut 'M9' 's/^    3) echo "\[pr-watch failed-log: [^"]*" ;;$/    3) : ;;/' psx_sc008
+mut_run hooks/pr-watch.sh "HEF-82 M10a checks relay unlimited" psx_mut 'M10a' 's/\$(safe_line "\${again:-gh printed nothing}")/${again:-gh printed nothing}/' psx_sc006_checks
+mut_run hooks/pr-watch.sh "HEF-82 M10b failed-log relay unlimited" psx_mut 'M10b' 's/failed: \$(safe_line "\$(tail -1 "\$f\.err")")"/failed: $(tail -1 "$f.err")"/' psx_sc006_log
+mut_run hooks/pr-watch.sh "HEF-82 M11 sanitise pipes the status" psx_mut 'M11' 's/^sanitise() { local t; t="\$(strip_html_comments)"; delimit "\$1" <<<"\$t"; }/sanitise() { strip_html_comments | delimit "$1"; }/' psx_sc013
 # M13 differs from the code only where awk keeps a NUL byte inside a line (gawk, mawk). BSD awk on macOS cuts the line at
 # the NUL, so there the mutant is equivalent and survives (CI smoke-macos, PR #262): run it only where the probe says so.
-if [ "$(printf 'a\0b\n' | awk '{print}' | wc -c | tr -d ' ')" = 4 ]; then
-  psx_mut 'M13 NUL bytes kept'          's/tr -d .\\000. | awk /awk /' psx_sc001   # code review of HEF-82: <\0!-- slipped past awk
-else ok "M13 (NUL bytes kept) is equivalent with this awk, which cuts a line at a NUL byte — not run"; fi
+if mut_begin hooks/pr-watch.sh "HEF-82 M13 NUL bytes kept"; then
+  if [ "$(printf 'a\0b\n' | awk '{print}' | wc -c | tr -d ' ')" = 4 ]; then
+    psx_mut 'M13' 's/tr -d .\\000. | awk /awk /' psx_sc001   # code review of HEF-82: <\0!-- slipped past awk
+  else mut_skip "equivalent with this awk, which cuts a line at a NUL byte"; fi
+  mut_end; fi
 pw_checks "$PW_PASS"
 # M12 (SC-009): the old joined stripper ($pw_fx/join.sh, the equivalence reference above) restored — its definition
 # placed after the streaming one, so it wins. The plan made this mutant conditional on the runner's awk being measured
 # over the bound (gawk: 98 s); on an awk that joins in linear time the mutant cannot fail the bound, and the check
 # says so instead of reporting a vacuous catch.
-{ sed '/^SUB="\${1:-}"/,$d' "$PW"; cat "$pw_fx/join.sh"; sed -n '/^SUB="\${1:-}"/,$p' "$PW"; } > "$PW_MUT"
-if ! grep -qF 'M12: the joined stripper' "$PW_MUT" || ! grep -q '^SUB="' "$PW_MUT"; then bad "mutation did not apply: M12 joined stripper"; psx_fail=1
-elif PW_BIN="$PW_MUT" psx_sc009; then
-  printf '  \033[33mskip\033[0m M12: the joined stripper finished 200 000 lines in %ss with %s — within the bound here, so SC-009 is a timing smoke check only on this awk (ci-log-untrusted/FR-003)\n' "$PSX_DT" "$(command -v awk)"
-fi
+if mut_begin hooks/pr-watch.sh "HEF-82 M12 the joined stripper restored"; then
+  { sed '/^SUB="\${1:-}"/,$d' "$PW"; cat "$pw_fx/join.sh"; sed -n '/^SUB="\${1:-}"/,$p' "$PW"; } > "$PW_MUT"
+  if ! grep -qF 'M12: the joined stripper' "$PW_MUT" || ! grep -q '^SUB="' "$PW_MUT"; then bad "mutation did not apply: M12 joined stripper"
+  elif PW_BIN="$PW_MUT" psx_sc009; then
+    mut_skip "the joined stripper finished 200 000 lines in ${PSX_DT}s with $(command -v awk) — within the bound here, so SC-009 is a timing smoke check only on this awk (ci-log-untrusted/FR-003)"
+  fi
+  mut_end; fi
 
-[ "$psx_fail" -eq 0 ] && ok "pr-watch CI text is untrusted data: failed-log path + stripped nonce-delimited tail + note, digit-only header fields, check name/url and relayed gh lines limited, the --json list pinned, threads exit 0 on an unclosed comment, babysit.md rules, a 200 000-line log within 30 s, 400 seeded bodies equal to the joined stripper — mutants M1..M11 and M13 caught, M12 too where the runner's awk joins over the bound (ci-log-untrusted/FR-001..FR-013, SC-001..SC-013)"
+[ "$psx_fail" -eq 0 ] && ok "pr-watch CI text is untrusted data: failed-log path + stripped nonce-delimited tail + note, digit-only header fields, check name/url and relayed gh lines limited, the --json list pinned, threads exit 0 on an unclosed comment, babysit.md rules, a 200 000-line log within 30 s, 400 seeded bodies equal to the joined stripper (ci-log-untrusted/FR-001..FR-013, SC-001..SC-013)"
 unset psx_pb psx_dir psx_sc001_log psx_bound PSX_DT psx_eq psx_tok psx_i psx_s psx_n psx_diff psx_want psx_rc

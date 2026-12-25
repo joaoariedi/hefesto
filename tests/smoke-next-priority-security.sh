@@ -44,14 +44,16 @@ ns_put() {
     budget: {usd_cap: null, usd_spent: 0}, created: "2026-11-01T00:00:00Z", updated: "2026-11-01T00:00:00Z"}' | jq "${3:-.}" > "$1/$2.json"
 }
 ns_sha() { if [ -e "$1" ]; then { sha256sum 2>/dev/null || shasum -a 256; } < "$1" | cut -c1-64; else echo absent; fi; }
-ns_killed() { # ns_killed <label> <hook file> <sed script> <test fn> — the test must go red on the mutant
+ns_killed() { # ns_killed <hook file> <sed script> <test fn> — the test must go red on the mutant (in a mutation block, which names it)
   rm -rf "$ns_t/mut"; mkdir -p "$ns_t/mut"; local f red
   for f in "$REPO"/hooks/*; do ln -s "$f" "$ns_t/mut/$(basename "$f")"; done
-  rm -f "$ns_t/mut/$2"; sed "$3" "$REPO/hooks/$2" > "$ns_t/mut/$2"; chmod +x "$ns_t/mut/$2"
-  if cmp -s "$REPO/hooks/$2" "$ns_t/mut/$2"; then bad "next-priority mutation did not apply: $1"; x_fail=1; return 0; fi
-  red="$(x_fail=0; NS_LG="$ns_t/mut/ledger.sh" NS_LL="$ns_t/mut/lane-lib.sh" NS_SU="$ns_t/mut/hefesto-setup.sh" NS_GD="$ns_t/mut/lane-guard.sh" "$4" >/dev/null 2>&1; echo "$x_fail")"
-  [ "$red" = 1 ] || { bad "mutation survived: $1"; x_fail=1; }
+  rm -f "$ns_t/mut/$1"; sed "$2" "$REPO/hooks/$1" > "$ns_t/mut/$1"; chmod +x "$ns_t/mut/$1"
+  if cmp -s "$REPO/hooks/$1" "$ns_t/mut/$1"; then bad "next-priority mutation did not apply to $1: $2"; return 0; fi
+  # the block closed inside the subshell: the test's own bad calls are its red, never this block's verdict (suite-tiers D13)
+  red="$(mut_close_here; x_fail=0; NS_LG="$ns_t/mut/ledger.sh" NS_LL="$ns_t/mut/lane-lib.sh" NS_SU="$ns_t/mut/hefesto-setup.sh" NS_GD="$ns_t/mut/lane-guard.sh" "$3" >/dev/null 2>&1; echo "$x_fail")"
+  [ "$red" = 1 ] || bad "mutation survived: $3 stayed green on hooks/$1 mutated"
 }
+mut_helper ns_killed
 
 # --- FR-009, FR-017: prioritize is the person's ---------------------------------------------------------------------------
 # next-priority/FR-009 next-priority/FR-017
@@ -81,9 +83,9 @@ ns_prio() {
     || { bad "an owned entry may be pinned and its entry file stays byte-identical (next-priority/FR-008, FR-009)"; x_fail=1; }
 }
 ns_prio
-ns_killed "the kind-2 refusal removed (next-priority/FR-009)" ledger-priority.sh 's/^  \[ "\$REVIEWED" = 1 \] || \[ "\$RBY" != orchestrator \] || die "ledger prioritize/  true || die "ledger prioritize/' ns_prio
-ns_killed "the person-only gate removed (next-priority/FR-009, SC-005)" ledger-priority.sh 's/^  decider_gate_person_only human:priority prioritize$/  :/' ns_prio
-ns_killed "the done-phase refusal removed (next-priority/FR-009)" ledger-priority.sh 's/|| die "ledger prioritize \$ID: it is/|| true "ledger prioritize $ID: it is/' ns_prio
+mut_run hooks/ledger-priority.sh "the kind-2 refusal removed (next-priority/FR-009)" ns_killed ledger-priority.sh 's/^  \[ "\$REVIEWED" = 1 \] || \[ "\$RBY" != orchestrator \] || die "ledger prioritize/  true || die "ledger prioritize/' ns_prio
+mut_run hooks/ledger-priority.sh "the person-only gate removed (next-priority/FR-009, SC-005)" ns_killed ledger-priority.sh 's/^  decider_gate_person_only human:priority prioritize$/  :/' ns_prio
+mut_run hooks/ledger-priority.sh "the done-phase refusal removed (next-priority/FR-009)" ns_killed ledger-priority.sh 's/|| die "ledger prioritize \$ID: it is/|| true "ledger prioritize $ID: it is/' ns_prio
 # FR-017: a whole ask rule — the dialog is the person's signature — and never allowlisted; lane-guard refuses it in a stage lane
 ns_gdec() { # ns_gdec <session id> '<command>' → lane-guard.sh's permissionDecision for that session (or none)
   jq -nc --arg c "$2" --arg s "$1" --arg d "$ns_kb" '{tool_name: "Bash", tool_input: {command: $c}, session_id: $s, cwd: $d}' \
@@ -103,12 +105,12 @@ ns_sign() {
   # shellcheck source=hooks/lane-lib.sh
 ns_psub() { (. "${NS_LL:-$REPO/hooks/lane-lib.sh}"; is_person_sub prioritize HEF-1 --reviewed-by-human --by Ana) || { bad "is_person_sub names prioritize, so lane-guard refuses it outside the orchestrator lane (next-priority/FR-017)"; x_fail=1; }; }
 ns_psub; ns_sign
-ns_killed "prioritize dropped from is_person_sub (next-priority/FR-017)" lane-lib.sh 's/|reopen|prioritize) return 0/|reopen) return 0/' ns_psub
-ns_killed "prioritize dropped from is_person_sub, seen through lane-guard.sh (next-priority/FR-017)" lane-lib.sh 's/|reopen|prioritize) return 0/|reopen) return 0/' ns_sign
-ns_killed "prioritize dropped from LEDGER_SIGN_WHOLE (next-priority/FR-017)" hefesto-setup.sh 's/ "autonomy revoke" prioritize)/ "autonomy revoke")/' ns_sign
+mut_run hooks/lane-lib.sh "prioritize dropped from is_person_sub (next-priority/FR-017)" ns_killed lane-lib.sh 's/|reopen|prioritize) return 0/|reopen) return 0/' ns_psub
+mut_run hooks/lane-lib.sh "prioritize dropped from is_person_sub, seen through lane-guard.sh (next-priority/FR-017)" ns_killed lane-lib.sh 's/|reopen|prioritize) return 0/|reopen) return 0/' ns_sign
+mut_run hooks/hefesto-setup.sh "prioritize dropped from LEDGER_SIGN_WHOLE (next-priority/FR-017)" ns_killed hefesto-setup.sh 's/ "autonomy revoke" prioritize)/ "autonomy revoke")/' ns_sign
 grep -qF '  prioritize <id> [--first] --reviewed-by-human --by <name>' "$REPO/hooks/ledger.sh" || { bad "ledger.sh usage lists prioritize (next-priority/FR-017)"; x_fail=1; }
 grep -qF 'next [--stage plan|build|deploy] [--skip <id>[,<id>…]] [--lane <name>] [--all]' "$REPO/hooks/ledger.sh" || { bad "ledger.sh usage lists next --lane/--all (next-priority/FR-017)"; x_fail=1; }
-[ "$x_fail" -eq 0 ] && ok "prioritize: the orchestrator's form refused as kind 2, no form, a worker, a stage lane, an unknown or done id each refused with the list byte-identical; an owned entry pinnable untouched; a whole ask rule, never allowed, lane-guard refuses it in a stage lane; 6 mutations caught (next-priority/FR-009, FR-017)"
+[ "$x_fail" -eq 0 ] && ok "prioritize: the orchestrator's form refused as kind 2, no form, a worker, a stage lane, an unknown or done id each refused with the list byte-identical; an owned entry pinnable untouched; a whole ask rule, never allowed, lane-guard refuses it in a stage lane (next-priority/FR-009, FR-017)"
 
 # --- FR-013, FR-014: a lane asks only for its own work ---------------------------------------------------------------------
 # next-priority/FR-013 next-priority/FR-014
@@ -132,11 +134,11 @@ ns_pin() {
   { [ "$rc" = 1 ] && grep -qF 'names nope, which the board does not feed' <<<"$o"; } || { bad "a lane's repo list naming a repo the board does not feed is refused (next-priority/FR-013) — rc $rc $o"; x_fail=1; }
 }
 ns_pin
-ns_killed "the orchestrator exemption dropped (next-priority/FR-013)" ledger-priority.sh 's/\[ -n "\$role" \] && \[ "\$role" != orchestrator \] && \[ "\$LANE" != "\$name" \]/[ -n "$role" ] \&\& [ "$LANE" != "$name" ]/' ns_pin
-ns_killed "the build-only scope dropped (next-priority/FR-013)" ledger-priority.sh 's/if \[ "\$STAGE" != build \] || \[ -z "\$LANE" \]; then LANE=""; return 0; fi/if [ -z "$LANE" ]; then return 0; fi/' ns_pin
-ns_killed "role-less lanes sessions pinned too (next-priority/FR-013)" ledger-priority.sh 's/if \[ -n "\$LANE" \] && \[ -n "\$role" \] && /if [ -n "$LANE" ] \&\& /' ns_pin
-ns_killed "no implicit own lane for a builder (next-priority/FR-014)" ledger-priority.sh 's/then LANE="\$name"; fi/then :; fi/' ns_pin
-[ "$x_fail" -eq 0 ] && ok "--lane: a builder is its own lane (implicitly too), another lane refused, the orchestrator and a person's session free, a worker unfiltered, an unknown lane refused for build only, an unfed repo refused; 4 mutations caught (next-priority/FR-013, FR-014)"
+mut_run hooks/ledger-priority.sh "the orchestrator exemption dropped (next-priority/FR-013)" ns_killed ledger-priority.sh 's/\[ -n "\$role" \] && \[ "\$role" != orchestrator \] && \[ "\$LANE" != "\$name" \]/[ -n "$role" ] \&\& [ "$LANE" != "$name" ]/' ns_pin
+mut_run hooks/ledger-priority.sh "the build-only scope dropped (next-priority/FR-013)" ns_killed ledger-priority.sh 's/if \[ "\$STAGE" != build \] || \[ -z "\$LANE" \]; then LANE=""; return 0; fi/if [ -z "$LANE" ]; then return 0; fi/' ns_pin
+mut_run hooks/ledger-priority.sh "role-less lanes sessions pinned too (next-priority/FR-013)" ns_killed ledger-priority.sh 's/if \[ -n "\$LANE" \] && \[ -n "\$role" \] && /if [ -n "$LANE" ] \&\& /' ns_pin
+mut_run hooks/ledger-priority.sh "no implicit own lane for a builder (next-priority/FR-014)" ns_killed ledger-priority.sh 's/then LANE="\$name"; fi/then :; fi/' ns_pin
+[ "$x_fail" -eq 0 ] && ok "--lane: a builder is its own lane (implicitly too), another lane refused, the orchestrator and a person's session free, a worker unfiltered, an unknown lane refused for build only, an unfed repo refused (next-priority/FR-013, FR-014)"
 
 # --- FR-011, SC-013: the repo lists are setup's pinned copy -----------------------------------------------------------------
 # next-priority/FR-011
@@ -155,7 +157,7 @@ ns_env() {
   { [ "$rc" = 1 ] && grep -qF 'hefesto-setup.sh --lanes' <<<"$o"; } || { bad "a builder lane set up before this release stops with exit 1 naming hefesto-setup.sh --lanes, never 3 (next-priority/FR-011) — rc $rc $o"; x_fail=1; }
 }
 ns_env
-ns_killed "the config read instead of the pinned env (next-priority/FR-011, SC-013)" ledger-priority.sh 's/if \[ "\${HEFESTO_LANES:-}" = 1 \]; then/if false; then/' ns_env
+mut_run hooks/ledger-priority.sh "the config read instead of the pinned env (next-priority/FR-011, SC-013)" ns_killed ledger-priority.sh 's/if \[ "\${HEFESTO_LANES:-}" = 1 \]; then/if false; then/' ns_env
 ns_check() { # setup --check's comparison: a changed list and a missing key are both reported
   local o c="$ns_kb/.claude/project-status.json"
   # shellcheck source=hooks/lane-lib.sh
@@ -169,7 +171,7 @@ ns_check() { # setup --check's comparison: a changed list and a missing key are 
   grep -qF 'HEFESTO_LANE_REPOS is not set' <<<"$o" || { bad "lane_repos_check reports the missing key of a project set up before this release (next-priority/FR-011) — $o"; x_fail=1; }
 }
 ns_check
-ns_killed "the missing-key line dropped from lane_repos_check (next-priority/FR-011)" lane-lib.sh 's/\[ -n "\$pin" \] || { echo "HEFESTO_LANE_REPOS is not set/[ -n "$pin" ] || { return 0; echo "HEFESTO_LANE_REPOS is not set/' ns_check
+mut_run hooks/lane-lib.sh "the missing-key line dropped from lane_repos_check (next-priority/FR-011)" ns_killed lane-lib.sh 's/\[ -n "\$pin" \] || { echo "HEFESTO_LANE_REPOS is not set/[ -n "$pin" ] || { return 0; echo "HEFESTO_LANE_REPOS is not set/' ns_check
 # setup's side, run (T013, review F21): --lanes pins the lists, --check reports drift and a missing key, --remove and a rerun
 # without --lanes take the key out
 ns_setup() {
@@ -193,10 +195,10 @@ ns_setup() {
   [ ! -e "$s" ] || jq -e '(.env.HEFESTO_LANE_REPOS // null) == null' "$s" >/dev/null 2>&1 || { bad "setup --remove takes HEFESTO_LANE_REPOS out (next-priority/FR-011)"; x_fail=1; }
 }
 ns_setup
-ns_killed "setup pins an empty object (next-priority/FR-011)" hefesto-setup.sh 's/--arg lr "\$(resolve_lane_repos "\$BCFG")"/--arg lr {}/' ns_setup
-ns_killed "setup --check ignores the drift (next-priority/FR-011)" hefesto-setup.sh 's/\[ -z "\$lrc" \] || miss=/true || miss=/' ns_setup
-ns_killed "--remove keeps HEFESTO_LANE_REPOS (next-priority/FR-011)" hefesto-setup.sh '/\$mode == "remove" and .env/s/\.HEFESTO_LANE_CACHE, \.HEFESTO_LANE_REPOS/.HEFESTO_LANE_CACHE, .HEFESTO_LANE_REPOSX/' ns_setup
-ns_killed "a rerun without --lanes keeps HEFESTO_LANE_REPOS (next-priority/FR-011)" hefesto-setup.sh '/\$r.lanes == 0 and .env/s/\.HEFESTO_LANE_CACHE, \.HEFESTO_LANE_REPOS/.HEFESTO_LANE_CACHE, .HEFESTO_LANE_REPOSX/' ns_setup
-[ "$x_fail" -eq 0 ] && ok "the repo lists: the pinned copy wins over the config, its absence refuses (exit 1, never 3) naming the setup; setup --lanes pins them, --check reports drift and the missing key, a rerun without --lanes and --remove take the key out; 6 mutations caught (next-priority/FR-011)"
+mut_run hooks/hefesto-setup.sh "setup pins an empty object (next-priority/FR-011)" ns_killed hefesto-setup.sh 's/--arg lr "\$(resolve_lane_repos "\$BCFG")"/--arg lr {}/' ns_setup
+mut_run hooks/hefesto-setup.sh "setup --check ignores the drift (next-priority/FR-011)" ns_killed hefesto-setup.sh 's/\[ -z "\$lrc" \] || miss=/true || miss=/' ns_setup
+mut_run hooks/hefesto-setup.sh "--remove keeps HEFESTO_LANE_REPOS (next-priority/FR-011)" ns_killed hefesto-setup.sh '/\$mode == "remove" and .env/s/\.HEFESTO_LANE_CACHE, \.HEFESTO_LANE_REPOS/.HEFESTO_LANE_CACHE, .HEFESTO_LANE_REPOSX/' ns_setup
+mut_run hooks/hefesto-setup.sh "a rerun without --lanes keeps HEFESTO_LANE_REPOS (next-priority/FR-011)" ns_killed hefesto-setup.sh '/\$r.lanes == 0 and .env/s/\.HEFESTO_LANE_CACHE, \.HEFESTO_LANE_REPOS/.HEFESTO_LANE_CACHE, .HEFESTO_LANE_REPOSX/' ns_setup
+[ "$x_fail" -eq 0 ] && ok "the repo lists: the pinned copy wins over the config, its absence refuses (exit 1, never 3) naming the setup; setup --lanes pins them, --check reports drift and the missing key, a rerun without --lanes and --remove take the key out (next-priority/FR-011)"
 
 rm -rf -- "${ns_t:?}" "${ns_kd:?}" "${ns_sessions:?}"/ns*.json

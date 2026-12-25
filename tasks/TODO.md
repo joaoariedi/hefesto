@@ -887,6 +887,10 @@ single-lane driver from claiming the next item.
 
 ## HEF-73 — JSON read commands for a UI: the board with category and priority, pending decisions, the run stream
 
+Owner decisions 2026-12-24: next after HEF-90, before HEF-62; the pipeline UI is in use and shows only ids until this
+ships. Split in two: this item delivers `status-board.sh --json` and `decisions --json`; HEF-91 takes the run history, the
+run stream, `lanes`, `branches` and `watch`. The spec's owner amendments (`.specify/specs/ui-read-contract/`) say so.
+
 Owner decision 2026-12-11 (kind: feature; the framework side of the pipeline UI, HEF-74). A UI must read the pipeline
 through commands, never by parsing ledger files or column files. Most of it exists (`ledger.sh list`, `show`,
 `metrics --json`, `actions`, `questions`, the per-run event file). Three things are missing:
@@ -1325,3 +1329,112 @@ merges forward had to move HEF-40's, HEF-75's and HEF-84's changes in by hand.
 - A board with no `branches` block gets today's base.
 - A missing integration branch refuses the launch with both names in the message, and creates nothing.
 - Each rule has a mutant that is caught.
+
+## HEF-88 — an app-folder launch refuses instead of starting from an old or a wrong base
+
+Owner decision 2026-12-23 (kind: bug; next after HEF-87), rewritten 2026-12-24 for HEF-87's simple design. HEF-87 makes a
+plain headless launch fetch the integration branch and refuse when it cannot. An item with an app folder takes another
+path, because its session starts inside that folder and `claude -w` starts at the worktree's root: `app_enter` in
+`hooks/launch-item.sh` makes the worktree through `wt_add`. `--prepare` (interactive lanes) uses `wt_add` too. It ignores a
+failed fetch, and when `origin/<integration>` does not resolve it takes the checkout's own `HEAD` without saying so.
+
+**Change:**
+- On a board with a `branches` block, both callers of `wt_add` first run HEF-87's fetch and refusals
+  (`wt_point_base`): one implementation, the same sentences and exit codes, before the claim.
+- `wt_add` then cuts from `origin/<integration>` only. The fall back to `HEAD` stays for a board with no `branches` block.
+- Nothing else in `wt_add` changes. Its checkout already runs in the launcher today; what the clone's config can start
+  there is a separate question (the follow-ups HEF-87 names) and is not measured here.
+
+**Done when:**
+- An app-folder item and a `--prepare` on a board with `branches.integration: dev` start from the current `origin/dev`.
+- With the remote unreachable or the branch missing, both refuse as a plain launch does, and create nothing.
+- An existing worktree is used as it is.
+- Each rule has a mutant that is caught.
+
+## HEF-89 — a build run reviews its own work once, and leaves the rest to verify
+
+Owner decision 2026-12-24 (kind: improvement; next after HEF-88, before HEF-73). The launcher tells a builder to run
+`/hefesto:hef.review` in code mode before the pull request (`hooks/session-launch.sh`, the implement prompt) and sets no
+limit, so a builder reviews, fixes and reviews again until a round finds nothing. Measured on 11.0.0 and 11.1.0: one
+item's build cost $170 with three rounds, another's $84 with eight, a third's $92 with five. Verify then runs the full
+independent review anyway, and still found blockers on two of the three. A rework told to do one round cost $29.
+
+**Change:**
+- An implement run makes one self-review round: it fixes the blockers that round reproduces, checks each fix with its own
+  test, and goes on to the pull request. Suggestions go into the run's summary, not into the change.
+- The limit is `orchestrate.build_review_rounds`, a number from 0 to 5, default 1. 0 leaves the review to verify alone. An
+  invalid value refuses the launch, as `plan_review_rounds` does.
+- The same limit holds for a rework run and a merge-forward run.
+- The run's summary says how many rounds ran and which reproduced blockers stay open. A run that ends with an open
+  reproduced blocker still opens the pull request, and verify decides.
+- Verify's review and an interactive `/hefesto:hef.review` do not change.
+
+**Done when:**
+- The implement, rework and merge-forward prompts name the limit; with 0 they name no self-review.
+- An invalid value refuses the launch and names the value and the range.
+- `docs/` describes the setting and its default.
+- Each rule has a mutant that is caught.
+
+## HEF-90 — asking for one item can answer with another item's text
+
+Owner decision 2026-12-24 (kind: bug; next after HEF-89, before HEF-73). `status-board.sh --item <id>` and `--item-priority <id>` take the
+first heading that mentions the id, not the heading the id owns. On a board whose TODO holds `## AB-2 — P0 the follow-up
+of AB-1` above `## AB-1 — P3 the first one`, `--item AB-1` prints AB-2's heading and body, and `--item-priority AB-1`
+answers 0 (reproduced on 11.1.0). A worker is then given the wrong item to plan or build, its body hash is the wrong
+one, and `next` orders the queue by the wrong priority. A real board of 394 headings has four such ids.
+
+**Change:**
+- An id owns the heading in which it is the first id, by the board's own item-heading and id rules. Every single-item read
+  (`--item`, `--item-raw`, `--item-priority`, `--item-kind`, `--item-repo`) uses that one lookup.
+- An id that owns no heading and is only mentioned in one is "no such item", as an unknown id is today.
+- An id that owns two headings is refused with both places named.
+- HEF-73's board read, built after this item, uses the same lookup.
+- An entry registered earlier from the wrong text shows as drift on the next pass, through the body hash.
+
+**Done when:**
+- The board above gives AB-1 its own text, priority and kind, in either order of the two headings and across columns.
+- An id that is only mentioned is refused, and nothing is registered for it.
+- The GitHub board is unchanged.
+- Each rule has a mutant that is caught.
+
+## HEF-91 — JSON reads of what is running: runs, the run stream, lanes, environments, changes
+
+Owner decision 2026-12-24 (kind: feature; next after HEF-73, before HEF-62). The second half of HEF-73, with its plan
+approved there: `ledger.sh runs <id> --json` with each run's stored summary, `run-follow.sh --json`, `ledger.sh lanes --json`,
+`ledger.sh branches --json` and `ledger.sh watch --json`, under the same contract (`schema_version`, `as_of`, no writes).
+
+**Change:** as the spec HEF-73's branch leaves in `.specify/specs/ui-live-reads/`, whose approved plan is
+`.specify/specs/ui-read-contract/plan.md`.
+
+**Done when:**
+- Every requirement of that spec is covered, and each rule has a mutant that is caught.
+- No read writes to the ledger.
+- A lane whose session cannot be read is reported as unknown, never as not running.
+
+## HEF-92 — a relaunch never takes an item's own work from its worktree, nor leaves one it cannot use
+
+Owner decision 2026-12-25 (kind: fix; not placed in the queue yet): HEF-88 merges with these two cases open, both
+reproduced by its third verify, on a board with a `branches` block.
+
+1. **An item's newer plan can vanish from its worktree.** The item was planned on a pushed `worktree-<id>` branch and its
+   folder is gone. The launch refuses to reset that branch only when the integration branch has no copy of the item's
+   spec folder (`wt_spec_only_here`, `hooks/launch-item.sh`). With an older copy there, the branch is reset, and
+   `plan.md` and `tasks.md` are missing from the new worktree. No commit is lost: `origin` holds them. HEF-88 brought this
+   in for app items and `--prepare`; before it, they reused the branch.
+2. **A failed launch leaves a worktree every retry refuses.** The integration branch lacks `<app>/.specify`, so an app
+   item's launch fails after its claim and leaves the new worktree. Once the integration branch is fixed, each launch
+   enters that old worktree and refuses again. This is older than HEF-88.
+
+**Change:**
+- One rule instead of the check on the spec folder: when the entry records this branch and the integration branch lacks
+  any of its commits, the launch refuses before the claim. It names the `git worktree add` that restores the folder, and
+  says that the branch can be deleted instead (a reopened item that was merged by squash meets this rule too).
+- The app folder's `.specify/` is looked for in the fetched integration branch before the claim, so no worktree is made.
+- A leftover branch the entry does not record keeps HEF-87's rule.
+
+**Done when:**
+- Case 1 refuses on a plain launch, an app item and `--prepare`; the branch stays where it was, and the named command
+  restores a worktree that launches.
+- Case 2 refuses with nothing claimed and no worktree, and the same launch works once the integration branch is fixed.
+- Boards with no `branches` block behave as before, and each rule has a mutant that is caught.
+- `docs/hooks.md` names the refusal.

@@ -159,41 +159,42 @@ cr_mirror() { # → a temp hook folder of links to every hook, for a mutant to r
 }
 cr_mut() { # label sed-expr test-fn [file] — a mutant of hooks/<file> (default code-review-lib.sh) must turn test-fn red
   local md red f="${4:-code-review-lib.sh}"; md="$(cr_mirror)"; rm "$md/$f"; sed "$2" "$REPO/hooks/$f" >"$md/$f"
-  if cmp -s "$REPO/hooks/$f" "$md/$f"; then bad "mutant did not apply to $f: $1"; x_fail=1; rm -rf "$md"; return; fi
-  red="$(x_fail=0; CR_HOOKS="$md" "$3" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
-  [ "$red" = 1 ] && ok "mutant killed: $1" || { bad "mutant survived: $1"; x_fail=1; }
+  if cmp -s "$REPO/hooks/$f" "$md/$f"; then bad "mutant did not apply to $f: $1"; rm -rf "$md"; return; fi
+  # suite-tiers D13: inside a block a bad in this subshell would be the mutant's verdict — the test-fn's red is x_fail
+  red="$(x_fail=0; bad() { :; }; CR_HOOKS="$md" "$3" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
+  [ "$red" = 1 ] && ok "mutant killed: $1" || bad "mutant survived: $1"
 }
+mut_helper cr_mut
 
 head_ "code-review-check: the round's report is checked and its verdict computed (exhaustive-review FR-007..FR-010, FR-012)"
 x_fail=0
 for cr_fn in $CR_TESTS; do "$cr_fn"; done
 [ "$x_fail" -eq 0 ] && ok "code-review-check: a clean report approves, REPRODUCED and UNREPRODUCED blockers block, a missing/empty/bare-none lens, a silent or missing finder, a finder that is not a lens or cross-tier, a second or late Finders: line, a status-less blocker, a malformed line, a lens-section line that is neither a finding nor a none line, a code block that is not its finding's recipe, a heading that is not a lens or Open questions, a preamble line, a tagged finding under Open questions, a prose or extra none line, a tab or a second 'raised by' in a finding and the report's own verdict are INCOMPLETE (exit 1, [shape]|[content] on stderr) with the BLOCKING line kept; a status-less suggestion passes; empty stdin exits 2; the BLOCKING line is ≤ 500 with '… +k more'"
 x_fail=0
-cr_mut "FR-007 an UNREPRODUCED blocker does not block" '/^crc_verdict()/,/^}/s/|UNREPRODUCED//' cr_t_unrepro
-cr_mut "FR-007 the verdict ignores the statuses" 's/^crc_verdict() {$/crc_verdict() { echo "## Verdict: APPROVE"; return 0;/' cr_t_verdict
-cr_mut "FR-008 the lens rule dropped" 's/^crc_lens_ok() {$/crc_lens_ok() { return 0;/' cr_t_lens
-cr_mut "FR-008 a bare none accepted" '/bare none — say what was checked/s/return 1/return 0/' cr_t_lens
-cr_mut "FR-009 the finders rule dropped" 's/^crc_finders_ok() {$/crc_finders_ok() { return 0;/' cr_t_finders
-cr_mut "FR-009 any finder name accepted" '/not one of the five finders/s/; bad=1$//' cr_t_finder_names
-cr_mut "FR-009 a second Finders: line accepted" '/more than one Finders: line/s/return 1; }/}/' cr_t_finder_line
-cr_mut "FR-009 a Finders: line under a later heading accepted" 's/\[ "\$pre" = 1 \] && //' cr_t_finder_line
-cr_mut "FR-010 the status rule dropped" 's/^crc_statuses_ok() {$/crc_statuses_ok() { return 0;/' cr_t_status
-cr_mut "FR-010 a suggestion must carry a status" '/^crc_statuses_ok()/,/^}/s/\[ "\$sev" = BLOCKING \] || continue/:/' cr_t_status
-cr_mut "FR-010 the report's own verdict accepted" 's/^crc_no_verdict() {$/crc_no_verdict() { return 0;/' cr_t_noverdict
-cr_mut "FR-010 the line rule dropped" 's/^crc_lines_ok() {$/crc_lines_ok() { return 0;/' cr_t_lines
-cr_mut "FR-010 an unknown lens-section line skipped" '/neither a finding nor a none line/s/; bad=1$//' cr_t_strict
-cr_mut "FR-010 a stray code block accepted" '/not the recipe of the finding above it/s/; bad=1; fi$/; fi/' cr_t_fence
-cr_mut "FR-010 any heading accepted" '/a heading that is not a lens or Open questions/s/; bad=1; }/; }/' cr_t_sections
-cr_mut "FR-010 a preamble line accepted" '/a line before the first lens that is not the Finders/s/; bad=1; }/; }/' cr_t_sections
-cr_mut "FR-010 a finding under Open questions accepted" '/a finding outside a lens section/s/; bad=1; }/; }/' cr_t_oq
-cr_mut "FR-010 the Open questions tag rule is case-sensitive" '/^crc_tagged()/,/^}/s/shopt -s nocasematch; //' cr_t_oq
-cr_mut "FR-010 any none… line accepted" 's/^crc_none_line() {$/crc_none_line() { [[ "$1" == none* ]] \&\& return 0;/' cr_t_none
-cr_mut "FR-008 a none line beside findings accepted" '/a none — checked line beside findings/s/return 1; }/return 0; }/' cr_t_none
-cr_mut "FR-010 the defect may forge the status" '/!= \*" — raised by: /s/ || return 1$/ || :/' cr_t_forge
-cr_mut "FR-012 INCOMPLETE drops the BLOCKING line" 's/^  crc_blocking_line "\$r"$/  [ "$bad" = 1 ] || crc_blocking_line "$r"/' cr_t_incomplete_line
-cr_mut "FR-010 empty stdin decided" 's/return 2; }$/return 0; }/' cr_t_empty
-cr_mut "FR-012 the 500-character cap dropped" 's/-le 500 \]/-le 5000 ]/' cr_t_long
-[ "$x_fail" -eq 0 ] && ok "code-review-check: one mutant per rule, each killed (exhaustive-review/FR-010)"
+mut_run hooks/code-review-lib.sh "FR-007 an UNREPRODUCED blocker does not block" cr_mut "FR-007 an UNREPRODUCED blocker does not block" '/^crc_verdict()/,/^}/s/|UNREPRODUCED//' cr_t_unrepro
+mut_run hooks/code-review-lib.sh "FR-007 the verdict ignores the statuses" cr_mut "FR-007 the verdict ignores the statuses" 's/^crc_verdict() {$/crc_verdict() { echo "## Verdict: APPROVE"; return 0;/' cr_t_verdict
+mut_run hooks/code-review-lib.sh "FR-008 the lens rule dropped" cr_mut "FR-008 the lens rule dropped" 's/^crc_lens_ok() {$/crc_lens_ok() { return 0;/' cr_t_lens
+mut_run hooks/code-review-lib.sh "FR-008 a bare none accepted" cr_mut "FR-008 a bare none accepted" '/bare none — say what was checked/s/return 1/return 0/' cr_t_lens
+mut_run hooks/code-review-lib.sh "FR-009 the finders rule dropped" cr_mut "FR-009 the finders rule dropped" 's/^crc_finders_ok() {$/crc_finders_ok() { return 0;/' cr_t_finders
+mut_run hooks/code-review-lib.sh "FR-009 any finder name accepted" cr_mut "FR-009 any finder name accepted" '/not one of the five finders/s/; bad=1$//' cr_t_finder_names
+mut_run hooks/code-review-lib.sh "FR-009 a second Finders: line accepted" cr_mut "FR-009 a second Finders: line accepted" '/more than one Finders: line/s/return 1; }/}/' cr_t_finder_line
+mut_run hooks/code-review-lib.sh "FR-009 a Finders: line under a later heading accepted" cr_mut "FR-009 a Finders: line under a later heading accepted" 's/\[ "\$pre" = 1 \] && //' cr_t_finder_line
+mut_run hooks/code-review-lib.sh "FR-010 the status rule dropped" cr_mut "FR-010 the status rule dropped" 's/^crc_statuses_ok() {$/crc_statuses_ok() { return 0;/' cr_t_status
+mut_run hooks/code-review-lib.sh "FR-010 a suggestion must carry a status" cr_mut "FR-010 a suggestion must carry a status" '/^crc_statuses_ok()/,/^}/s/\[ "\$sev" = BLOCKING \] || continue/:/' cr_t_status
+mut_run hooks/code-review-lib.sh "FR-010 the report's own verdict accepted" cr_mut "FR-010 the report's own verdict accepted" 's/^crc_no_verdict() {$/crc_no_verdict() { return 0;/' cr_t_noverdict
+mut_run hooks/code-review-lib.sh "FR-010 the line rule dropped" cr_mut "FR-010 the line rule dropped" 's/^crc_lines_ok() {$/crc_lines_ok() { return 0;/' cr_t_lines
+mut_run hooks/code-review-lib.sh "FR-010 an unknown lens-section line skipped" cr_mut "FR-010 an unknown lens-section line skipped" '/neither a finding nor a none line/s/; bad=1$//' cr_t_strict
+mut_run hooks/code-review-lib.sh "FR-010 a stray code block accepted" cr_mut "FR-010 a stray code block accepted" '/not the recipe of the finding above it/s/; bad=1; fi$/; fi/' cr_t_fence
+mut_run hooks/code-review-lib.sh "FR-010 any heading accepted" cr_mut "FR-010 any heading accepted" '/a heading that is not a lens or Open questions/s/; bad=1; }/; }/' cr_t_sections
+mut_run hooks/code-review-lib.sh "FR-010 a preamble line accepted" cr_mut "FR-010 a preamble line accepted" '/a line before the first lens that is not the Finders/s/; bad=1; }/; }/' cr_t_sections
+mut_run hooks/code-review-lib.sh "FR-010 a finding under Open questions accepted" cr_mut "FR-010 a finding under Open questions accepted" '/a finding outside a lens section/s/; bad=1; }/; }/' cr_t_oq
+mut_run hooks/code-review-lib.sh "FR-010 the Open questions tag rule is case-sensitive" cr_mut "FR-010 the Open questions tag rule is case-sensitive" '/^crc_tagged()/,/^}/s/shopt -s nocasematch; //' cr_t_oq
+mut_run hooks/code-review-lib.sh "FR-010 any none… line accepted" cr_mut "FR-010 any none… line accepted" 's/^crc_none_line() {$/crc_none_line() { [[ "$1" == none* ]] \&\& return 0;/' cr_t_none
+mut_run hooks/code-review-lib.sh "FR-008 a none line beside findings accepted" cr_mut "FR-008 a none line beside findings accepted" '/a none — checked line beside findings/s/return 1; }/return 0; }/' cr_t_none
+mut_run hooks/code-review-lib.sh "FR-010 the defect may forge the status" cr_mut "FR-010 the defect may forge the status" '/!= \*" — raised by: /s/ || return 1$/ || :/' cr_t_forge
+mut_run hooks/code-review-lib.sh "FR-012 INCOMPLETE drops the BLOCKING line" cr_mut "FR-012 INCOMPLETE drops the BLOCKING line" 's/^  crc_blocking_line "\$r"$/  [ "$bad" = 1 ] || crc_blocking_line "$r"/' cr_t_incomplete_line
+mut_run hooks/code-review-lib.sh "FR-010 empty stdin decided" cr_mut "FR-010 empty stdin decided" 's/return 2; }$/return 0; }/' cr_t_empty
+mut_run hooks/code-review-lib.sh "FR-012 the 500-character cap dropped" cr_mut "FR-012 the 500-character cap dropped" 's/-le 500 \]/-le 5000 ]/' cr_t_long
 
 # --- review-route (FR-021) ----------------------------------------------------------------------------------------------
 head_ "review-route: exhaustive or single, from the ledger entry or the spec folder; never 'single' when it could not look (exhaustive-review FR-021)"
@@ -271,16 +272,17 @@ for cr_fn in cr_t_route_ledger cr_t_route_spec cr_t_route_app cr_t_route_head; d
 x_fail=0
 cr_rmut() { # label sed-expr test-fn — a mutant of the route in a mirror that keeps the fake ledger
   local md red; md="$(cr_mirror)"; cr_fake_ledger "$md"; rm "$md/code-review-lib.sh"; sed "$2" "$REPO/hooks/code-review-lib.sh" >"$md/code-review-lib.sh"
-  if cmp -s "$REPO/hooks/code-review-lib.sh" "$md/code-review-lib.sh"; then bad "route mutant did not apply: $1"; x_fail=1; rm -rf "$md"; return; fi
-  red="$(x_fail=0; CR_RHOOKS="$md" "$3" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
-  [ "$red" = 1 ] && ok "mutant killed: $1" || { bad "mutant survived: $1"; x_fail=1; }
+  if cmp -s "$REPO/hooks/code-review-lib.sh" "$md/code-review-lib.sh"; then bad "route mutant did not apply: $1"; rm -rf "$md"; return; fi
+  # suite-tiers D13: inside a block a bad in this subshell would be the mutant's verdict — the test-fn's red is x_fail
+  red="$(x_fail=0; bad() { :; }; CR_RHOOKS="$md" "$3" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$md"
+  [ "$red" = 1 ] && ok "mutant killed: $1" || bad "mutant survived: $1"
 }
-cr_rmut "FR-021 every branch asks the ledger" 's/if \[ "\$id" != "\$br" \]; then/if true; then/' cr_t_route_spec
-cr_rmut "FR-021 a failing ledger dir falls through to the spec folder" '/ledger.sh dir failed/s/return 1; }/d=""; }/' cr_t_route_ledger
-cr_rmut "FR-021 (A3) the spec folder answered relative" 's/spec:\$(pwd -P)\//spec:/' cr_t_route_app
-cr_rmut "FR-021 a detached HEAD accepted" '/detached HEAD/s/return 1/return 0/' cr_t_route_head
-cr_rmut "FR-021 a light entry's spec.md not checked" 's/\[ -r "\$dir\/spec.md" \]/true/' cr_t_route_ledger
-[ "$x_fail" -eq 0 ] && ok "review-route: 5 mutants killed (exhaustive-review/FR-021)"
+mut_helper cr_rmut
+mut_run hooks/code-review-lib.sh "FR-021 every branch asks the ledger" cr_rmut "FR-021 every branch asks the ledger" 's/if \[ "\$id" != "\$br" \]; then/if true; then/' cr_t_route_spec
+mut_run hooks/code-review-lib.sh "FR-021 a failing ledger dir falls through to the spec folder" cr_rmut "FR-021 a failing ledger dir falls through to the spec folder" '/ledger.sh dir failed/s/return 1; }/d=""; }/' cr_t_route_ledger
+mut_run hooks/code-review-lib.sh "FR-021 (A3) the spec folder answered relative" cr_rmut "FR-021 (A3) the spec folder answered relative" 's/spec:\$(pwd -P)\//spec:/' cr_t_route_app
+mut_run hooks/code-review-lib.sh "FR-021 a detached HEAD accepted" cr_rmut "FR-021 a detached HEAD accepted" '/detached HEAD/s/return 1/return 0/' cr_t_route_head
+mut_run hooks/code-review-lib.sh "FR-021 a light entry's spec.md not checked" cr_rmut "FR-021 a light entry's spec.md not checked" 's/\[ -r "\$dir\/spec.md" \]/true/' cr_t_route_ledger
 rm -rf "$cr_rh"
 
 # --- structure of the command and the agent (FR-019, FR-015, FR-021, A1; SC-002) ------------------------------------------
@@ -384,33 +386,34 @@ x_fail=0
 cr_smut() { # label file(commands/…|agents/…) sed-expr test-fn — a mutant copy of the file must turn test-fn red
   local d red; d="$(mktemp -d)"
   cp "$REPO/commands/hef.review.md" "$d/c.md"; cp "$REPO/agents/code-reviewer.md" "$d/a.md"; sed "$3" "$REPO/$2" >"$d/m.md"
-  if cmp -s "$REPO/$2" "$d/m.md"; then bad "structural mutant did not apply: $1"; x_fail=1; rm -rf "$d"; return; fi
+  if cmp -s "$REPO/$2" "$d/m.md"; then bad "structural mutant did not apply: $1"; rm -rf "$d"; return; fi
   case "$2" in commands/*) mv "$d/m.md" "$d/c.md" ;; *) mv "$d/m.md" "$d/a.md" ;; esac
-  red="$(x_fail=0; "$4" "$d/c.md" "$d/a.md" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$d"
-  [ "$red" = 1 ] && ok "mutant killed: $1" || { bad "mutant survived: $1"; x_fail=1; }
+  # suite-tiers D13: inside a block a bad in this subshell would be the mutant's verdict — the test-fn's red is x_fail
+  red="$(x_fail=0; bad() { :; }; "$4" "$d/c.md" "$d/a.md" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$d"
+  [ "$red" = 1 ] && ok "mutant killed: $1" || bad "mutant survived: $1"
 }
-cr_smut "FR-002 the cross-tier finder at the pinned tier" commands/hef.review.md 's/with `model: opus`/with no override/' cr_t_struct_round
-cr_smut "FR-002 the pin moved off fable" agents/code-reviewer.md '2s/model: fable/model: opus/' cr_t_struct_round
-cr_smut "FR-015 a lens dropped from the agent" agents/code-reviewer.md 's/^- \*\*test-integrity\*\*/- test-integrity/' cr_t_struct_round
-cr_smut "FR-003 the finder brief asks for fewer findings" commands/hef.review.md 's/^> Role: \*\*finder\*\*, lens/> Role: **finder**, prefer fewer findings, lens/' cr_t_struct_volume
-cr_smut "FR-003 the verifier role keeps scope over volume" agents/code-reviewer.md '/^You did not find anything this round/s/$/ Scope over volume./' cr_t_struct_volume
-cr_smut "FR-021 the verifier brief loses the spec folder" commands/hef.review.md '/^> Role: \*\*verifier\*\*/s/The spec is in/The spec lives in/' cr_t_struct_volume
-cr_smut "FR-019 a pipe before the check's heredoc" commands/hef.review.md "s/code-review-check <<'HEF_CRC/code-review-check | cat <<'HEF_CRC/" cr_t_struct_calls
-cr_smut "FR-021 (A1) the preflight dropped" commands/hef.review.md '/^\*\*Preflight\*\*/,/review-repro\.sh .true.$/d' cr_t_struct_preflight
-cr_smut "FR-021 (A6) the refusal falls back to the single reviewer" commands/hef.review.md 's/Never the single reviewer and never `INCOMPLETE` for this cause/A branch goes to the single reviewer (exhaustive round unavailable)/' cr_t_struct_preflight
-cr_smut "FR-021 (A6) the unavailable brief runs recipes" commands/hef.review.md 's/Run no recipe\./Run each recipe./' cr_t_struct_preflight
-cr_smut "FR-021 (A6) the verifier role forgets the unavailable brief" agents/code-reviewer.md 's/run no recipe:/run each recipe:/' cr_t_struct_preflight
-cr_smut "FR-022 (A3) the verifier brief back to a heredoc" commands/hef.review.md "s/review-repro.sh '<the recipe>'/review-repro.sh <<'HEF_REPRO_RECIPE_END'/" cr_t_struct_calls
-cr_smut "FR-022 (A3) the verifier role back to a heredoc" agents/code-reviewer.md "s/review-repro.sh '<the recipe>'/review-repro.sh <<'HEF_REPRO_RECIPE_END'/" cr_t_struct_calls
-cr_smut "FR-022 (A3) a command after the preflight's argument" commands/hef.review.md "s/review-repro.sh 'true'\$/review-repro.sh 'true'; true/" cr_t_struct_calls
-cr_smut "FR-001 the finders spawned in the background" commands/hef.review.md 's/ONE message, foreground\*\* (`run_in_background: false`)/ONE message** (`run_in_background: true`)/' cr_t_struct_steps
-cr_smut "FR-003 the finder brief asks for its best findings only" commands/hef.review.md 's/Report every candidate defect/Report the most important defects/' cr_t_struct_steps
-cr_smut "FR-004 a SUGGESTION wins the merge" commands/hef.review.md 's/\*\*`BLOCKING` if any/**`SUGGESTION` if any/' cr_t_struct_steps
-cr_smut "FR-005 verifiers take any number of blockers" commands/hef.review.md 's/at most 8 per verifier/all in one verifier/' cr_t_struct_steps
-cr_smut "FR-011 the re-write allowed on content violations" commands/hef.review.md 's/When \*\*every\*\* violation is `\[shape\]`/When any violation remains/' cr_t_struct_relay
-cr_smut "FR-013 UNREPRODUCED blockers left out of Open questions" commands/hef.review.md 's/`## Open questions` listing every `UNREPRODUCED` blocker with its reason/`## Open questions`/' cr_t_struct_relay
-cr_smut "FR-014 INCOMPLETE reported as a pass in a verify run" commands/hef.review.md 's/`INCOMPLETE` is gate `review` `FAIL`/`INCOMPLETE` is gate `review` `PASS`/' cr_t_struct_relay
-[ "$x_fail" -eq 0 ] && ok "structure: 21 mutants killed (exhaustive-review/FR-019)"
+mut_helper cr_smut
+mut_run commands/hef.review.md "FR-002 the cross-tier finder at the pinned tier" cr_smut "FR-002 the cross-tier finder at the pinned tier" commands/hef.review.md 's/with `model: opus`/with no override/' cr_t_struct_round
+mut_run agents/code-reviewer.md "FR-002 the pin moved off fable" cr_smut "FR-002 the pin moved off fable" agents/code-reviewer.md '2s/model: fable/model: opus/' cr_t_struct_round
+mut_run agents/code-reviewer.md "FR-015 a lens dropped from the agent" cr_smut "FR-015 a lens dropped from the agent" agents/code-reviewer.md 's/^- \*\*test-integrity\*\*/- test-integrity/' cr_t_struct_round
+mut_run commands/hef.review.md "FR-003 the finder brief asks for fewer findings" cr_smut "FR-003 the finder brief asks for fewer findings" commands/hef.review.md 's/^> Role: \*\*finder\*\*, lens/> Role: **finder**, prefer fewer findings, lens/' cr_t_struct_volume
+mut_run agents/code-reviewer.md "FR-003 the verifier role keeps scope over volume" cr_smut "FR-003 the verifier role keeps scope over volume" agents/code-reviewer.md '/^You did not find anything this round/s/$/ Scope over volume./' cr_t_struct_volume
+mut_run commands/hef.review.md "FR-021 the verifier brief loses the spec folder" cr_smut "FR-021 the verifier brief loses the spec folder" commands/hef.review.md '/^> Role: \*\*verifier\*\*/s/The spec is in/The spec lives in/' cr_t_struct_volume
+mut_run commands/hef.review.md "FR-019 a pipe before the check's heredoc" cr_smut "FR-019 a pipe before the check's heredoc" commands/hef.review.md "s/code-review-check <<'HEF_CRC/code-review-check | cat <<'HEF_CRC/" cr_t_struct_calls
+mut_run commands/hef.review.md "FR-021 (A1) the preflight dropped" cr_smut "FR-021 (A1) the preflight dropped" commands/hef.review.md '/^\*\*Preflight\*\*/,/review-repro\.sh .true.$/d' cr_t_struct_preflight
+mut_run commands/hef.review.md "FR-021 (A6) the refusal falls back to the single reviewer" cr_smut "FR-021 (A6) the refusal falls back to the single reviewer" commands/hef.review.md 's/Never the single reviewer and never `INCOMPLETE` for this cause/A branch goes to the single reviewer (exhaustive round unavailable)/' cr_t_struct_preflight
+mut_run commands/hef.review.md "FR-021 (A6) the unavailable brief runs recipes" cr_smut "FR-021 (A6) the unavailable brief runs recipes" commands/hef.review.md 's/Run no recipe\./Run each recipe./' cr_t_struct_preflight
+mut_run agents/code-reviewer.md "FR-021 (A6) the verifier role forgets the unavailable brief" cr_smut "FR-021 (A6) the verifier role forgets the unavailable brief" agents/code-reviewer.md 's/run no recipe:/run each recipe:/' cr_t_struct_preflight
+mut_run commands/hef.review.md "FR-022 (A3) the verifier brief back to a heredoc" cr_smut "FR-022 (A3) the verifier brief back to a heredoc" commands/hef.review.md "s/review-repro.sh '<the recipe>'/review-repro.sh <<'HEF_REPRO_RECIPE_END'/" cr_t_struct_calls
+mut_run agents/code-reviewer.md "FR-022 (A3) the verifier role back to a heredoc" cr_smut "FR-022 (A3) the verifier role back to a heredoc" agents/code-reviewer.md "s/review-repro.sh '<the recipe>'/review-repro.sh <<'HEF_REPRO_RECIPE_END'/" cr_t_struct_calls
+mut_run commands/hef.review.md "FR-022 (A3) a command after the preflight's argument" cr_smut "FR-022 (A3) a command after the preflight's argument" commands/hef.review.md "s/review-repro.sh 'true'\$/review-repro.sh 'true'; true/" cr_t_struct_calls
+mut_run commands/hef.review.md "FR-001 the finders spawned in the background" cr_smut "FR-001 the finders spawned in the background" commands/hef.review.md 's/ONE message, foreground\*\* (`run_in_background: false`)/ONE message** (`run_in_background: true`)/' cr_t_struct_steps
+mut_run commands/hef.review.md "FR-003 the finder brief asks for its best findings only" cr_smut "FR-003 the finder brief asks for its best findings only" commands/hef.review.md 's/Report every candidate defect/Report the most important defects/' cr_t_struct_steps
+mut_run commands/hef.review.md "FR-004 a SUGGESTION wins the merge" cr_smut "FR-004 a SUGGESTION wins the merge" commands/hef.review.md 's/\*\*`BLOCKING` if any/**`SUGGESTION` if any/' cr_t_struct_steps
+mut_run commands/hef.review.md "FR-005 verifiers take any number of blockers" cr_smut "FR-005 verifiers take any number of blockers" commands/hef.review.md 's/at most 8 per verifier/all in one verifier/' cr_t_struct_steps
+mut_run commands/hef.review.md "FR-011 the re-write allowed on content violations" cr_smut "FR-011 the re-write allowed on content violations" commands/hef.review.md 's/When \*\*every\*\* violation is `\[shape\]`/When any violation remains/' cr_t_struct_relay
+mut_run commands/hef.review.md "FR-013 UNREPRODUCED blockers left out of Open questions" cr_smut "FR-013 UNREPRODUCED blockers left out of Open questions" commands/hef.review.md 's/`## Open questions` listing every `UNREPRODUCED` blocker with its reason/`## Open questions`/' cr_t_struct_relay
+mut_run commands/hef.review.md "FR-014 INCOMPLETE reported as a pass in a verify run" cr_smut "FR-014 INCOMPLETE reported as a pass in a verify run" commands/hef.review.md 's/`INCOMPLETE` is gate `review` `FAIL`/`INCOMPLETE` is gate `review` `PASS`/' cr_t_struct_relay
 
 # --- the replay cases' shape (T019) ----------------------------------------------------------------------------------
 # exhaustive-review/FR-016 exhaustive-review/FR-017 exhaustive-review/FR-019: 15 per-defect, 3 item and 3 control
@@ -444,18 +447,19 @@ cr_rmut() { # label case sed-expr file(case.yaml|scaffold.sh) — a mutant copy 
   cp -R "$REPO"/evals/review-replay-d[0-9]* "$REPO"/evals/review-replay-hef-* "$REPO"/evals/review-control-hef-* "$d/"
   if [ -n "$3" ]; then sed "$3" "$REPO/evals/$2/$4" >"$d/$2/$4"; chmod +x "$d/$2/scaffold.sh"
   else rm -rf "${d:?}/$2"; fi
-  red="$(x_fail=0; cr_t_replay_cases "$d" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$d"
-  [ "$red" = 1 ] && ok "mutant killed: $1" || { bad "mutant survived: $1"; x_fail=1; }
+  # suite-tiers D13: inside a block a bad in this subshell would be the mutant's verdict — the test-fn's red is x_fail
+  red="$(x_fail=0; bad() { :; }; cr_t_replay_cases "$d" >/dev/null 2>&1; echo "$x_fail")"; rm -rf "$d"
+  [ "$red" = 1 ] && ok "mutant killed: $1" || bad "mutant survived: $1"
 }
+mut_helper cr_rmut
 x_fail=0
-cr_rmut "FR-016 A2 allowed_tools dropped" review-replay-d31-2 '/allowed_tools:/d' case.yaml
-cr_rmut "FR-016 A5 a review-repro.sh match back on a grader" review-replay-d22-3 's/^    tool: Agent$/    tool: Agent\
+mut_run evals/review-replay-d31-2/case.yaml "FR-016 A2 allowed_tools dropped" cr_rmut "FR-016 A2 allowed_tools dropped" review-replay-d31-2 '/allowed_tools:/d' case.yaml
+mut_run evals/review-replay-d22-3/case.yaml "FR-016 A5 a review-repro.sh match back on a grader" cr_rmut "FR-016 A5 a review-repro.sh match back on a grader" review-replay-d22-3 's/^    tool: Agent$/    tool: Agent\
     input_match: "review-repro"/' case.yaml
-cr_rmut "FR-016 the llm grader dropped" review-replay-d25-1 '/type: llm/,$d' case.yaml
-cr_rmut "FR-017 a control's Agent minimum lowered" review-control-hef-25 's/min: 6/min: 1/' case.yaml
-cr_rmut "FR-016 a short SHA in a scaffold" review-replay-d22-1 's/ad63db844a79aeb2c94c0f7a3046cda55f416af2/ad63db8/' scaffold.sh
-cr_rmut "FR-017 an item case missing" review-replay-hef-31 '' ''
-[ "$x_fail" -eq 0 ] && ok "replay case shape: 6 mutants killed (exhaustive-review/FR-019)"
+mut_run evals/review-replay-d25-1/case.yaml "FR-016 the llm grader dropped" cr_rmut "FR-016 the llm grader dropped" review-replay-d25-1 '/type: llm/,$d' case.yaml
+mut_run evals/review-control-hef-25/case.yaml "FR-017 a control's Agent minimum lowered" cr_rmut "FR-017 a control's Agent minimum lowered" review-control-hef-25 's/min: 6/min: 1/' case.yaml
+mut_run evals/review-replay-d22-1/scaffold.sh "FR-016 a short SHA in a scaffold" cr_rmut "FR-016 a short SHA in a scaffold" review-replay-d22-1 's/ad63db844a79aeb2c94c0f7a3046cda55f416af2/ad63db8/' scaffold.sh
+mut_run evals/review-replay-hef-31/case.yaml "FR-017 an item case missing" cr_rmut "FR-017 an item case missing" review-replay-hef-31 '' ''
 
 # exhaustive-review/FR-018: evals/README.md has a results row for every replay and control case, `not yet measured`
 # until a person runs it, and the controls' table records the blockers on the merged head
@@ -487,12 +491,17 @@ cr_t_results_table; cr_t_docs
 [ "$x_fail" -eq 0 ] && ok "evals/README.md results tables cover every replay and control case; the docs, the description and the CHANGELOG describe the round (exhaustive-review/FR-018, exhaustive-review/FR-020)"
 x_fail=0
 cr_tmp_rt="$(mktemp -d)"
-grep -vF '| review-control-hef-31 |' "$REPO/evals/README.md" >"$cr_tmp_rt/r.md"
-cr_red="$(x_fail=0; cr_t_results_table "$cr_tmp_rt/r.md" >/dev/null 2>&1; echo "$x_fail")"
-[ "$cr_red" = 1 ] && ok "mutant killed: FR-018 a control's results row dropped" || { bad "mutant survived: FR-018 a control's results row dropped"; x_fail=1; }
-sed 's/Known limits of `review-repro.sh`/Notes on review-repro.sh/' "$REPO/docs/agents.md" >"$cr_tmp_rt/a.md"
-cr_red="$(x_fail=0; cr_t_docs "$cr_tmp_rt/a.md" >/dev/null 2>&1; echo "$x_fail")"
-[ "$cr_red" = 1 ] && ok "mutant killed: FR-020 agents.md loses review-repro.sh's limits" || { bad "mutant survived: FR-020 agents.md loses review-repro.sh's limits"; x_fail=1; }
+# suite-tiers D13: the test-fn's own bad is silenced in its subshell — inside a block it would be the mutant's verdict
+if mut_begin evals/README.md "FR-018 a control's results row dropped"; then
+  grep -vF '| review-control-hef-31 |' "$REPO/evals/README.md" >"$cr_tmp_rt/r.md"
+  cr_red="$(x_fail=0; bad() { :; }; cr_t_results_table "$cr_tmp_rt/r.md" >/dev/null 2>&1; echo "$x_fail")"
+  [ "$cr_red" = 1 ] && ok "mutant killed: FR-018 a control's results row dropped" || bad "mutant survived: FR-018 a control's results row dropped"
+  mut_end; fi
+if mut_begin docs/agents.md "FR-020 agents.md loses review-repro.sh's limits"; then
+  sed 's/Known limits of `review-repro.sh`/Notes on review-repro.sh/' "$REPO/docs/agents.md" >"$cr_tmp_rt/a.md"
+  cr_red="$(x_fail=0; bad() { :; }; cr_t_docs "$cr_tmp_rt/a.md" >/dev/null 2>&1; echo "$x_fail")"
+  [ "$cr_red" = 1 ] && ok "mutant killed: FR-020 agents.md loses review-repro.sh's limits" || bad "mutant survived: FR-020 agents.md loses review-repro.sh's limits"
+  mut_end; fi
 rm -rf "$cr_tmp_rt"
 
 # exhaustive-review SC-002: while this feature is unmerged (its lib absent at the merge base), the launcher, its fixture

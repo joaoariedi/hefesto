@@ -69,4 +69,4 @@ ENTRY="$entry" awk 'BEGIN{done=0} /^## \[[0-9]+\.[0-9]+\.[0-9]+\]/ && !done {pri
 echo "release.sh: $CURRENT → $V ($DATE)"
 echo "  bumped: plugin.json, marketplace.json (×2), README footer, .claude/CLAUDE.md title"
 echo "  scaffolded: CHANGELOG.md [$V] from $(git rev-list --count "$range" 2>/dev/null || echo '?') commit(s) since ${last_tag:-the beginning} — EDIT IT before tagging"
-echo "  next: tests/smoke.sh · review CHANGELOG.md · git commit · git tag -a v$V"
+echo "  next: tests/smoke.sh --all · review CHANGELOG.md · git commit · git tag -a v$V"

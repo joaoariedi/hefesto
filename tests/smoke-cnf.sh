@@ -39,7 +39,8 @@ cnf_finish() { # close the tee, wait for its tail (no $! for a process substitut
 cnf_wired() { # cnf_wired <smoke.sh> → 0 when cnf_start comes before the first part's source and cnf_finish before the summary
   local s p f r
   s=$(grep -n '^cnf_start ' "$1" | head -1 | cut -d: -f1); f=$(grep -n '^cnf_finish' "$1" | head -1 | cut -d: -f1)
-  p=$(grep -n '^\. "\$REPO/tests/smoke-' "$1" | grep -v 'smoke-cnf\.sh' | head -1 | cut -d: -f1)
+  # the tier library (suite-tiers) is sourced before SMOKE_TMP exists and defines functions only: no part either
+  p=$(grep -n '^\. "\$REPO/tests/smoke-' "$1" | grep -v -e 'smoke-cnf\.sh' -e 'smoke-tiers' | head -1 | cut -d: -f1)
   r=$(grep -nF "printf '\\n%s passed" "$1" | head -1 | cut -d: -f1)
   [ -n "$s" ] && [ -n "$p" ] && [ -n "$f" ] && [ -n "$r" ] && [ "$s" -lt "$p" ] && [ "$f" -lt "$r" ]
 }
@@ -68,15 +69,29 @@ cnf_selftest() { # merge-forward-fixes/FR-012: fixture parts under a tests/ segm
   o="$(cnf_child "$cnf_t/part-ok.sh")"; [ -z "$o" ] || { bad "a part with no undefined call must record no FAIL — got: $o"; f=1; }
   if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
     cnf_hit "$(cnf_child "$cnf_t/part-redir.sh")" || { bad "on bash ≥ 4 an undefined call with its stderr redirected must still be one FAIL (merge-forward-fixes/FR-011)"; f=1; }
-    cnf_mut 's/^    command_not_found_handle() {/    hef_cnf_gone() {/' && { cnf_hit "$(cnf_child "$cnf_t/part-redir.sh" "$cnf_t/cnf.mut")" && { bad "mutation survived: the handler deleted, yet a redirected call was caught"; f=1; }; }
-  else printf '  (bash %s: no command_not_found_handle — the redirected-call fixture and its mutant are skipped)\n' "$BASH_VERSION"; fi
-  cnf_mut 's/^  cnf_scan "\$CNF_LOG" | sort -u > "\$CNF_LOG.hits"$/  : > "$CNF_LOG.hits"/' \
-    && { cnf_hit "$(cnf_child "$cnf_t/part-bad.sh" "$cnf_t/cnf.mut")" && { bad "mutation survived: the scan emptied, yet the undefined call was a FAIL"; f=1; }; }
-  cnf_mut 's/^  exec 8>&2 2> >(tee -a "\$CNF_LOG" >&8)$/  exec 8>\&2/' \
-    && { cnf_hit "$(cnf_child "$cnf_t/part-bad.sh" "$cnf_t/cnf.mut" 'unset -f command_not_found_handle')" && { bad "mutation survived: the tee deleted, yet the unhandled call was a FAIL"; f=1; }; }
+  else printf '  (bash %s: no command_not_found_handle — the redirected-call fixture is skipped)\n' "$BASH_VERSION"; fi
+  # suite-tiers: each mutant is a registered block (the handler one is skipped where bash has no handler, D10)
+  if mut_begin tests/smoke-cnf.sh "cnf: the command_not_found_handle deleted"; then
+    if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then mut_skip "bash $BASH_VERSION has no command_not_found_handle"
+    elif cnf_mut 's/^    command_not_found_handle() {/    hef_cnf_gone() {/'; then
+      cnf_hit "$(cnf_child "$cnf_t/part-redir.sh" "$cnf_t/cnf.mut")" && bad "mutation survived: the handler deleted, yet a redirected call was caught"
+    fi
+    mut_end; fi
+  if mut_begin tests/smoke-cnf.sh "cnf: the scan emptied"; then
+    cnf_mut 's/^  cnf_scan "\$CNF_LOG" | sort -u > "\$CNF_LOG.hits"$/  : > "$CNF_LOG.hits"/' \
+      && { cnf_hit "$(cnf_child "$cnf_t/part-bad.sh" "$cnf_t/cnf.mut")" && bad "mutation survived: the scan emptied, yet the undefined call was a FAIL"; }
+    mut_end; fi
+  if mut_begin tests/smoke-cnf.sh "cnf: the tee deleted"; then
+    cnf_mut 's/^  exec 8>&2 2> >(tee -a "\$CNF_LOG" >&8)$/  exec 8>\&2/' \
+      && { cnf_hit "$(cnf_child "$cnf_t/part-bad.sh" "$cnf_t/cnf.mut" 'unset -f command_not_found_handle')" && bad "mutation survived: the tee deleted, yet the unhandled call was a FAIL"; }
+    mut_end; fi
   # the wiring in tests/smoke.sh is static (the suite cannot run itself); each removal must be caught
   cnf_wired "$REPO/tests/smoke.sh" || { bad "tests/smoke.sh must call cnf_start before its first part and cnf_finish before its summary (merge-forward-fixes/FR-012)"; f=1; }
-  sed '/^cnf_start /d' "$REPO/tests/smoke.sh" > "$cnf_t/smoke.mut"; cnf_wired "$cnf_t/smoke.mut" && { bad "mutation survived: cnf_start removed from smoke.sh, yet the wiring check passed"; f=1; }
-  sed '/^cnf_finish/d' "$REPO/tests/smoke.sh" > "$cnf_t/smoke.mut"; cnf_wired "$cnf_t/smoke.mut" && { bad "mutation survived: cnf_finish removed from smoke.sh, yet the wiring check passed"; f=1; }
-  [ "$f" -eq 0 ] && ok "an undefined call is one FAIL (handler, and the stderr scan alone); a redirected one too on bash ≥ 4; a stub's exit 127 and a clean part are none; the scan-emptied, handler-deleted, tee-deleted and both wiring-removal mutants caught (merge-forward-fixes/FR-011 merge-forward-fixes/FR-012)"
+  if mut_begin tests/smoke-cnf.sh "cnf: cnf_start removed from smoke.sh"; then
+    sed '/^cnf_start /d' "$REPO/tests/smoke.sh" > "$cnf_t/smoke.mut"; cnf_wired "$cnf_t/smoke.mut" && bad "mutation survived: cnf_start removed from smoke.sh, yet the wiring check passed"
+    mut_end; fi
+  if mut_begin tests/smoke-cnf.sh "cnf: cnf_finish removed from smoke.sh"; then
+    sed '/^cnf_finish/d' "$REPO/tests/smoke.sh" > "$cnf_t/smoke.mut"; cnf_wired "$cnf_t/smoke.mut" && bad "mutation survived: cnf_finish removed from smoke.sh, yet the wiring check passed"
+    mut_end; fi
+  [ "$f" -eq 0 ] && ok "an undefined call is one FAIL (handler, and the stderr scan alone); a redirected one too on bash ≥ 4; a stub's exit 127 and a clean part are none; cnf_start and cnf_finish are wired (merge-forward-fixes/FR-011 merge-forward-fixes/FR-012)"
 }

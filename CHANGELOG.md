@@ -30,12 +30,85 @@ it is what caught the hand-bumped era:
    scaffolds the entry here from the commits since the last tag.
 2. **Edit the scaffold.** It is a list of commit subjects; the entry is what changed for the
    user, and why. Never let an agent write it without the diff in context.
-3. `tests/smoke.sh` (and `SMOKE_LIVE=1` if you are logged in — it is the only check that
+3. `tests/smoke.sh --all` (and `SMOKE_LIVE=1` if you are logged in — it is the only check that
    drives the plugin end to end).
 4. Commit, then tag it: `git tag -a vX.Y.Z && git push origin vX.Y.Z`, and cut a GitHub
    Release from the entry above. Untagged releases make the next scaffold reach too far back.
 
 ## [Unreleased]
+
+## [11.2.0] - 2026-12-25
+
+**New item worktrees start from the board's integration branch, or the launch refuses before it claims anything; an item is found by its own heading only; and a build run reviews its own work once.**
+
+### Changed
+
+- **This repository's suite runs in two tiers (HEF-85; `docs/contributing.md`).** `tests/smoke.sh` alone now runs the
+  behaviour checks only; `--mutants` runs the mutation checks, `--all` both (what a release runs), and `--changed` a
+  branch's own check. CI runs the tiers as parallel jobs. Nothing changes for an installed plugin.
+- **A launched build run reviews its own work once, not until nothing is found (HEF-89).**
+  `orchestrate.build_review_rounds` (0 to 5, default 1) limits the `/hefesto:hef.review` rounds of one build run, a
+  rework and a merge forward included; any other value refuses the launch. The builder fixes the blockers a round
+  reproduced, checks each fix with its own test, and starts its summary with the rounds run and the blockers still open.
+  `0` leaves the code review to the verify stage, whose own review does not change. `/hefesto:hef.pr` opens the pull
+  request over `REQUEST_CHANGES` for such a run only, and never without a passed `/hefesto:hef.quality`.
+
+### Fixed
+
+- **A new item worktree starts from the integration branch, not the default branch (HEF-87).** On a board with a
+  `branches` block, a headless `plan` or `implement` launch now fetches `origin/<branches.integration>` and points this
+  clone's `origin/HEAD` at it before `claude -w` makes the worktree; it used to start every item from the last release
+  on `main`. With no `branches` block nothing changes; `--prepare` and app items are the next entry's.
+
+  **Behaviour change, on a board with a `branches` block:** a new item cannot start offline (exit 75, nothing claimed),
+  nor when the remote lacks the integration branch, nor over a leftover `worktree-<id>` branch that has work of its own
+  (exit 1). `origin` alone in that clone means `origin/<integration>` afterwards. A remote that needs a
+  `core.sshCommand` must be reached through `~/.ssh/config` or `GIT_SSH_COMMAND`: the launcher never runs that key.
+  A `worktree.baseRef` of `head` in your settings no longer reaches a worker on such a board: the launcher pins `fresh`.
+
+  The clone's own `.git/config` and `.git/hooks` are now stated to be yours and trusted (`docs/install.md`), and
+  `/hefesto:hef.doctor` warns when a sandboxed command could write `.git/config`.
+- **An app item and `--prepare` start from the integration branch too (HEF-88; `hooks/launch-item.sh`).** Both used to
+  ignore a failed fetch and start from a stale branch, or from whatever the checkout had. On a board with a `branches`
+  block they now make HEF-87's check before the claim, with its sentences and exit codes, and start from
+  `origin/<branches.integration>` only. **Behaviour change there:**
+  neither path starts a new item offline any more (exit 75, nothing claimed),
+  and a leftover `worktree-<id>` branch whose work is all on `origin` is reset to the integration branch, not reused.
+  A leftover that holds the item's spec, when the integration branch does not, is never reset: every launch refuses and
+  names the `git worktree add` that restores the folder.
+  **Known limit (HEF-92):** when the integration branch holds an older copy of that spec, the branch is still reset, and a
+  newer plan or task list is missing from the new worktree. The commits stay on `origin`.
+
+  On every board, a headless launch of an app item makes its new worktree after the claim. A launch refused by a person's
+  block, the memory floor or a busy repository no longer leaves a worktree that the retry would enter at an old base.
+  When the worktree cannot be made, the launch records a failed run, which releases the claim.
+- **An item on a tasks board answers with its own heading (HEF-90; `hooks/status-board.sh`, `hooks/board-mark.sh`,
+  `docs/hooks.md`).** `--item` and the other single-item reads, `--mark` and `--locate` took the first heading that
+  mentioned the id, so AB-1 could get the text, hash, kind and priority of an "AB-2 — follow-up of AB-1" above it. An
+  id now owns the heading in which it is the first id, the rule `--list` already used; an id that is only mentioned is
+  "no such item", and `register` creates no entry for it.
+  - **What may now be refused:** an id that owns two headings, such as one kept in TODO and also recorded in DONE, or
+    a `### AB-1 notes` under `## AB-1`. The message names each `file:line`; reword or remove all but one. An id that
+    `id_pattern` does not match (`AB-1a` under the default) is "no such item", as `--list` never showed it: set
+    `id_pattern` in `.claude/project-status.json` to the ids the board uses.
+  - An entry registered earlier from another item's text is refused at launch and at publish as
+    "item text changed since claim": read the item, then re-hash it with
+    `ledger.sh record <id> --body-file <raw text>`. Its recorded kind may be the other item's too: correct it with
+    `ledger.sh record <id> --item-kind <kind>`.
+  - `--mark` refuses a marker that itself matches `id_pattern`. A heading that already carries one
+    (`## IN-REVIEW AB-1 — …`) is now owned by the marker, so AB-1 is "no such item"; the message names the `file:line`.
+    Delete that marker by hand and set `orchestrate.publish_markers` to one that does not match.
+  - **Upgrading:** a board whose `item_heading` holds a backslash escape (`^##\s`, `^##[ \t]`) may see an item's text end
+    earlier, because `grep -E` now finds the end of an item as well as its start. A claimed item there reports
+    "item text changed since claim" once: re-hash it as above. Write `[[:space:]]` for a blank or a tab. The default
+    pattern has no backslash, so nothing changes under it.
+
+### Upgrading
+
+- Nothing to rerun and nothing to sign again: the lane settings and the autonomy grant are as in 11.1.0.
+- On a board with a `branches` block, push the integration branch before the next launch, and read the two behaviour
+  changes above (offline launches, `core.sshCommand`).
+- On a tasks board, look for an id that owns two headings: its reads now refuse, naming both places.
 
 ## [11.1.0] - 2026-12-23
 
