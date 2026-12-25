@@ -5969,7 +5969,8 @@ jq '.context = {compact_at: 99999999999999999999}' "$lv_t/.claude/ps.bak" > "$lv
 { [ "$(lv_g "$(lv_in 40)")" = 'ctx 40% · /compact (general)' ] && [ -z "$(lv_g "$(lv_in 1e30)")" ] && [ ! -s "$lv_bin/gerr" ]; } \
   || { bad "gauge: a giant threshold must fall back to 40 and a giant usage print nothing, with no error: $(cat "$lv_bin/gerr")"; lv_fail=1; }
 cp "$lv_t/.claude/ps.bak" "$lv_t/.claude/project-status.json"
-lv_nj="$(mktemp -d)"; { [ -z "$(lv_in 50 | env PATH="$lv_nj" "$BASH" "$REPO/hooks/context-gauge.sh" 2>&1)" ] && lv_in 50 | env PATH="$lv_nj" "$BASH" "$REPO/hooks/context-gauge.sh"; } \
+# a here-string, no pipe: with no jq the gauge exits before it reads, and under pipefail the writer's SIGPIPE failed this at random
+lv_nj="$(mktemp -d)"; lv_njin="$(lv_in 50)"; { [ -z "$(env PATH="$lv_nj" "$BASH" "$REPO/hooks/context-gauge.sh" <<<"$lv_njin" 2>&1)" ] && env PATH="$lv_nj" "$BASH" "$REPO/hooks/context-gauge.sh" <<<"$lv_njin"; } \
   || { bad "gauge: with no jq on PATH it must print nothing and exit 0"; lv_fail=1; }; rm -rf -- "${lv_nj:?}"
 if mut_begin hooks/context-gauge.sh "gauge -ge to -gt"; then
   lv_gm="$lv_bin/gauge-mut.sh"; sed 's/\[ "\$pct" -ge "\$at" \]/[ "$pct" -gt "$at" ]/' "$REPO/hooks/context-gauge.sh" > "$lv_gm"
