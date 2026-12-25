@@ -36,11 +36,29 @@ us_files() {
   rm -rf "$d/s6" "$d/s7" "$d/s9"
 }
 us_worktree() { # an entry with a worktree: its files lie there, and the project's other folders do not count
-  local o wt="$ur_t/wt"; ur_clean; mkdir -p "$wt/.specify/specs/s1"; printf '# Spec\n\n## Overview\nin the worktree\n' > "$wt/.specify/specs/s1/spec.md"
+  local o wt="$ur_t/wt"; ur_clean; [ -e "$wt/.git" ] || git -C "$ur_w" worktree add -q --detach "$wt" 2>/dev/null; mkdir -p "$wt/.specify/specs/s1"; printf '# Spec\n\n## Overview\nin the worktree\n' > "$wt/.specify/specs/s1/spec.md"
   ur_put "$ur_wd" HEF-1 "$(ur_block human:plan-approval) | .worktree = \"$wt\" | .spec_dir = \".specify/specs/s1\" | .phase = \"tasks\""
   o="$(ur_dec)"; ur_is "a file under the entry's worktree is read (ui-read-contract/FR-012)" '.decisions[0].evidence == "in the worktree"' "$o"
   printf 'TOP-SECRET\n' > "$ur_w/other.md"; ur_put "$ur_wd" HEF-1 "$(ur_block human:intake "\"$ur_w/other.md\"") | .worktree = \"$wt\""
   o="$(ur_dec)"; ur_is "a file in the main checkout is not this entry's (ui-read-contract/FR-012)" ".decisions[0].evidence == \"$US_NOTE\"" "$o"; rm -f "$ur_w/other.md"
+  # a worker records any path as the worktree: a plain folder, or another repository's, opens nothing
+  mkdir -p "$ur_t/private"; printf 'TOP-SECRET\n' > "$ur_t/private/q.md"; ur_put "$ur_wd" HEF-1 "$(ur_block human:clarify "\"$ur_t/private/q.md\"") | .worktree = \"$ur_t/private\""; us_hidden "a recorded worktree that is none"
+  printf 'TOP-SECRET\n' > "$ur_kb/q.md"; ur_put "$ur_wd" HEF-1 "$(ur_block human:clarify "\"$ur_kb/q.md\"") | .worktree = \"$ur_kb\""; us_hidden "another repository recorded as the worktree"; rm -f "$ur_kb/q.md"
+}
+us_open_comment() { # a <!-- in spec.md that nothing closes: the row says that text is hidden, never that there is none
+  local o; ur_clean; ur_spec s8 $'# Spec\nkeeps a <!-- token\n\n## Overview\nDrops a table.\n\nNEEDS CLARIFICATION: which? {kind: 1}'
+  us_clarify .specify/specs/s8; o="$(ur_dec)"; ur_is "a clarify row says a comment hides the rest (ui-read-contract/FR-012)" '.decisions[0].evidence == "[a comment that never ends hides the rest]"' "$o"
+  ur_put "$ur_wd" HEF-1 "$(ur_block human:plan-approval) | .spec_dir = \".specify/specs/s8\" | .phase = \"tasks\""; o="$(ur_dec)"
+  ur_is "a plan approval too, not that the spec has no Overview (ui-read-contract/FR-012)" '.decisions[0].evidence == "[a comment that never ends hides the rest]"' "$o"
+}
+us_swap() { # the folder is judged from inside: a parent that becomes a link once it was entered changes nothing. The fake
+  # `env pwd` swaps it at the worst moment, after cd and before the read
+  local d="$ur_t/swap" o; rm -rf "${d:?}"; mkdir -p "$d/wt/s" "$d/out" "$d/bin"; printf 'fine\n' > "$d/wt/s/q.md"; printf 'TOP-SECRET\n' > "$d/out/q.md"
+  printf '#!/bin/bash\n%s "$@"\nmv "%s/wt/s" "%s/wt/old"; ln -s "%s/out" "%s/wt/s"\n' "$(command -v env)" "$d" "$d" "$d" "$d" > "$d/bin/env"; chmod +x "$d/bin/env"
+  # shellcheck disable=SC2034  # DIR, the ledger folder, is ledger-reads.sh's global
+  o="$(DIR="$d/none"; . "$REPO/hooks/ledger-autonomy.sh" >/dev/null 2>&1; . "${UR_HOOKS:-$REPO/hooks}/ledger-reads.sh"; PATH="$d/bin:$PATH"; dc_file_read "$d/wt/s/q.md" "$d/wt")"
+  [ -L "$d/wt/s" ] || ur_red "the fixture must swap the folder during the read"
+  [ "$o" = fine ] || ur_red "a folder swapped for a link during the read (ui-read-contract/FR-012) — got '$o'"
 }
 us_text() { # cut at 4,000 characters, no control characters, no comment
   local o; ur_clean; mkdir -p "$ur_wd"; { printf 'red \033[31mtext\a <!-- hidden words --> end\n'; printf '%05000d\n' 0; } > "$ur_wd/q.md"
@@ -64,10 +82,14 @@ us_pr() { # a worker can record any string as the PR's URL: only an https link l
 us_same_link() { # the two parts hold one rule for a link
   [ "$(grep '^PR_LINK_JQ=' "$REPO/hooks/board-json.sh")" = "$(grep '^PR_LINK_JQ=' "$REPO/hooks/ledger-reads.sh")" ] || ur_red "PR_LINK_JQ is the same line in board-json.sh and ledger-reads.sh (ui-read-contract/FR-009)"
 }
-us_files; us_worktree; us_text; us_pr; us_same_link
-mut_run hooks/ledger-reads.sh "a linked file read (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ && \[ "\${p#"\$r"\/}" != "\$p" \] && {/ \&\& {/; s/\[ -f "\$1" \] && \[ ! -L "\$1" \]/[ -f "$1" ]/' us_files
-mut_run hooks/ledger-reads.sh "the resolved path not checked: a linked folder (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ && \[ "\${p#"\$r"\/}" != "\$p" \] && {/ \&\& {/' us_files
-mut_run hooks/ledger-reads.sh "the entry's worktree ignored (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^  local w; w=.*/  local w; w=$(entry_repo_top "$1")/' us_worktree
+us_files; us_worktree; us_open_comment; us_swap; us_text; us_pr; us_same_link
+mut_run hooks/ledger-reads.sh "a linked file read (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ && \[ ! -L "\$f" \]//' us_files
+mut_run hooks/ledger-reads.sh "the resolved path not checked: a linked folder (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/case "\$p\/" in "\$r"\/\*)/case x in *)/' us_files
+mut_run hooks/ledger-reads.sh "the file read by its path once checked (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/head -c 32768 "\$f"/head -c 32768 "$1"/' us_swap
+mut_run hooks/ledger-reads.sh "the entry's worktree ignored (ui-read-contract/FR-012)" ur_killed ledger-reads.sh "s/^  w=\$(jq -r '.worktree .*/  printf '%s' \"\$top\"; return 0/" us_worktree
+mut_run hooks/ledger-reads.sh "any recorded folder taken as the worktree (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^  \[ "\$w" != "\$(au_realpath "\$top")" \] ||/  false ||/' us_worktree
+mut_run hooks/ledger-reads.sh "an open comment in spec.md passed over in silence (ui-read-contract/FR-012)" ur_killed ledger-reads.sh "s/ -e '^\\\\\[a comment that never ends hides the rest\\\\\]\\$'//" us_open_comment
+mut_run hooks/ledger-reads.sh "an open comment read as no Overview (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/{ if (f || !seen) print; next }/{ next }/' us_open_comment
 mut_run hooks/ledger-reads.sh "a file over 32 KB read (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ -le 32768 \]/ -le 99999999 ]/' us_files
 mut_run hooks/ledger-reads.sh "the classifiers run on an unchecked file (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^    ! dc_there "\$f" || dc_file_read.*/    :/' us_files
 mut_run hooks/ledger-reads.sh "evidence uncut (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^DC_EVIDENCE_MAX=4000/DC_EVIDENCE_MAX=99999/' us_text
@@ -109,7 +131,7 @@ us_boundary() { # owner amendment A1: only what hefesto itself writes is covered
   ur_is "a shell-decoded spelling and another path of the machine are out of scope (ui-read-contract/FR-013, A1)" '.decisions[0].evidence == "type --reviewed-by-hu\"\"man\nin /srv/app/logs"' "$o"
 }
 us_straddle() { # the filter reads the whole evidence, then it is cut: a flag across the cut shows no beginning
-  local o; ur_clean; mkdir -p "$ur_wd"; { printf '%03970d\n' 0; printf 'type --reviewed-by-human here\n'; printf '%0200d\n' 0; } > "$ur_wd/q.md"
+  local o; ur_clean; mkdir -p "$ur_wd"; { printf '%03980d\n' 0; printf 'type --reviewed-by-human here\n'; printf '%0200d\n' 0; } > "$ur_wd/q.md"
   ur_put "$ur_wd" HEF-1 "$(ur_block human:intake "\"$ur_wd/q.md\"")"; o="$(ur_dec)"
   ur_is "no part of a flag that stands across the cut is shown (ui-read-contract/FR-013)" '.decisions[0] | (.evidence | length) == 4000 and .evidence_truncated and (.evidence | contains("--rev") | not) and (.evidence | contains("[not shown here"))' "$o"
 }

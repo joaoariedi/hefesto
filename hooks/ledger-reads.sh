@@ -82,7 +82,7 @@ DC_FAULT_JQ='def texts: all(type | IN("string", "null"));
     else null end;
   def action_fault: if (.aid | type != "string" or (test("^[A-Za-z][A-Za-z0-9_-]*-A[0-9]+\\z") | not)) then "its aid is not a name like HEF-12-A1"
     elif (.status | IN("pending", "approved", "taken", "done", "stopped", "superseded", "withdrawn") | not) then "its status is none this version knows — update hefesto"
-    elif (.status | IN("pending", "stopped") | not) then null
+    elif (.status | IN("pending", "stopped", "approved", "taken") | not) then null
     elif (.entry | type) != "string" or (.to | type) != "string" or ([.at, .sha256] | texts | not) then "its entry, lane, time or hash is not text"
     elif (.outcome | . == null or (type == "object" and ([.reason, .at] | texts)) | not) then "its outcome is not an object with texts"
     else .scope | scope_fault end;
@@ -105,17 +105,31 @@ dc_load() { # $1 entry|action, then the files → {sound: [record], faults: [{id
 }
 dc_file_read() { # $1 a file, $2 the entry's worktree or repository top → its text, or 1 when it may not be read. A link, a
   # big file, or a path that resolves elsewhere is refused: a sandboxed session could have planted it (plan Sketch 8)
-  local p r
-  [ -f "$1" ] && [ ! -L "$1" ] && [ "$(wc -c < "$1" | tr -d ' ')" -le 32768 ] || return 1
-  p=$(au_realpath "$1") && [ -n "$p" ] || return 1
-  for r in "$2" "$DIR"; do
-    [ -n "$r" ] && r=$(au_realpath "$r") && [ -n "$r" ] && [ "${p#"$r"/}" != "$p" ] && { head -c 32768 "$p"; return 0; }
-  done
-  return 1
+  # The folder is entered first, then judged and read from inside: a parent swapped for a link between the check and the
+  # read changes nothing. `env pwd`, not the builtin: that one answers from the path given to cd, not from where cd landed.
+  local f="./${1##*/}" d r p roots=()
+  case "$1" in */*) d="${1%/*}/" ;; *) d=./ ;; esac
+  for r in "$2" "$DIR"; do [ -z "$r" ] || ! r=$(au_realpath "$r") || roots+=("$r"); done
+  (cd -P -- "$d" 2>/dev/null && p=$(env pwd -P) && [ -f "$f" ] && [ ! -L "$f" ] && [ "$(wc -c < "$f" | tr -d ' ')" -le 32768 ] || exit 1
+    for r in ${roots[@]+"${roots[@]}"}; do
+      case "$p/" in "$r"/*) head -c 32768 "$f"; exit 0 ;; esac
+    done
+    exit 1)
 }
 dc_there() { [ -e "$1" ] || [ -L "$1" ]; }   # a dangling link is there too, and is refused
-dc_base() { # $1 entry → the folder its files must lie in: its worktree, or its repository's top when it has none
-  local w; w=$(jq -r '.worktree // empty' <<<"$1"); [ -n "$w" ] || w=$(entry_repo_top "$1" 2>/dev/null) || w=""
+dc_base() { # $1 entry → the folder its files must lie in: its worktree, or its repository's top when it has none; nothing
+  # when the recorded worktree is not one of that repository. A worker records any path (`record --worktree`), so it would
+  # choose its own boundary. The worktree's own .git file decides, read here and never by a git run in that folder: its
+  # config would be the worker's, and the list of worktrees in the repository is writable by a worker for its own entry
+  local w top c g
+  top=$(entry_repo_top "$1" 2>/dev/null) || top=""
+  w=$(jq -r '.worktree // empty' <<<"$1"); [ -n "$w" ] || { printf '%s' "$top"; return 0; }
+  [ -n "$top" ] && w=$(au_realpath "$w") && [ -n "$w" ] || return 0
+  [ "$w" != "$(au_realpath "$top")" ] || { printf '%s' "$w"; return 0; }
+  c=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && c=$(au_realpath "$c") || return 0
+  [ -f "$w/.git" ] && [ ! -L "$w/.git" ] && g=$(head -c 4096 "$w/.git") || return 0
+  g="${g#gitdir: }"; case "$g" in /*) ;; *) g="$w/$g" ;; esac
+  g=$(au_realpath "$g") && [ "${g%/*}" = "$c/worktrees" ] || return 0
   printf '%s' "$w"
 }
 # Not au_strip_comments: that one keeps a comment that opens after text and closes on a later line, so the classifier
@@ -137,8 +151,9 @@ dc_shown() { # $1 a file, $2 base → its text without comments, or the fixed no
 }
 
 # --- evidence by source ---------------------------------------------------------------------------------------------------
-dc_question_lines() { # stdin spec.md's text → its question lines, as au_question_tags finds them: the row's kind comes from those
-  grep -iE -e 'needs clarification' -e '^[[:space:]]*(([-*>#|]+|[0-9]+[.)])[[:space:]]*)*q[0-9]+[*]*[:.)]' -e '[{][[:space:]]*kind[[:space:]]*:' -e "^$DC_NOT_SHOWN\$"
+dc_question_lines() { # stdin spec.md's text → its question lines, as au_question_tags finds them: the row's kind comes from those.
+  # The note of an open comment stays: what it hides may be the question, and "no reason is recorded" would be false
+  grep -iE -e '^\[a comment that never ends hides the rest\]$' -e 'needs clarification' -e '^[[:space:]]*(([-*>#|]+|[0-9]+[.)])[[:space:]]*)*q[0-9]+[*]*[:.)]' -e '[{][[:space:]]*kind[[:space:]]*:' -e "^$DC_NOT_SHOWN\$"
 }
 dc_question_text() { # $1 entry, $2 base → the open questions: spec.md's markers (a planner's block), then the question file
   local sd qp t
@@ -153,7 +168,8 @@ dc_overview_text() { # $1 entry, $2 base → the spec's Overview section
   local sd t; sd=$(entry_spec_dir "$1" 2>/dev/null) || sd=""
   [ -n "$sd" ] && dc_there "$sd/spec.md" || { echo "the entry records no spec to read"; return 0; }
   t=$(dc_file_read "$sd/spec.md" "$2") || { printf '%s\n' "$DC_NOT_SHOWN"; return 0; }
-  t=$(dc_plain <<<"$t" | awk '/^## /{ f = ($0 ~ /^## Overview/); next } f')
+  t=$(dc_plain <<<"$t" | awk '/^\[a comment that never ends hides the rest\]$/ { if (f || !seen) print; next }
+    /^## /{ f = ($0 ~ /^## Overview/); if (f) seen = 1; next } f')
   printf '%s\n' "${t:-the spec has no Overview section}"
 }
 dc_merge_text() { # $1 entry → the PR and the latest verdict of each gate
@@ -215,7 +231,10 @@ DC_DRAFT_JQ="$PR_LINK_JQ"'
   def merges($k): $k != null and ((.scope.heads // {}) as $h | (.scope.pr != null or $h != {}) and (.scope.pr == null or .scope.pr == $k.n)
     and ($h == {} or any($h | keys[]; ascii_downcase == $k.ref)));
   def draft_in($actions): . as $e | pr_key as $k | if .blocked_on.kind != "human:merge" then null
-    else [$actions[] | select(.entry == $e.id and .status == "pending" and .scope.kind == "merge") | select(merges($k))] | sort_by(.at) | last end;'
+    else [$actions[] | select(.entry == $e.id and .status == "pending" and .scope.kind == "merge") | select(merges($k))] | sort_by(.at) | last end;
+  # the person approved this merge and the deploy lane has not finished it: nothing is pending
+  def merge_decided($actions): . as $e | pr_key as $k | .blocked_on.kind == "human:merge"
+    and any($actions[]; .entry == $e.id and (.status | IN("approved", "taken")) and .scope.kind == "merge" and merges($k));'
 
 # --- rows -------------------------------------------------------------------------------------------------------------------
 dc_row() { # $1 entry (or {}), $2 action (or null), $3 source, $4 kind, $5 option set; stdin the evidence → one raw row
@@ -242,7 +261,8 @@ dc_block_row() { # $1 a blocked entry, $2 the actions → its raw row, or {"dele
     human:merge)
       draft=$(jq -c --slurpfile a <(printf '%s' "$2") "$DC_DRAFT_JQ"' draft_in($a[0])' <<<"$1") && [ -n "$draft" ] || exit 1
       set=merge-person; if [ "$DC_MERGE_BY" = lane ]; then set=merge-lane; [ "$draft" != null ] || set=merge-undrafted; fi
-      dc_merge_text "$1" | dc_row "$1" "$draft" block 3 "$set" ;;
+      # the draft's own steps and commands too: the option approves exactly them
+      { dc_merge_text "$1"; [ "$draft" = null ] || dc_action_text "$draft" | dc_plain; } | dc_row "$1" "$draft" block 3 "$set" ;;
     conflict) dc_question_text "$1" "$base" | dc_row "$1" null block 2 conflict ;;
     verdict) if [ -n "$(jq -r '.blocked_on.question_path // empty' <<<"$1")" ]; then dc_question_text "$1" "$base" | dc_row "$1" null block 2 verdict-cap
       else dc_run_text "$1" | dc_row "$1" null block 2 retry; fi ;;
@@ -260,7 +280,8 @@ dc_action_row() { # $1 a pending or stopped action, $2 the entries → its raw r
 dc_rows() { # $1 entries, $2 actions → the raw rows, one per line; dies on anything it cannot answer
   local l r out="" waits asks
   # each list goes into a variable first: a jq that fails inside `done < <(…)` ends the loop early, and its rows are gone at exit 0
-  waits=$(jq -c '.[] | select(.blocked_on != null) | select((.blocked_on.kind == "stall" and (.blocked_on.cause // "") != "") | not)' <<<"$1") || exit 1   # an infrastructure stall is a fix to run, not a decision
+  waits=$(jq -c --slurpfile a <(printf '%s' "$2") "$DC_DRAFT_JQ"' ($a[0] | map(select(.status | IN("approved", "taken")))) as $open | .[] | select(.blocked_on != null) | select(merge_decided($open) | not)
+    | select((.blocked_on.kind == "stall" and (.blocked_on.cause // "") != "") | not)' <<<"$1") || exit 1   # an infrastructure stall is a fix to run, not a decision
   asks=$(jq -c --slurpfile e <(printf '%s' "$1") "$DC_DRAFT_JQ"' . as $all | [$e[0][] | draft_in($all) | select(. != null) | .aid] as $joined
     | .[] | select(.status == "stopped" or (.status == "pending" and (.aid as $x | $joined | index([$x]) == null)))' <<<"$2") || exit 1
   while IFS= read -r l; do

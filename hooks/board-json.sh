@@ -76,27 +76,30 @@ BJ_VALUES_JQ='def safe: gsub("[^a-z0-9_-]"; "?") | .[0:32];
     | (if ($p | length) > 1 then ($p[1:] | join($id)) else $h end) | gsub("[[:cntrl:]]"; " ")
     | sub("^[ )\\]—–:|*_~-]+"; "") | trim_end | if . == "" then $id else . end;'
 
-# A column file's comments: {spans: [[first line, last line]], strays: [line of a <!-- that hides no other item]}. One item's
-# text must not hide the items after it (rework 1 of HEF-73, F7), and a commented heading must never be listed (F4):
-# - a <!-- that starts its line opens a comment up to the first -->, whatever stands between, as Markdown has it;
-# - one after other text, such as a parser's `<!--` named in a sentence, does so only when no other <!-- comes before that
-#   -->; Markdown ends it at the next heading. One that nothing closes, of either sort, is a stray.
-BJ_COMMENTS_JQ='def breaks: split("\n") | if length == 0 then 0 else length - 1 end;
-  def comment_marks: split("<!--") as $p | reduce $p[1:][] as $q ({line: (($p[0] // "" | breaks) + 1), before: ($p[0] // "" | split("\n") | last // ""), open: null, spans: [], strays: []};
-      (if .open.block then . else (if .open then .strays += [.open.line] else . end) | .open = {line, block: (.before | test("^[ \t]*$"))} end)
-      | ($q | split("-->")) as $c | ($c[0] // "" | breaks) as $n
-      | (if ($c | length) > 1 then .spans += [[.open.line, .line + $n]] | .open = null else . end)
-      | .line += ($q | breaks) | .before = ($q | split("\n") | if length > 1 then last else "text" end))
-    | {spans, strays: (.strays + (if .open then [.open.line] else [] end))};
-  # the lines a stray <!-- hides in its own item: --item-priority does not see them either, so the values are as it gives
-  # them, but never silently
+# The comments of a column file that can hide a heading, as [first line, last line]. One item's text must not hide the items
+# after it (rework 1 of HEF-73, F7), and a commented heading must never be listed (F4). Markdown decides both: only a <!--
+# that starts its line, outside a code fence, comments out the lines after it, up to the first -->. One named in a sentence
+# or a code block ends with its paragraph or its fence, so before the next heading. One that nothing closes hides no heading
+# here. $heading holds the lines of the item headings, as strings: a fence left open ends there.
+BJ_COMMENTS_JQ='def fence_mark: if test("^ {0,3}```[^`]*$") then "`" elif test("^ {0,3}~~~") then "~" else null end;
+  def comment_spans($heading): split("\n") as $l | reduce range($l | length) as $i ({from: 0, fence: null, spans: []};
+      $l[$i] as $s | ($i + 1) as $n
+      | if .from > 0 then (if ($s | contains("-->")) then .spans += [[.from, $n]] | .from = 0 else . end)
+        else (if $heading[$n | tostring] != null then .fence = null else . end) | ($s | fence_mark) as $m
+          | if .fence != null then (if $m == .fence and ($s | test("^ {0,3}(```+|~~~+)[ \t]*$")) then .fence = null else . end)
+            elif $m != null then .fence = $m
+            elif ($s | test("^ {0,3}<!--")) and ($s | contains("-->") | not) then .from = $n
+            else . end end) | .spans;
+  # A <!-- in an item that is not closed before the next one, or at all, hides lines of the item itself. --item-priority does
+  # not see them either, so the values are as it gives them, but never silently
+  def stray_mark: any(split("<!--")[1:][]; contains("-->") | not);
   def stray_problem($id): . as $t | [("priority", "size", "subject", "repo", "app", "rfc") as $k | select([$t | lines_in($k)] != [$t | lines_of($k)]) | $k + ":"]
-    | if . == [] then empty else {id: $id, field: "text", why: "a <!-- in its text never closes and hides its \(join(", ")) line — close it, or reword it"} end;'
+    | if . == [] then empty else {id: $id, field: "text", why: "a <!-- in its text is not closed and hides its \(join(", ")) line — close it, or reword it"} end;'
 
 # One row {column, position, id, text, trusted, …} → {item, problems}. `places` marks an id that owns several headings:
 # every single-item read refuses it (HEF-90), so nothing is read from its text.
 # `hidden` marks a heading inside a comment that opened above it, or whose id is: it is named in problems, and none of its
-# text is shown. `stray` marks an item whose own text holds a <!-- that never closes.
+# text is shown. `parks` marks an item whose last comment goes on over the next headings: that one does close.
 BJ_ITEM_JQ='def item_of($c): if .hidden then {item: null, problems: [{id, field: "column", why: "its heading in \(.column) is inside an HTML comment, so it is not listed"}]} else
     . as $r | (.trusted and .places == null) as $readable
     | (if $readable then .text | {priority: board_priority($r.id), repo: repo_of($c.repos), app: app_of, rfc: rfc_of($c.rfc_dir),
@@ -109,7 +112,7 @@ BJ_ITEM_JQ='def item_of($c): if .hidden then {item: null, problems: [{id, field:
          repo: $v.repo.value, app: $v.app.value, rfc: $v.rfc.value, subject: $s, size: $v.size.value,
          blocked_kind: $c.ledger.entries[$r.id].blocked_kind, pr: $c.ledger.entries[$r.id].pr, waits_on: $c.ledger.waits[$r.id], trusted},
        problems: ([if .places then {id, field: "column", why: .places} else empty end]
-         + [if $readable and (if has("stray") then .stray else (.text | comment_marks.strays != []) end) then .text | stray_problem($r.id) else empty end] + [$v | to_entries[] | select(.value.bad != null) | {id: $r.id, field: .key, why: .value.bad}])} end;
+         + [if $readable and (.parks | not) and (.text | stray_mark) then .text | stray_problem($r.id) else empty end] + [$v | to_entries[] | select(.value.bad != null) | {id: $r.id, field: .key, why: .value.bad}])} end;
   # an id in several headings is listed once, where --item-position looks first (a commented heading last)
   def once: group_by(.id) | map(sort_by([(.hidden // false), (.column as $x | ["doing", "todo", "backlog"] | index([$x]) // 3), .position])
     | if length == 1 then .[0] else (length) as $n | (map("\(.column) \(.position)") | .[0:5] | join(", ")) as $w
@@ -132,12 +135,12 @@ bj_column_rows() { # $1 column key, $2 its file → one row per item heading, as
   { [ -f "$2" ] && txt="$(cat -- "$2" 2>/dev/null && printf x)"; } || bj_die "the $1 column $2 is missing or unreadable"
   txt="${txt%x}"
   jq -Rsc --arg c "$1" --rawfile own <(column_headings - <<<"$txt" | cut -f1,2) --rawfile heads <(grep -naE -- "$ITEM_HEADING" <<<"$txt" | cut -d: -f1) "$STEER_JQ$BJ_COMMENTS_JQ"'
-    split("\n") as $l | comment_marks as $m | ($heads | split("\n") | map(select(. != "") | tonumber)) as $h
+    split("\n") as $l | ($heads | split("\n") | map(select(. != "") | tonumber)) as $h
     | ([range($h | length) as $k | {key: ($h[$k] | tostring), value: ($h[$k + 1] // (($l | length) + 1))}] | from_entries) as $end
-    | [$own | split("\n")[] | select(. != "") | split("\t")] | to_entries
+    | comment_spans($end) as $spans | [$own | split("\n")[] | select(. != "") | split("\t")] | to_entries
     | map((.value[0] | tonumber) as $n | .value[1] as $id | $end[.value[0]] as $stop | {column: $c, position: (.key + 1), id: $id, trusted: true,
-        hidden: (any($m.spans[]; .[0] < $n and $n <= .[1]) or ($l[$n - 1] | visible | contains($id) | not)),
-        stray: any($m.strays[]; . >= $n and . < $stop), text: ($l[$n - 1:$stop - 1] | join("\n"))})' <<<"$txt"
+        hidden: (any($spans[]; .[0] < $n and $n <= .[1]) or ($l[$n - 1] | visible | contains($id) | not)),
+        parks: any($spans[]; .[0] >= $n and .[0] < $stop and .[1] >= $stop), text: ($l[$n - 1:$stop - 1] | join("\n"))})' <<<"$txt"
 }
 bj_tasks_rows() { # → every row of the four columns; a file under two column keys counts once, as owned_heading has it
   local c f s r all="" seen=()

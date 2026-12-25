@@ -88,10 +88,9 @@ shape may change in any release.
 
 `problems` lists `{id, field, why}` for each value a single-item read would refuse. That value is null and the rest of the
 item stands. An id that owns two headings is listed once, with no value read from its text and a problem that names the
-places. A heading inside an HTML comment is not an item; `problems` names its id and column. A `<!--` that starts its line
-comments out everything up to the next `-->`; one after other text does so only when no other `<!--` comes before that
-`-->`. Any other `<!--`, such as one that nothing closes, hides no other item; when it hides value lines of its own item, a
-problem with the field `text` names them. A `repo:`, `app:` or `rfc:`
+places. A heading inside an HTML comment is not an item; `problems` names its id and column. A `<!--` that starts its line, outside a
+code block, comments out everything up to the next `-->`. One in a sentence or a code block, or one that nothing closes,
+hides no other item; when it hides value lines of its own item, a problem with the field `text` names them. A `repo:`, `app:` or `rfc:`
 line that the single-item reads see differently because of a comment is null and named. A ledger entry or action that
 `decisions` could not read is a problem with the field `ledger`. `pr` is null unless the recorded URL is an https link. A GitHub issue whose Status no `columns` key maps is not an item. A config, column file, page or ledger that
 cannot be read refuses the whole read.
@@ -107,10 +106,11 @@ the read. A row has:
 | `kind` | `{id, name}`: 1 to 4, or a kind added in `orchestrate.autonomy.kinds_add` |
 | `since`, `waits_on`, `pr` | The time it started, `{name}`, and `{number, url}` or null |
 | `answer_in` | `{session, how: "form"}`: the person answers in the orchestrator session, not in the UI |
-| `evidence`, `evidence_truncated` | What the decision is about, at most 4,000 characters, without comments and control characters. A file is quoted only when it is a plain file of at most 32 KB in the entry's worktree or in the ledger folder |
+| `evidence`, `evidence_truncated` | What the decision is about, at most 4,000 characters, without comments and control characters. A file is quoted only when it is a plain file of at most 32 KB in the entry's worktree, which must be one of its repository, or in the ledger folder |
 | `options` | `{label, description, recommended}`, at least two, the recommended one first |
 
-An infrastructure stall is no row: its fix is a command to run, not a decision. Every stopped action is a row until it is
+An infrastructure stall is no row: its fix is a command to run, not a decision. A merge you approved is no row either,
+while the deploy lane carries it out. Every stopped action is a row until it is
 superseded, on a merged item too.
 
 Without `--commands`, any line of any string that holds `--reviewed-by-human`, `--past-cap`, `ledger.sh` or one of

@@ -142,6 +142,8 @@ and state paths, and `docs/hooks.md` says so. Titles, evidence, summaries and st
      classifier's; a stopped one is 4.
    - A draft joins the `human:merge` row only when it merges the PR the entry records; any other keeps its own row. A
      record that is JSON but holds a wrong value is no row and is named in the top level's `problems` (rework 1).
+     A merge whose action is approved or taken is no pending decision, so no row; a joined draft's scope is evidence too.
+   - The recorded worktree counts only when its `.git` file belongs to the entry's repository: a worker records any path.
 6. **Evidence**, by source: the question text (clarify, plan-review, conflict, verdict cap, intake reason); the spec's
    Overview (plan approval); the PR and the latest verdict per gate (merge); the last run's summary and latest FAIL
    (ci, budget, stall, verdict); title, steps, commands and heads (action), plus the stop reason (stopped). An action's

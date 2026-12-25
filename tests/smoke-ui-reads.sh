@@ -159,7 +159,10 @@ ur_stray() { # one item's <!-- that nothing closes hides no other item, and what
   ur_col "$ur_w" DOING ''; ur_col "$ur_w" BACKLOG ''; o="$(ur_sb "$ur_w" --json 2>"$ur_t/err")"; a="$(ur_sb "$ur_w" --list todo 2>/dev/null | grep -oE 'HEF-[0-9]+' | sort -u | tr '\n' ' ')"
   ur_is "every item after it is listed with its values (ui-read-contract/FR-002, FR-005)" '[.items[] | select(.column == "todo") | [.id, .priority]] == [["HEF-1", null], ["HEF-2", 2], ["HEF-3", 3], ["HEF-4", null], ["HEF-5", 5]]' "$o"
   [ "$a" = "HEF-1 HEF-2 HEF-3 HEF-4 HEF-5 " ] || ur_red "the same items as --list (ui-read-contract/FR-002) — '$a'"
-  ur_is "the lines it hides in its own item are named, an item that loses none has no problem (ui-read-contract/FR-005)" '[.problems[] | "\(.id) \(.field) \(.why)"] == ["HEF-1 text a <!-- in its text never closes and hides its priority:, size: line — close it, or reword it"]' "$o"
+  ur_is "the lines it hides in its own item are named, an item that loses none has no problem (ui-read-contract/FR-005)" '[.problems[] | "\(.id) \(.field) \(.why)"] == ["HEF-1 text a <!-- in its text is not closed and hides its priority:, size: line — close it, or reword it"]' "$o"
+  # closed by an arrow or a note of a later item: in a sentence, and alone on a line of a code block
+  ur_col "$ur_w" TODO $'## HEF-1 — a\nthe <!-- token is lost\n\n## HEF-2 — b\nA --> B\n\n## HEF-3 — c\n```html\n<!--\n```\n\n## HEF-4 — d\n~~~\n<!--\n\n## HEF-5 — e\n<!-- note -->\n\n<!-- parked\n## HEF-9 — SECRET\n-->\n'; o="$(ur_sb "$ur_w" --json 2>"$ur_t/err")"
+  ur_is "a mark in a sentence or a code block hides no item, whatever closes it (ui-read-contract/FR-002)" '[.items[] | select(.column == "todo") | .id] == ["HEF-1", "HEF-2", "HEF-3", "HEF-4", "HEF-5"] and [.problems[] | "\(.id) \(.field)"] == ["HEF-9 column"]' "$o"
 }
 ur_blanks() { # a line of blanks is read in time linear in its length: it refuses nothing, and no value is dropped
   local o b; ur_clean; ur_board; b="$(printf '%5000s' '')"
@@ -191,8 +194,9 @@ mut_run hooks/status-board.sh "a configured glyph hidden by the default's other 
 mut_run hooks/status-board.sh "{kind, label} refused (ui-read-contract/FR-003)" ur_killed status-board.sh 's/elif type == "object" and keys == \["kind", "label"\]/elif false/' ur_register
 mut_run hooks/board-json.sh "an item inside a comment listed (ui-read-contract/FR-002)" ur_killed board-json.sh 's/hidden: (any(.*) or (\$l/hidden: (false or ($l/' ur_parked
 mut_run hooks/board-json.sh "a heading whose id is commented listed (ui-read-contract/FR-002)" ur_killed board-json.sh 's/ or (\$l\[\$n - 1\] | visible | contains(\$id) | not)),/),/' ur_parked
-mut_run hooks/board-json.sh "a comment at a line's start ended by any other <!-- (ui-read-contract/FR-002)" ur_killed board-json.sh 's/(if .open.block then \. else/(if false then . else/' ur_parked
-mut_run hooks/board-json.sh "a <!-- named in a sentence hides the items after it (ui-read-contract/FR-002)" ur_killed board-json.sh 's/block: (.before | test([^)]*))}/block: true}/' ur_stray
+mut_run hooks/board-json.sh "a <!-- named in a sentence hides the items after it (ui-read-contract/FR-002)" ur_killed board-json.sh 's/test("^ {0,3}<!--")/test("<!--")/' ur_stray
+mut_run hooks/board-json.sh "a <!-- in a code block hides the items after it (ui-read-contract/FR-002)" ur_killed board-json.sh 's/elif \$m != null then .fence = \$m/elif false then ./' ur_stray
+mut_run hooks/board-json.sh "a code block left open hides a later comment from the read (ui-read-contract/FR-002)" ur_killed board-json.sh 's/(if \$heading\[\$n | tostring\] != null then/(if false then/' ur_stray
 mut_run hooks/board-json.sh "what a stray <!-- hides not named (ui-read-contract/FR-005)" ur_killed board-json.sh 's/then .text | stray_problem(\$r.id) else/then empty else/' ur_stray
 mut_run hooks/board-steer.sh "a line's end trimmed by a pattern that tries every blank again (ui-read-contract/FR-005)" ur_killed board-steer.sh 's/ | \.\[\$n:\] | trim_end | select/ | .[$n:] | capture("^(?<v>.*?)[ \\t]*$").v | select/' ur_blanks
 mut_run hooks/board-json.sh "a line the single-item reads do not see shown (ui-read-contract/FR-005)" ur_killed board-json.sh 's/if \$n == \[lines_of(\$k)\] then \$n | f/if true then [lines_of($k)] | f/' ur_ext
@@ -277,6 +281,10 @@ ur_merge() { # one row for a merge that waits and its drafted action; the option
   ur_is "a pending merge action joins its entry's human:merge row (ui-read-contract/FR-010)" '([.decisions[] | select(.entry == "HEF-2")] | length == 1 and .[0].action == "HEF-2-A1" and .[0].source == "block" and [.[0].options[].label] == ["I merged it", "Later"])
     and any(.decisions[]; .id == "HEF-3-A4" and .kind.id == 3 and [.options[].label] == ["Merge", "Later"])' "$o"
   cp "$cfg" "$ur_t/cfg.bak"; jq '.orchestrate.merge_by = "lane"' "$ur_t/cfg.bak" > "$cfg"
+  o="$(ur_dec --commands)"; ur_is "the drafted merge has its approve command, signature and all, and its scope as evidence (ui-read-contract/FR-014, SC-003)" '.decisions[] | select(.entry == "HEF-2") | (.options[0].command | length == 1 and (.[0] | endswith("ledger.sh approve HEF-2-A1 --sha abcdef012345 --to ur-dep --title \u0027Merge acme/app#12\u0027 --reviewed-by-human --by <name> --decision-kind 3 --irreversible-confirmed")))
+    and (.evidence | contains("review: PASS") and contains("command: make read-logs"))' "$o"
+  for f in approved taken; do ur_act HEF-2-A1 "$UR_MERGE | .status = \"$f\""; o="$(ur_dec)"; ur_is "a merge already $f waits on nobody (ui-read-contract/FR-010)" '([.decisions[].entry] | index(["HEF-2"])) == null and (.decisions | length) == 5' "$o"; done
+  ur_act HEF-2-A1 "$UR_MERGE"
   o="$(ur_dec)"; ur_is "merge_by lane: the drafted merge is the option, its pinned head in the text (ui-read-contract/FR-011)" '.decisions[] | select(.entry == "HEF-2") | [.options[].label] == ["Merge", "Later"] and (.options[0].description | contains("a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5"))' "$o"
   rm -f "$ur_wd/actions/HEF-2-A1.json"; o="$(ur_dec)"; ur_is "merge_by lane, no draft: the orchestrator drafts it first (ui-read-contract/FR-011)" '.decisions[] | select(.entry == "HEF-2") | .action == null and (.options[0] | .label == "Merge" and (.description | contains("drafts the merge first")))' "$o"
   # a draft that merges another PR is not this decision: it keeps its own row, and this one offers nothing to approve
@@ -346,6 +354,9 @@ mut_run hooks/ledger-reads.sh "an odd record read as sound (ui-read-contract/FR-
 mut_run hooks/ledger-reads.sh "an odd record dropped without a word (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/problems: \$faults\[0\]}/problems: []}/' ur_odd
 mut_run hooks/board-json.sh "a ledger problem not named on the board (ui-read-contract/FR-009)" ur_killed board-json.sh 's/ + (\$c.ledger.problems \/\/ \[\])//' ur_odd
 mut_run hooks/ledger.sh "an entry with no text id refuses the whole list (ui-read-contract/FR-009)" ur_killed ledger.sh "s/^ID_SORT='sort_by(.id | tostring | /ID_SORT='sort_by(.id | /" ur_odd
+mut_run hooks/ledger-reads.sh "the lane merge's command without its signature (SC-003)" ur_killed ledger-reads.sh 's/ --reviewed-by-human --by <name> --decision-kind 3 --irreversible-confirmed//' ur_merge
+mut_run hooks/ledger-reads.sh "a joined draft's own commands not shown (ui-read-contract/FR-011)" ur_killed ledger-reads.sh 's/ \[ "\$draft" = null \] || dc_action_text "\$draft" | dc_plain;//' ur_merge
+mut_run hooks/ledger-reads.sh "an approved merge asked again (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/ | select(merge_decided(\$open) | not)//' ur_merge
 mut_run hooks/ledger-reads.sh "a draft for another PR number joined (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/ and (.scope.pr == null or .scope.pr == \$k.n)//' ur_merge
 mut_run hooks/ledger-reads.sh "a draft for another repository joined (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/^    and (\$h == {} or any(\$h | keys\[\]; ascii_downcase == \$k.ref)));/    );/' ur_merge
 mut_run hooks/ledger-reads.sh "a plan-review row ranked by its questions' tags (ui-read-contract/FR-011)" ur_killed ledger-reads.sh 's/^  t=""; \[ "\$k" != human:clarify \] || t=/  t=/' ur_kinds
