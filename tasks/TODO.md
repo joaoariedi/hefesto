@@ -1410,3 +1410,31 @@ approved there: `ledger.sh runs <id> --json` with each run's stored summary, `ru
 - Every requirement of that spec is covered, and each rule has a mutant that is caught.
 - No read writes to the ledger.
 - A lane whose session cannot be read is reported as unknown, never as not running.
+
+## HEF-92 — a relaunch never takes an item's own work from its worktree, nor leaves one it cannot use
+
+Owner decision 2026-12-25 (kind: fix; not placed in the queue yet): HEF-88 merges with these two cases open, both
+reproduced by its third verify, on a board with a `branches` block.
+
+1. **An item's newer plan can vanish from its worktree.** The item was planned on a pushed `worktree-<id>` branch and its
+   folder is gone. The launch refuses to reset that branch only when the integration branch has no copy of the item's
+   spec folder (`wt_spec_only_here`, `hooks/launch-item.sh`). With an older copy there, the branch is reset, and
+   `plan.md` and `tasks.md` are missing from the new worktree. No commit is lost: `origin` holds them. HEF-88 brought this
+   in for app items and `--prepare`; before it, they reused the branch.
+2. **A failed launch leaves a worktree every retry refuses.** The integration branch lacks `<app>/.specify`, so an app
+   item's launch fails after its claim and leaves the new worktree. Once the integration branch is fixed, each launch
+   enters that old worktree and refuses again. This is older than HEF-88.
+
+**Change:**
+- One rule instead of the check on the spec folder: when the entry records this branch and the integration branch lacks
+  any of its commits, the launch refuses before the claim. It names the `git worktree add` that restores the folder, and
+  says that the branch can be deleted instead (a reopened item that was merged by squash meets this rule too).
+- The app folder's `.specify/` is looked for in the fetched integration branch before the claim, so no worktree is made.
+- A leftover branch the entry does not record keeps HEF-87's rule.
+
+**Done when:**
+- Case 1 refuses on a plain launch, an app item and `--prepare`; the branch stays where it was, and the named command
+  restores a worktree that launches.
+- Case 2 refuses with nothing claimed and no worktree, and the same launch works once the integration branch is fixed.
+- Boards with no `branches` block behave as before, and each rule has a mutant that is caught.
+- `docs/hooks.md` names the refusal.
