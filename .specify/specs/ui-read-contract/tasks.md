@@ -92,7 +92,7 @@ Checks run with `bash tests/smoke.sh --changed`. Bash 3.2 and BSD tools must wor
   get, that only `decisions` without `--commands` is filtered, that evidence, titles and summaries are untrusted text;
   the config keys; the CHANGELOG entry under `[Unreleased]`. `docs/hooks.md` owns: docs/hooks.md, docs/install.md,
   CHANGELOG.md
-- [ ] T025 [FR-001] [FR-021] Final run: `bash tests/smoke.sh --changed` green with its output shown, the 500-line limit
+- [x] T025 [FR-001] [FR-021] Final run: `bash tests/smoke.sh --changed` green with its output shown, the 500-line limit
   checked on `session-launch.sh`, `hefesto-setup.sh`, `status-board.sh` and the new parts, one self-review round. Name
   in the summary, for the owner: single-item reads can answer from another item's heading that mentions the id, and
   `next` uses that priority. `tests/smoke.sh`
