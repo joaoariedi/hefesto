@@ -179,6 +179,11 @@ than run unconfined.
 - `.git/config.lock` is masked the same way, so anything that writes `.git/config` fails with
   *could not lock config file*: `git push -u`, `git remote add`, `git branch --set-upstream-to`.
   Commits, `git push` without `-u`, tags, and branch deletes work. Push without `-u`.
+- hefesto relies on that: **the clone's own git configuration (`.git/config`, `.git/hooks`) is yours, and trusted.** The
+  launcher runs git outside the sandbox, where git starts the programs that configuration names (your login helper, a
+  configured hook). A sandboxed command can write neither, so what stands there came from you. `/hefesto:hef.doctor`, run
+  in a sandboxed session, warns when `.git/config` is writable there; then add its absolute path to
+  `sandbox.filesystem.denyWrite`.
 - Only `$TMPDIR` is writable under `/tmp`. The plugin's hooks honour it, so `tests/smoke.sh` runs
   clean from a sandboxed shell; a script of your own that hard-codes `/tmp` will not.
 - Writes outside the working directory are denied (`Read-only file system`), which is the point —
@@ -431,7 +436,11 @@ For the short path — install, one lane or four, a new or a running project —
    absent, never over yours; the orchestrator then never asks your name); `deploy.recipes.<env>` and `deploy.trains.<name>`, the
    deploy and release-train scopes a request is built from (8c); `plan_review_rounds` (default 5, an integer
    from 1 to 20) the plan-review rounds the planner works through on its own before it asks you — a product or
-   design question still stops it on the round it appears; `verify_rounds` (default 3, an integer from 0 to 10)
+   design question still stops it on the round it appears;
+   `build_review_rounds` (default 1, an integer from 0 to 5) the self-review rounds one build run makes before its
+   pull request, a rework and a merge forward included — it fixes what a round reproduced and opens the pull request
+   even with a blocker still open, named in its summary; `0` leaves the code review to the verify stage;
+   `verify_rounds` (default 3, an integer from 0 to 10)
    the rework rounds a verify FAIL gets on its own — the item goes back to the builder with a hashed brief of the
    failed gates' findings (`ledger.sh rework`), and past the cap one `verdict` block whose findings
    `ledger.sh questions <id>` shows, with **Another round** (`--past-cap --by <name>`, a signature) · **Re-verify** ·

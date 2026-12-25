@@ -1,5 +1,6 @@
 #!/bin/bash
-# doctor-tmp.sh — /hefesto:hef.doctor's check of Claude Code's temp directory. Read-only; prints one line and a status.
+# doctor-tmp.sh — /hefesto:hef.doctor's check of Claude Code's temp directory (one line and a status), then of whether this
+# shell can write the project's .git/config (one line, HEF-87). Read-only.
 #
 # Claude Code keeps every session's scratch, background-task output and the sandbox's TMPDIR under one directory:
 # CLAUDE_CODE_TMPDIR, else /tmp/claude-<uid>. On a machine whose /tmp is a RAM-backed tmpfs with a user quota, a day
@@ -7,6 +8,7 @@
 # failing). Pointing CLAUDE_CODE_TMPDIR at a directory on disk is the fix; this check says when it is needed.
 #
 #   doctor-tmp.sh            → "claude-tmp: <dir> on <fs>, <n>% used" then "status: OK | WARN <why>"
+#                              in a git repository, then "git-config: <path> — protected … | WARN …"
 #   HEFESTO_TMP_WARN_PCT     the use above which a tmpfs is a warning (default 80)
 # Exit 0 always (a doctor line, never a gate); 2 on bad usage.
 set -uo pipefail
@@ -35,4 +37,17 @@ elif [ "$fs" = tmpfs ]; then
   echo "status: OK (a tmpfs, ${pct}% used — RAM-backed: if it fills, see docs/install.md on CLAUDE_CODE_TMPDIR)"
 else
   echo "status: OK"
+fi
+
+# HEF-87 (worktree-integration-base/FR-007): the launcher runs git outside the sandbox and trusts the clone's config, which
+# can name programs git starts. That holds only while a sandboxed command cannot write the file. -w asks the kernel (a
+# read-only bind mount answers no) and writes nothing; it speaks for THIS shell only, so the warning says so.
+gitdir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || exit 0
+if [ -w "$gitdir/config" ]; then
+  echo "git-config: $gitdir/config — WARN writable from this shell. In a sandboxed shell this means a sandboxed command could plant a program that hefesto's launcher runs outside the sandbox: add the file to sandbox.filesystem.denyWrite (docs/install.md, Turn on the sandbox). Outside the sandbox this is expected and says nothing: run the check from a sandboxed session"
+elif [ -z "$(find -H "$gitdir/config" -maxdepth 0 -perm -200 2>/dev/null)" ]; then
+  # its own mode says read-only: a command changes the mode or replaces the file, so that protects nothing (verify round 4)
+  echo "git-config: $gitdir/config — WARN read-only only by its file mode, which a command can change or get around by replacing the file. That is not the sandbox's protection (docs/install.md, Turn on the sandbox)"
+else
+  echo "git-config: $gitdir/config — protected (its mode allows writing, and this shell still cannot)"
 fi

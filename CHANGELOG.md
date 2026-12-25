@@ -42,6 +42,51 @@ it is what caught the hand-bumped era:
 - **This repository's suite runs in two tiers (HEF-85; `docs/contributing.md`).** `tests/smoke.sh` alone now runs the
   behaviour checks only; `--mutants` runs the mutation checks, `--all` both (what a release runs), and `--changed` a
   branch's own check. CI runs the tiers as parallel jobs. Nothing changes for an installed plugin.
+- **A launched build run reviews its own work once, not until nothing is found (HEF-89).**
+  `orchestrate.build_review_rounds` (0 to 5, default 1) limits the `/hefesto:hef.review` rounds of one build run, a
+  rework and a merge forward included; any other value refuses the launch. The builder fixes the blockers a round
+  reproduced, checks each fix with its own test, and starts its summary with the rounds run and the blockers still open.
+  `0` leaves the code review to the verify stage, whose own review does not change. `/hefesto:hef.pr` opens the pull
+  request over `REQUEST_CHANGES` for such a run only, and never without a passed `/hefesto:hef.quality`.
+
+### Fixed
+
+- **A new item worktree starts from the integration branch, not the default branch (HEF-87).** On a board with a
+  `branches` block, a headless `plan` or `implement` launch now fetches `origin/<branches.integration>` and points this
+  clone's `origin/HEAD` at it before `claude -w` makes the worktree; it used to start every item from the last release
+  on `main`. With no `branches` block nothing changes, and `--prepare` and app items keep their own path.
+
+  **Behaviour change, on a board with a `branches` block:** a new item cannot start offline (exit 75, nothing claimed),
+  nor when the remote lacks the integration branch, nor over a leftover `worktree-<id>` branch that has work of its own
+  (exit 1). `origin` alone in that clone means `origin/<integration>` afterwards. A remote that needs a
+  `core.sshCommand` must be reached through `~/.ssh/config` or `GIT_SSH_COMMAND`: the launcher never runs that key.
+  A `worktree.baseRef` of `head` in your settings no longer reaches a worker on such a board: the launcher pins `fresh`.
+
+  The clone's own `.git/config` and `.git/hooks` are now stated to be yours and trusted (`docs/install.md`), and
+  `/hefesto:hef.doctor` warns when a sandboxed command could write `.git/config`.
+
+### Fixed
+
+- **An item on a tasks board answers with its own heading (HEF-90; `hooks/status-board.sh`, `hooks/board-mark.sh`,
+  `docs/hooks.md`).** `--item` and the other single-item reads, `--mark` and `--locate` took the first heading that
+  mentioned the id, so AB-1 could get the text, hash, kind and priority of an "AB-2 — follow-up of AB-1" above it. An
+  id now owns the heading in which it is the first id, the rule `--list` already used; an id that is only mentioned is
+  "no such item", and `register` creates no entry for it.
+  - **What may now be refused:** an id that owns two headings, such as one kept in TODO and also recorded in DONE, or
+    a `### AB-1 notes` under `## AB-1`. The message names each `file:line`; reword or remove all but one. An id that
+    `id_pattern` does not match (`AB-1a` under the default) is "no such item", as `--list` never showed it: set
+    `id_pattern` in `.claude/project-status.json` to the ids the board uses.
+  - An entry registered earlier from another item's text is refused at launch and at publish as
+    "item text changed since claim": read the item, then re-hash it with
+    `ledger.sh record <id> --body-file <raw text>`. Its recorded kind may be the other item's too: correct it with
+    `ledger.sh record <id> --item-kind <kind>`.
+  - `--mark` refuses a marker that itself matches `id_pattern`. A heading that already carries one
+    (`## IN-REVIEW AB-1 — …`) is now owned by the marker, so AB-1 is "no such item"; the message names the `file:line`.
+    Delete that marker by hand and set `orchestrate.publish_markers` to one that does not match.
+  - **Upgrading:** a board whose `item_heading` holds a backslash escape (`^##\s`, `^##[ \t]`) may see an item's text end
+    earlier, because `grep -E` now finds the end of an item as well as its start. A claimed item there reports
+    "item text changed since claim" once: re-hash it as above. Write `[[:space:]]` for a blank or a tab. The default
+    pattern has no backslash, so nothing changes under it.
 
 ## [11.1.0] - 2026-12-23
 

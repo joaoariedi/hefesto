@@ -182,6 +182,20 @@ gb_no "--item-repo refuses: a github-project board is in-repo only (FR-002)" "in
 gb_no "--mark refuses on a github-project board" "ledger.sh publish" --mark BC-41 -
 t_fr003() { local c; c="$(gb --item BC-41 2>&1)"; grep -qF 'rm -rf' <<<"$c" && { bad "comment leaked"; x_fail=1; }; }
 mut_run hooks/status-board.sh "--item without the comment strip (NR-002)" gb_mut "--item without the comment strip (NR-002)" 's/printf .%s\\n. "\$(strip_comments)"/cat/' status-board.sh t_fr003
+# item-heading-owner/FR-006: the tasks board's heading lookup never reaches a github board. An issue that mentions BC-41 in
+# its title changes nothing for BC-41, and the readers behind body_of still answer from the issue
+gb_ihown() {
+  local b; b="$(jq -r .data.repository.issue.body "$gb_fx/issue-41.json")"
+  gb_issue 40 "follow-up of BC-41" 'priority: P0' MEMBER alice; gb_issue 41 "Export orders as CSV" "priority: P3"$'\n'"$b" MEMBER alice
+  gb_page items-0.json true C1 "$(gb_node 40 Todo)" "$(gb_node 41 Todo)"
+  gb_ok "--item-raw BC-41 is issue 41 (item-heading-owner/FR-006)" $'## BC-41 — Export orders as CSV\npriority: P3\n'"$(tr -d '\r' <<<"$b")" --item-raw BC-41
+  gb_ok "--item-priority BC-41 is issue 41's (item-heading-owner/FR-006)" 3 --item-priority BC-41
+  gb_ok "--item-rfc BC-41 is issue 41's (item-heading-owner/FR-006)" "$gb_w/docs/rfcs/BC-41.md" --item-rfc BC-41
+  rm -f "$gb_fx/issue-40.json"; gb_issue 41 "Export orders as CSV" "$b" MEMBER alice
+  gb_page items-0.json true C1 "$(gb_node 41 Todo)" "$(gb_node 42 Todo)" "$(gb_node 90 Todo DraftIssue)" "$(gb_node 91 Todo PullRequest)"
+}
+gb_ihown
+mut_run hooks/status-board.sh "body_of always reads the tasks board (item-heading-owner/FR-006)" gb_mut "body_of always reads the tasks board (item-heading-owner/FR-006)" 's/^body_of() { if \[ "\$SOURCE" = github-project \]/body_of() { if false/' status-board.sh gb_ihown
 [ "$x_fail" -eq 0 ] && ok "a github issue reads as '## <id> — <title>' + body: raw for the hash, comment-stripped and nonce-delimited for a model, kind from labels, the RFC by the tasks rules, url, and --item-repo/--mark refused (FR-003, FR-004, FR-005, NR-002)"
 
 # --- FR-007 / NR-003: author trust ----------------------------------------------------------------------------------

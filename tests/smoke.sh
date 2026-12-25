@@ -4065,9 +4065,9 @@ if mut_begin hooks/status-board.sh "VS16 strip removed"; then
   [ "$(IK_SB="$ik_md/sb.sh" ikb --item-kind HEF-28 2>/dev/null)" = incident ] && bad "mutation survived: token VS16 strip removed, 🐞️ still incident"
   mut_end; fi
 ikb --mark HEF-23 📐 --was 🛡️ >/dev/null 2>&1; grep -qF '🛡️' <(grep -F 'HEF-23' "$ik_t/tasks/TODO.md") || { bad "--mark --was 🛡️ must keep HEF-23's kind glyph"; ik_mfail=1; }
-# mark_item lives in board-mark.sh (HEF-16): the copied sb.sh loads the mutated copy beside it, never the repo file
+# publish_marker_set lives in board-mark.sh (HEF-16): the copied sb.sh loads the mutated copy beside it, never the repo file
 if mut_begin hooks/board-mark.sh "--was guard removed"; then
-  cp "$SB" "$ik_md/sb.sh"; cp "$REPO/hooks/board-mark.sh" "$ik_md/board-mark.sh"; sed_i 's/^    jq -e --arg w "\$3"/    false \&\& jq -e --arg w "$3"/' "$ik_md/board-mark.sh"
+  cp "$SB" "$ik_md/sb.sh"; cp "$REPO/hooks/board-mark.sh" "$ik_md/board-mark.sh"; sed_i 's/^    jq -e --arg w "\$1"/    false \&\& jq -e --arg w "$1"/' "$ik_md/board-mark.sh"
   cmp -s "$REPO/hooks/board-mark.sh" "$ik_md/board-mark.sh" && bad "item-kinds mutation (--was guard) did not apply"
   IK_SB="$ik_md/sb.sh" ikb --mark HEF-23 🔨 --was 🛡️ >/dev/null 2>&1; grep -qF '🛡️' <(grep -F 'HEF-23' "$ik_t/tasks/TODO.md") && bad "mutation survived: --was guard removed, the kind glyph still kept"
   mut_end; fi
@@ -7761,6 +7761,7 @@ grep -qF '/sandbox' "$REPO/docs/install.md" || { bad "install.md no longer tells
 . "$REPO/tests/smoke-forward-routing.sh"   # part 17b: the routing mutations, then part 17's fixture removed (HEF-31 merge-forward FR-017)
 . "$REPO/tests/smoke-rework.sh"            # part 18: a verify FAIL goes back to the build stage, up to verify_rounds (HEF-57 verify-fix-loop)
 . "$REPO/tests/smoke-rework-ruling.sh"     # part 18b: a disputed finding, the person's ruling, and the verify it reaches (HEF-57 verify-fix-loop)
+. "$REPO/tests/smoke-build-review.sh"      # part 18c: a build run reviews its own work at most build_review_rounds times (HEF-89 build-review-limit)
 . "$REPO/tests/smoke-code-review.sh"       # part 19: the exhaustive review round's check, route and shape (HEF-58 exhaustive-review)
 . "$REPO/tests/smoke-code-review-security.sh"  # part 19s: review-repro.sh and the lane-guard heredoc exception (HEF-58 exhaustive-review)
 sm_drv_t0=$SECONDS   # SC-018 (amendment A1): the three driver parts are timed and the time is printed
@@ -7784,6 +7785,7 @@ else printf '  \033[33mWARN\033[0m SC-018: the three driver parts took %s s, ove
 . "$REPO/tests/smoke-next-priority-security.sh"  # part 24s: prioritize is the person's, --lane pinning, the pinned repo lists (HEF-40 next-priority)
 . "$REPO/tests/smoke-destructive-security.sh"      # part 25s: the destructive prefix is a person's, the floor is nobody's (HEF-75 destructive-floor)
 . "$REPO/tests/smoke-destructive-security-mut.sh"  # part 25m: the floor's mutants, then part 25s's fixture removed (HEF-75 destructive-floor)
+. "$REPO/tests/smoke-worktree-base.sh"             # part 26: claude -w starts from origin/<integration>, or the launch refuses (HEF-87 worktree-integration-base)
 # suite-tiers (HEF-85) FR-016, FR-017: one command per actor, written where each actor reads it, and the tiers
 # documented where a contributor looks. Each text is asserted by td_lacks; each assertion has a deletion mutant.
 head_ "One test command per actor, and the tiers documented (suite-tiers FR-016 FR-017)"

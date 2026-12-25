@@ -73,5 +73,8 @@ has no fifth section, never that the brief stops.
    ```
    `epics.specs` stays `false` unless the project keeps its feature-directory checkboxes current —
    a shipped feature with open boxes would otherwise read as undelivered.
+   `item_heading` is a `grep -E` pattern, and `grep` finds both where an item starts and where it ends.
+   For a blank or a tab write `[[:space:]]`, never a backslash escape: `[ \t]` there means a blank, a
+   backslash or the letter `t`, and `\s` is not portable.
 
 Cite the live numbers from the helper; keep it tight and factual.
