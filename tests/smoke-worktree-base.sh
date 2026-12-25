@@ -194,7 +194,7 @@ wb_gc() { # worktree-integration-base/FR-001: the fetch starts no gc, which woul
   wb_sl implement HEF-1; wb_from gc dev
   { [ ! -e "$wb_t/GCED" ] && [ -e "$WB_W/.git/objects/${o:0:2}/${o:2}" ]; } || wb_bad "gc: the launch started a gc — hook ran: $(ls "$wb_t/GCED" 2>/dev/null)"
 }
-wb_doctor() { # SC-009 worktree-integration-base/FR-007: doctor's line on a read-only, then on a writable .git/config
+wb_doctor() { # SC-009 worktree-integration-base/FR-007: doctor’s line on a read-only, then on a writable .git/config
   local o; wb_fx ""; chmod a-w "$WB_W/.git/config"
   o="$(cd "$WB_W" && bash "${WB_MD:-$REPO/hooks}/doctor-tmp.sh" 2>&1)"
   grep -qF "git-config: $WB_W/.git/config — WARN read-only only by its file mode" <<<"$o" || wb_bad "SC-009: a mode anyone can change is no protection: $o"
@@ -273,7 +273,7 @@ wb_doc_cut() { # the sentence about the base cut from a copy of the docs: wb_doc
 mut_helper wb_doc_cut
 mut_run docs/hooks.md "FR-006 the base sentence cut" wb_doc_cut
 
-# its own section: a missing sentence in the texts must not keep the launcher's mutants above from running
+# its own section: a missing sentence in the texts must not keep the launcher’s mutants above from running
 head_ "worktree-integration-base: the clone's git configuration is stated as trusted (HEF-87 FR-007)"
 x_fail=0; wb_trust
 [ "$x_fail" -eq 0 ] && ok "llm-security.md and docs/install.md say the clone's git configuration is the person's and trusted, beside the sandbox boundary (worktree-integration-base/FR-007, SC-009)"
@@ -336,7 +336,7 @@ wb2_tag_() { # app-folder-launch-base/FR-002: a local branch named origin/dev is
   wb_new "$WB_DEV"; git -C "$WB_W" branch -q --no-track origin/dev refs/remotes/origin/main; wb_go implement; wb_made "a local origin/dev" "$(wb_tip dev)"
 }
 wb2_gated() { wb_two wb2_gated_; }
-wb2_gated_() { # SC-004 app-folder-launch-base/FR-001 app-folder-launch-base/FR-004: the person's block speaks, offline too, on both boards
+wb2_gated_() { # SC-004 app-folder-launch-base/FR-001 app-folder-launch-base/FR-004: the person’s block speaks, offline too, on both boards
   local b; for b in "$WB_DEV" ""; do
     wb_new "$b"; (cd "$WB_W" && bash "$REPO/hooks/ledger.sh" block HEF-1 --kind human:plan-review) >/dev/null 2>&1; wb_offline; wb_go implement
     { [ "$WB_RC" = 1 ] && wb_said 'blocked on human:plan-review' && ! wb_said 'cannot be fetched'; } || wb_bad "SC-004 $WB_P [$b]: the human gate must refuse, not the remote check — rc $WB_RC: $(wb_short)"
@@ -361,7 +361,7 @@ wb2_memory() { # app-folder-launch-base/FR-004: the memory floor refuses, and le
 wb2_unmade() { # SC-005 app-folder-launch-base/FR-004: .claude/worktrees is a file, so the worktree cannot be made
   wb_app "$WB_DEV"; : > "$WB_W/.claude/worktrees"; wb_sl implement HEF-1; wb_undone SC-005 'cannot create the worktree'
 }
-wb2_noapp() { # app-folder-launch-base/FR-004: the remote's dev has no backend/.specify
+wb2_noapp() { # app-folder-launch-base/FR-004: the remote’s dev has no backend/.specify
   wb_app "$WB_DEV"; wb_push dev hi; wb_sl implement HEF-1; wb_undone "no app folder on dev" 'has no .specify/'
 }
 wb2_vanished() { # app-folder-launch-base/FR-004: git says the worktree was made and there is none: no session in the top instead
@@ -422,7 +422,7 @@ mut_run hooks/launch-item.sh "HEF-88 FR-005 an existing worktree needs the remot
 mut_run hooks/launch-item.sh "HEF-88 FR-006 every board counts as configured in wt_add" wb_killed launch-item.sh 's/^  if \[ -n "\$PR_BASE_RULE" \]; then/  if true; then/' wb2_unconfigured
 mut_run hooks/launch-item.sh "HEF-88 FR-007 a dry run defers the worktree" wb_killed launch-item.sh 's/ && \[ "\$DRY" = 0 \] && \[ ! -e "\$w" \]/ \&\& [ ! -e "$w" ]/' wb2_dry
 mut_run hooks/launch-item.sh "HEF-88 FR-004 a missing worktree deferred twice" wb_killed launch-item.sh 's/^  if \[ -z "\$APP_LATER" \] && /  if /' wb2_vanished
-wb2_doc_cut() { # <variable of the copy> <file> <sentence> — wb2_docs must go red on a copy without the sentence's line
+wb2_doc_cut() { # <variable of the copy> <file> <sentence> — wb2_docs must go red on a copy without the sentence’s line
   local t="$wb_t/cut.md"
   grep -vF -- "$3" "$REPO/$2" > "$t"
   cmp -s "$REPO/$2" "$t" && { mut_not_applied "the sentence is not in $2"; return; }
