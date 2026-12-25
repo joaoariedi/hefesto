@@ -42,6 +42,12 @@ it is what caught the hand-bumped era:
 - **This repository's suite runs in two tiers (HEF-85; `docs/contributing.md`).** `tests/smoke.sh` alone now runs the
   behaviour checks only; `--mutants` runs the mutation checks, `--all` both (what a release runs), and `--changed` a
   branch's own check. CI runs the tiers as parallel jobs. Nothing changes for an installed plugin.
+- **A launched build run reviews its own work once, not until nothing is found (HEF-89).**
+  `orchestrate.build_review_rounds` (0 to 5, default 1) limits the `/hefesto:hef.review` rounds of one build run, a
+  rework and a merge forward included; any other value refuses the launch. The builder fixes the blockers a round
+  reproduced, checks each fix with its own test, and starts its summary with the rounds run and the blockers still open.
+  `0` leaves the code review to the verify stage, whose own review does not change. `/hefesto:hef.pr` opens the pull
+  request over `REQUEST_CHANGES` for such a run only, and never without a passed `/hefesto:hef.quality`.
 
 ## [11.1.0] - 2026-12-23
 
