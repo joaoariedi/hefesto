@@ -8,30 +8,30 @@ in plan.md gives each case its path, board, exit code and mutant. `(R2-n)` marks
 taken up here.
 
 ## Phase 1: Setup
-- [ ] T001 [FR-007] On the unchanged tree, run the mutant at `:462` (the `cd` skipped for any missing worktree) and record which assertion kills it, for T013 `tests/smoke-spec-roots.sh`
-- [ ] T002 [US1] Extend HEF-87's fixture: `backend/.specify/keep` in the template's first commit; `wb_app` (a `wb_fx` with `spec_roots` and `ledger.sh record HEF-1 --spec-root backend`); `wb_two` and `wb_made` (Sketch 5). Every existing case stays green `tests/smoke-worktree-base.sh`
+- [x] T001 [FR-007] On the unchanged tree, run the mutant at `:462` (the `cd` skipped for any missing worktree) and record which assertion kills it, for T013 `tests/smoke-spec-roots.sh`
+- [x] T002 [US1] Extend HEF-87's fixture: `backend/.specify/keep` in the template's first commit; `wb_app` (a `wb_fx` with `spec_roots` and `ledger.sh record HEF-1 --spec-root backend`); `wb_two` and `wb_made` (Sketch 5). Every existing case stays green `tests/smoke-worktree-base.sh`
 
 ## Phase 2: Foundational — tests first, red on today's tree
-- [ ] T003 [US1] [FR-001] [FR-002] Write `wb2_base`, `wb2_leftover` and `wb2_tag`; remove `wb_prepare`, whose requirement this item changes. `wb2_leftover` also proves `git worktree add -B` resets an existing branch (research.md, Not measured) `tests/smoke-worktree-base.sh`
-- [ ] T004 [US2] [FR-001] [FR-003] Write `wb2_missing`, `wb2_unreachable` and `wb2_gated`; on the app path `wb2_gated` also asserts that nothing was created, on both boards (R2-4) `tests/smoke-worktree-base.sh`
-- [ ] T005 [US3] [FR-004] Write `wb2_busy` (boards dev and none), `wb2_unmade`, `wb2_noapp`, and a memory-floor case for an app item (`HEFESTO_PROC_MEMINFO` low → 75, nothing created) (R2-5) `tests/smoke-worktree-base.sh`
-- [ ] T006 [US4] [US5] [FR-005] [FR-006] [FR-007] Write `wb2_existing`, `wb2_unconfigured` and `wb2_dry`; run the part and confirm that the cases of changed behaviour are red `tests/smoke-worktree-base.sh`
+- [x] T003 [US1] [FR-001] [FR-002] Write `wb2_base`, `wb2_leftover` and `wb2_tag`; remove `wb_prepare`, whose requirement this item changes. `wb2_leftover` also proves `git worktree add -B` resets an existing branch (research.md, Not measured) `tests/smoke-worktree-base.sh`
+- [x] T004 [US2] [FR-001] [FR-003] Write `wb2_missing`, `wb2_unreachable` and `wb2_gated`; on the app path `wb2_gated` also asserts that nothing was created, on both boards (R2-4) `tests/smoke-worktree-base.sh`
+- [x] T005 [US3] [FR-004] Write `wb2_busy` (boards dev and none), `wb2_unmade`, `wb2_noapp`, and a memory-floor case for an app item (`HEFESTO_PROC_MEMINFO` low → 75, nothing created) (R2-5) `tests/smoke-worktree-base.sh`
+- [x] T006 [US4] [US5] [FR-005] [FR-006] [FR-007] Write `wb2_existing`, `wb2_unconfigured` and `wb2_dry`; run the part and confirm that the cases of changed behaviour are red `tests/smoke-worktree-base.sh`
 
 ## Phase 3: User Stories (by priority)
 ### P1 — Must Have
-- [ ] T007 [US1] [FR-002] [FR-006] `wt_add`: the configured branch of Sketch 2 (`-B`, `refs/remotes/origin/$INTEG`, no fetch), today's body unchanged for a board with no `branches` block; update the comment at `:251-252` `hooks/launch-item.sh`
-- [ ] T008 [US3] [FR-004] [FR-007] `app_enter` as in Sketch 1, with the fail function on every refusal; defer on the first call only (`[ -z "$APP_LATER" ] &&`), so a second call that still finds no worktree fails and never starts a session in the top (R2-1); add `launch_undo` (Sketch 2); update the comment at `:238-239` `hooks/launch-item.sh`
-- [ ] T009 [US2] [FR-001] [FR-005] `wt_point_base`: drop the `APPDIR` condition (Sketch 4); update the comments at `:263-272`, which speak of `claude -w` alone. The refusal sentences do not change `hooks/launch-item.sh`
-- [ ] T010 [US1] [US2] [US3] [FR-001] [FR-003] [FR-004] The call sites of Sketch 3: `APP_LATER=""` at `:284`; `wt_point_base` after the human gate and before the claim of `--prepare`; the post-claim line after `:728`, before `advance`. At most 500 code lines `hooks/session-launch.sh`
-- [ ] T011 [US1] [US2] [US3] [US4] [US5] Run the part: every case green, HEF-87's included `tests/smoke-worktree-base.sh`
+- [x] T007 [US1] [FR-002] [FR-006] `wt_add`: the configured branch of Sketch 2 (`-B`, `refs/remotes/origin/$INTEG`, no fetch), today's body unchanged for a board with no `branches` block; update the comment at `:251-252` `hooks/launch-item.sh`
+- [x] T008 [US3] [FR-004] [FR-007] `app_enter` as in Sketch 1, with the fail function on every refusal; defer on the first call only (`[ -z "$APP_LATER" ] &&`), so a second call that still finds no worktree fails and never starts a session in the top (R2-1); add `launch_undo` (Sketch 2); update the comment at `:238-239` `hooks/launch-item.sh`
+- [x] T009 [US2] [FR-001] [FR-005] `wt_point_base`: drop the `APPDIR` condition (Sketch 4); update the comments at `:263-272`, which speak of `claude -w` alone. The refusal sentences do not change `hooks/launch-item.sh`
+- [x] T010 [US1] [US2] [US3] [FR-001] [FR-003] [FR-004] The call sites of Sketch 3: `APP_LATER=""` at `:284`; `wt_point_base` after the human gate and before the claim of `--prepare`; the post-claim line after `:728`, before `advance`. At most 500 code lines `hooks/session-launch.sh`
+- [x] T011 [US1] [US2] [US3] [US4] [US5] Run the part: every case green, HEF-87's included `tests/smoke-worktree-base.sh`
 
 ### P2 — Should Have
-- [ ] T012 [US2] [FR-008] Write `wb2_docs` with its cut-sentence mutants, then the three texts: row `:35` of `docs/hooks.md` (the six phrases `wb_docs` greps stay word for word); `commands/hef.orchestrate.md:518-521` (exit 75 from `--prepare`: the remote cannot be reached, nothing claimed, retry later); a HEF-88 entry in `CHANGELOG.md`, which also says that a leftover branch whose work is pushed is now reset on `--prepare` (R2-3), and the HEF-87 entry's "keep their own path" corrected `docs/hooks.md` (also `commands/hef.orchestrate.md`, `CHANGELOG.md`, `tests/smoke-worktree-base.sh`)
+- [x] T012 [US2] [FR-008] Write `wb2_docs` with its cut-sentence mutants, then the three texts: row `:35` of `docs/hooks.md` (the six phrases `wb_docs` greps stay word for word); `commands/hef.orchestrate.md:518-521` (exit 75 from `--prepare`: the remote cannot be reached, nothing claimed, retry later); a HEF-88 entry in `CHANGELOG.md`, which also says that a leftover branch whose work is pushed is now reset on `--prepare` (R2-3), and the HEF-87 entry's "keep their own path" corrected `docs/hooks.md` (also `commands/hef.orchestrate.md`, `CHANGELOG.md`, `tests/smoke-worktree-base.sh`)
 
 ## Phase 4: Polish
-- [ ] T013 [FR-007] [FR-004] Point the sed of mutant `:461` at `|| "$fail"`; keep or replace mutant `:462` by what T001 recorded, with the reason in a comment `tests/smoke-spec-roots.sh`
-- [ ] T014 [FR-001] [FR-002] [FR-003] [FR-004] [FR-005] [FR-006] [FR-007] Register the mutants of plan.md's table (`mut_run` through `wb_killed`), one more for the `APP_LATER` guard of T008 if a case can reach it (else a comment saying why not), and fix the sed of mutant `:250` `tests/smoke-worktree-base.sh`
-- [ ] T015 [FR-004] Say in the comment above the post-claim line that a kill between the claim and the trap leaves the claim to the five-minute grace (R2-2); no code for it `hooks/session-launch.sh`
+- [x] T013 [FR-007] [FR-004] Point the sed of mutant `:461` at `|| "$fail"`; keep or replace mutant `:462` by what T001 recorded, with the reason in a comment `tests/smoke-spec-roots.sh`
+- [x] T014 [FR-001] [FR-002] [FR-003] [FR-004] [FR-005] [FR-006] [FR-007] Register the mutants of plan.md's table (`mut_run` through `wb_killed`), one more for the `APP_LATER` guard of T008 if a case can reach it (else a comment saying why not), and fix the sed of mutant `:250` `tests/smoke-worktree-base.sh`
+- [x] T015 [FR-004] Say in the comment above the post-claim line that a kill between the claim and the trap leaves the claim to the five-minute grace (R2-2); no code for it `hooks/session-launch.sh`
 - [ ] T016 [US1] [US2] [US3] [US4] [US5] Run `bash tests/smoke.sh --changed`: 0 failed, 0 survived, 0 not applied; confirm `tests/fixtures/launch-920.txt` is unchanged; run `graphify update .` `tests/smoke.sh`
 
 ---

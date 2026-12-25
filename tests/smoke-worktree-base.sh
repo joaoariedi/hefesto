@@ -22,7 +22,8 @@ head_ "worktree-integration-base: claude -w starts from origin/<integration> (HE
 wb_t="$(cd "$(mktemp -d)" && pwd -P)"; wb_bin="$wb_t/bin"; wb_cfg="$wb_t/cfg"; mkdir -p "$wb_bin" "$wb_cfg"
 WB_DEV='"branches":{"integration":"dev"},'
 wb_g() { git -C "$1" -c user.email=t@t -c user.name=t "${@:2}"; }
-( git init -q --bare -b main "$wb_t/tpl.git" && git init -q -b main "$wb_t/seed" && wb_g "$wb_t/seed" commit -q --allow-empty -m main \
+( git init -q --bare -b main "$wb_t/tpl.git" && git init -q -b main "$wb_t/seed" && mkdir -p "$wb_t/seed/backend/.specify" \
+  && : > "$wb_t/seed/backend/.specify/keep" && wb_g "$wb_t/seed" add backend && wb_g "$wb_t/seed" commit -q -m main \
   && wb_g "$wb_t/seed" push -q "$wb_t/tpl.git" main && wb_g "$wb_t/seed" checkout -q -b dev \
   && wb_g "$wb_t/seed" commit -q --allow-empty -m dev && wb_g "$wb_t/seed" push -q "$wb_t/tpl.git" dev ) >/dev/null 2>&1 \
   || bad "worktree-base fixture: the bare remote could not be made"
@@ -175,10 +176,6 @@ wb_dry() { # worktree-integration-base/FR-001: a dry run prints the -w line of t
   [ "$(git -C "$WB_W" rev-parse refs/remotes/origin/dev)" = "$h" ] || wb_bad "dry run: it must fetch nothing"
   wb_nothing "dry run"; wb_no_branch "dry run"
 }
-wb_prepare() { # worktree-integration-base/FR-001: --prepare keeps its own path (HEF-88), origin/HEAD unwritten
-  wb_fx "$WB_DEV"; wb_sl implement HEF-1 --prepare --lane b1
-  { [ "$WB_RC" = 0 ] && [ -e "$WB_WT" ] && [ "$(wb_head)" = refs/remotes/origin/main ]; } || wb_bad "--prepare: its own path, origin/HEAD at '$(wb_head)' — rc $WB_RC: $(wb_short)"
-}
 wb_submodule() { # worktree-integration-base/FR-001: a submodule that cannot be reached does not refuse a branch that can
   wb_fx "$WB_DEV"; git clone -q "$WB_W" "$WB_W/../s" 2>/dev/null; git -C "$WB_W" -c protocol.file.allow=always submodule --quiet add "file://$WB_W/../s" sub 2>/dev/null
   git -C "$WB_W" config fetch.recurseSubmodules true; git -C "$WB_W/sub" remote set-url origin "$wb_t/gone.git" || wb_bad "submodule fixture: no submodule"
@@ -223,7 +220,7 @@ wb_docs() { # worktree-integration-base/FR-006, SC-008
 }
 
 x_fail=0
-for wb_c in wb_base wb_clones wb_unconfigured wb_pinned wb_missing wb_unreachable wb_no_origin wb_gated wb_existing wb_planted wb_leftover wb_dry wb_prepare wb_submodule wb_alternate wb_gc wb_doctor wb_docs; do "$wb_c"; done
+for wb_c in wb_base wb_clones wb_unconfigured wb_pinned wb_missing wb_unreachable wb_no_origin wb_gated wb_existing wb_planted wb_leftover wb_dry wb_submodule wb_alternate wb_gc wb_doctor wb_docs; do "$wb_c"; done
 [ "$x_fail" -eq 0 ] && ok "a configured board's claude -w starts from dev as the remote has it; a missing or unreachable dev, or a leftover branch with work, refuses before the claim and changes nothing; existing worktrees, dry runs and boards with no branches block are as before; doctor tells a protected .git/config from a writable one (worktree-integration-base/FR-001..FR-007)"
 
 # --- the mutants (SC-007) --------------------------------------------------------------------------------------------
@@ -247,7 +244,7 @@ mut_run hooks/launch-item.sh "FR-001 submodules fetched with the base" wb_killed
 mut_run hooks/session-launch.sh "FR-001 a dry run points the base" wb_killed session-launch.sh 's/^      \[ "\$DRY" = 1 \] ||/      wt_point_base; &/' wb_dry
 mut_run hooks/session-launch.sh "FR-001 the fetch runs core.alternateRefsCommand" wb_killed session-launch.sh 's/^GIT_FETCH_SAFE=(-c core.alternateRefsCommand=true /GIT_FETCH_SAFE=(/' wb_alternate
 mut_run hooks/session-launch.sh "FR-001 the fetch starts a gc" wb_killed session-launch.sh 's/^\(GIT_FETCH_SAFE=.*\) -c maintenance.auto=false /\1 /' wb_gc
-mut_run hooks/launch-item.sh "FR-002 every board counts as configured" wb_killed launch-item.sh 's/\[ -n "\$PR_BASE_RULE" \] && \[ -z "\$APPDIR" \]/[ -z "$APPDIR" ]/' wb_unconfigured
+mut_run hooks/launch-item.sh "FR-002 every board counts as configured" wb_killed launch-item.sh 's/^  { \[ -n "\$PR_BASE_RULE" \] &&/  { true \&\&/' wb_unconfigured
 mut_run hooks/session-launch.sh "FR-002 the best-effort fetch gone" wb_killed session-launch.sh 's/^\(      \[ "\$DRY" = 1 \] ||\) \[ -n "\$PR_BASE_RULE" \] ||/\1 true ||/' wb_unconfigured
 mut_run hooks/launch-item.sh "FR-002 origin/HEAD written with no branches block" wb_killed launch-item.sh 's/^  # PR_BASE_RULE is set only when .*/  [ -n "$PR_BASE_RULE" ] || git -C "$TOP" symbolic-ref refs\/remotes\/origin\/HEAD refs\/remotes\/origin\/main/' wb_unconfigured
 mut_run hooks/session-launch.sh "FR-001 worktree.baseRef not pinned" wb_killed session-launch.sh '/^SETTINGS=/s/PR_BASE_RULE:+fresh/PR_BASE_RULE:+/' wb_pinned
@@ -280,4 +277,154 @@ mut_run docs/hooks.md "FR-006 the base sentence cut" wb_doc_cut
 head_ "worktree-integration-base: the clone's git configuration is stated as trusted (HEF-87 FR-007)"
 x_fail=0; wb_trust
 [ "$x_fail" -eq 0 ] && ok "llm-security.md and docs/install.md say the clone's git configuration is the person's and trusted, beside the sandbox boundary (worktree-integration-base/FR-007, SC-009)"
+
+# --- app-folder-launch-base (HEF-88): the two paths where the launcher makes the worktree itself ----------------------
+head_ "app-folder-launch-base: an app item and --prepare start from origin/<integration> too (HEF-88 FR-001..FR-008)"
+WB_ROOTS='"spec_roots":{"backend":"backend"},'
+wb_app() { # wb_fx, for an item owned by the app in backend/
+  local br="$1"; shift; wb_fx "$br$WB_ROOTS" "$@"
+  (cd "$WB_W" && bash "$REPO/hooks/ledger.sh" record HEF-1 --spec-root backend) >/dev/null 2>&1 || wb_bad "fixture: HEF-1 could not be recorded as backend's"
+}
+wb_two() { # <case body> → run once per path: WB_P=app (an app item, launched headless), WB_P=prepare (--prepare --lane b1)
+  local WB_P; for WB_P in app prepare; do "$1"; done
+}
+wb_new() { if [ "$WB_P" = app ]; then wb_app "$@"; else wb_fx "$@"; fi; }
+wb_go() { if [ "$WB_P" = app ]; then wb_sl "$1" HEF-1; else wb_sl "$1" HEF-1 --prepare --lane b1; fi; }
+wb_started() { # <label> → exit 0; app: claude in <worktree>/backend with no -w; prepare: no session
+  local want=""; [ "$WB_P" = prepare ] || want="$WB_WT/backend"
+  { [ "$WB_RC" = 0 ] && [ "$(wb_rec pwd)" = "$want" ] && [ ! -e "$wb_bin/w" ]; } || wb_bad "$1 $WB_P: expected exit 0, claude's cwd '$want' and no -w — rc $WB_RC, cwd '$(wb_rec pwd)', -w '$(wb_rec w)': $(wb_short)"
+}
+wb_made() { # <label> <sha> → started, in a worktree on worktree-HEF-1 at <sha>
+  wb_started "$1"
+  [ "$(git -C "$WB_WT" rev-parse HEAD 2>/dev/null)" = "$2" ] || wb_bad "$1 $WB_P: the worktree must be at $2 — got '$(git -C "$WB_WT" rev-parse HEAD 2>&1)'"
+  [ "$(git -C "$WB_WT" branch --show-current 2>/dev/null)" = worktree-HEF-1 ] || wb_bad "$1 $WB_P: the worktree must be on worktree-HEF-1"
+}
+wb_undone() { # <label> <sentence> → failed after the claim: exit 1 with it, no session, no owner, one failed run
+  { [ "$WB_RC" = 1 ] && wb_said "$2" && [ ! -e "$wb_bin/pwd" ]; } || wb_bad "$1: exit 1 saying '$2', no session — rc $WB_RC: $(wb_short)"
+  jq -e '.owner == null and (.runs | length) == 1 and .runs[0].exit != 0' "$WB_E" >/dev/null 2>&1 || wb_bad "$1: the claim released and one failed run recorded — got $(jq -c '{owner, runs}' "$WB_E")"
+}
+
+wb2_base() { wb_two wb2_base_; }
+wb2_base_() { # SC-001 app-folder-launch-base/FR-001 app-folder-launch-base/FR-002: dev moved on the remote after the last fetch
+  local r; for r in implement plan; do
+    wb_new "$WB_DEV"; wb_push dev; wb_go "$r"; wb_made "SC-001 $r" "$(wb_tip dev)"
+    [ "$(wb_head)" = refs/remotes/origin/dev ] || wb_bad "SC-001 $r $WB_P: origin/HEAD must name dev, as on a plain launch — got '$(wb_head)'"
+  done
+  wb_new "$WB_DEV" --single-branch --branch main; wb_go implement; wb_made "SC-001 single-branch" "$(wb_tip dev)"
+}
+wb2_missing() { wb_two wb2_missing_; }
+wb2_missing_() { # SC-002 app-folder-launch-base/FR-001 app-folder-launch-base/FR-003: dev deleted on the remote, a stale origin/dev here
+  wb_new "$WB_DEV"; wb_drop_dev; wb_go implement
+  { [ "$WB_RC" = 1 ] && wb_said 'origin/dev does not exist' && wb_said 'start from origin/main'; } || wb_bad "SC-002 $WB_P: a missing dev exits 1 with HEF-87's sentence — rc $WB_RC: $(wb_short)"
+  wb_nothing "SC-002 missing $WB_P"; wb_no_branch "SC-002 missing $WB_P"
+}
+wb2_unreachable() { wb_two wb2_unreachable_; }
+wb2_unreachable_() { # SC-002 app-folder-launch-base/FR-001 app-folder-launch-base/FR-003
+  wb_new "$WB_DEV"; wb_offline; wb_go implement
+  { [ "$WB_RC" = 75 ] && wb_said 'origin/dev cannot be fetched'; } || wb_bad "SC-002 $WB_P: an unreachable remote exits 75 with HEF-87's sentence — rc $WB_RC: $(wb_short)"
+  wb_nothing "SC-002 unreachable $WB_P"; wb_no_branch "SC-002 unreachable $WB_P"
+}
+wb2_leftover() { wb_two wb2_leftover_; }
+wb2_leftover_() { # SC-003 app-folder-launch-base/FR-001 app-folder-launch-base/FR-002: a worktree-<id> branch with no folder
+  local h; wb_new "$WB_DEV"; git -C "$WB_W" branch -q --no-track worktree-HEF-1 origin/main; wb_go implement; wb_made "SC-003 nothing of its own" "$(wb_tip dev)"
+  wb_new "$WB_DEV"; h="$(wb_g "$WB_W" commit-tree -p origin/dev -m work 'origin/dev^{tree}')"; git -C "$WB_W" branch -q --no-track worktree-HEF-1 "$h"; wb_go implement
+  { [ "$WB_RC" = 1 ] && wb_said 'the branch worktree-HEF-1 has commits'; } || wb_bad "SC-003 $WB_P: a leftover branch with its own commit refuses — rc $WB_RC: $(wb_short)"
+  wb_nothing "SC-003 $WB_P"; [ "$(git -C "$WB_W" rev-parse refs/heads/worktree-HEF-1)" = "$h" ] || wb_bad "SC-003 $WB_P: the leftover branch must stay at $h"
+}
+wb2_tag() { wb_two wb2_tag_; }
+wb2_tag_() { # app-folder-launch-base/FR-002: a local branch named origin/dev is not the base
+  wb_new "$WB_DEV"; git -C "$WB_W" branch -q --no-track origin/dev refs/remotes/origin/main; wb_go implement; wb_made "a local origin/dev" "$(wb_tip dev)"
+}
+wb2_gated() { wb_two wb2_gated_; }
+wb2_gated_() { # SC-004 app-folder-launch-base/FR-001 app-folder-launch-base/FR-004: the person's block speaks, offline too, on both boards
+  local b; for b in "$WB_DEV" ""; do
+    wb_new "$b"; (cd "$WB_W" && bash "$REPO/hooks/ledger.sh" block HEF-1 --kind human:plan-review) >/dev/null 2>&1; wb_offline; wb_go implement
+    { [ "$WB_RC" = 1 ] && wb_said 'blocked on human:plan-review' && ! wb_said 'cannot be fetched'; } || wb_bad "SC-004 $WB_P [$b]: the human gate must refuse, not the remote check — rc $WB_RC: $(wb_short)"
+    wb_nothing "SC-004 gated $WB_P [$b]"; wb_no_branch "SC-004 gated $WB_P [$b]"
+  done
+}
+wb2_busy() { # SC-004 app-folder-launch-base/FR-004: HEF-2 holds the only builder slot; both boards
+  local b h; for b in "$WB_DEV" ""; do
+    wb_app "$b"
+    (cd "$WB_W" && bash "$REPO/hooks/ledger.sh" init HEF-2 --kind tasks-repo --ref t && launcher bash "$REPO/hooks/ledger.sh" claim HEF-2 --session s --role implement --pid "$$") >/dev/null 2>&1 || wb_bad "SC-004 fixture: HEF-2 could not be claimed"
+    wb_sl implement HEF-1
+    { [ "$WB_RC" = 75 ] && wb_said 'the repository is busy with'; } || wb_bad "SC-004 busy [$b]: exit 75 — rc $WB_RC: $(wb_short)"
+    h=main; [ -z "$b" ] || h=dev   # the check came before the claim and had pointed origin/HEAD at dev
+    wb_nothing "SC-004 busy [$b]" "refs/remotes/origin/$h"; wb_no_branch "SC-004 busy [$b]"
+  done
+}
+wb2_memory() { # app-folder-launch-base/FR-004: the memory floor refuses, and leaves no worktree either
+  wb_app "$WB_DEV"; printf 'MemTotal: 8388608 kB\nMemAvailable: 1024 kB\n' > "$WB_W/../mem"; HEFESTO_PROC_MEMINFO="$WB_W/../mem" wb_sl implement HEF-1
+  [ "$WB_RC" = 75 ] || wb_bad "low memory: exit 75 — rc $WB_RC: $(wb_short)"
+  wb_nothing "low memory"; wb_no_branch "low memory"
+}
+wb2_unmade() { # SC-005 app-folder-launch-base/FR-004: .claude/worktrees is a file, so the worktree cannot be made
+  wb_app "$WB_DEV"; : > "$WB_W/.claude/worktrees"; wb_sl implement HEF-1; wb_undone SC-005 'cannot create the worktree'
+}
+wb2_noapp() { # app-folder-launch-base/FR-004: the remote's dev has no backend/.specify
+  wb_app "$WB_DEV"; wb_push dev hi; wb_sl implement HEF-1; wb_undone "no app folder on dev" 'has no .specify/'
+}
+wb2_existing() { wb_two wb2_existing_; }
+wb2_existing_() { # SC-006 app-folder-launch-base/FR-005: used as it is, offline, origin/HEAD unwritten
+  local h; wb_new "$WB_DEV"; git -C "$WB_W" worktree add -q --no-track -b worktree-HEF-1 "$WB_WT" origin/main 2>/dev/null; h="$(git -C "$WB_WT" rev-parse HEAD)"
+  wb_offline; wb_go implement; wb_made SC-006 "$h"
+  [ "$(wb_head)" = refs/remotes/origin/main ] || wb_bad "SC-006 $WB_P: origin/HEAD is not written for an existing worktree — got '$(wb_head)'"
+}
+wb2_unconfigured() { wb_two wb2_unconfigured_; }
+wb2_unconfigured_() { # SC-007 app-folder-launch-base/FR-006: no branches block → the base, the fall back and the reuse of before
+  local h; wb_new ""; wb_push main; wb_go implement; wb_made "SC-007 origin/main, fetched" "$(wb_tip main)"
+  wb_new ""; h="$(wb_g "$WB_W" commit-tree -p origin/dev -m work 'origin/dev^{tree}')"; git -C "$WB_W" branch -q --no-track worktree-HEF-1 "$h"
+  wb_offline; wb_go implement; wb_made "SC-007 a leftover branch reused" "$h"
+  wb_new ""; wb_g "$WB_W" commit -q --allow-empty -m local; git -C "$WB_W" remote set-head origin -d; git -C "$WB_W" update-ref -d refs/remotes/origin/main
+  wb_offline; wb_go implement; wb_made "SC-007 no origin/main: HEAD" "$(git -C "$WB_W" rev-parse HEAD)"
+}
+wb2_dry() { # app-folder-launch-base/FR-007: the line of today, nothing fetched, nothing made
+  local h; wb_app "$WB_DEV"; h="$(git -C "$WB_W" rev-parse refs/remotes/origin/dev)"; wb_push dev; wb_sl implement HEF-1 --dry-run
+  { [ "$WB_RC" = 0 ] && [ "$(head -1 <<<"$WB_O")" = "# cwd: $WB_WT/backend" ]; } || wb_bad "FR-007: the dry run names the app folder first — rc $WB_RC: $(wb_short)"
+  [ "$(git -C "$WB_W" rev-parse refs/remotes/origin/dev)" = "$h" ] || wb_bad "FR-007: the dry run must fetch nothing"
+  wb_nothing FR-007; wb_no_branch FR-007
+}
+WB2_HOOKS='An item with an app folder, whose worktree the launcher makes after the claim, and `--prepare` follow the same rule and refuse with the same codes (HEF-88)'
+WB2_LANE='Exit 75 from `--prepare` means the remote of the integration branch cannot be reached and nothing was claimed'
+WB2_LOG='neither path starts a new item offline any more (exit 75, nothing claimed)'
+wb2_docs() { # app-folder-launch-base/FR-008
+  grep -qF -- "$WB2_HOOKS" "${WB_D1:-$REPO/docs/hooks.md}" || wb_bad "FR-008: docs/hooks.md must say: $WB2_HOOKS"
+  grep -qF -- "$WB2_LANE" "${WB_D2:-$REPO/commands/hef.orchestrate.md}" || wb_bad "FR-008: commands/hef.orchestrate.md must say: $WB2_LANE"
+  grep -qF -- "$WB2_LOG" "${WB_D3:-$REPO/CHANGELOG.md}" || wb_bad "FR-008: CHANGELOG.md must say: $WB2_LOG"
+}
+
+x_fail=0
+for wb_c in wb2_base wb2_missing wb2_unreachable wb2_leftover wb2_tag wb2_gated wb2_busy wb2_memory wb2_unmade wb2_noapp wb2_existing wb2_unconfigured wb2_dry wb2_docs; do "$wb_c"; done
+[ "$x_fail" -eq 0 ] && ok "an app item's launch and --prepare start from the integration branch as the remote has it, or refuse before the claim; an app item's worktree is made only after its claim, which a failure releases; existing worktrees, dry runs and boards with no branches block are as before (app-folder-launch-base/FR-001..FR-008)"
+
+mut_run hooks/session-launch.sh "HEF-88 FR-001 --prepare never checks the base" wb_killed session-launch.sh '/^  wt_point_base /d' wb2_base
+mut_run hooks/launch-item.sh "HEF-88 FR-001 app items skip the check" wb_killed launch-item.sh 's/^  { \[ -n "\$PR_BASE_RULE" \] &&/& [ -z "$APPDIR" ] \&\&/' wb2_base
+mut_run hooks/session-launch.sh "HEF-88 FR-004 the worktree never made after the claim" wb_killed session-launch.sh '/^\[ -z "\$APP_LATER" \] ||/d' wb2_base
+mut_run hooks/session-launch.sh "HEF-88 FR-003 --prepare checks after its claim" wb_killed session-launch.sh '/^  wt_point_base /d; s/^  # the RFC pin, recorded after the claim here too.*/  wt_point_base/' wb2_missing
+mut_run hooks/session-launch.sh "HEF-88 FR-003 an app launch checks after the worktree is made" wb_killed session-launch.sh '/^wt_point_base /d; s/^mkdir -p "\$RUNDIR" .*/wt_point_base; &/' wb2_missing
+mut_run hooks/launch-item.sh "HEF-88 FR-003 a failed fetch ignored" wb_killed launch-item.sh 's/^    wt_base_refuse 75 /    : /' wb2_unreachable
+mut_run hooks/launch-item.sh "HEF-88 FR-002 a leftover branch reused, not reset" wb_killed launch-item.sh 's/ worktree add -q -B "worktree-\$ID" "\$WT" "refs\/remotes\/\$BASE"/ worktree add -q "$WT" "worktree-$ID"/' wb2_leftover
+mut_run hooks/launch-item.sh "HEF-88 FR-001 a leftover branch with work reset" wb_killed launch-item.sh 's/^  if git -C "\$TOP" rev-parse -q --verify "refs\/heads\/worktree-\$ID" .*rev-list.*/  if false; then/' wb2_leftover
+mut_run hooks/launch-item.sh "HEF-88 FR-002 a local origin/dev taken as the base" wb_killed launch-item.sh 's/"refs\/remotes\/\$BASE"/"$BASE"/' wb2_tag
+mut_run hooks/session-launch.sh "HEF-88 FR-001 --prepare checks before its human gate" wb_killed session-launch.sh '/^  wt_point_base /d; s/^  EBK="\$(jq -r/  wt_point_base; &/' wb2_gated
+mut_run hooks/launch-item.sh "HEF-88 FR-004 the worktree made before the claim" wb_killed launch-item.sh 's/^    APP_LATER=1; .*/    wt_add die/' wb2_busy
+mut_run hooks/launch-item.sh "HEF-88 FR-004 the worktree made before the claim on an unconfigured board" wb_killed launch-item.sh 's/^  if \[ -z "\$APP_LATER" \]/  [ -n "$PR_BASE_RULE" ] || [ "$DRY" = 1 ] || [ -e "$w" ] || wt_add die; &/' wb2_busy
+mut_run hooks/launch-item.sh "HEF-88 FR-004 the worktree made before the memory floor" wb_killed launch-item.sh 's/^    APP_LATER=1; .*/    wt_add die/' wb2_memory
+mut_run hooks/launch-item.sh "HEF-88 FR-004 the failed run not recorded" wb_killed launch-item.sh 's/HEFESTO_LAUNCHER=1 "\$LEDGER" run "\$ID"/true run "$ID"/' wb2_unmade
+mut_run hooks/session-launch.sh "HEF-88 FR-004 a missing app folder keeps the claim" wb_killed session-launch.sh 's/app_enter "\$WT" launch_undo/app_enter "$WT"/' wb2_noapp
+mut_run hooks/launch-item.sh "HEF-88 FR-005 an existing worktree needs the remote" wb_killed launch-item.sh 's/ && \[ ! -e "\$WT" \] && \[ ! -L "\$WT" \]; }/; }/' wb2_existing
+mut_run hooks/launch-item.sh "HEF-88 FR-006 every board counts as configured in wt_add" wb_killed launch-item.sh 's/^  if \[ -n "\$PR_BASE_RULE" \]; then/  if true; then/' wb2_unconfigured
+mut_run hooks/launch-item.sh "HEF-88 FR-007 a dry run defers the worktree" wb_killed launch-item.sh 's/ && \[ "\$DRY" = 0 \] && \[ ! -e "\$w" \]/ \&\& [ ! -e "$w" ]/' wb2_dry
+# The [ -z "$APP_LATER" ] guard of app_enter has no mutant: only a `git worktree add` that exits 0 and makes no folder
+# reaches the second call with the worktree still missing.
+wb2_doc_cut() { # <variable of the copy> <file> <sentence> — wb2_docs must go red on a copy without the sentence's line
+  local t="$wb_t/cut.md"
+  grep -vF -- "$3" "$REPO/$2" > "$t"
+  cmp -s "$REPO/$2" "$t" && { mut_not_applied "the sentence is not in $2"; return; }
+  [ "$(export "$1=$t"; wb_red wb2_docs)" = 1 ] || bad "wb2_docs stayed green with the sentence cut from $2 (app-folder-launch-base/FR-008)"
+}
+mut_helper wb2_doc_cut
+mut_run docs/hooks.md "HEF-88 FR-008 the rule for app items and --prepare cut" wb2_doc_cut WB_D1 docs/hooks.md "$WB2_HOOKS"
+mut_run commands/hef.orchestrate.md "HEF-88 FR-008 the lane's exit 75 cut" wb2_doc_cut WB_D2 commands/hef.orchestrate.md "$WB2_LANE"
+mut_run CHANGELOG.md "HEF-88 FR-008 the behaviour change cut" wb2_doc_cut WB_D3 CHANGELOG.md "$WB2_LOG"
 rm -rf -- "${wb_t:?}"

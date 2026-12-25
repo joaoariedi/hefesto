@@ -235,22 +235,42 @@ app_check() {
   case "$(cd "$base/$APPDIR/.specify" && pwd -P)/" in "$(cd "$base" && pwd -P)"/?*) ;; *) "$fail" "session-launch $ROLE $ID: $APPDIR/.specify resolves outside $base (a link) — the planner's edit rule would write through it" ;; esac
 }
 
-# app_enter <worktree> → cd into its app folder (APP_CWD); the worktree is made here, never by `claude -w` (whose
-# session would start at the worktree root), with the checks the -w path makes on an existing one
+# app_enter <worktree> [fail-fn] → cd into its app folder (APP_CWD); the worktree is made by the launcher, never by
+# `claude -w` (whose session would start at the worktree root), with the checks the -w path makes on an existing one.
+# Called before the claim, a missing worktree is only marked (APP_LATER): the launcher makes it after the claim and calls
+# again, so a refused launch leaves none to grow old (HEF-88). Marked once: a second call that still finds none fails.
 app_enter() {
-  local w="$1"
+  local w="$1" fail="${2:-die}"
+  if [ -z "$APP_LATER" ] && [ "$DRY" = 0 ] && [ ! -e "$w" ] && [ ! -L "$w" ]; then
+    APP_LATER=1; cd "$TOP" || die "session-launch: cannot enter $TOP"; return 0
+  fi
   if [ -e "$w" ] || [ -L "$w" ]; then
-    [ "$LANE_MODE" = 0 ] || { [ ! -L "$w" ] && wt_branch "$w" >/dev/null; } || die "session-launch $ROLE $ID: $w is not a worktree of this repository (a symlink, or its git pointer was changed) — remove it and re-run"
-  elif [ "$DRY" = 0 ]; then wt_add die; fi
-  app_check "$w"
+    [ "$LANE_MODE" = 0 ] || { [ ! -L "$w" ] && wt_branch "$w" >/dev/null; } || "$fail" "session-launch $ROLE $ID: $w is not a worktree of this repository (a symlink, or its git pointer was changed) — remove it and re-run"
+  fi
+  app_check "$w" "$fail"
   APP_CWD="$w/$APPDIR"
   [ "$DRY" = 1 ] && [ ! -e "$w" ] && return 0
-  cd "$APP_CWD" || die "session-launch $ROLE $ID: cannot enter $APP_CWD (a missing worktree or a dangling link) — remove it and re-run"
+  cd "$APP_CWD" || "$fail" "session-launch $ROLE $ID: cannot enter $APP_CWD (a missing worktree or a dangling link) — remove it and re-run"
 }
 
-# wt_add <fail-fn> → the item's worktree on worktree-$ID, from the integration branch as this checkout last saw it
-# (moved from --prepare, which has made interactive lanes' worktrees this way since 9.0)
+# launch_undo <why> → a headless launch that failed after its claim, before its session: a failed run, which releases the
+# claim (--pid: it is this launcher's) and counts as an attempt, then die
+launch_undo() {
+  HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 1 --usd 0 --pid "$$" --note "launch failed" >/dev/null 2>&1 \
+    || die "$1 (and the failed run could not be recorded: the claim is still held)"
+  die "$1"
+}
+
+# wt_add <fail-fn> → the item's worktree on worktree-$ID, for an app item and for --prepare. On a board with a `branches`
+# block it starts from origin/$INTEG only: wt_point_base has just fetched it, and has refused a leftover worktree-$ID
+# branch with work of its own, so -B loses nothing (HEF-88). The ref in full: a local branch may be named origin/<x>.
+# With no block: the integration branch as this checkout last saw it, or HEAD, as interactive lanes have had since 9.0.
 wt_add() {
+  if [ -n "$PR_BASE_RULE" ]; then
+    BASE="origin/$INTEG"
+    git -C "$TOP" worktree add -q -B "worktree-$ID" "$WT" "refs/remotes/$BASE" >/dev/null 2>&1 || "$1" "session-launch $ROLE $ID: cannot create the worktree $WT from $BASE"
+    return 0
+  fi
   git -C "$TOP" "${GIT_FETCH_SAFE[@]}" -q origin 2>/dev/null || true
   BASE="origin/$INTEG"; git -C "$TOP" rev-parse -q --verify "$BASE^{commit}" >/dev/null 2>&1 || BASE=HEAD
   if git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" >/dev/null 2>&1; then
@@ -264,16 +284,17 @@ wt_add() {
 # the worktree from the commit refs/remotes/origin/HEAD names here, and resets a leftover worktree-<id> branch to it. So
 # on a board with a `branches` block the launcher fetches the integration branch and points origin/HEAD at it, and the
 # checkout stays Claude Code's: one of our own would run the clone's filters and hooks outside the sandbox.
+# HEF-88: the same check stands before the two launches whose worktree wt_add makes (an app item, --prepare).
 wt_base_refuse() { # <exit code> <why> <what `claude -w` would start from> — called before the claim: nothing to undo but the RFC pin
   rm -f "${RFC_PIN:-}"
   echo "session-launch $ROLE $ID: branches.integration is $INTEG, but $2 — nothing was launched: a new worktree would start from $3 instead" >&2
   exit "$1"
 }
-wt_point_base() { # origin/HEAD → origin/$INTEG, just fetched; nothing on an unconfigured board or when no `-w` worktree is made
+wt_point_base() { # origin/HEAD → origin/$INTEG, just fetched; nothing on an unconfigured board or when no worktree is made
   local ref="refs/remotes/origin/$INTEG" was from err
   case "$ROLE" in implement|plan) ;; *) return 0 ;; esac
   # PR_BASE_RULE is set only when a branches block is declared
-  { [ -n "$PR_BASE_RULE" ] && [ -z "$APPDIR" ] && [ ! -e "$WT" ] && [ ! -L "$WT" ]; } || return 0
+  { [ -n "$PR_BASE_RULE" ] && [ ! -e "$WT" ] && [ ! -L "$WT" ]; } || return 0
   was="$(git -C "$TOP" symbolic-ref -q refs/remotes/origin/HEAD)"
   case "$was" in "") from="the default branch" ;; "$ref") from="origin/$INTEG as last fetched here" ;; *) from="${was#refs/remotes/}" ;; esac
   # a sandboxed worker can write origin/HEAD, and this name is printed: only a plain branch name is repeated (verify round 4)

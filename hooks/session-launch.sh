@@ -281,7 +281,7 @@ fi
 WT="$TOP/.claude/worktrees/$ID"
 # monorepo-spec-roots (#172): an app's item works in its app folder. No spec_roots: APPDIR is empty, and every line
 # below is as in 9.2.0 (tests/fixtures/launch-920.txt).
-APPDIR=""; APP_CWD=""; APP_NEW=""; case "$ROLE" in plan|implement|verify) app_dir ;; esac
+APPDIR=""; APP_CWD=""; APP_NEW=""; APP_LATER=""; case "$ROLE" in plan|implement|verify) app_dir ;; esac
 WHERE_RULE="run every command from this worktree's root — never cd into a subfolder"; APP_RULE=""
 if [ -n "$APPDIR" ]; then
   WHERE_RULE="run every command from the app folder $APPDIR/ of this worktree (its own .specify/) — never cd out of it"
@@ -621,6 +621,7 @@ if [ "$MODE" = prepare ]; then
   if [[ "$EBK" == human:* ]] && ! { [ "$ROLE" = deploy ] && [ "$EBK" = human:merge ]; }; then
     die "session-launch $ROLE $ID --prepare: blocked on $EBK — the person clears it first, in the orchestrator"
   fi
+  wt_point_base   # HEF-88: after the human gate and before the claim, as a headless launch does (a refusal leaves none)
   # HEF-27 FR-010: the launcher marker per call, never exported (the claude worker would inherit it)
   HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$LANE" --role "$ROLE" --mode interactive >/dev/null || { rm -f "${RFC_PIN:-}"; exit 1; }
   # the RFC pin, recorded after the claim here too (HEF-25 verify: the prepare path had lost it)
@@ -675,7 +676,7 @@ CMD+=(--output-format stream-json --verbose --json-schema "$SCHEMA" --allowedToo
 case "$ROLE" in
   implement|plan)
     # a retry reuses the worktree; a new one is made by `claude -w` in its cwd — so the entry's repo, explicitly
-    if [ -n "$APPDIR" ]; then app_enter "$WT"   # #172: the launcher makes the worktree; claude starts in the app folder
+    if [ -n "$APPDIR" ]; then app_enter "$WT"   # #172: the launcher makes the worktree (after the claim, HEF-88); claude starts in the app folder
     elif [ -e "$WT" ] || [ -L "$WT" ]; then [ "$LANE_MODE" = 0 ] || { [ ! -L "$WT" ] && wt_branch "$WT" >/dev/null; } || die "session-launch $ROLE $ID: $WT is not a worktree of this repository (a symlink, or its git pointer was changed) — remove it and re-run"
       cd "$WT" || die "session-launch: cannot enter existing worktree $WT"; else cd "$TOP" || die "session-launch: cannot enter $TOP"; CMD+=(-w "$ID")
       # a new worktree starts from the remote's branch as this checkout last saw it: fetch first, or an item
@@ -726,6 +727,9 @@ wt_point_base   # HEF-87: after the human gate and in the copy that claims (one 
 # is the per-repository stage limit (max_builders, one planner): both are "try again later" (single-lane-driver US3, FR-006).
 CLERR="$(HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$NAME" --role "$ROLE" --pid "$$" 2>&1 >/dev/null)" && { [ -z "$CLERR" ] || echo "$CLERR" >&2; rfc_pin_record; } || { rm -f "${RFC_PIN:-}"; echo "$CLERR" >&2; case "$CLERR" in *": busy: "*|*": the repository is busy with "*) exit 75 ;; esac; exit 1; }
 [ -z "$APP_NEW" ] || "$LEDGER" record "$ID" --spec-root "$APP_NEW" >/dev/null || exit 1   # #172: after the gate and the claim
+# HEF-88: an app item's new worktree, made only once the claim is held, and before the phase moves. A kill between the claim
+# and the trap below leaves the claim to the ledger's five-minute grace, as it did before this line.
+[ -z "$APP_LATER" ] || { wt_add launch_undo; app_enter "$WT" launch_undo; }
 case "$ROLE:$PHASE" in
   implement:queued|implement:tasks) "$LEDGER" advance "$ID" implement >/dev/null || exit 1 ;;
   plan:queued)                      "$LEDGER" advance "$ID" intake >/dev/null || exit 1 ;;
