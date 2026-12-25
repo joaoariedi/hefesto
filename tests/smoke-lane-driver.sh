@@ -48,7 +48,7 @@ dr_vso() { jq -nc --arg v "$1" '{summary: "VERIFIER", verdicts: [{gate: "verify"
 jq -nc --arg u "$dr_url" '{summary: "built", route: "fix", outcome: "pr", pr_url: $u, blocked_on: null, spec_dir: null}' > "$dr_t/def.impl"
 dr_vso PASS > "$dr_t/def.verify"
 jq -nc '{summary: "PLAN-QUESTION", outcome: "blocked", blocked_on: "human:clarify", spec_dir: null}' > "$dr_t/def.plan"
-dr_cfg() { printf '{"name":"app","source":"tasks-repo","root":"tasks","orchestrate":%s}\n' "$1" > "$dr_w/.claude/project-status.json"; }   # dr_cfg <orchestrate JSON>
+dr_cfg() { printf '{"name":"app","source":"tasks-repo","root":"tasks","id_pattern":"DR-[A-Za-z0-9]+","orchestrate":%s}\n' "$1" > "$dr_w/.claude/project-status.json"; }   # dr_cfg <orchestrate JSON>
 mkdir -p "$dr_w/tasks"; for dr_f in TODO DOING DONE BACKLOG; do printf '# %s\n' "$dr_f" > "$dr_w/tasks/$dr_f.md"; done
 dr_entry() { # dr_entry <id> <phase> [jq filter] → an unowned, unblocked entry (and its item on the board)
   grep -qF "## $1 —" "$dr_w/tasks/TODO.md" || printf '\n## %s — item %s\nbody\n' "$1" "$1" >> "$dr_w/tasks/TODO.md"

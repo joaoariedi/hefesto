@@ -173,21 +173,63 @@ tasks_preflight() {
   done
 }
 
-# Items: headings matching ITEM_HEADING whose text contains an id (FR-006). Prints id<TAB>marker<TAB>text.
+# The one id rule (HEF-90): an id OWNS the item heading in which it is the first ID_PATTERN match; a later id is only
+# mentioned. The list and every single-item read take it from here, so they cannot disagree. A fixed number of processes
+# per file, whatever its headings; grep stays the engine because id_pattern is project config written for grep -E.
+column_headings() { # $1 column file, or - for stdin → "<line>\t<id>\t<heading text>" per item heading that carries an id
+  local t
+  t="$(grep -naE -- "$ITEM_HEADING" "$1" | sed -E 's/^([0-9]+):#+ */\1:/')"; [ -n "$t" ] || return 0
+  # the first match per heading wins; a match with no "<n>:" prefix (some BSD greps, after a line's first) is ignored
+  awk '{ i = index($0, ":"); k = substr($0, 1, i - 1); v = substr($0, i + 1) }
+       NR == FNR { line[FNR] = k; text[FNR] = v; next }
+       k ~ /^[0-9]+$/ && !seen[k]++ { print line[k] "\t" v "\t" text[k] }' \
+    <(printf '%s\n' "$t") <(cut -d: -f2- <<<"$t" | grep -naoE -- "$ID_PATTERN")
+}
+
+# Items: the headings that carry an id (FR-006). Prints id<TAB>marker<TAB>text.
 # The marker is the heading's first token when it is neither the id nor an ordinary word (FR-007).
 column_items() {
   local line id first marker
-  grep -E "$ITEM_HEADING" "$1" | sed -E 's/^#+ *//' | while IFS= read -r line; do
-    id="$(grep -oE "$ID_PATTERN" <<<"$line" | head -1)"
-    [ -z "$id" ] && continue
+  column_headings "$1" | while IFS= read -r line; do   # split by hand: a read on tabs would drop the text's trailing ones
+    line="${line#*$'\t'}"; id="${line%%$'\t'*}"; line="${line#*$'\t'}"
     first="${line%% *}"
     if [ "$first" = "$id" ] || [[ "$first" =~ ^[A-Za-z0-9*_\`\[\(] ]]; then marker=""; else marker="$first"; fi
     printf '%s\t%s\t%s\n' "$id" "$marker" "$line"
   done
 }
 
-# One item's heading + body (FR-014 of session-orchestration): from the first column that holds a
-# heading carrying the id, up to the next heading. `--item` strips HTML comments and wraps the text in
+# The single-item lookup (HEF-90): every column is read before answering, because a second owner may sit in a later one
+# and picking either would hand a worker the wrong text. A refusal names places, never heading text.
+owned_heading() { # $1 id, $2 the option a refusal names → "<column key>\t<file>\t<line>" of the heading $1 owns
+  local c f s at id hits="" n seen=()
+  for c in todo doing backlog 'done'; do
+    f="$TROOT/$(col "$c")"
+    for s in ${seen[@]+"${seen[@]}"}; do [ "$f" -ef "$s" ] && continue 2; done   # one file under two column keys
+    seen+=("$f")
+    while IFS=$'\t' read -r at id _; do [ "$id" != "$1" ] || hits+="$c"$'\t'"$f"$'\t'"$at"$'\n'; done < <(column_headings "$f")
+  done
+  n="$(grep -c . <<<"$hits")"
+  if [ "$n" -eq 0 ]; then
+    hits="$(! declare -F marker_owned_places >/dev/null || marker_owned_places "$1" | heading_places)"
+    die "status-board $2 $1: no such item in $COL_todo, $COL_doing, $COL_backlog or $COL_done under $TROOT${hits:+ — $hits: a publish marker that matches id_pattern stands before $1 and owns the heading; delete that marker by hand, and set orchestrate.publish_markers to one that does not match}"
+  fi
+  [ "$n" -eq 1 ] || die "status-board $2 $1: $n headings have $1 as their first id — $(printf '%s' "$hits" | heading_places) — only one may; reword the others"
+  printf '%s' "$hits"
+}
+heading_places() { # owned_heading's rows → "TODO.md:3, DOING.md:7" (first 5, then "+N more")
+  local c n out="" i=0
+  while IFS=$'\t' read -r c _ n; do i=$((i + 1)); [ "$i" -le 5 ] && out+="${out:+, }$(col "$c"):$n"; done
+  [ "$i" -gt 5 ] && out+=", +$((i - 5)) more"; printf '%s' "$out"
+}
+# The lookup and the use of its line are two reads: on a board edited between them, that line may hold another item.
+# Checked on the text actually read, in the caller's own shell, so its die ends the caller.
+check_owned() { # $1 id, $2 option, $3 column file name, $4 line, $5 the text read there — dies unless $1 still owns it
+  [ "$(column_headings - <<<"$5" | cut -f2)" = "$1" ] \
+    || die "status-board $2 $1: $3:$4 no longer holds its heading — the board changed during the read; run it again"
+}
+
+# One item's heading + body (FR-014 of session-orchestration): from the heading the id owns (owned_heading)
+# up to the next heading. `--item` strips HTML comments and wraps the text in
 # the untrusted delimiters BEFORE any model reads it — the strip is mechanical and upstream of the
 # judgement, so a hidden instruction never reaches the orchestrator (report 17 §1f). `--item-raw`
 # prints the text as written; that is what the ledger hashes to detect an item edited after claim.
@@ -198,28 +240,26 @@ as_untrusted() { # $1 id, stdin the raw text → the comment-stripped block betw
 }
 body_of() { if [ "$SOURCE" = github-project ]; then ghb_text "$1"; else item_body "$1" raw; fi; }   # the raw text, either source
 item_body() { # $1 id, $2 raw|clean
-  local col f body
-  for col in todo doing backlog 'done'; do
-    f="$TROOT/$(col "$col")"
-    body=$(awk -v h="$ITEM_HEADING" -v id="$1" '
-      BEGIN { p = 0 }
-      $0 ~ h { if (p) exit; p = ($0 ~ ("(^|[^A-Z0-9-])" id "([^A-Z0-9-]|$)")) }
-      p' "$f" 2>/dev/null)
-    [ -n "$body" ] || continue
-    if [ "$2" = raw ]; then printf '%s\n' "$body"; return 0; fi
-    # A per-call nonce on both markers: a body that contains the literal closing marker cannot end
-    # the block early and smuggle text out of it (quality gate 2026-09-27, advisory A1).
-    as_untrusted "$1" <<<"$body"
-    return 0
-  done
-  die "status-board --item $1: no such item in $COL_todo, $COL_doing, $COL_backlog or $COL_done under $TROOT"
+  local at c f n body e
+  at="$(owned_heading "$1" --item)" || exit 1; IFS=$'\t' read -r c f n <<<"$at"
+  body="$(sed -n "$n,\$p" "$f" 2>/dev/null)"
+  check_owned "$1" --item "$(col "$c")" "$n" "${body%%$'\n'*}"
+  # The end is the next heading as the lookup's own grep reads item_heading: awk -v rewrites a backslash in it (`^##\s`),
+  # so an awk end rule missed every heading and ran on into the next item (review of HEF-90).
+  e="$(grep -naE -- "$ITEM_HEADING" <<<"$body" | sed -n '2s/:.*//p')"
+  [ -z "$e" ] || body="$(head -n "$((e - 1))" <<<"$body")"
+  if [ "$2" = raw ]; then printf '%s\n' "$body"; return 0; fi
+  # A per-call nonce on both markers: a body that contains the literal closing marker cannot end
+  # the block early and smuggle text out of it (quality gate 2026-09-27, advisory A1).
+  as_untrusted "$1" <<<"$body"
 }
 
 # The board's ONE write path (ledger-surfaces FR-002): put a publish state marker first on an item's
 # heading. Leading tokens that are publish markers (the default below — byte-identical to ledger.sh's
 # copy, asserted by the smoke suite — merged with orchestrate.publish_markers) are replaced, never
-# stacked; every other token (a kind marker such as 🐞) is kept; an item already in DONE is left alone. Same id-boundary match as item_body,
-# so HEF-1 never rewrites HEF-10. One heading changes, written through a temp file in the same dir.
+# stacked; every other token (a kind marker such as 🐞) is kept; an item already in DONE is left alone. Same lookup
+# as item_body (owned_heading), so HEF-1 never rewrites HEF-10, nor a heading that only mentions HEF-1. One heading
+# changes, written through a temp file in the same dir.
 PUBLISH_MARKERS_DEFAULT='{"human_block":"⏸","block":"⛔","plan":"📐","build":"🔨","pr":"🔀","done":"✅"}'
 
 # An item's KIND (item-kinds FR-001; report 18 #6): a kind glyph anywhere before the id on its heading —
@@ -231,7 +271,7 @@ PUBLISH_MARKERS_DEFAULT='{"human_block":"⏸","block":"⛔","plan":"📐","build
 # lookup — editors add or drop VS16 at will, and 🛡 / 🛡️ must be one glyph (quality gate 2026-10-02).
 KINDS_DEFAULT='{"🐞":"incident","🛡":"vulnerability","🛡️":"vulnerability"}'
 item_kind() { # $1 id → feature|incident|vulnerability
-  local map col f line pre t k
+  local map at c f n line pre t k
   # Values must be one of the three kinds and keys must not be publish markers (--mark would strip them):
   # a bad override is named here, not later by `ledger init` (code review 2026-10-02).
   map=$(jq -ce --argjson d "$KINDS_DEFAULT" --argjson pm "$PUBLISH_MARKERS_DEFAULT" '
@@ -242,19 +282,17 @@ item_kind() { # $1 id → feature|incident|vulnerability
         elif ($k | keys | any(novs as $g | $marks | index($g))) then error("a kinds glyph is also a publish marker")
         else $d + $k | with_entries(.key |= novs) end' "$CONFIG" 2>/dev/null) \
     || die "status-board --item-kind: .kinds in $CONFIG must map glyphs (never a publish marker) to feature, incident or vulnerability"
-  for col in todo doing backlog; do
-    f="$TROOT/$(col "$col")"
-    line=$(awk -v h="$ITEM_HEADING" -v id="$1" '$0 ~ h && $0 ~ ("(^|[^A-Z0-9-])" id "([^A-Z0-9-]|$)") { print; exit }' "$f" 2>/dev/null)
-    [ -n "$line" ] || continue
-    pre="${line%%"$1"*}"
-    set -f; for t in $pre; do
-      t="${t//$'\xef\xb8\x8e'/}"; t="${t//$'\xef\xb8\x8f'/}"   # U+FE0E, U+FE0F
-      k=$(jq -r --arg t "$t" '.[$t] // empty' <<<"$map")
-      [ -n "$k" ] && { set +f; echo "$k"; return 0; }
-    done; set +f
-    echo feature; return 0
-  done
-  die "status-board --item-kind $1: no such item in $COL_todo, $COL_doing or $COL_backlog under $TROOT"
+  at="$(owned_heading "$1" --item-kind)" || exit 1; IFS=$'\t' read -r c f n <<<"$at"
+  [ "$c" != 'done' ] || die "status-board --item-kind $1: no such item in $COL_todo, $COL_doing or $COL_backlog under $TROOT"
+  line="$(sed -n "${n}p" "$f")"
+  check_owned "$1" --item-kind "$(col "$c")" "$n" "$line"
+  pre="${line%%"$1"*}"
+  set -f; for t in $pre; do
+    t="${t//$'\xef\xb8\x8e'/}"; t="${t//$'\xef\xb8\x8f'/}"   # U+FE0E, U+FE0F
+    k=$(jq -r --arg t "$t" '.[$t] // empty' <<<"$map")
+    [ -n "$k" ] && { set +f; echo "$k"; return 0; }
+  done; set +f
+  echo feature
 }
 # mark_item and locate_item (--mark, --locate) live in board-mark.sh (publish-commit FR-004, HEF-16).
 

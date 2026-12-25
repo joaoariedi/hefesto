@@ -65,6 +65,29 @@ it is what caught the hand-bumped era:
   The clone's own `.git/config` and `.git/hooks` are now stated to be yours and trusted (`docs/install.md`), and
   `/hefesto:hef.doctor` warns when a sandboxed command could write `.git/config`.
 
+### Fixed
+
+- **An item on a tasks board answers with its own heading (HEF-90; `hooks/status-board.sh`, `hooks/board-mark.sh`,
+  `docs/hooks.md`).** `--item` and the other single-item reads, `--mark` and `--locate` took the first heading that
+  mentioned the id, so AB-1 could get the text, hash, kind and priority of an "AB-2 — follow-up of AB-1" above it. An
+  id now owns the heading in which it is the first id, the rule `--list` already used; an id that is only mentioned is
+  "no such item", and `register` creates no entry for it.
+  - **What may now be refused:** an id that owns two headings, such as one kept in TODO and also recorded in DONE, or
+    a `### AB-1 notes` under `## AB-1`. The message names each `file:line`; reword or remove all but one. An id that
+    `id_pattern` does not match (`AB-1a` under the default) is "no such item", as `--list` never showed it: set
+    `id_pattern` in `.claude/project-status.json` to the ids the board uses.
+  - An entry registered earlier from another item's text is refused at launch and at publish as
+    "item text changed since claim": read the item, then re-hash it with
+    `ledger.sh record <id> --body-file <raw text>`. Its recorded kind may be the other item's too: correct it with
+    `ledger.sh record <id> --item-kind <kind>`.
+  - `--mark` refuses a marker that itself matches `id_pattern`. A heading that already carries one
+    (`## IN-REVIEW AB-1 — …`) is now owned by the marker, so AB-1 is "no such item"; the message names the `file:line`.
+    Delete that marker by hand and set `orchestrate.publish_markers` to one that does not match.
+  - **Upgrading:** a board whose `item_heading` holds a backslash escape (`^##\s`, `^##[ \t]`) may see an item's text end
+    earlier, because `grep -E` now finds the end of an item as well as its start. A claimed item there reports
+    "item text changed since claim" once: re-hash it as above. Write `[[:space:]]` for a blank or a tab. The default
+    pattern has no backslash, so nothing changes under it.
+
 ## [11.1.0] - 2026-12-23
 
 **The board's priority now decides what runs next, a builder hears the person's answers, the orchestrator settles a mechanical plan-review cap, and two security fixes close the destructive-command prefix to non-person sessions and treat CI logs as untrusted data.**
