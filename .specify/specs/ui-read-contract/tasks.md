@@ -129,3 +129,19 @@ Do not start before `origin/dev` holds HEF-90; merge `origin/dev` first.
 - For the owner, not changed here: a pending or stopped action of a closed entry stays a decision row (FR-010 says every
   one), so a done item can wait on the person until the action is superseded.
 - On macOS `mktemp` without a template ignores `TMPDIR`: always pass one, `"${TMPDIR:-/tmp}/hef-….XXXXXX"`.
+
+## Orchestrator note (2026-12-25): rework round 1
+
+- Fix the six reproduced blockers of `HEF-73.rework-1.md` (F1, F2, F4, F5, F6, F7), each with a regression test that
+  fails before its fix, and a mutant. Reproduce each one first.
+- F6: the table in `commands/hef.orchestrate.md` is right and `plan.md` step 5 is wrong. A `human:plan-review` row takes
+  the kind of the line the cap classifier printed (1 for a decision, else 4); question tags rank only `human:clarify`.
+  Correct step 5.
+- F1, F5 and F7 are one class: one odd record must neither hide nor refuse the others, and nothing is dropped at exit 0
+  without a word. Look for the rest of that class in these reads, not only the three recipes.
+- F5: anchor or trim before matching, so the time is linear in the line; do not add a length limit that drops a value.
+- Also fix, from the scan gate: evidence is cut before the browser filter runs, so a form that straddles the cut shows
+  its beginning. Filter first, then cut.
+- The other suggestions stay out of this round. One self-review round only.
+- Limits per function, measured with each function alone (lizard misreads these files as a whole): 50 lines, complexity
+  10. `hooks/status-board.sh` is at 498 of 500 code lines.
