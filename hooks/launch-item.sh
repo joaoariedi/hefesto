@@ -260,6 +260,40 @@ wt_add() {
   fi
 }
 
+# HEF-87 (worktree-integration-base, amendment A2). Measured with Claude Code 2.1.357: `claude -w` does not fetch; it cuts
+# the worktree from the commit refs/remotes/origin/HEAD names here, and resets a leftover worktree-<id> branch to it. So
+# on a board with a `branches` block the launcher fetches the integration branch and points origin/HEAD at it, and the
+# checkout stays Claude Code's: one of our own would run the clone's filters and hooks outside the sandbox.
+wt_base_refuse() { # <exit code> <why> <what `claude -w` would start from> — called before the claim: nothing to undo but the RFC pin
+  rm -f "${RFC_PIN:-}"
+  echo "session-launch $ROLE $ID: branches.integration is $INTEG, but $2 — nothing was launched: a new worktree would start from $3 instead" >&2
+  exit "$1"
+}
+wt_point_base() { # origin/HEAD → origin/$INTEG, just fetched; nothing on an unconfigured board or when no `-w` worktree is made
+  local ref="refs/remotes/origin/$INTEG" was from err
+  case "$ROLE" in implement|plan) ;; *) return 0 ;; esac
+  # PR_BASE_RULE is set only when a branches block is declared
+  { [ -n "$PR_BASE_RULE" ] && [ -z "$APPDIR" ] && [ ! -e "$WT" ] && [ ! -L "$WT" ]; } || return 0
+  was="$(git -C "$TOP" symbolic-ref -q refs/remotes/origin/HEAD)"
+  case "$was" in "") from="the default branch" ;; "$ref") from="origin/$INTEG as last fetched here" ;; *) from="${was#refs/remotes/}" ;; esac
+  # a sandboxed worker can write origin/HEAD, and this name is printed: only a plain branch name is repeated (verify round 4)
+  LC_ALL=C grep -qE '^[A-Za-z0-9 ._/-]{1,120}$' <<<"$from" || from="another branch"
+  git -C "$TOP" config remote.origin.url >/dev/null || wt_base_refuse 1 "this repository has no remote named origin" "$from"
+  # explicit refspec: a single-branch clone's own never fetches it. LC_ALL=C: the message is matched.
+  err="$(LC_ALL=C git -C "$TOP" "${GIT_FETCH_SAFE[@]}" -q --no-recurse-submodules origin "+refs/heads/$INTEG:$ref" 2>&1)" || {
+    case "$err" in *"couldn't find remote ref"*) wt_base_refuse 1 "origin/$INTEG does not exist on the remote (push $INTEG, or fix the branches block)" "$from" ;; esac
+    # git's own text is not relayed: a remote writes into it
+    wt_base_refuse 75 "origin/$INTEG cannot be fetched (git -C $TOP fetch origin $INTEG shows why; a core.sshCommand in the clone's config is never used here)" "$from"
+  }
+  # Only work that is nowhere else is at stake: a commit some branch of origin holds is not lost by the reset, whether or
+  # not origin/$INTEG has it (a branch cut from the default branch, or pushed and merged by squash; verify round 4). A
+  # rev-list that fails prints its error, and so refuses.
+  if git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" >/dev/null && [ -n "$(git -C "$TOP" rev-list -n 1 "refs/heads/worktree-$ID" --not --remotes=origin 2>&1)" ]; then
+    wt_base_refuse 1 "the branch worktree-$ID has commits no branch of origin holds and no worktree, and claude -w would reset it (keep it: git -C $TOP worktree add $WT worktree-$ID; or delete the branch)" "$from"
+  fi
+  [ "$was" = "$ref" ] || git -C "$TOP" symbolic-ref refs/remotes/origin/HEAD "$ref" || wt_base_refuse 1 "origin/HEAD cannot be pointed at origin/$INTEG" "$from"
+}
+
 # Moved from session-launch.sh before HEF-31 (the 500-code-line limit); they read its globals at call time.
 inside_writable() { # $1 path → 0 when it lies strictly inside $2, or in a temp folder
   local p="${1%/}/" t

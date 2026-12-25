@@ -99,8 +99,8 @@ the project's work comes from) which to use, the found ones first and
   board.
 Add `"orchestrate":{"plan_review":"human","plan_first":true}` (spend caps are opt-in, none by default: add
 `usd_cap` and/or `daily_usd_cap` only when the person asks for a limit) and, when the
-repository integrates on a branch other than its default (`git symbolic-ref refs/remotes/origin/HEAD`), a
-`"branches"` block naming it. For a tasks board, then run `${CLAUDE_PLUGIN_ROOT}/hooks/status-board.sh --init`:
+repository integrates on a branch other than its default (`git ls-remote --symref origin HEAD` — a launch may have
+pointed this clone's own `origin/HEAD` at the integration branch), a `"branches"` block naming it. For a tasks board, then run `${CLAUDE_PLUGIN_ROOT}/hooks/status-board.sh --init`:
 it creates only the board files that are missing, never overwriting one — also when the config exists but its
 columns do not. A github-project board needs no `--init`.
 
@@ -402,7 +402,7 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
    **Exit 75 is busy, not a failure**: the host was short of memory (`orchestrate.min_free_mb`, default 4096 MiB,
    or memory pressure over 50 %), `orchestrate.max_concurrent_runs` runs were already going, or the repository's
    stage limit was reached (claim's "the repository is busy with <id>": one planner, `orchestrate.max_builders`
-   builders). Nothing was claimed
+   builders), or a new item's integration branch "cannot be fetched" (quote that line to the person). Nothing was claimed
    or recorded: report it in one line ("busy — next pass") and skip that stage until the next pass. A verifier
    refused with 75 is relaunched by the "phase verify, no owner" rule above, so only after its 10-minute window —
    in single-lane mode by the driver instead, on a later pass.
@@ -563,7 +563,7 @@ never contain it.
    - `deploy`: `${CLAUDE_PLUGIN_ROOT}/hooks/session-launch.sh deploy <id>` — one babysitter pass; on a PR a
      person already merged it records the merge and launches nothing
    A launch that exits 75 is busy (short of memory, `orchestrate.max_concurrent_runs` runs at once, or the
-   repository's stage limit — "the repository is busy with <id>"): nothing
+   repository's stage limit — "the repository is busy with <id>" — or an integration branch that "cannot be fetched"): nothing
    was claimed — report it as "busy — next pass", never as a failure, and ring back `done busy <id>`. Any
    other non-zero exit is reported with its stderr; the ledger already holds the state. A
    **changed since claim** refusal (someone edited the item after it was registered) and **blocked_on:

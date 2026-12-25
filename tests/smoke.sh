@@ -7785,6 +7785,7 @@ else printf '  \033[33mWARN\033[0m SC-018: the three driver parts took %s s, ove
 . "$REPO/tests/smoke-next-priority-security.sh"  # part 24s: prioritize is the person's, --lane pinning, the pinned repo lists (HEF-40 next-priority)
 . "$REPO/tests/smoke-destructive-security.sh"      # part 25s: the destructive prefix is a person's, the floor is nobody's (HEF-75 destructive-floor)
 . "$REPO/tests/smoke-destructive-security-mut.sh"  # part 25m: the floor's mutants, then part 25s's fixture removed (HEF-75 destructive-floor)
+. "$REPO/tests/smoke-worktree-base.sh"             # part 26: claude -w starts from origin/<integration>, or the launch refuses (HEF-87 worktree-integration-base)
 # suite-tiers (HEF-85) FR-016, FR-017: one command per actor, written where each actor reads it, and the tiers
 # documented where a contributor looks. Each text is asserted by td_lacks; each assertion has a deletion mutant.
 head_ "One test command per actor, and the tiers documented (suite-tiers FR-016 FR-017)"
