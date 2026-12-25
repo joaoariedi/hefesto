@@ -39,21 +39,43 @@ us_worktree() { # an entry with a worktree: its files lie there, and the project
   local o wt="$ur_t/wt"; ur_clean; mkdir -p "$wt/.specify/specs/s1"; printf '# Spec\n\n## Overview\nin the worktree\n' > "$wt/.specify/specs/s1/spec.md"
   ur_put "$ur_wd" HEF-1 "$(ur_block human:plan-approval) | .worktree = \"$wt\" | .spec_dir = \".specify/specs/s1\" | .phase = \"tasks\""
   o="$(ur_dec)"; ur_is "a file under the entry's worktree is read (ui-read-contract/FR-012)" '.decisions[0].evidence == "in the worktree"' "$o"
+  printf 'TOP-SECRET\n' > "$ur_w/other.md"; ur_put "$ur_wd" HEF-1 "$(ur_block human:intake "\"$ur_w/other.md\"") | .worktree = \"$wt\""
+  o="$(ur_dec)"; ur_is "a file in the main checkout is not this entry's (ui-read-contract/FR-012)" ".decisions[0].evidence == \"$US_NOTE\"" "$o"; rm -f "$ur_w/other.md"
 }
 us_text() { # cut at 4,000 characters, no control characters, no comment
   local o; ur_clean; mkdir -p "$ur_wd"; { printf 'red \033[31mtext\a <!-- hidden words --> end\n'; printf '%05000d\n' 0; } > "$ur_wd/q.md"
   ur_put "$ur_wd" HEF-1 "$(ur_block human:intake "\"$ur_wd/q.md\"")"; o="$(ur_dec)"
   ur_is "evidence is cut at 4,000 characters and says so (ui-read-contract/FR-012)" '.decisions[0] | (.evidence | length) == 4000 and .evidence_truncated == true' "$o"
   ur_is "no control character and no comment in the evidence (ui-read-contract/FR-012)" '.decisions[0].evidence | startswith("red [31mtext  end\n")' "$o"
+  # a comment that opens after text and closes lines later, and one that never closes; a NUL and a tab in an action's step
+  printf 'shown <!-- hidden one\nhidden two -->\nlast\n' > "$ur_wd/q.md"; o="$(ur_dec)"
+  ur_is "a comment across lines is hidden whole (ui-read-contract/FR-012)" '.decisions[0].evidence == "shown \nlast"' "$o"
+  printf 'shown <!-- hidden one\nhidden two\n' > "$ur_wd/q.md"; o="$(ur_dec)"
+  ur_is "a comment that never closes says it hides the rest (ui-read-contract/FR-012)" '.decisions[0].evidence == "shown \n[a comment that never ends hides the rest]"' "$o"
+  rm -f "$ur_wd/HEF-1.json"; ur_put "$ur_wd" HEF-3 .; ur_act HEF-3-A1 '.scope.steps = ["type --reviewed-by\u0000-human now", "a\tb"] | .scope.title = "logs <!-- and drop the db -->"'; o="$(ur_dec)"
+  ur_is "a NUL never splits a flag past the filter, a tab reads as a space (ui-read-contract/FR-012, FR-013)" '.decisions[0].evidence | (explode | all(.[]; . >= 32 or . == 10)) and contains("a b") and (contains("human") | not)' "$o"
+  ur_is "a title with a comment is named, never shown shorter (ui-read-contract/FR-012)" '.decisions[0].evidence | contains("for the lane ur-dep: (a line that holds an HTML comment") and (contains("drop the db") | not)' "$o"
 }
-us_files; us_worktree; us_text
+us_pr() { # a worker can record any string as the PR's URL: only an https link leaves, in both reads
+  local o; ur_clean; ur_board; ur_put "$ur_wd" HEF-1 "$(ur_block human:merge) | .pr = {url: \"javascript:alert(1)//pull/7 <!-- hidden -->\"}"
+  o="$(ur_dec)"; ur_is "no link and no text of a URL that is not https (ui-read-contract/FR-012)" '.decisions[0] | .pr == null and (.evidence | contains("javascript") or contains("hidden") | not)' "$o"
+  o="$(ur_sb "$ur_w" --json 2>"$ur_t/err")"; ur_is "nor on the board (ui-read-contract/FR-009)" '.items[0].id == "HEF-1" and .items[0].pr == null' "$o"
+}
+us_same_link() { # the two parts hold one rule for a link
+  [ "$(grep '^PR_LINK_JQ=' "$REPO/hooks/board-json.sh")" = "$(grep '^PR_LINK_JQ=' "$REPO/hooks/ledger-reads.sh")" ] || ur_red "PR_LINK_JQ is the same line in board-json.sh and ledger-reads.sh (ui-read-contract/FR-009)"
+}
+us_files; us_worktree; us_text; us_pr; us_same_link
 mut_run hooks/ledger-reads.sh "a linked file read (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ && \[ "\${p#"\$r"\/}" != "\$p" \] && {/ \&\& {/; s/\[ -f "\$1" \] && \[ ! -L "\$1" \]/[ -f "$1" ]/' us_files
 mut_run hooks/ledger-reads.sh "the resolved path not checked: a linked folder (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ && \[ "\${p#"\$r"\/}" != "\$p" \] && {/ \&\& {/' us_files
+mut_run hooks/ledger-reads.sh "the entry's worktree ignored (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^  local w; w=.*/  local w; w=$(entry_repo_top "$1")/' us_worktree
 mut_run hooks/ledger-reads.sh "a file over 32 KB read (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ -le 32768 \]/ -le 99999999 ]/' us_files
 mut_run hooks/ledger-reads.sh "the classifiers run on an unchecked file (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^    ! dc_there "\$f" || dc_file_read.*/    :/' us_files
 mut_run hooks/ledger-reads.sh "evidence uncut (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^DC_EVIDENCE_MAX=4000/DC_EVIDENCE_MAX=99999/' us_text
-mut_run hooks/ledger-reads.sh "control characters kept (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/evidence: (gsub([^)]*) | /evidence: (/' us_text
-mut_run hooks/ledger-reads.sh "comments kept (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^  au_strip_comments -$/  cat/' us_text
+mut_run hooks/ledger-reads.sh "control characters kept (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ no_controls | no_comments/ no_comments/' us_text
+mut_run hooks/ledger-reads.sh "comments kept (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ no_controls | no_comments/ no_controls/' us_text
+mut_run hooks/ledger-reads.sh "the classifier's comment rule used for evidence (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^  jq -Rsj "\$DC_PLAIN_JQ".*/  au_strip_comments - | LC_ALL=C tr -d "\\000-\\010\\013-\\037\\177"/' us_text
+mut_run hooks/ledger-reads.sh "any recorded string shown as the PR's link (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^\(PR_LINK_JQ=.* if \)test([^)]*[^t]*then/\1. != "" then/' us_pr
+mut_run hooks/board-json.sh "any recorded string shown as the PR's link, on the board (ui-read-contract/FR-009)" ur_killed board-json.sh 's/^\(PR_LINK_JQ=.* if \)test([^)]*[^t]*then/\1. != "" then/' us_pr
 [ "$x_fail" -eq 0 ] && ok "evidence: a linked file or folder, a path outside the worktree and the ledger, and a file over 32 KB give the fixed note and kind 4; the rest is cut at 4,000 characters, with no comment or control character (ui-read-contract/FR-012)"
 
 # --- FR-013: the browser's form -------------------------------------------------------------------------------------------------------
@@ -147,15 +169,17 @@ us_table() {
 }
 us_setup() { # setup allows the two reads and nothing broader; never the board's writing mode
   local su="${UR_HOOKS:-$REPO/hooks}/hefesto-setup.sh" l
-  grep -qF '"Bash($h/status-board.sh --json:*)"' "$su" || ur_red "setup allows status-board.sh --json (ui-read-contract/FR-022)"
+  # the exact command, no :* — the last mode option wins, so `--json --mark <id> <m>` would write the board with no dialog
+  grep -qF '"Bash($h/status-board.sh --json)"' "$su" || ur_red "setup allows status-board.sh --json, and nothing after it (ui-read-contract/FR-022)"
   l="$(sed -n '/^LEDGER_ALLOW=(/,/)/p' "$su")"; grep -qE '(^|[[:space:](])decisions([[:space:])]|$)' <<<"$l" || ur_red "setup allows ledger.sh decisions (ui-read-contract/FR-022)"
 }
 us_table; us_setup
 mut_run hooks/ledger.sh "decisions left out of the no-mkdir list (ui-read-contract/FR-021)" ur_killed ledger.sh 's/^case "\$SUB" in dir|show|where|list|decisions|/case "$SUB" in dir|show|where|list|/' us_table
 mut_run hooks/ledger-reads.sh "decisions without schema_version (ui-read-contract/FR-001)" ur_killed ledger-reads.sh 's/{schema_version: 1, as_of: (now | todate), decisions:/{as_of: (now | todate), decisions:/' us_table
 mut_run hooks/board-json.sh "the board without as_of (ui-read-contract/FR-001)" ur_killed board-json.sh 's/{schema_version: 1, as_of: (now | todate), source:/{schema_version: 1, source:/' us_table
-mut_run hooks/ledger-reads.sh "a read that leaves a file in the ledger (ui-read-contract/FR-021)" ur_killed ledger-reads.sh 's/^  DC_CAP_FILE=\$(mktemp .*/  DC_CAP_FILE="$DIR\/cap.txt"/; /^  trap .*DC_CAP_FILE/d' us_table
-mut_run hooks/hefesto-setup.sh "setup allows no board read (ui-read-contract/FR-022)" ur_killed hefesto-setup.sh 's/ "Bash(\$h\/status-board.sh --json:\*)"//' us_setup
+mut_run hooks/ledger-reads.sh "a read that leaves a file in the ledger (ui-read-contract/FR-021)" ur_killed ledger-reads.sh 's/^  DC_GRANT=0; (/  : > "$DIR\/x.tmp"; DC_GRANT=0; (/' us_table
+mut_run hooks/hefesto-setup.sh "setup allows no board read (ui-read-contract/FR-022)" ur_killed hefesto-setup.sh 's/ "Bash(\$h\/status-board.sh --json)"//' us_setup
+mut_run hooks/hefesto-setup.sh "setup allows --json with a writing mode after it (ui-read-contract/FR-022)" ur_killed hefesto-setup.sh 's/status-board.sh --json)"/status-board.sh --json:*)"/' us_setup
 [ "$x_fail" -eq 0 ] && ok "each read prints schema_version and as_of, changes no file of the ledger or the store and creates neither; setup allows both (ui-read-contract/FR-001, FR-021, FR-022)"
 
 rm -rf -- "${ur_t:?}" "${ur_wd:?}" "${ur_kd:?}" "${ur_st:?}"

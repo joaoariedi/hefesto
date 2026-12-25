@@ -44,18 +44,22 @@ BJ_VALUES_JQ='def safe: gsub("[^a-z0-9_-]"; "?") | .[0:32];
   def safe_list: map(safe) | (.[0:5] | join(", ")) + (if length > 5 then ", +\(length - 5) more" else "" end);
   def board_priority($id): priority_of($id) | if .why == "several" then {bad: "\(.bad | length) different priority: lines (\(.bad | safe_list)) — keep one, P0–P9"}
     elif .why == "shape" then {bad: "priority: \(.bad[0] | safe) is not P0–P9"} else . end;
-  def repo_of($repos): if $repos == null then {value: null} else
-    ([lines_of("repo") | gsub("[,`\t]"; " ") | split(" ")[] | select(. != "")] | unique) as $n
+  # repo:, app: and rfc: are read as --item-repo, --item-app and --item-rfc read them. Where a comment makes that text
+  # differ from the visible one, neither is shown: one value would be another than the single-item read gives, or hidden text
+  def routed($k; f): [stripped | lines_in($k)] as $n
+    | if $n == [lines_of($k)] then $n | f else {bad: "an HTML comment changes how its \($k): line is read — move the comment, or take the > out of it"} end;
+  def repo_of($repos): if $repos == null then {value: null} else routed("repo";
+    ([.[] | gsub("[,`\t]"; " ") | split(" ")[] | select(. != "")] | unique) as $n
     | if ($n | length) == 0 then (if ($repos | length) == 1 then {value: ($repos | keys_unsorted[0])} else {bad: "names no repo"} end)
       elif ($n | length) > 1 then {bad: "targets \($n | length) repos (\($n | safe_list)) — split it into one item per repo"}
-      elif ($repos | has($n[0])) then {value: $n[0]} else {bad: "names repo \($n[0] | safe), which the board does not feed"} end end;
-  def app_of: [lines_of("app")] as $n
+      elif ($repos | has($n[0])) then {value: $n[0]} else {bad: "names repo \($n[0] | safe), which the board does not feed"} end) end;
+  def app_of: routed("app"; . as $n
     | if ($n | length) == 0 then {value: null} elif ($n | length) > 1 then {bad: "names \($n | length) apps — one item, one owning app"}
-      elif ($n[0] | test("^[a-z0-9][a-z0-9-]{0,31}\\z")) then {value: $n[0]} else {bad: "app \($n[0] | safe) is not a name like backend"} end;
-  def rfc_of($dir): [lines_of("rfc")] as $n | ($n[0] // "" | ltrimstr("./")) as $p
+      elif ($n[0] | test("^[a-z0-9][a-z0-9-]{0,31}\\z")) then {value: $n[0]} else {bad: "app \($n[0] | safe) is not a name like backend"} end);
+  def rfc_of($dir): routed("rfc"; . as $n | ($n[0] // "" | ltrimstr("./")) as $p
     | if ($n | length) == 0 then {value: null} elif ($n | length) > 1 then {bad: "names \($n | length) RFCs — one item, one RFC"}
       elif ($p | test("^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*\\z") and endswith(".md") and startswith($dir + "/") and (split("/") | index([".."]) == null))
-      then {value: $p} else {bad: "the rfc: line must name a .md file inside \($dir)/ (got \($p | safe))"} end;
+      then {value: $p} else {bad: "the rfc: line must name a .md file inside \($dir)/ (got \($p | safe))"} end);
   def size_of: values_of("size") as $n
     | if ($n | length) == 0 then {value: null} elif ($n | length) > 1 then {bad: "\($n | length) different size: lines (\($n | safe_list)) — keep one"}
       elif ($n[0] | IN("s", "m", "l", "xl")) then {value: ($n[0] | ascii_upcase)} else {bad: "size \($n[0] | safe) is not S, M, L or XL"} end;
@@ -74,7 +78,9 @@ BJ_VALUES_JQ='def safe: gsub("[^a-z0-9_-]"; "?") | .[0:32];
 
 # One row {column, position, id, text, trusted, …} → {item, problems}. `places` marks an id that owns several headings:
 # every single-item read refuses it (HEF-90), so nothing is read from its text.
-BJ_ITEM_JQ='def item_of($c): . as $r | (.trusted and .places == null) as $readable
+# `hidden` marks a heading inside a comment that opened above it: it is named in problems, and none of its text is shown.
+BJ_ITEM_JQ='def item_of($c): if .hidden then {item: null, problems: [{id, field: "column", why: "its heading in \(.column) is inside an HTML comment, so it is not listed"}]} else
+    . as $r | (.trusted and .places == null) as $readable
     | (if $readable then .text | {priority: board_priority($r.id), repo: repo_of($c.repos), app: app_of, rfc: rfc_of($c.rfc_dir),
          size: size_of, subject: subject_line($c.subjects)} else {} end) as $v
     | (if .places != null then {} elif has("kind") then {kind, category} else (.text | glyph_of($c.kinds; $r.id)) as $g
@@ -84,9 +90,9 @@ BJ_ITEM_JQ='def item_of($c): . as $r | (.trusted and .places == null) as $readab
     | {item: {id, title: (.text | title_of($r.id)), column, position, category: $k.category, priority: $v.priority.value, kind: $k.kind,
          repo: $v.repo.value, app: $v.app.value, rfc: $v.rfc.value, subject: $s, size: $v.size.value,
          blocked_kind: $c.ledger.entries[$r.id].blocked_kind, pr: $c.ledger.entries[$r.id].pr, waits_on: $c.ledger.waits[$r.id], trusted},
-       problems: ([if .places then {id, field: "column", why: .places} else empty end] + [$v | to_entries[] | select(.value.bad != null) | {id: $r.id, field: .key, why: .value.bad}])};
-  # an id in several headings is listed once, where --item-position looks first
-  def once: group_by(.id) | map(sort_by([(.column as $x | ["doing", "todo", "backlog"] | index([$x]) // 3), .position])
+       problems: ([if .places then {id, field: "column", why: .places} else empty end] + [$v | to_entries[] | select(.value.bad != null) | {id: $r.id, field: .key, why: .value.bad}])} end;
+  # an id in several headings is listed once, where --item-position looks first (a commented heading last)
+  def once: group_by(.id) | map(sort_by([(.hidden // false), (.column as $x | ["doing", "todo", "backlog"] | index([$x]) // 3), .position])
     | if length == 1 then .[0] else (length) as $n | (map("\(.column) \(.position)") | .[0:5] | join(", ")) as $w
         | .[0] + {places: "\($n) headings have \(.[0].id) as their first id (\($w)\(if $n > 5 then ", +\($n - 5) more" else "" end)) — only one may; reword the others"} end);'
 
@@ -106,11 +112,11 @@ bj_column_rows() { # $1 column key, $2 its file → one row per item heading, as
   local txt
   { [ -f "$2" ] && txt="$(cat -- "$2" 2>/dev/null && printf x)"; } || bj_die "the $1 column $2 is missing or unreadable"
   txt="${txt%x}"
-  jq -Rsc --arg c "$1" --rawfile own <(column_headings - <<<"$txt" | cut -f1,2) --rawfile heads <(grep -naE -- "$ITEM_HEADING" <<<"$txt" | cut -d: -f1) '
-    split("\n") as $l | ($heads | split("\n") | map(select(. != "") | tonumber)) as $h
+  jq -Rsc --arg c "$1" --rawfile own <(column_headings - <<<"$txt" | cut -f1,2) --rawfile heads <(grep -naE -- "$ITEM_HEADING" <<<"$txt" | cut -d: -f1) "$STEER_JQ"'
+    split("\n") as $l | (visible | split("\n")) as $v | ($heads | split("\n") | map(select(. != "") | tonumber)) as $h
     | ([range($h | length) as $k | {key: ($h[$k] | tostring), value: ($h[$k + 1] // (($l | length) + 1))}] | from_entries) as $end
     | [$own | split("\n")[] | select(. != "") | split("\t")] | to_entries
-    | map((.value[0] | tonumber) as $n | {column: $c, position: (.key + 1), id: .value[1], trusted: true, text: ($l[$n - 1:$end[.value[0]] - 1] | join("\n"))})' <<<"$txt"
+    | map((.value[0] | tonumber) as $n | {column: $c, position: (.key + 1), id: .value[1], trusted: true, hidden: ($l[$n - 1][0:1] as $first | $v[$n - 1] | startswith($first) | not), text: ($l[$n - 1:$end[.value[0]] - 1] | join("\n"))})' <<<"$txt"
 }
 bj_tasks_rows() { # → every row of the four columns; a file under two column keys counts once, as owned_heading has it
   local c f s r all="" seen=()
@@ -124,14 +130,16 @@ bj_tasks_rows() { # → every row of the four columns; a file under two column k
   printf '%s' "$all"
 }
 
+# an entry's PR as a link a reader may show. A worker can record any string as the URL, so only an https URL of plain
+# characters passes: javascript: would run in a UI that links it. ledger-reads.sh holds the same line (the suite compares them)
+PR_LINK_JQ='def pr_link: .pr.url // "" | if test("^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~/%?#=&+-]*\\z") then {number: ([capture("/(pull|merge_requests)/(?<n>[0-9]+)").n | tonumber][0]), url: .} else null end;'
 bj_ledger() { # → {entries: {id: {blocked_kind, pr}}, waits: {id: {name}}}, or null when the board has no ledger (FR-009)
   local l d
   { [ -f "$HERE/ledger.sh" ] && [ -n "$BCTX" ] && [ "$(jq -r '.ledger_dir // empty' <<<"$BCTX")" != "" ]; } || { echo null; return 0; }
   l="$(bash "$HERE/ledger.sh" list)" || bj_die "the ledger could not be read (its reason is above)"
   d="$(bash "$HERE/ledger.sh" decisions --json)" || bj_die "the pending decisions could not be read (the reason is above)"
-  jq -nc --slurpfile l <(printf '%s' "$l") --slurpfile d <(printf '%s' "$d") '
-    {entries: ($l[0] | map({key: .id, value: {blocked_kind: .blocked_on.kind, pr: (if (.pr.url // "") == "" then null
-         else {number: (.pr.url | [capture("/(pull|merge_requests)/(?<n>[0-9]+)").n | tonumber][0]), url: .pr.url} end)}}) | from_entries),
+  jq -nc --slurpfile l <(printf '%s' "$l") --slurpfile d <(printf '%s' "$d") "$PR_LINK_JQ"'
+    {entries: ($l[0] | map({key: .id, value: {blocked_kind: .blocked_on.kind, pr: pr_link}}) | from_entries),
      waits: ($d[0].decisions | map({key: .entry, value: .waits_on}) | from_entries)}'
 }
 bj_rfc_dir() { # → orchestrate.rfc_dir, held to item_rfc's shape
@@ -162,7 +170,7 @@ board_json() { # the board as one object on stdout (FR-001, FR-002), or nothing 
   jq -sc --argjson conf "$conf" --argjson columns "$columns" --slurpfile ledger <(printf '%s' "$ledger") --arg source "$SOURCE" \
     "$STEER_JQ$KIND_JQ$BJ_VALUES_JQ$BJ_ITEM_JQ"'
     ($conf + {ledger: $ledger[0]}) as $c | ($columns | map(.key)) as $order
-    | (add // [] | once | sort_by([(.column as $x | $order | index([$x])), .position]) | map(item_of($c))) as $rows | [$rows[].item] as $items
+    | (add // [] | once | sort_by([(.column as $x | $order | index([$x])), .position]) | map(item_of($c))) as $rows | [$rows[].item | select(. != null)] as $items
     | {schema_version: 1, as_of: (now | todate), source: $source, ledger: ($c.ledger != null), columns: $columns,
        subjects: ($c.subjects | map({id, label, rank, sub: (.sub | map({id, label, rank}))})),
        items: $items, unplaced: [$items[] | select(.subject == null) | .id], problems: [$rows[].problems[]]}' <<<"$rows" \

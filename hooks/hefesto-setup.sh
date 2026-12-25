@@ -228,7 +228,7 @@ for i in "${!roots[@]}"; do h="$(hooks_of "${roots[$i]}" "${kinds[$i]}")"
   # status-board.sh --set-status is never allowed here: it writes a GitHub Project card, and its one caller is
   # ledger.sh publish (github-project-board NR-004; tests/smoke-github-board.sh checks every pattern below).
   allow+=("Bash($h/status-board.sh)" "Bash($h/status-board.sh --detailed:*)" "Bash($h/status-board.sh --check:*)" "Bash($h/status-board.sh --item:*)"
-          "Bash($h/status-board.sh --add:*)" "Bash($h/status-board.sh --list:*)" "Bash($h/status-board.sh --json:*)" "Bash($h/status-board.sh --init)" "Bash($h/status-board.sh --detect)" "Bash($h/status-board.sh --item-raw:*)" "Bash($h/hefesto-setup.sh --check)"
+          "Bash($h/status-board.sh --add:*)" "Bash($h/status-board.sh --list:*)" "Bash($h/status-board.sh --json)" "Bash($h/status-board.sh --init)" "Bash($h/status-board.sh --detect)" "Bash($h/status-board.sh --item-raw:*)" "Bash($h/hefesto-setup.sh --check)"
           "Bash($h/session-launch.sh:*)" "Bash($h/speckit-helper.sh:*)" "Bash($h/review-repro.sh:*)" "Bash($h/run-follow.sh:*)")
   for s in "${LEDGER_ALLOW[@]}"; do old_skip "$h" "$s" || allow+=("Bash($h/ledger.sh $s:*)"); done
   for s in "${LEDGER_ALLOW_EXACT[@]}"; do old_skip "$h" "$s" || allow+=("Bash($h/ledger.sh $s)"); done

@@ -77,7 +77,7 @@ mut_helper ur_killed
 head_ "ui-reads: status-board.sh --json, every item with the values the single-item reads give (ui-read-contract FR-001..005, FR-008, SC-001)"
 x_fail=0
 ur_board() {
-  ur_col "$ur_w" TODO $'## 🐞 HEF-1 — login fails [P1]\nbody\n\n## Notes with no id\ntext\n\n## ⏸ 🛡️ HEF-2 — patch the parser <!-- secret note -->\npriority: p3\nsize: xl\n- app: backend\nrfc: docs/rfcs/HEF-2.md\n<!-- priority: P0\nsize: S -->\n\n## HEF-3 — P2 an idea 🐞 after the id\npriority: high\napp: Not_A_Name\nsize: huge\nrfc: ../x.md\n\n## HEF-10 — follow-up of HEF-1 [P5]\n'
+  ur_col "$ur_w" TODO $'## 🐞 HEF-1 — login fails [P1]\nbody\n\n## Notes with no id\ntext\n\n## ⏸ 🛡️ HEF-2 — patch the parser <!-- secret note -->\npriority: p3\nsize: xl\n- app: backend\nrfc: docs/rfcs/HEF-2.md\n<!--\npriority: P0\nsize: S -->\n\n## HEF-3 — P2 an idea 🐞 after the id\npriority: high\napp: Not_A_Name\nsize: huge\nrfc: ../x.md\n\n## HEF-10 — follow-up of HEF-1 [P5]\n'
   ur_col "$ur_w" DOING $'## 🏗 HEF-4 — build it\n'; ur_col "$ur_w" BACKLOG $'## HEF-5 — later\n<!-- when a > b -->\npriority: P4\n'; ur_col "$ur_w" DONE $'## 🐞 HEF-6 — fixed P0\n'
 }
 ur_reads() {
@@ -129,15 +129,22 @@ ur_twice() { # an id that owns two headings: listed once, nothing read from a te
 }
 ur_ext() { # an external board: repo and app equal the single-item reads, for every item
   local o i a b
-  ur_col "$ur_kb" TODO $'## HEF-1 — one\nrepo: app\napp: backend\n\n## HEF-2 — two\n- repo: `ops`\n<!-- repo: app -->\n\n## HEF-3 — none\n\n## HEF-4 — both\nrepo: app, ops\n\n## HEF-5 — unfed\nrepo: web\n'
+  ur_col "$ur_kb" TODO $'## HEF-1 — one\nrepo: app\napp: backend\n\n## HEF-2 — two\n- repo: `ops`\n<!-- repo: app -->\n\n## HEF-3 — none\n\n## HEF-4 — both\nrepo: app, ops\n\n## HEF-5 — unfed\nrepo: web\n\n## HEF-6 — a > in a comment\n<!-- when a > b -->\nrepo: ops\napp: backend\n'
   o="$(ur_sb "$ur_kb" --json 2>"$ur_t/err")"
-  for i in HEF-1 HEF-2 HEF-3 HEF-4 HEF-5; do
+  for i in HEF-1 HEF-2 HEF-3 HEF-4 HEF-5 HEF-6; do
     a="$(ur_sb "$ur_kb" --item-repo "$i" 2>/dev/null | cut -f1)"; b="$(jq -r --arg i "$i" '.items[] | select(.id == $i) | .repo // ""' <<<"$o" 2>/dev/null)"
     [ "$a" = "$b" ] || ur_red "$i: --json's repo is --item-repo's (ui-read-contract/FR-005) — '$b' and '$a'"
     a="$(ur_sb "$ur_kb" --item-app "$i" 2>/dev/null)"; b="$(jq -r --arg i "$i" '.items[] | select(.id == $i) | .app // ""' <<<"$o" 2>/dev/null)"
     [ "$a" = "$b" ] || ur_red "$i: --json's app is --item-app's (ui-read-contract/FR-005) — '$b' and '$a'"
   done
-  ur_is "repos read, and the refused ones named (ui-read-contract/FR-005)" '[.items[].repo] == ["app", "ops", null, null, null] and [.problems[] | .id] == ["HEF-3", "HEF-4", "HEF-5"]' "$o"
+  ur_is "repos read, and the refused ones named (ui-read-contract/FR-005)" '[.items[].repo] == ["app", "ops", null, null, null, null] and [.problems[] | "\(.id) \(.field)"] == ["HEF-3 repo", "HEF-4 repo", "HEF-5 repo", "HEF-6 repo", "HEF-6 app"]' "$o"
+}
+ur_parked() { # a heading inside a comment that opened above it: not an item, and named, so it is never silently gone
+  local o; ur_clean; ur_board
+  ur_col "$ur_w" TODO $'## HEF-1 — visible\nbody\n<!-- parked:\n## HEF-9 — secret plan P0\npriority: P0\n-->\n\n## HEF-2 — after it\n'
+  o="$(ur_sb "$ur_w" --json 2>"$ur_t/err")"
+  ur_is "an item inside a comment is not listed, the next one is (ui-read-contract/FR-002)" '[.items[] | select(.column == "todo") | "\(.position) \(.id)"] == ["1 HEF-1", "3 HEF-2"] and [.problems[] | "\(.id) \(.field)"] == ["HEF-9 column"]' "$o"
+  ! grep -qF 'secret plan' <<<"$o" || ur_red "its title is not shown (ui-read-contract/FR-002)"
 }
 ur_badconf() { # a bad config, column or pattern refuses with nothing on stdout, naming the key
   local c='.claude/project-status.json' v; ur_clean; ur_board
@@ -155,12 +162,13 @@ ur_unreadable() { # a column that cannot be read is never an empty column
   if [ -r "$ur_w/tasks/DONE.md" ]; then :; else ur_no "an unreadable column (ui-read-contract/FR-002)" "the done column" ur_sb "$ur_w" --json; fi
   chmod 644 "$ur_w/tasks/DONE.md"
 }
-ur_reads; ur_order; ur_register; ur_twice; ur_ext; ur_badconf; ur_unreadable
+ur_reads; ur_order; ur_register; ur_twice; ur_ext; ur_parked; ur_badconf; ur_unreadable
 mut_run hooks/status-board.sh "the category read after the id (ui-read-contract/FR-003)" ur_killed status-board.sh 's/| split(\$id)\[0\] \/\/ ""/| split($id) | join(" ")/' ur_reads
 mut_run hooks/status-board.sh "a publish marker taken as category (ui-read-contract/FR-003)" ur_killed status-board.sh 's/elif (\$k | keys | any(novs as \$g | \$marks | index(\$g))) then/elif false then/' ur_register
 mut_run hooks/status-board.sh "a configured glyph hidden by the default's other spelling (ui-read-contract/FR-003)" ur_killed status-board.sh 's/else \[\$d, \$k | with_entries(.key |= novs | .value |= kind_value)\] | add end/else $d + $k | with_entries(.key |= novs | .value |= kind_value) end/' ur_reads
 mut_run hooks/status-board.sh "{kind, label} refused (ui-read-contract/FR-003)" ur_killed status-board.sh 's/elif type == "object" and keys == \["kind", "label"\]/elif false/' ur_register
-mut_run hooks/status-board.sh "{kind, label} refused by --item-kind (ui-read-contract/FR-003)" ur_killed status-board.sh 's/elif type == "object" and keys == \["kind", "label"\]/elif false/' ur_reads
+mut_run hooks/board-json.sh "an item inside a comment listed (ui-read-contract/FR-002)" ur_killed board-json.sh 's/, hidden: (.* | not), text:/, text:/' ur_parked
+mut_run hooks/board-json.sh "a line the single-item reads do not see shown (ui-read-contract/FR-005)" ur_killed board-json.sh 's/if \$n == \[lines_of(\$k)\] then \$n | f/if true then [lines_of($k)] | f/' ur_ext
 mut_run hooks/board-steer.sh "priority read from a comment (ui-read-contract/FR-002)" ur_killed board-steer.sh 's/def lines_of(\$k): visible |/def lines_of($k):/' ur_reads
 mut_run hooks/board-json.sh "a problem dropped (ui-read-contract/FR-005)" ur_killed board-json.sh 's/select(.value.bad != null)/select(false)/' ur_reads
 mut_run hooks/board-json.sh "a bad value shown unfiltered (ui-read-contract/FR-005)" ur_killed board-json.sh 's/def safe: gsub(.*; "?") |/def safe:/' ur_reads
@@ -298,7 +306,7 @@ head_ "ui-reads: decisions --json --commands gives the exact command lines, thos
 x_fail=0
 ur_cmd_of() { jq -c --arg e "$2" --arg l "$3" '.decisions[] | select(.id == $e) | .options[] | select(.label == $l) | .command' <<<"$1"; }
 ur_cmds() {
-  local o p="${UR_HOOKS:-$REPO/hooks}/ledger.sh" q t c a w=(); ur_dec_fx; q="$ur_wd/q.md"; printf 'odd text\n' > "$q"
+  local o p="${UR_HOOKS:-$REPO/hooks}/ledger.sh" q t c a; ur_dec_fx; q="$ur_wd/q.md"; printf 'odd text\n' > "$q"
   ur_put "$ur_wd" HEF-6 "$(ur_block human:intake "\"$q\"")"; ur_put "$ur_wd" HEF-7 "$(ur_block conflict "\"$q\"")"
   t='Read "the" logs $(id) of Ana'"'"'s app'; ur_act HEF-3-A5 ".scope.title = $(jq -n --arg t "$t" '$t')"
   o="$(ur_dec --commands)"
@@ -311,8 +319,9 @@ ur_cmds() {
   [ "$(ur_cmd_of "$o" HEF-7:conflict "Merge forward")" = "$(jq -nc --arg a "$a" '["\($a) forward HEF-7 --verdict <verdict> --past-cap --by <name>"]')" ] || ur_red "the live verdict stays <verdict> (ui-read-contract/FR-014)"
   ur_is "command is a list for every option, empty when nothing runs; question_path beside it (ui-read-contract/FR-014)" 'all(.decisions[].options[]; .command | type == "array") and ([.decisions[].options[] | select(.label == "Later") | .command] | all(. == []))
     and (.decisions[] | select(.entry == "HEF-6") | .question_path | endswith("/q.md")) and all(.decisions[]; has("question_path"))' "$o"
-  c="$(ur_cmd_of "$o" HEF-3-A5 Approve | jq -r '.[0]' 2>/dev/null)"; c="${c//<name>/Ana}"; eval "w=($c)"
-  { [ "${w[8]:-}" = "$t" ] && [ "${#w[@]}" = 14 ] && [ "${w[4]}" = abcdef012345 ]; } || ur_red "a title with quotes and \$(…) stays one argument (ui-read-contract/FR-014) — got $c"
+  c="$(ur_cmd_of "$o" HEF-3-A5 Approve | jq -r '.[0]' 2>/dev/null)"; c="${c//<name>/Ana}"
+  # a child shell splits the line: a title left unquoted is a syntax error, which would end this one before it is judged
+  [ "$(bash -c "set -- $c"'; printf "%s|%s|%s" "$#" "$9" "$5"' 2>/dev/null)" = "14|$t|abcdef012345" ] || ur_red "a title with quotes and \$(…) stays one argument (ui-read-contract/FR-014) — got $c"
   ! grep -qF -- '--by Ana' <<<"$o" || ur_red "the decider's name is never filled in (ui-read-contract/FR-014)"
   ur_act HEF-3-A6 '.scope.irreversible = true'
   o="$(ur_dec --commands)"; ur_is "an irreversible scope: the flag is in the text, never in the command (ui-read-contract/FR-014)" '.decisions[] | select(.id == "HEF-3-A6") | .options[0] | (.description | contains("only then --irreversible-confirmed")) and (.command[0] | contains("irreversible") | not)' "$o"
@@ -356,12 +365,13 @@ mut_run commands/hef.orchestrate.md "a command changed in the orchestrator's tex
 head_ "ui-reads: docs/hooks.md documents every field the reads print, docs/install.md the config keys (ui-read-contract FR-023)"
 x_fail=0
 ur_documented() { # each field name the two reads print is in the contract's section; so are its promises
-  local s k t; ur_board; ur_dec_fx
+  local s c k t; ur_board; ur_dec_fx
   s="$(sed -n '/^### The read contract/,/^### The framework lints itself/p' "${UR_DOC:-$REPO/docs/hooks.md}")"
+  c="$(grep -oE '`[^`]+`' <<<"$s")"   # code spans only: `kind` as a word of the prose documents nothing
   while IFS= read -r k; do
-    grep -qE "(\`|[{, ])$k([\`},: ]|\$)" <<<"$s" || ur_red "docs/hooks.md does not document the field '$k' (ui-read-contract/FR-023)"
+    grep -qE "(^|[^a-z_])$k([^a-z_]|\$)" <<<"$c" || ur_red "docs/hooks.md does not document the field '$k' (ui-read-contract/FR-023)"
   done < <({ ur_sb "$ur_w" --json; ur_dec --commands; } 2>/dev/null | jq -r '[keys[], ((.items // [])[0] // {} | keys[]), ((.decisions // [])[0] // {} | keys[]), ((.decisions // [])[0].options[0]? // {} | keys[])] | .[]' | sort -u)
-  for t in 'Within a' 'raises the version' 'The only form a browser may get' '**Untrusted text.**' 'titles in `status-board.sh --json` are not filtered'; do
+  for t in 'Within a' 'raises the version' 'The only form of `decisions` a browser may get' '**Untrusted text.**' 'titles in `status-board.sh --json` are not filtered'; do
     grep -qF -- "$t" <<<"$s" || ur_red "docs/hooks.md no longer says '$t' (ui-read-contract/FR-023)"
   done
   for t in '"subjects": [' '"label": "Infrastructure"' 'size: S|M|L|XL' 'subject: <id>/<sub>'; do
@@ -386,6 +396,9 @@ ur_join() {
   ur_is "blocked_kind, pr and waits_on from the ledger, null without an entry (ui-read-contract/FR-009)" '(.items | map({key: .id, value: {blocked_kind, pr, waits_on}}) | from_entries) as $i
     | $i["HEF-1"] == {blocked_kind: "human:plan-approval", pr: null, waits_on: {name: "Ana"}} and $i["HEF-2"] == {blocked_kind: "human:merge", pr: {number: 12, url: "https://github.com/acme/app/pull/12"}, waits_on: {name: "Ana"}}
     and $i["HEF-3"] == {blocked_kind: null, pr: null, waits_on: {name: "Ana"}} and $i["HEF-4"] == {blocked_kind: "stall", pr: null, waits_on: null} and $i["HEF-10"] == {blocked_kind: null, pr: null, waits_on: null}' "$o"
+  jq 'del(.orchestrate.decider)' "$ur_w/.claude/project-status.json" > "$ur_t/c2"; cp "$ur_w/.claude/project-status.json" "$ur_t/cfg.bak"; mv "$ur_t/c2" "$ur_w/.claude/project-status.json"
+  o="$(ur_sb "$ur_w" --json 2>"$ur_t/err")"; mv "$ur_t/cfg.bak" "$ur_w/.claude/project-status.json"
+  ur_is "no decider set: it waits on somebody without a name (ui-read-contract/FR-009)" '.items[0].waits_on == {name: null} and (.items[] | select(.id == "HEF-10") | .waits_on) == null' "$o"
   printf 'x' > "$ur_wd/HEF-9.json"; ur_no "a ledger that cannot be read refuses the board (ui-read-contract/FR-009)" "status-board --json: the ledger could not be read" ur_sb "$ur_w" --json
   rm -f "$ur_wd/HEF-9.json"; printf 'x' > "$ur_wd/actions/HEF-3-A9.json"; ur_no "decisions that cannot be read refuse the board (ui-read-contract/FR-009)" "the pending decisions could not be read" ur_sb "$ur_w" --json
 }

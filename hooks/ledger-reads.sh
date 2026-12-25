@@ -88,19 +88,33 @@ dc_base() { # $1 entry → the folder its files must lie in: its worktree, or it
   local w; w=$(jq -r '.worktree // empty' <<<"$1"); [ -n "$w" ] || w=$(entry_repo_top "$1" 2>/dev/null) || w=""
   printf '%s' "$w"
 }
-dc_plain() { # stdin a text → the same without HTML comments
-  au_strip_comments -
+# Not au_strip_comments: that one keeps a comment that opens after text and closes on a later line, so the classifier
+# misses no question; here it would show hidden text (review of HEF-73). A comment runs from <!-- to the first -->.
+# Control characters go first (a tab reads as a space), or one inside a flag or a comment mark would split it.
+# shellcheck disable=SC2016  # a jq program
+DC_PLAIN_JQ='def no_controls: explode | map(if . == 9 then 32 else . end | select(. == 10 or (. >= 32 and (. < 127 or . > 159)))) | implode;
+  def no_comments: split("<!--") as $p | reduce $p[1:][] as $q ({out: ($p[0] // ""), open: false};
+      ($q | split("-->")) as $c | if ($c | length) > 1 then {out: (.out + ($c[1:] | join("-->"))), open: false} else .open = true end)
+    | .out + (if .open then "\n[a comment that never ends hides the rest]\n" else "" end);'
+dc_plain() { # stdin a text → the same without control characters and HTML comments
+  jq -Rsj "$DC_PLAIN_JQ"' no_controls | no_comments'
 }
+# an entry's PR as a link a reader may show, or null. A worker can record any string as the URL, so only an https URL of
+# plain characters passes. board-json.sh holds the same line (the suite compares them)
+PR_LINK_JQ='def pr_link: .pr.url // "" | if test("^https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~/%?#=&+-]*\\z") then {number: ([capture("/(pull|merge_requests)/(?<n>[0-9]+)").n | tonumber][0]), url: .} else null end;'
 dc_shown() { # $1 a file, $2 base → its text without comments, or the fixed note
   local t; if t=$(dc_file_read "$1" "$2"); then dc_plain <<<"$t"; else printf '%s\n' "$DC_NOT_SHOWN"; fi
 }
 
 # --- evidence by source ---------------------------------------------------------------------------------------------------
+dc_question_lines() { # stdin spec.md's text → its question lines, as au_question_tags finds them: the row's kind comes from those
+  grep -iE -e 'needs clarification' -e '^[[:space:]]*(([-*>#|]+|[0-9]+[.)])[[:space:]]*)*q[0-9]+[*]*[:.)]' -e '[{][[:space:]]*kind[[:space:]]*:' -e "^$DC_NOT_SHOWN\$"
+}
 dc_question_text() { # $1 entry, $2 base → the open questions: spec.md's markers (a planner's block), then the question file
   local sd qp t
   case "$(jq -r '.blocked_on.kind' <<<"$1")" in human:clarify|human:plan-review)
     sd=$(entry_spec_dir "$1" 2>/dev/null) || sd=""
-    if [ -n "$sd" ] && dc_there "$sd/spec.md"; then t=$(dc_shown "$sd/spec.md" "$2"); grep -F -e 'NEEDS CLARIFICATION' -e "$DC_NOT_SHOWN" <<<"$t"; fi ;;
+    if [ -n "$sd" ] && dc_there "$sd/spec.md"; then t=$(dc_shown "$sd/spec.md" "$2"); dc_question_lines <<<"$t"; fi ;;
   esac
   qp=$(jq -r '.blocked_on.question_path // empty' <<<"$1")
   [ -z "$qp" ] || dc_shown "$qp" "$2"
@@ -113,7 +127,7 @@ dc_overview_text() { # $1 entry, $2 base → the spec's Overview section
   printf '%s\n' "${t:-the spec has no Overview section}"
 }
 dc_merge_text() { # $1 entry → the PR and the latest verdict of each gate
-  jq -r '"PR \(.pr.url // "not recorded")", ((.verdicts // []) | group_by(.gate) | .[] | last | "\(.gate): \(.verdict)")' <<<"$1"
+  jq -r "$PR_LINK_JQ"' "PR \(pr_link.url // "not recorded as an https link")", ((.verdicts // []) | group_by(.gate) | .[] | last | "\(.gate): \(.verdict)")' <<<"$1" | dc_plain
 }
 dc_run_text() { # $1 entry → what the last run left, and the latest FAIL
   jq -r '((.runs // [])[-1] | if . == null then "no run is recorded" else "last run: \(.role // "unknown"), exit \(.exit // "unknown")", (.summary // empty), (.note // empty) end),
@@ -121,8 +135,8 @@ dc_run_text() { # $1 entry → what the last run left, and the latest FAIL
 }
 dc_action_text() { # $1 action → its scope: these commands are what the person is asked to allow, so they are evidence. A
   # comment is stripped as anywhere else, so a command that holds one is named instead of shown shorter than it is
-  jq -r 'def shown: if contains("<!--") then "(a line that holds an HTML comment: read it in the orchestrator session)" else . end;
-    .scope as $s | "for the lane \(.to): \($s.title)", ($s.steps // [] | to_entries[] | "\(.key + 1). \(.value | shown)"),
+  jq -r "$DC_PLAIN_JQ"' def shown: no_controls | if contains("<!--") then "(a line that holds an HTML comment: read it in the orchestrator session)" else . end;
+    .scope as $s | "for the lane \(.to): \($s.title | shown)", ($s.steps // [] | to_entries[] | "\(.key + 1). \(.value | shown)"),
     ($s.commands // [] | .[] | "command: \((if type == "string" then . else .cmd end) | shown)"), ($s.heads // {} | to_entries[] | "head: \(.key) \(.value)"),
     ($s.stop_checks // [] | .[] | "stop if: \(shown)"), ($s.not_covered // [] | .[] | "not covered: \(shown)"),
     (if .status == "stopped" then "stopped at step \(.outcome.step // "unknown"): \(.outcome.reason // "no reason recorded" | shown)" else empty end)' <<<"$1"
@@ -160,15 +174,15 @@ dc_action_kind() { # $1 action → "delegated", or the row's kind
 
 # --- rows -------------------------------------------------------------------------------------------------------------------
 dc_row() { # $1 entry (or {}), $2 action (or null), $3 source, $4 kind, $5 option set; stdin the evidence → one raw row
-  jq -Rsc --slurpfile e <(printf '%s' "$1") --slurpfile a <(printf '%s' "$2") --arg src "$3" --arg k "$4" --arg set "$5" '
+  jq -Rsc --slurpfile e <(printf '%s' "$1") --slurpfile a <(printf '%s' "$2") --arg src "$3" --arg k "$4" --arg set "$5" "$PR_LINK_JQ"'
     $e[0] as $e | $a[0] as $a
     | {source: $src, kind: $k, set: $set, entry: ($e.id // $a.entry), block: (if $src == "block" then $e.blocked_on.kind else null end), action: $a.aid,
        since: (if $src == "block" then $e.blocked_on.since elif $a.status == "stopped" then ($a.outcome.at // $a.at) else $a.at end),
-       pr: (if ($e.pr.url // "") == "" then null else {number: ([$e.pr.url | capture("/(pull|merge_requests)/(?<n>[0-9]+)").n | tonumber][0]), url: $e.pr.url} end),
+       pr: ($e | pr_link),
        question_path: $e.blocked_on.question_path,
        fill: {aid: $a.aid, to: $a.to, sha: ($a.sha256 // "" | .[0:12]), title: $a.scope.title, head: ([$a.scope.heads // {} | .[]][0] // "of the PR"),
          irreversible: ($a.scope.irreversible == true)},
-       evidence: (gsub("[\u0001-\u0008\u000b-\u001f\u007f-\u009f]"; "") | sub("\n+\\z"; "") | if . == "" then "no reason is recorded" else . end)}'
+       evidence: (sub("\n+\\z"; "") | if . == "" then "no reason is recorded" else . end)}'
 }
 dc_block_row() { # $1 a blocked entry, $2 the actions → its raw row, or {"delegated": true}
   local k base kd set draft=null
@@ -266,7 +280,9 @@ dc_prepare() { # $1 entries → DC_GRANT, DC_MERGE_BY and DC_CAP_FILE, each sett
   if jq -e 'any(.[]; .blocked_on.kind == "human:merge")' <<<"$1" >/dev/null; then
     DC_MERGE_BY=$(merge_by_resolve >/dev/null; printf '%s' "$MB_EFF") && [ -n "$DC_MERGE_BY" ] || exit 1
   fi
-  # the plan-review cap's classifier wants an answer to judge: one of its own two, outside the ledger folder
+  # the plan-review cap's classifier wants an answer to judge: one of its own two, outside the ledger folder. Made only
+  # when an entry waits on it, so a read that needs no temp file never fails for want of one
+  jq -e 'any(.[]; .blocked_on.kind == "human:plan-review")' <<<"$1" >/dev/null || return 0
   DC_CAP_FILE=$(mktemp "${TMPDIR:-/tmp}/hef-cap.XXXXXX") || die "ledger decisions: cannot create a temp file"
   trap 'rm -f "$DC_CAP_FILE"' EXIT
   printf '%s\n' "$AU_CAP_A2" > "$DC_CAP_FILE"

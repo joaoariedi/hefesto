@@ -30,8 +30,14 @@ steer_uncomment() {
 # shellcheck disable=SC2016  # a jq program
 STEER_JQ='def newlines: [split("\n")[1:][] | "\n"] | add // "";
   def visible: split("<!--") | (.[0] // "") + ([.[1:][] | split("-->") | (.[0] // "" | newlines) + (.[1:] | join("-->"))] | add // "");
-  def lines_of($k): visible | gsub("\r"; "") | split("\n")[] | select(ascii_downcase | contains($k + ":"))
+  # status-board.sh strip_comments, word for word: what --item, --item-repo, --item-app and --item-rfc read (it stops at
+  # a > inside a one-line comment, which visible does not)
+  def stripped: if contains("<!--") | not then . else [split("\n")[] | gsub("<!--[^>]*-->"; "")]
+    | reduce .[] as $l ({off: false, out: []}; if .off then .off = ($l | contains("-->") | not) elif $l | contains("<!--") then .off = true else .out += [$l] end)
+    | .out | join("\n") end;
+  def lines_in($k): gsub("\r"; "") | split("\n")[] | select(ascii_downcase | contains($k + ":"))
     | capture("^[ \t\u000b\f]*([-*][ \t\u000b\f]+)?" + $k + ":[ \t\u000b\f]*(?<v>.*?)[ \t\u000b\f]*$"; "i").v | select(. != "");
+  def lines_of($k): visible | lines_in($k);
   def values_of($k): [lines_of($k) | ascii_downcase] | unique;
   def heading_level($id): (split("\n")[0] // "") | split($id) | join(" ")
     | [match("(^|[^A-Za-z0-9])P([0-9])([^A-Za-z0-9]|$)").captures[1].string][0] | if . then tonumber else null end;

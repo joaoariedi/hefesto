@@ -122,4 +122,10 @@ Do not start before `origin/dev` holds HEF-90; merge `origin/dev` first.
 - Builder's reading of A3 (T006): every single-item read now refuses an id that owns two headings, so the board read lists
   it once, where `--item-position` looks first, with every value read from its text null and one `column` problem that
   names the places. The two T006 mutants about whose text is taken no longer apply.
+- Self-review, one round: seven blockers reproduced, all fixed with a regression test. The recorded PR URL was shown
+  whatever it held; a NUL passed the evidence and the browser filter; a comment across lines stayed in the evidence;
+  `repo:`/`app:` were read by another comment rule than the single-item reads; an item inside a comment was listed; two
+  mutants survived.
+- For the owner, not changed here: a pending or stopped action of a closed entry stays a decision row (FR-010 says every
+  one), so a done item can wait on the person until the action is superseded.
 - On macOS `mktemp` without a template ignores `TMPDIR`: always pass one, `"${TMPDIR:-/tmp}/hef-….XXXXXX"`.

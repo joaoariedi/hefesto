@@ -62,8 +62,8 @@ shape may change in any release.
 
 | Command | Prints |
 |---|---|
-| `status-board.sh --json` | The whole board, from a tasks board or a GitHub Project |
-| `ledger.sh decisions --json` | Every decision that waits on the person. The only form a browser may get |
+| `status-board.sh --json` | The whole board, from a tasks board or a GitHub Project. A browser may get it |
+| `ledger.sh decisions --json` | Every decision that waits on the person. The only form of `decisions` a browser may get |
 | `ledger.sh decisions --json --commands` | The same rows, with the command lines that record each answer. For the orchestrator session and for a person in a terminal; a launched worker and a stage lane are refused |
 
 - **Version.** Each object starts with `schema_version` (1) and `as_of`, the UTC time the read finished collecting. Within a
@@ -88,7 +88,9 @@ shape may change in any release.
 
 `problems` lists `{id, field, why}` for each value a single-item read would refuse. That value is null and the rest of the
 item stands. An id that owns two headings is listed once, with no value read from its text and a problem that names the
-places. A GitHub issue whose Status no `columns` key maps is not an item. A config, column file, page or ledger that
+places. A heading inside an HTML comment is not an item; `problems` names its id and column. A `repo:`, `app:` or `rfc:`
+line that the single-item reads see differently because of a comment is null and named. `pr` is null unless the recorded URL
+is an https link. A GitHub issue whose Status no `columns` key maps is not an item. A config, column file, page or ledger that
 cannot be read refuses the whole read.
 
 **`ledger.sh decisions --json`**: `decisions`, and `delegated`, the number of decisions the orchestrator may take itself

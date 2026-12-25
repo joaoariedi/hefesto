@@ -101,7 +101,8 @@ ghb_assoc_ok() { # $1 association → 0 when in the trusted set; dies on a set t
 ghb_editor_ok() { # $1 login, $2 the option a refusal names → 0 a collaborator, 3 not one; dies when it cannot be checked
   # GraphQL gives no editor association: an editor other than the author must be a collaborator (204; 404 = not)
   local err
-  [[ "$1" =~ ^[A-Za-z0-9-]+$ ]] || die "status-board $2: the editor login has an unexpected shape"
+  # an underscore: a managed enterprise account (ana_acme); one such login must not refuse a whole board read
+  [[ "$1" =~ ^[A-Za-z0-9_-]+$ ]] || die "status-board $2: the editor login has an unexpected shape"
   err="$(mktemp "${TMPDIR:-/tmp}/hef-gh.XXXXXX")" || die "status-board: mktemp failed"
   if "$GH" api "repos/$GREPO/collaborators/$1" --silent >/dev/null 2>"$err"; then rm -f "$err"; return 0; fi
   if grep -qF '(HTTP 404)' "$err"; then rm -f "$err"; return 3; fi
