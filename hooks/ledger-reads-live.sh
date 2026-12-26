@@ -155,14 +155,20 @@ branches_json() { # $1 a repository's name, or "" for all → `ledger.sh branche
   fi
   while IFS=$'\t' read -r name path; do
     [ -n "$name" ] || continue
-    one=$(lv_repo_branches "$name" "$path") && [ -n "$one" ] || die "ledger branches: repo $name could not be read (the reason is above, or its folder is no git repository)"
+    one=$(lv_repo_branches "$name" "$path") && [ -n "$one" ] || one=$(lv_unread_repo "$name" "$list") || exit 1
     out+="$one"$'\n'
   done <<<"$list"
-  jq -sc '{schema_version: 1, as_of: (now | todate), repos: map(del(.problems)), problems: (map(.problems) | add // [])}' <<<"$out"
+  jq -sc '{schema_version: 1, as_of: (now | todate), repos: map(select(.name) | del(.problems)), problems: (map(.problems) | add // [])}' <<<"$out"
+}
+lv_unread_repo() { # $1 a repository that could not be read (its reason is on stderr), $2 the ones asked for → its problem alone, so
+  # that it hides no other; a refusal when it is the only one, for then there is no answer
+  case "$2" in *$'\n'*) ;; *) die "ledger branches: repo $1 could not be read (the reason is above, or its folder is no git repository)" ;; esac
+  jq -nc --arg n "$1" '{problems: [{repo: $n, branch: null, why: "its branch model or its folder could not be read — ledger.sh branches --repo \($n) says why"}]}'
 }
 
 # --- following changes (FR-020) ----------------------------------------------------------------------------------------------
-# Every tick takes the checksums of the entry, action and column files, and reads only the files whose checksum moved. What was
+# Every tick takes the checksums of the entry and action files and the times of the column files, and reads only the entries
+# and actions whose checksum moved. What was
 # seen last is held in shell variables. A file that does not parse keeps its old state and is read again at the next tick, so
 # the others go on meanwhile; at the second failure in a row it is named once (`unreadable`).
 WT_TICK=2; WT_BEAT=30; WT_COL_KEYS=(); WT_COL_FILES=()
@@ -180,21 +186,27 @@ wt_columns() { # → WT_COL_KEYS and WT_COL_FILES: the column files of a tasks b
     {todo: "TODO.md", doing: "DOING.md", done: "DONE.md", backlog: "BACKLOG.md"} as $d | .columns as $c
     | $d | keys_unsorted[] | "\(.)\t\($r)/\($c[.] // $d[.])"' "$c")
 }
-wt_sums() { # → cksum's line for each entry, action and column file that is there
-  local f files=(); shopt -s nullglob; files=("$DIR"/*.json "$DIR"/actions/*.json); shopt -u nullglob
-  # a column file is in the repository, where a sandboxed session writes: a pipe there would hang the watch
-  for f in ${WT_COL_FILES[@]+"${WT_COL_FILES[@]}"}; do [ ! -f "$f" ] || files+=("$f"); done
+wt_sums() { # → cksum's line for each entry and action file that is there
+  local files=(); shopt -s nullglob; files=("$DIR"/*.json "$DIR"/actions/*.json); shopt -u nullglob
   [ "${#files[@]}" -eq 0 ] || cksum "${files[@]}" 2>/dev/null
 }
-wt_listing() { # → one line per file: "<checksum> <size>\t<entry|action|board>\t<id>\t<path>"
+wt_stamp() { # $1 a column file → its inode, size and times, or 1. Never opened: it is in the repository, where a sandboxed
+  # session writes, and a pipe or a sparse file of terabytes put there would hang the whole watch (review of HEF-91)
+  [ -f "$1" ] || return 1
+  stat -L -c '%i %s %y %z' -- "$1" 2>/dev/null || stat -L -f '%i %z %Fm %Fc' -- "$1" 2>/dev/null   # GNU, then BSD
+}
+wt_listing() { # → one line per file: "<checksum and size, or a column's stamp>\t<entry|action|board>\t<id>\t<path>"
   local sum size path id i
   wt_sums | while read -r sum size path; do
     id="${path##*/}"; id="${id%.json}"   # no process per file: this runs at every tick
     case "$path" in
       "$DIR"/actions/*) printf '%s %s\taction\t%s\t%s\n' "$sum" "$size" "$id" "$path" ;;
-      "$DIR"/*) printf '%s %s\tentry\t%s\t%s\n' "$sum" "$size" "$id" "$path" ;;
-      *) for i in "${!WT_COL_FILES[@]}"; do [ "$path" != "${WT_COL_FILES[$i]}" ] || printf '%s %s\tboard\t%s\t%s\n' "$sum" "$size" "${WT_COL_KEYS[$i]}" "$path"; done ;;
+      *) printf '%s %s\tentry\t%s\t%s\n' "$sum" "$size" "$id" "$path" ;;
     esac
+  done
+  for i in ${WT_COL_FILES[@]+"${!WT_COL_FILES[@]}"}; do
+    sum=$(wt_stamp "${WT_COL_FILES[$i]}") || continue
+    printf '%s\tboard\t%s\t%s\n' "$sum" "${WT_COL_KEYS[$i]}" "${WT_COL_FILES[$i]}"
   done
 }
 WT_SEEN_JQ='def word: if type == "string" then plain | .[0:200] else null end;
@@ -240,7 +252,7 @@ WT_STEP_JQ='def stamp: {schema_version: 1, as_of: (now | todate)} + .;
         | {event: "lane", name: ., change: (if $h == [] then "free" else "holds" end), holds: ($h[0] // null), holds_more: $h[1:]} | stamp) end)'
 wt_step() { # $1 the state, $2 the listing, $3 the listing's lines already seen, $4 true for the first look → the new state, then the lines
   local l paths=()
-  while IFS= read -r l; do case "$l" in *$'\tentry\t'*|*$'\taction\t'*) paths+=("${l##*$'\t'}") ;; esac; done < <(grep -vxF -f <(printf '%s\n' "$3") <<<"$2")
+  while IFS= read -r l; do case "$l" in *$'\tentry\t'*|*$'\taction\t'*) paths+=("${l##*$'\t'}") ;; esac; done < <(grep -vxF -f <(printf '%s\n' "${3:--}") <<<"$2")   # never an empty pattern: some greps take it for every line
   jq -Rsc --slurpfile old <(printf '%s' "$1") --slurpfile reads <(wt_read ${paths[@]+"${paths[@]}"}) --argjson first "$4" --argjson map "$WT_MAP" \
     "$LV_TEXT_JQ$LV_LANE_JQ$WT_STEP_JQ" <<<"$2"
 }

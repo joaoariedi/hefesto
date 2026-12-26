@@ -310,8 +310,15 @@ ul_ext() { # an external board: one object per repository, or the one named
   ur_no "a repository the board does not feed (ui-live-reads/FR-019)" "the board does not feed that repo" ul_lg_err branches --json --repo web
   ur_no "--configured with --json (ui-live-reads/FR-019)" "pass one" ul_lg_err branches --json --configured
 }
+ul_bad_repo() { # one repository's bad config is named and hides no other; asked for alone, it refuses
+  local o UL_IN="$ur_kb" c="$ur_t/app/.claude/project-status.json"; printf '{"board": "../kb", "branches": {"integration": 5}}\n' > "$c"
+  o="$(ul_lg branches --json)"; ur_is "a bad branch model hides no other repository (ui-live-reads/FR-019)" '[.repos[].name] == ["ops"] and [.problems[] | [.repo, .branch]] == [["app", null]]' "$o"
+  ur_no "that repository alone (ui-live-reads/FR-019)" "repo app could not be read" ul_lg_err branches --json --repo app
+  printf '{"board": "../kb"}\n' > "$c"
+}
 ul_lg_err() { (cd "${UL_IN:-$ur_w}" && ul_env bash "$(ul_hooks)/ledger.sh" "$@"); }   # its stderr left for ur_no
-ul_branches; ul_no_fetch; ul_ext
+ul_branches; ul_no_fetch; ul_ext; ul_bad_repo
+mut_run hooks/ledger-reads-live.sh "one bad repository refuses them all (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/ || one=\$(lv_unread_repo "\$name" "\$list") || exit 1/ || die "ledger branches: repo $name could not be read"/' ul_bad_repo
 mut_run hooks/ledger-reads-live.sh "ahead counted the other way (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/rev-list --count "\$2\.\.\$head"/rev-list --count "$head..$2"/' ul_branches
 mut_run hooks/ledger-reads-live.sh "the local branch before the remote's (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/^  if h=\$(git rev-parse -q --verify "refs\/remotes/  if false \&\& h=$(git rev-parse -q --verify "refs\/remotes/' ul_branches
 mut_run hooks/ledger-reads-live.sh "an odd tag repeated (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/^    \[ -z "\$v" \] || \[\[ "\$v" =~ .*$/    :/' ul_branches
@@ -375,8 +382,19 @@ ul_bound() { # the default interval, on a board with no column files: a change i
   ur_put "$ur_wd" HEF-1 .; t0=$SECONDS; ul_saw "an entry on a board with no column files" '.id == "HEF-1" and .change == "added"'
   [ $((SECONDS - t0)) -le 5 ] || ur_red "a change is reported in five seconds at the default interval (ui-live-reads/FR-020) — $((SECONDS - t0)) s"; ul_watch_off; ul_conf
 }
+ul_unopened() { # a column file is never opened: a sandboxed session can make it a pipe, or a sparse file that takes hours to read.
+  # FakeCksum logs what it is given; a board with a pipe for a column goes on
+  ur_clean; ur_board; mkdir -p "$ul_t/ck"; : > "$ul_t/ck.log"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$@" >> "%s"\nexec %s "$@"\n' "$ul_t/ck.log" "$(command -v cksum)" > "$ul_t/ck/cksum"; chmod +x "$ul_t/ck/cksum"
+  rm -f "$ur_w/tasks/DONE.md"; mkfifo "$ur_w/tasks/DONE.md"; ul_watch_on HEFESTO_WATCH_TICK=1 PATH="$ul_t/ck:$PATH"
+  printf '\n## HEF-8 — more\n' >> "$ur_w/tasks/TODO.md"; ul_saw "a column's change" '.event == "board" and .name == "todo" and .change == "updated"'
+  ur_put "$ur_wd" HEF-1 .; ul_saw "an entry beside it" '.id == "HEF-1" and .change == "added"'; ul_watch_off; rm -f "$ur_w/tasks/DONE.md"; ur_board
+  grep -qF "$ur_wd/HEF-1.json" "$ul_t/ck.log" || ur_red "the fixture's cksum must be the one the watch calls"
+  ! grep -qF "$ur_w/tasks/" "$ul_t/ck.log" || ur_red "a column file is never opened (ui-live-reads/FR-020) — $(grep -F -m1 "$ur_w/tasks/" "$ul_t/ck.log")"
+}
 ul_ticks() { local v; for v in 0 61 1.5 x; do ur_no "HEFESTO_WATCH_TICK=$v (ui-live-reads/FR-020)" "HEFESTO_WATCH_TICK must be whole seconds from 1 to 60" ul_env env HEFESTO_WATCH_TICK="$v" bash -c 'cd "$1" && bash "$2/ledger.sh" watch --json' _ "$ur_w" "$(ul_hooks)"; done; }
-ul_changes; ul_torn; ul_beat; ul_closed; ul_bound; ul_ticks
+ul_changes; ul_torn; ul_beat; ul_closed; ul_bound; ul_unopened; ul_ticks
+mut_run hooks/ledger-reads-live.sh "a column file read at every tick (ui-live-reads/FR-020)" ur_killed ledger-reads-live.sh "s/^  stat -L -c '%i %s %y %z' -- /  cksum /" ul_unopened
 mut_run hooks/ledger-reads-live.sh "a watch that never notices its reader is gone (ui-live-reads/FR-020)" ur_killed ledger-reads-live.sh "s/^wt_emit() { printf '%s.n' \"\\\$1\" 2>.dev.null; }/wt_emit() { printf '%s\\\\n' \"\$1\" 2>\/dev\/null || :; }/" ul_closed_quick
 mut_run hooks/ledger-reads-live.sh "the heartbeat dropped (ui-live-reads/FR-020)" ur_killed ledger-reads-live.sh 's/^    \[ \$((SECONDS - beat)) -ge "\$WT_BEAT" \] || continue/    continue/' ul_beat_quick
 mut_run hooks/ledger-reads-live.sh "a torn file never read again (ui-live-reads/FR-020)" ur_killed ledger-reads-live.sh 's/^  if \[ -z "\$failed" \]; then/  if true; then/' ul_torn_quick

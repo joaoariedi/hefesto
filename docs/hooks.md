@@ -167,7 +167,8 @@ the stream that cannot be read is skipped, and counted on stderr.
 **`ledger.sh branches --json`**: `repos`, each with `name` (`.` on an in-repo board), `integration`, `final`, `source`, `fetched_at` (the last
 `git fetch` in the main checkout, or null) and `environments`, `{name, ref, head, version, ahead}`. `ref` is `origin/<name>`, or the
 local branch when the remote has none. `version` is the nearest `v<number>` tag, `ahead` the commits the final branch lacks. A branch that is nowhere has null values. It
-runs no fetch, so it is as old as `fetched_at`. `problems` names a value git could not give, `{repo, branch, why}`.
+runs no fetch, so it is as old as `fetched_at`. `problems` names a value git could not give, `{repo, branch, why}`, and a
+repository whose branch model or folder cannot be read (`branch` is null): the others stand. Such a repository refuses the read when it is the only one asked for.
 
 **`ledger.sh watch --json`**: a `ready` line, then a line per change within five seconds, and a `heartbeat` every 30 seconds. It ends by itself
 when nobody reads. `event` is one of:
@@ -178,7 +179,7 @@ when nobody reads. `event` is one of:
 | `action` | `id`, `change` (`added`, `updated`, `removed`), `status` |
 | `run` | `id`, `change` (`started`, `ended`), `role`, `exit`, `tag` |
 | `lane` | `name`, `change` (`holds`, `free`), `holds`, `holds_more`: the claims it has now, `{entry, stage, since}`. A background run that several lanes could have started gives a `run` line only |
-| `board` | `name`, the column's key, and `change`. A tasks board only: a GitHub board has no file to follow |
+| `board` | `name`, the column's key, and `change`: its file was written, whether or not the text differs. A tasks board only: a GitHub board has no file to follow |
 
 A line says what changed, not everything about it: read the command for the rest. A file caught half-written is read again at
 the next interval; after two failures it is named once, with the change `unreadable`. Whether a session runs is not followed: ask `lanes --json`. `HEFESTO_WATCH_TICK` (default 2) and `HEFESTO_WATCH_BEAT`
