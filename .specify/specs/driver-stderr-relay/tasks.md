@@ -33,3 +33,17 @@ Every behaviour check cites its requirement as `driver-stderr-relay/FR-NNN`. Mut
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
+
+## Orchestrator note: one self-review round
+
+- Run ONE self-review round after the tasks (owner decision 2026-12-24): fix only the blockers it reproduces, each with its
+  own check, list its suggestions in the summary, then push and open the PR against `dev`. Verify runs the full review.
+- Every mutation check goes into a registered block (`docs/contributing.md`). The final run is
+  `tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not run. You may run `lizard`.
+- The 11.1.0 guard refuses a command line whose heredoc or multi-line quote names a destructive command, even as text.
+  Write such text with the Write tool.
+- Measure each function you add or change alone (extract it to its own file): lizard misreads these files as a whole. Limits:
+  50 lines, complexity 10.
+- The branch holds two pull requests that wait for the owner: #292 (11.2.0 back into `dev`) and #291 (`tests/smoke.sh`, a longer
+  wait in one check). They are no part of this item's scope. Your CHANGELOG entry goes under `[Unreleased]`, `### Fixed`.
+- `.specify/repro.sh` is the planner's scratch file: never commit it.
