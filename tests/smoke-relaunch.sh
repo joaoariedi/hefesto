@@ -38,6 +38,10 @@ wb3_ahead() { # [board] → wb2_planned, its commit merged into dev (the older c
 wb3_by_hand() { # the folder deleted by hand (moved away): git still lists the worktree
   { git -C "$WB_W" worktree add -q "$WB_WT" worktree-HEF-1 && mv "$WB_WT" "$WB_W/../moved"; } >/dev/null 2>&1 || wb_bad "by-hand fixture $WB_P: the folder could not be moved away"
 }
+wb3_elsewhere() { # .claude/worktrees becomes a link to a folder outside the checkout
+  rmdir "$WB_W/.claude/worktrees" 2>/dev/null
+  { mkdir "$WB_W/../disk" && ln -s "$WB_W/../disk" "$WB_W/.claude/worktrees" && [ -L "$WB_W/.claude/worktrees" ]; } 2>/dev/null || wb_bad "link fixture $WB_P: .claude/worktrees could not be made a link"
+}
 wb3_push_tree() { # <mktree lines> → a commit with that tree on the remote's dev
   local t c; t="$(printf '%s\n' "$1" | git -C "$WB_R" mktree)" && c="$(wb_g "$WB_R" commit-tree -p dev -m tree "$t")" \
     && git -C "$WB_R" update-ref refs/heads/dev "$c" || wb_bad "tree fixture $WB_P: dev could not be moved"
@@ -71,9 +75,13 @@ wb3_own_() { # SC-001 relaunch-own-work/FR-001 relaunch-own-work/FR-004: dev has
   done
 }
 wb3_command() { wb_three wb3_command_; }
-wb3_command_() { # SC-002 relaunch-own-work/FR-002: the printed command restores a removed folder, and one git still lists
-  local c gone; for gone in removed listed; do
-    wb3_ahead; [ "$gone" = removed ] || wb3_by_hand
+wb3_command_() { # SC-002 relaunch-own-work/FR-002: the printed command restores a removed folder, and one git still lists —
+  # also when .claude/worktrees is a link, and when the repository's path has a space (asked once: every path prints the
+  # same message)
+  local c gone more="" WB_DIR; [ "$WB_P" != plain ] || more="linked spaced"
+  for gone in removed listed $more; do
+    WB_DIR=w; [ "$gone" != spaced ] || WB_DIR="w w"
+    wb3_ahead; [ "$gone" != linked ] || wb3_elsewhere; [ "$gone" = removed ] || wb3_by_hand
     wb_go plan; wb3_refused "SC-002 $gone"; c="$(wb3_cmd)"
     case "$gone:$c" in removed:*" -f "*) wb_bad "SC-002 $WB_P: -f is only for a folder git still lists: $c" ;; esac
     bash -c "${c:-false}" >/dev/null 2>&1 || wb_bad "SC-002 $gone $WB_P: the printed command must work: '$c'"
@@ -81,8 +89,8 @@ wb3_command_() { # SC-002 relaunch-own-work/FR-002: the printed command restores
   done
 }
 wb3_squash() { wb_three wb3_squash_; }
-wb3_squash_() { # SC-003 relaunch-own-work/FR-001 relaunch-own-work/FR-002: merged by squash, the folder deleted by hand
-  local p; wb3_ahead; wb3_by_hand
+wb3_squash_() { # SC-003 relaunch-own-work/FR-001 relaunch-own-work/FR-002: merged by squash, the folder deleted by hand; a path with a space
+  local p WB_DIR="w w"; wb3_ahead; wb3_by_hand
   git -C "$WB_R" update-ref refs/heads/dev "$(wb_g "$WB_R" commit-tree -p dev -m squash "$WB_H^{tree}")"; git -C "$WB_R" update-ref -d refs/heads/worktree-HEF-1
   wb_go implement; wb3_refused SC-003; p="$(wb3_prune)"
   bash -c "${p:-false}" >/dev/null 2>&1 || wb_bad "SC-003 $WB_P: the message must name a prune command that works: '$p'"
@@ -106,10 +114,16 @@ wb3_unrecorded_() { # SC-005 relaunch-own-work/FR-005: origin holds the work, an
   git -C "$WB_W" push -q origin worktree-HEF-1 2>/dev/null; wb_go implement; wb3_fresh "SC-005 no branch recorded"
 }
 wb3_noapp() { wb_apps wb3_noapp_; }
-wb3_noapp_() { # SC-004 relaunch-own-work/FR-003 relaunch-own-work/FR-004: dev without backend/.specify, then with a link that leaves the repository
-  local k; for k in missing link; do
+wb3_noapp_() { # SC-004 relaunch-own-work/FR-003 relaunch-own-work/FR-004: dev without backend/.specify, with a link that leaves
+  # the repository, and with .specify, then backend itself, a link to the repository's own top, which app_check refuses too
+  local k; for k in missing link top-specify top-app; do
     wb_new "$WB_DEV"
-    if [ "$k" = missing ]; then wb_push dev hi; else wb3_push_tree "$(wb3_dir backend "$(wb3_link .specify ../../outside)")"; fi
+    case "$k" in
+      missing) wb_push dev hi ;;
+      link) wb3_push_tree "$(wb3_dir backend "$(wb3_link .specify ../../outside)")" ;;
+      top-specify) wb3_push_tree "$(wb3_dir backend "$(wb3_link .specify ..)")" ;;
+      top-app) wb3_push_tree "$(wb3_dir .specify "$(wb3_file)")"$'\n'"$(wb3_link backend .)" ;;
+    esac
     wb_go implement
     { [ "$WB_RC" = 1 ] && wb_said 'the app folder backend has no .specify/ folder inside the repository on origin/dev' && ! wb_said 'would start from'; } || wb_bad "SC-004 $k $WB_P: exit 1 naming the app folder and the branch — rc $WB_RC: $(wb_short)"
     wb_nothing "SC-004 $k $WB_P"; wb_no_branch "SC-004 $k $WB_P"
@@ -161,11 +175,16 @@ mut_run hooks/launch-item.sh "HEF-92 FR-004 origin/HEAD moved before the refusal
 mut_run hooks/launch-item.sh "HEF-92 FR-002 deleting the branch not offered" wb_killed launch-item.sh 's/ or, when that work is merged or not wanted, delete the branch\$p//' wb3_own
 mut_run hooks/launch-item.sh "HEF-92 FR-002 no -f for a folder git still lists" wb_killed launch-item.sh 's/{ f="-f "; /{ f=""; /' wb3_command
 mut_run hooks/launch-item.sh "HEF-92 FR-002 -f for a folder git does not list" wb_killed launch-item.sh 's/^  local f="" p=/  local f="-f " p=/' wb3_command
+mut_run hooks/launch-item.sh "HEF-92 FR-002 a linked worktrees folder not resolved" wb_killed launch-item.sh 's/^  dir="\$(cd "\${WT%\/\*}" 2>\/dev\/null && pwd -P)" ||/ /' wb3_command
+mut_run hooks/launch-item.sh "HEF-92 FR-002 the restore command not quoted" wb_killed launch-item.sh 's/ wt="\$(printf %q /  wt="$(printf %s /' wb3_command
+mut_run hooks/launch-item.sh "HEF-92 FR-002 the prune command not quoted" wb_killed launch-item.sh 's/^  top="\$(printf %q /  top="$(printf %s /' wb3_squash
 mut_run hooks/launch-item.sh "HEF-92 FR-002 the prune before the deletion not named" wb_killed launch-item.sh 's/ p=" after [^"]*"; }/ p=""; }/' wb3_squash
 mut_run hooks/launch-item.sh "HEF-92 FR-001 a comparison that fails read as no work" wb_killed launch-item.sh 's/^\(  own=.*\) || return 0$/\1/' wb3_failed
 mut_run hooks/launch-item.sh "HEF-92 FR-005 a branch the entry does not record refused" wb_killed launch-item.sh 's/^  \[ "\$BRANCH" != "worktree-\$ID" \] || //' wb3_unrecorded
 mut_run hooks/launch-item.sh "HEF-92 FR-003 the app folder not checked before the claim" wb_killed launch-item.sh '/^  wt_app_refuse$/d' wb3_noapp
-mut_run hooks/launch-item.sh "HEF-92 FR-003 any answer about the app folder accepted" wb_killed launch-item.sh 's/ = tree \]/ != "" ]/' wb3_noapp
+mut_run hooks/launch-item.sh "HEF-92 FR-003 any answer about the app folder accepted" wb_killed launch-item.sh 's/^    case "\$at" in "tree \$root") ;; "tree "\*) continue ;; esac$/    [ -z "$at" ] || continue/' wb3_noapp
+mut_run hooks/launch-item.sh "HEF-92 FR-003 a link to the repository's own top accepted" wb_killed launch-item.sh 's/^    case "\$at" in "tree \$root") ;; /    case "$at" in /' wb3_noapp
+mut_run hooks/launch-item.sh "HEF-92 FR-003 the app folder itself not asked" wb_killed launch-item.sh 's/^  for folder in "\$APPDIR" "/  for folder in "/' wb3_noapp
 mut_run hooks/session-launch.sh "HEF-92 FR-004 a headless launch checks after its claim" wb_killed session-launch.sh '/^wt_point_base /d; s/^mkdir -p "\$RUNDIR" .*/wt_point_base; &/' wb3_noapp
 mut_run hooks/session-launch.sh "HEF-92 FR-004 --prepare checks after its claim" wb_killed session-launch.sh '/^  wt_point_base /d; s/^  # the RFC pin, recorded after the claim here too.*/  wt_point_base/' wb3_noapp
 mut_run hooks/launch-item.sh "HEF-92 FR-003 a link inside the repository refused" wb_killed launch-item.sh 's/ --follow-symlinks//' wb3_inlink

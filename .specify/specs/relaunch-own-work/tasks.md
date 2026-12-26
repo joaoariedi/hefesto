@@ -43,6 +43,16 @@ No task is marked `[P]`: nearly all of them share `tests/smoke-relaunch.sh`, `te
 Run ONE self-review round after the tasks (owner decision 2026-12-24, until 11.2.0 is installed): fix only the blockers it
 reproduces, each with its own check, and list its suggestions in the summary. Verify runs the full review.
 
+## Build notes (2026-12-26)
+
+- `wt_point_base` alone measured complexity 15 before this item (limit 10), so it became steps: `wt_base_was`,
+  `wt_base_fetch`, `wt_leftover_refuse`, `wt_app_refuse`. Order, sentences and exit codes of the old steps are unchanged.
+- `wt_ahead` decides on the exit status of `rev-list`, so the plan's `2>&1` mutant has nothing to change; the mutant that
+  drops the exit-status test replaces it (R2-1), with a failing git that prints and one that does not.
+- The self-review round reproduced three blockers, each fixed with its own check: a printed command that broke on a path
+  with a space, a missing `-f` when `.claude/worktrees` is a link, and an app folder link to the repository's own top.
+- That round's finders ran on the opus tier: the fable tier the agent pins had reached its usage limit.
+
 ## Orchestrator note (2026-12-26)
 
 - The final run is `tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not run.

@@ -306,9 +306,12 @@ wt_ahead() {
 # wt_own_work_refuse → the refusal, with a restore command that works as printed. -f only for a missing folder git still
 # lists (plain `worktree add` refuses it): it would also allow a branch that is checked out in another live folder
 wt_own_work_refuse() {
-  local f="" p="" top; top="$(cd "$TOP" && pwd -P)"
-  ! grep -qxF "worktree $top/.claude/worktrees/$ID" <<<"$(git -C "$TOP" worktree list --porcelain)" || { f="-f "; p=" after git -C $TOP worktree prune"; }
-  wt_base_refuse 1 "the branch worktree-$ID holds work of this item that origin/$INTEG does not have, and no worktree (restore it: git -C $TOP worktree add $f$WT worktree-$ID; or, when that work is merged or not wanted, delete the branch$p)"
+  local f="" p="" dir top wt
+  # git lists the physical path, and .claude/worktrees may itself be a link (worktrees kept on another disk)
+  dir="$(cd "${WT%/*}" 2>/dev/null && pwd -P)" || dir="$(cd "$TOP" && pwd -P)/.claude/worktrees"
+  top="$(printf %q "$TOP")"; wt="$(printf %q "$WT")"   # a path with a space must work as printed too
+  ! grep -qxF "worktree $dir/$ID" <<<"$(git -C "$TOP" worktree list --porcelain)" || { f="-f "; p=" after git -C $top worktree prune"; }
+  wt_base_refuse 1 "the branch worktree-$ID holds work of this item that origin/$INTEG does not have, and no worktree (restore it: git -C $top worktree add $f$wt worktree-$ID; or, when that work is merged or not wanted, delete the branch$p)"
 }
 # The steps of wt_point_base, in its order. They read its locals: ref, was (what origin/HEAD names) and from (that, as text).
 wt_base_was() { # → was, from
@@ -341,10 +344,17 @@ wt_leftover_refuse() { # a leftover worktree-$ID a reset must not touch
 }
 # wt_app_refuse → app_check's rule, asked of the fetched commit: failing after the claim would leave a worktree that every
 # retry enters (HEF-92). Links are followed as app_check follows them: one that leads to a folder inside the repository
-# prints "tree", one that leaves it prints "symlink …", nothing there prints "… missing".
+# prints "tree <id>", one that leaves it prints "symlink …", nothing there prints "… missing". Both folders are asked, and
+# the repository's own top is refused for either: app_check wants a folder strictly inside (a link to `..` or `.`).
 wt_app_refuse() {
-  [ -z "$APPDIR" ] || [ "$(git -C "$TOP" cat-file --batch-check='%(objecttype)' --follow-symlinks <<<"$ref:$APPDIR/.specify" 2>/dev/null)" = tree ] \
-    || wt_base_refuse 1 "the app folder $APPDIR has no .specify/ folder inside the repository on origin/$INTEG (run /hefesto:hef.init from $APPDIR and bring it to $INTEG)"
+  local folder at root
+  [ -n "$APPDIR" ] || return 0
+  root="$(git -C "$TOP" rev-parse "$ref^{tree}" 2>/dev/null)"
+  for folder in "$APPDIR" "$APPDIR/.specify"; do
+    at="$(git -C "$TOP" cat-file --batch-check='%(objecttype) %(objectname)' --follow-symlinks <<<"$ref:$folder" 2>/dev/null)"
+    case "$at" in "tree $root") ;; "tree "*) continue ;; esac
+    wt_base_refuse 1 "the app folder $APPDIR has no .specify/ folder inside the repository on origin/$INTEG (run /hefesto:hef.init from $APPDIR and bring it to $INTEG)"
+  done
 }
 wt_point_base() { # origin/HEAD → origin/$INTEG, just fetched; nothing on an unconfigured board or when no worktree is made
   local ref="refs/remotes/origin/$INTEG" was from

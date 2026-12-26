@@ -47,7 +47,7 @@ chmod +x "$wb_bin/claude"
 wb_bad() { bad "$1"; x_fail=1; }
 wb_fx() { # wb_fx <"$WB_DEV" or ""> [clone args…] → a fresh remote WB_R and clone WB_W, HEF-1 registered, WB_WT its worktree path
   local br="$1" c; shift
-  WB_R="$(mktemp -d "$wb_t/case.XXXXXX")"; WB_W="$WB_R/w"; WB_R="$WB_R/r.git"; WB_WT="$WB_W/.claude/worktrees/HEF-1"
+  WB_R="$(mktemp -d "$wb_t/case.XXXXXX")"; WB_W="$WB_R/${WB_DIR:-w}"; WB_R="$WB_R/r.git"; WB_WT="$WB_W/.claude/worktrees/HEF-1"
   cp -R "$wb_t/tpl.git" "$WB_R" && git clone -q "$@" "file://$WB_R" "$WB_W" 2>/dev/null
   printf '.claude/\ntasks/\n' >> "$WB_W/.git/info/exclude"; mkdir -p "$WB_W/.claude" "$WB_W/tasks"
   printf '# TODO\n\n## HEF-1 — one\nbody\n' > "$WB_W/tasks/TODO.md"
