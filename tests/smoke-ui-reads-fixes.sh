@@ -131,6 +131,11 @@ ur_linked_question() { # inside by its name, elsewhere by a link: at rest, and o
   o="$(PATH="$b:$PATH" ur_dec)"; ur_is "a question file that is a link only while its path is resolved is the person's (ui-reads-fixes/FR-002)" '.delegated == 0 and .decisions[0].kind.id == 4' "$o"
   rm -rf "${ur_w:?}/beside"; ur_granted off
 }
+ur_refused_base() { # a refused worktree leaves no folder to read a question from: the recorded one is a link to `/`
+  local d="$ur_t/nowhere" o; ur_clean; mkdir -p "$ur_wd" "$d"; d="$(cd "$d" && pwd -P)"; rm -f "$ur_t/rootlink"; ln -s / "$ur_t/rootlink"; printf 'Q1: which store? {kind: 2}\n' > "$d/q.md"
+  ur_put "$ur_wd" HEF-4 "$(ur_block human:clarify "\"$ur_t/rootlink$d/q.md\"") | .worktree = \"$ur_t/rootlink\" | .spec_dir = \"${d#/}\" | .phase = \"spec\""
+  o="$(ur_dec)"; ur_is "a question outside every worktree does not set the row's kind (ui-reads-fixes/FR-002, FR-003)" '.delegated == 0 and .decisions[0].kind.id == 4' "$o"
+}
 ur_outside_question() { # under a matching grant a question of the spec folder is delegated, the same one beside it is the person's
   local o q; ur_clean; mkdir -p "$ur_wd"; ur_granted on
   ur_spec s12 $'# Spec\n\nNEEDS CLARIFICATION: which name? {kind: none}'
@@ -142,8 +147,9 @@ ur_outside_question() { # under a matching grant a question of the spec folder i
   done
   rm -f "$ur_w/q12.md"; ur_granted off
 }
-ur_outside_question; ur_linked_question
+ur_outside_question; ur_linked_question; ur_refused_base
 mut_run hooks/ledger-reads.sh "an outside question copied into the spec folder (ui-reads-fixes/FR-002)" ur_killed ledger-reads.sh 's/^  case "\$1" in "\${2%\/}"\/\*) ;; \*) return 1 ;; esac$/  :/; s/^    (DIR="\$3\/none"; dc_copy_file "\$qp" "\$b" /    (dc_copy_file "$qp" "$2" /' ur_outside_question
+mut_run hooks/ledger-reads.sh "a refused worktree taken as the root folder (ui-reads-fixes/FR-003)" ur_killed ledger-reads.sh 's/ \[ -n "\$s" \] && \[ -n "\$4" \] || return 1$/ [ -n "$s" ] || return 1/' ur_refused_base
 mut_run hooks/ledger-reads.sh "a question inside by its name read from anywhere in the worktree (ui-reads-fixes/FR-002)" ur_killed ledger-reads.sh 's/^    (DIR="\$3\/none"; dc_copy_file "\$qp" "\$b" /    (dc_copy_file "$qp" "$2" /' ur_linked_question
 mut_run hooks/ledger-reads.sh "inside or outside asked of a resolved path (ui-reads-fixes/FR-002)" ur_killed ledger-reads.sh 's/^  if b=\$(dc_in_spec "\$qp" "\$sd" "\$1" "\$2"); then$/  if b="$2"; f=$(au_realpath "$qp"); d=$(au_realpath "$sd"); [ "${f#"$d"\/}" != "$f" ]; then/' ur_linked_question
 [ "$x_fail" -eq 0 ] && ok "the copy the classifiers read keeps a question file inside or outside the spec folder, so an outside one is never delegated (ui-reads-fixes/FR-002)"

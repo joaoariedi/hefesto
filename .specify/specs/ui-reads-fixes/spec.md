@@ -93,6 +93,8 @@ comment, drop a live item, or lose an item that moves while it reads. This item 
   repository, which the list is made from. The `.git` file alone is defect D2.
 - **The classifiers read a copy.** The item asks for one open per file. Checking a file and then letting the classifier open
   it by name is the same race; it shows no text, but a link would be followed and could change the row's kind.
+- **A recorded path is compared as it is written** (owner, 2026-12-26). A `spec_dir` or question path with `./`, `//` or `..`
+  makes the question the person's, kind 4, also where the ledger's own classifier would delegate it: the safe side.
 - **Two equal reads, not times.** A file's time can stay the same across an edit; equal text over two passes means that all
   columns stood like that at one moment.
 

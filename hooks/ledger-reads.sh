@@ -236,7 +236,8 @@ dc_copy_file() { # $1 a file, $2 base, $3 the folder and $4 the name of the copy
 dc_in_spec() { # $1 a question file, $2 the spec folder, both as recorded, $3 entry, $4 base → the folder it must really be read
   # from; 1 when its name is outside the spec folder. Names only: a path resolved here could be a link for just that moment, and
   # an outside question would be taken for a planner's own and left out of the person's rows (HEF-93, verify round 3)
-  local r s="${2%/}"; [ -n "$s" ] || return 1
+  # No base is a worktree dc_base refused: joined to the names it would be a path of the whole disk (verify round 4)
+  local r s="${2%/}"; [ -n "$s" ] && [ -n "$4" ] || return 1
   case "$1" in "${2%/}"/*) ;; *) return 1 ;; esac
   r=$(jq -r '.worktree // empty' <<<"$3"); [ -n "$r" ] || r=$(entry_repo_top "$3" 2>/dev/null) || return 1
   case "$s" in "${r%/}"/*) printf '%s%s' "$4" "${s#"${r%/}"}" ;; *) return 1 ;; esac
