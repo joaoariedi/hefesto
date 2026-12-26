@@ -64,3 +64,16 @@ No existing assertion is loosened except those plan.md names under "Existing che
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
 
 No task is `[P]`: T002 to T004 share `hooks/ledger-reads.sh`, T005 to T007 share `hooks/board-json.sh`, and T008 describes both.
+
+## Orchestrator note: one self-review round
+
+- Run ONE self-review round after the tasks (owner decision 2026-12-24): fix only the blockers it reproduces, each with its
+  own check, list its suggestions in the summary, then push and open the PR against `dev`. Verify runs the full review.
+- Every mutation check goes into a registered block (`docs/contributing.md`). The final run is
+  `tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not run. You may run `lizard`.
+- The 11.1.0 guard refuses a command line whose heredoc or multi-line quote names a destructive command, even as text.
+  Write such text with the Write tool.
+- Measure each function you add or change alone (extract it to its own file): lizard misreads these files as a whole. Limits:
+  50 lines, complexity 10. HEF-73 and HEF-88 each lost a verify round to this.
+- The clone's own `.git/config` and `.git/hooks` are the person's and trusted (`.claude/rules/llm-security.md`). A worktree's
+  `.git` file is a worker's, and is not.
