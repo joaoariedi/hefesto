@@ -345,7 +345,7 @@ wt_leftover_refuse() { # a leftover worktree-$ID a reset must not touch
 # wt_app_refuse → app_check's rule, asked of the fetched commit: failing after the claim would leave a worktree that every
 # retry enters (HEF-92). Links are followed as app_check follows them: one that leads to a folder inside the repository
 # prints "tree <id>", one that leaves it prints "symlink …", nothing there prints "… missing". Both folders are asked, and
-# the repository's own top is refused for either: app_check wants a folder strictly inside (a link to `..` or `.`).
+# the repository's own top is refused for either: app_check wants a folder strictly inside (a link to `..`, or to `shared/..`).
 wt_app_refuse() {
   local folder at root
   [ -n "$APPDIR" ] || return 0

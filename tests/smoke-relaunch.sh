@@ -122,7 +122,8 @@ wb3_noapp_() { # SC-004 relaunch-own-work/FR-003 relaunch-own-work/FR-004: dev w
       missing) wb_push dev hi ;;
       link) wb3_push_tree "$(wb3_dir backend "$(wb3_link .specify ../../outside)")" ;;
       top-specify) wb3_push_tree "$(wb3_dir backend "$(wb3_link .specify ..)")" ;;
-      top-app) wb3_push_tree "$(wb3_dir .specify "$(wb3_file)")"$'\n'"$(wb3_link backend .)" ;;
+      # by way of another folder: git calls a plain link to "." dangling, and so refuses it by itself
+      top-app) wb3_push_tree "$(wb3_dir .specify "$(wb3_file)")"$'\n'"$(wb3_dir shared "$(wb3_file)")"$'\n'"$(wb3_link backend shared/..)" ;;
     esac
     wb_go implement
     { [ "$WB_RC" = 1 ] && wb_said 'the app folder backend has no .specify/ folder inside the repository on origin/dev' && ! wb_said 'would start from'; } || wb_bad "SC-004 $k $WB_P: exit 1 naming the app folder and the branch — rc $WB_RC: $(wb_short)"
