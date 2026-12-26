@@ -7791,6 +7791,7 @@ else printf '  \033[33mWARN\033[0m SC-018: the three driver parts took %s s, ove
 . "$REPO/tests/smoke-worktree-base.sh"             # part 26: claude -w starts from origin/<integration>, or the launch refuses (HEF-87 worktree-integration-base)
 . "$REPO/tests/smoke-relaunch.sh"                  # part 26b: a relaunch keeps the item's own work, then part 26's fixture removed (HEF-92 relaunch-own-work)
 . "$REPO/tests/smoke-ui-reads.sh"                  # part 27: the board and the pending decisions as JSON (HEF-73 ui-read-contract)
+. "$REPO/tests/smoke-ui-reads-fixes.sh"            # part 27f: headings a comment may hide, a board that changes during the read (HEF-93 ui-reads-fixes)
 . "$REPO/tests/smoke-ui-reads-security.sh"         # part 27s: planted files, the browser filter, --commands' callers, no write (HEF-73 ui-read-contract)
 # suite-tiers (HEF-85) FR-016, FR-017: one command per actor, written where each actor reads it, and the tiers
 # documented where a contributor looks. Each text is asserted by td_lacks; each assertion has a deletion mutant.
