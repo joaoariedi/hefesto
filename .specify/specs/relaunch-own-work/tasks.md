@@ -64,3 +64,9 @@ reproduces, each with its own check, and list its suggestions in the summary. Ve
 - The clone's own `.git/config` and `.git/hooks` are the person's and trusted (`.claude/rules/llm-security.md`).
 - The 11.1.0 guard refuses a command line whose heredoc or multi-line quote names a destructive command, even as text.
   Write such text with the Write tool.
+
+## Orchestrator note (2026-12-26): what else this branch holds
+
+It merges two pull requests that wait for the owner and pass CI: #292 (11.2.0 back into `dev`: version numbers, CHANGELOG) and
+#291 (`tests/smoke.sh`: the stopped-launcher check waits up to 30 s). They are no part of this item's scope. This item is
+merged into `dev` only after both.
