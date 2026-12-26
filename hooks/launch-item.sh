@@ -303,20 +303,23 @@ wt_ahead() {
   own="$(git -C "$TOP" rev-list -n 1 "refs/heads/worktree-$ID" --not "$1" 2>/dev/null)" || return 0
   [ -n "$own" ]
 }
-# wt_own_work_refuse → the refusal, with a restore command that works as printed. -f -f restores a folder git still lists as
-# missing, locked or not, and changes nothing for one it does not list. Never when the branch is checked out in another live
-# folder: forced, it would be checked out twice. The entry is found by its branch, not by a path worked out here: git lists
-# the physical path, and .claude or its worktrees folder may be a link that leads nowhere now (verify round 1)
+# wt_own_work_refuse → the refusal, with commands that work as printed. -f -f restores a folder git still lists as missing,
+# locked or not, and changes nothing for one it does not list. A branch checked out in another live folder gets no command:
+# git refuses each of them. The entry is found by its branch: git lists the physical path, and .claude may be a link that
+# leads nowhere now. That path is only looked at, never printed: a sandboxed session can write git's record (verify round 2)
 wt_own_work_refuse() {
-  local f="-f -f " p="" top wt held at
+  local p="" top wt held at why="the branch worktree-$ID holds work of this item that origin/$INTEG does not have"
   top="$(printf %q "$TOP")"; wt="$(printf %q "$WT")"   # a path with a space must work as printed too
   held="$(git -C "$TOP" worktree list --porcelain | awk -v b="branch refs/heads/worktree-$ID" 'BEGIN { RS = ""; FS = "\n" } { for (i = 2; i <= NF; i++) if ($i == b) { print; exit } }')"
   at="${held%%$'\n'*}"; at="${at#worktree }"
-  if [ -n "$held" ] && [ -e "$at" ]; then f=""
-  elif [ -n "$held" ]; then p=" after git -C $top worktree prune"
-    ! grep -q '^locked' <<<"$held" || p=" after git -C $top worktree unlock $(printf %q "$at") && git -C $top worktree prune"
+  if [ -n "$held" ] && [ -e "$at" ]; then
+    wt_base_refuse 1 "$why, and it is checked out in another folder than $wt (git -C $top worktree list names it): remove that worktree and launch again; when that work is merged or not wanted, delete the branch too"
   fi
-  wt_base_refuse 1 "the branch worktree-$ID holds work of this item that origin/$INTEG does not have, and no worktree (restore it: git -C $top worktree add $f$wt worktree-$ID; or, when that work is merged or not wanted, delete the branch$p)"
+  if [ -n "$held" ]; then
+    p=" after git -C $top worktree prune"
+    ! grep -q '^locked' <<<"$held" || p=" after git -C $top worktree unlock $wt && git -C $top worktree prune"
+  fi
+  wt_base_refuse 1 "$why, and no worktree (restore it: git -C $top worktree add -f -f $wt worktree-$ID; or, when that work is merged or not wanted, delete the branch$p)"
 }
 # The steps of wt_point_base, in its order. They read its locals: ref, was (what origin/HEAD names) and from (that, as text).
 wt_base_was() { # → was, from

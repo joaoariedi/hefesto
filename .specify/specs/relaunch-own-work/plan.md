@@ -169,7 +169,7 @@ apply.
 | A recorded branch cut from a `main` ahead of `dev` is refused though it holds no work | one extra step | the item's words are "any of its commits"; a refusal loses nothing (spec.md, Clarifications) |
 | The two git behaviours in research.md, "Not measured" | the printed remedy would not work | `wb3_command` and `wb3_squash` run the remedy; they are written first |
 | A path with a space breaks the printed command | the person has to quote it | HEF-87's sentence prints it the same way; not widened here |
-| A locked missing worktree needs `-f -f` | the printed command fails | changed in rework round 1: the command is `-f -f` unless the branch is checked out in another live folder; `git worktree add -f -f` was run on a removed, a missing, a locked and a linked folder |
+| A locked missing worktree needs `-f -f` | the printed command fails | changed in rework rounds 1 and 2 (these replace D3 and Sketch 1's refusal): the command is always `-f -f` and prints only the launcher's own paths; a branch live in another folder gets a sentence and no command; `git worktree add -f -f` was run on a removed, a missing, a locked and a linked folder |
 | Boards with no `branches` block keep case 2 | as today | the item excludes them; stated in spec.md |
 
 ## Quick Start

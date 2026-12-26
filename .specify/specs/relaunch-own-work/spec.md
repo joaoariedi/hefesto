@@ -36,6 +36,9 @@ leaves a worktree every retry refuses. Both must refuse before the claim, with t
 - **And** no session, claim, run, attempt or worktree exists, the branch is where it was, and `origin/HEAD` is unchanged
 - **And** after the printed command is run, the same launch starts in the restored worktree at the branch's commit
 - **Edge**: the folder was deleted by hand, so git still has it registered: the printed command works there too.
+- **Edge** (verify round 2): the branch is checked out in another live folder. Git refuses every restore there, so the
+  refusal says so and names `git worktree list`, with no restore command.
+- **Edge** (verify round 2): git's record of a worktree can be written by a sandboxed session. Its path is never printed.
 - **Edge**: a reopened item that was merged by squash meets the same refusal. Once the branch is deleted, the launch
   starts from `origin/dev`.
 - **Edge**: every commit of the recorded branch is in `origin/dev`, and git no longer lists the folder: no refusal, and the

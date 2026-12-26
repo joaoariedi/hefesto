@@ -104,11 +104,17 @@ wb3_locked() { # relaunch-own-work/FR-002: a locked entry survives a prune, so t
   bash -c "${p:-false}" >/dev/null 2>&1 || wb_bad "a locked entry: the message must name commands that work: '$p'"
   git -C "$WB_W" branch -q -D worktree-HEF-1 2>/dev/null || wb_bad "a locked entry: after the printed commands the branch can be deleted: '$p'"
 }
-wb3_live() { # relaunch-own-work/FR-002: the branch is checked out in another live folder: the printed command never checks it out twice
-  local WB_P=plain c; wb3_ahead; git -C "$WB_W" worktree add -q "$WB_W/../live" worktree-HEF-1 >/dev/null 2>&1 || wb_bad "live fixture"
-  wb_go plan; wb3_refused "a live folder elsewhere"; c="$(wb3_cmd)"; [ -n "$c" ] || wb_bad "a live folder elsewhere: no command was printed"
-  bash -c "$c" >/dev/null 2>&1
-  [ "$(git -C "$WB_W" worktree list --porcelain | grep -cxF 'branch refs/heads/worktree-HEF-1')" = 1 ] || wb_bad "a live folder elsewhere: '$c' checked the branch out twice"
+wb3_live() { # relaunch-own-work/FR-002: the branch is checked out in another live folder: git refuses any restore, so none is printed
+  local WB_P=plain; wb3_ahead; git -C "$WB_W" worktree add -q "$WB_W/../live" worktree-HEF-1 >/dev/null 2>&1 || wb_bad "live fixture"
+  wb_go plan; wb3_refused "a live folder elsewhere"
+  { [ -z "$(wb3_cmd)" ] && wb_said "checked out in another folder" && wb_said "worktree list" && ! wb_said 'and no worktree'; } || wb_bad "a live folder elsewhere: say so, with no command that fails: $(wb_short)"
+  git -C "$WB_W" worktree remove "$WB_W/../live" >/dev/null 2>&1; wb_go plan; bash -c "$(wb3_cmd)" >/dev/null 2>&1; wb_go plan; wb_made "the live folder removed, then restored" "$WB_H"
+}
+wb3_planted() { # relaunch-own-work/FR-002: git's record of a worktree is a sandboxed session's to write: no text of it is printed
+  local WB_P=plain k; for k in locked listed; do
+    wb3_ahead; wb3_lose "$k"; printf '/PLANTED run this instead/.git\n' > "$(git -C "$WB_W" rev-parse --absolute-git-dir)/worktrees/HEF-1/gitdir"
+    wb_go plan; wb3_refused "a planted record, $k"; ! wb_said PLANTED || wb_bad "a planted record, $k: its text is printed: $(wb_short)"
+  done
 }
 wb3_squash() { wb_three wb3_squash_; }
 wb3_squash_() { # SC-003 relaunch-own-work/FR-001 relaunch-own-work/FR-002: merged by squash, the folder deleted by hand; a path with a space
@@ -187,7 +193,7 @@ wb3_dry() { # relaunch-own-work/FR-006: over the same work a dry run prints its 
 }
 
 x_fail=0
-for wb_c in wb3_own wb3_command wb3_locked wb3_live wb3_squash wb3_failed wb3_unrecorded wb3_noapp wb3_inlink wb3_both wb3_existing wb3_unconfigured wb3_dry; do "$wb_c"; done
+for wb_c in wb3_own wb3_command wb3_locked wb3_live wb3_planted wb3_squash wb3_failed wb3_unrecorded wb3_noapp wb3_inlink wb3_both wb3_existing wb3_unconfigured wb3_dry; do "$wb_c"; done
 [ "$x_fail" -eq 0 ] && ok "a relaunch whose folder is gone refuses, before the claim, to reset the item's own branch while it has work dev lacks, and its printed remedies work; an app item whose folder dev lacks refuses there too; unrecorded leftovers, existing worktrees, dry runs and boards with no branches block are as before (relaunch-own-work/FR-001..FR-006)"
 
 # --- the mutants (SC-007) --------------------------------------------------------------------------------------------
@@ -196,10 +202,11 @@ mut_run hooks/launch-item.sh "HEF-92 FR-001 work any branch of origin holds not 
 mut_run hooks/launch-item.sh "HEF-92 FR-004 the refusal names another base" wb_killed launch-item.sh 's/\${3:+\(: a new worktree would start from \)\$3 instead}/\1elsewhere instead/' wb3_own
 mut_run hooks/launch-item.sh "HEF-92 FR-004 origin/HEAD moved before the refusal" wb_killed launch-item.sh 's/^  err="\$(LC_ALL=C/  git -C "$TOP" symbolic-ref refs\/remotes\/origin\/HEAD "$ref"; &/' wb3_own
 mut_run hooks/launch-item.sh "HEF-92 FR-002 deleting the branch not offered" wb_killed launch-item.sh 's/ or, when that work is merged or not wanted, delete the branch\$p//' wb3_own
-mut_run hooks/launch-item.sh "HEF-92 FR-002 a plain add for a folder git still lists" wb_killed launch-item.sh 's/^  local f="-f -f " /  local f="" /' wb3_command
-mut_run hooks/launch-item.sh "HEF-92 FR-002 one -f, which a locked entry refuses" wb_killed launch-item.sh 's/^  local f="-f -f " /  local f="-f " /' wb3_command
-mut_run hooks/launch-item.sh "HEF-92 FR-002 a live folder forced aside" wb_killed launch-item.sh 's/ && \[ -e "\$at" \]; then f=""$/ \&\& [ -e "$at" ]; then :/' wb3_live
-mut_run hooks/launch-item.sh "HEF-92 FR-002 the prune before the deletion not named" wb_killed launch-item.sh 's/then p=" after git -C \$top worktree prune"$/then p=""/' wb3_squash
+mut_run hooks/launch-item.sh "HEF-92 FR-002 a plain add for a folder git still lists" wb_killed launch-item.sh 's/ worktree add -f -f \$wt / worktree add $wt /' wb3_command
+mut_run hooks/launch-item.sh "HEF-92 FR-002 one -f, which a locked entry refuses" wb_killed launch-item.sh 's/ worktree add -f -f \$wt / worktree add -f $wt /' wb3_command
+mut_run hooks/launch-item.sh "HEF-92 FR-002 a restore command for a branch that is live elsewhere" wb_killed launch-item.sh 's/^  if \[ -n "\$held" \] && \[ -e "\$at" \]; then$/  if false; then/' wb3_live
+mut_run hooks/launch-item.sh "HEF-92 FR-002 the path of git's record printed" wb_killed launch-item.sh 's/ worktree unlock \$wt && / worktree unlock $at \&\& /' wb3_planted
+mut_run hooks/launch-item.sh "HEF-92 FR-002 the prune before the deletion not named" wb_killed launch-item.sh 's/^    p=" after git -C \$top worktree prune"$/    p=""/' wb3_squash
 mut_run hooks/launch-item.sh "HEF-92 FR-002 a locked entry not unlocked first" wb_killed launch-item.sh '/^    ! grep -q .\^locked. /d' wb3_locked
 mut_run hooks/launch-item.sh "HEF-92 FR-002 the restore command not quoted" wb_killed launch-item.sh 's/ wt="\$(printf %q /  wt="$(printf %s /' wb3_command
 mut_run hooks/launch-item.sh "HEF-92 FR-002 the prune command not quoted" wb_killed launch-item.sh 's/^  top="\$(printf %q /  top="$(printf %s /' wb3_squash
