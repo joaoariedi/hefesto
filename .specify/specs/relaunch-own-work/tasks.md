@@ -42,3 +42,12 @@ No task is marked `[P]`: nearly all of them share `tests/smoke-relaunch.sh`, `te
 ## Note for the build: one self-review round
 Run ONE self-review round after the tasks (owner decision 2026-12-24, until 11.2.0 is installed): fix only the blockers it
 reproduces, each with its own check, and list its suggestions in the summary. Verify runs the full review.
+
+## Orchestrator note (2026-12-26)
+
+- The final run is `tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not run.
+- Measure each function you add or change alone (extract it to its own file): lizard misreads these files as a whole. Limits:
+  50 lines, complexity 10. HEF-88 lost a verify round to this.
+- The clone's own `.git/config` and `.git/hooks` are the person's and trusted (`.claude/rules/llm-security.md`).
+- The 11.1.0 guard refuses a command line whose heredoc or multi-line quote names a destructive command, even as text.
+  Write such text with the Write tool.
