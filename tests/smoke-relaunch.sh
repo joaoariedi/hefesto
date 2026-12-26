@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2016  # sed scripts and git formats are single-quoted on purpose
-# shellcheck disable=SC2154  # wb_t, wb_bin and WB_* come from part 26 (tests/smoke-worktree-base.sh), sourced just before
+# shellcheck disable=SC2154,SC2034  # wb_t, wb_bin and WB_* come from part 26 (tests/smoke-worktree-base.sh), sourced just before; its wb_fx reads WB_DIR
 #
 # relaunch-own-work (HEF-92) smoke checks, part 26b — a launch whose worktree folder is gone. On a board with a `branches`
 # block it refuses, before the claim, to reset the item's own branch when that branch has a commit the integration branch
