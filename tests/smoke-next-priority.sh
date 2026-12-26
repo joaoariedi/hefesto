@@ -88,12 +88,12 @@ np_reads() {
     || { bad "--item-steer is one JSON line from one read (next-priority/FR-001) — got $(np_sb --item-steer HEF-1)"; x_fail=1; }
 }
 np_reads
-mut_run hooks/board-steer.sh "the lower-casing before sort -u dropped (next-priority/FR-001)" np_killed board-steer.sh "s/ | tr 'A-Z' 'a-z' | sed/ | sed/" np_reads
-mut_run hooks/board-steer.sh "the item's own id kept in the heading (next-priority/FR-001)" np_killed board-steer.sh 's/h="\${h\/\/"\$1"\/ }"/:/' np_reads
+mut_run hooks/board-steer.sh "the lower-casing before sort -u dropped (next-priority/FR-001)" np_killed board-steer.sh 's/\[lines_of(\$k) | ascii_downcase\]/[lines_of($k)]/' np_reads
+mut_run hooks/board-steer.sh "the item's own id kept in the heading (next-priority/FR-001)" np_killed board-steer.sh 's/ | split(\$id) | join(" ")$//' np_reads
 mut_run hooks/board-steer.sh "steer_position searches done (next-priority/FR-002)" np_killed board-steer.sh 's/for c in doing todo backlog; do/for c in done doing todo backlog; do/' np_reads
 mut_run hooks/board-steer.sh "the steer parsers inlined into jq (a refusal's exit lost) (next-priority/FR-001)" np_killed board-steer.sh 's/p="\$(steer_priority "\$1" "\$t")" || exit 1/p="$(steer_priority "$1" "$t")"/' np_reads
 mut_run hooks/board-steer.sh "every || true dropped (status-board runs under pipefail) (next-priority/FR-001)" np_killed board-steer.sh 's/ || true//g' np_reads
-mut_run hooks/board-steer.sh "status-board's strip_comments used for priority: (review F2) (next-priority/FR-001)" np_killed board-steer.sh 's/v="\$(steer_uncomment <<<"\$2" | key_lines priority/v="$(strip_comments <<<"$2" | key_lines priority/' np_reads
+mut_run hooks/board-steer.sh "status-board's strip_comments used for priority: (review F2) (next-priority/FR-001)" np_killed board-steer.sh 's/def lines_of(\$k): visible |/def lines_of($k): stripped |/' np_reads
 mut_run hooks/board-steer.sh "status-board's strip_comments used for owner: (review F2) (next-priority/FR-003)" np_killed board-steer.sh 's/{ steer_uncomment <<<"\$1" | key_lines owner/{ strip_comments <<<"$1" | key_lines owner/' np_reads
 mut_run hooks/board-steer.sh "--item-owner no longer refuses two values (next-priority/FR-003)" np_killed board-steer.sh 's/\[ "\$n" -le 1 \] || die "status-board --item-owner/true || die "status-board --item-owner/' np_reads
 [ "$x_fail" -eq 0 ] && ok "status-board reads priority (body line over heading token, case-folded, own id ignored), position (doing/todo/backlog, none for done) and owner (comment-stripped, --item-owner one line) (next-priority/FR-001..003)"

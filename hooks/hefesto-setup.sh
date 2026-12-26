@@ -167,7 +167,7 @@ LEDGER_SIGN_FLAG=("unblock --reviewed-by-human" "record --body-file" "record --b
 LEDGER_LAUNCHER=(claim run automerge rework)
 # the delegable verbs' person's form: `<sub> * --reviewed-by-human*` (sign_asks splits on the last space: "op close")
 for _s in "${LEDGER_DELEGABLE[@]}"; do LEDGER_SIGN_FLAG+=("$_s --reviewed-by-human"); done; unset _s
-LEDGER_ALLOW=(board list next show metrics register publish escalate questions request actions action "op new" direct
+LEDGER_ALLOW=(board list next show decisions metrics register publish escalate questions request actions action "op new" direct
   directives directive note lanes deployed record advance handoff block release unblock verdict init where branches spec-roots
   merge-by    # read-only (HEF-30)
   reap        # releases dead launchers' claims only, refused inside a worker (single-lane-driver FR-003)
@@ -228,7 +228,7 @@ for i in "${!roots[@]}"; do h="$(hooks_of "${roots[$i]}" "${kinds[$i]}")"
   # status-board.sh --set-status is never allowed here: it writes a GitHub Project card, and its one caller is
   # ledger.sh publish (github-project-board NR-004; tests/smoke-github-board.sh checks every pattern below).
   allow+=("Bash($h/status-board.sh)" "Bash($h/status-board.sh --detailed:*)" "Bash($h/status-board.sh --check:*)" "Bash($h/status-board.sh --item:*)"
-          "Bash($h/status-board.sh --add:*)" "Bash($h/status-board.sh --list:*)" "Bash($h/status-board.sh --init)" "Bash($h/status-board.sh --detect)" "Bash($h/status-board.sh --item-raw:*)" "Bash($h/hefesto-setup.sh --check)"
+          "Bash($h/status-board.sh --add:*)" "Bash($h/status-board.sh --list:*)" "Bash($h/status-board.sh --json)" "Bash($h/status-board.sh --init)" "Bash($h/status-board.sh --detect)" "Bash($h/status-board.sh --item-raw:*)" "Bash($h/hefesto-setup.sh --check)"
           "Bash($h/session-launch.sh:*)" "Bash($h/speckit-helper.sh:*)" "Bash($h/review-repro.sh:*)" "Bash($h/run-follow.sh:*)")
   for s in "${LEDGER_ALLOW[@]}"; do old_skip "$h" "$s" || allow+=("Bash($h/ledger.sh $s:*)"); done
   for s in "${LEDGER_ALLOW_EXACT[@]}"; do old_skip "$h" "$s" || allow+=("Bash($h/ledger.sh $s)"); done

@@ -41,6 +41,7 @@ usage: ledger.sh <subcommand> …
   record <id> --repo <name> --reviewed-by-human --by <name> [--decision-kind k]   external board: re-file the entry under another board repo, alone and person-only; clears its verified head and withdraws its open merge actions
   register <id> --ref <column>#<id> | register --board   route, detect the kind and init in one call; an existing entry's steering (priority, position, owner lane) follows the board, nothing else; --board: the todo/doing/backlog columns in one call (exit 4 = one or more refused)
   prioritize <id> [--first] --reviewed-by-human --by <name> [--decision-kind 2]   the person pins the id into the next-up list (end, or front with --first)
+  decisions --json [--commands]                         every decision waiting on the person, one row each, safe to show in a browser; --commands adds each option's command lines (the orchestrator, or a terminal; never a worker or a stage lane)
   questions <id>                                        the planner's or builder's open questions (a human:* block but human:merge), delimited as data
   answer <id> <decider> [--file f]                       the answers (stdin or --file) → copied, hashed; clears clarify / plan-review
   revise <id> <decider> [--notes-file f]                 a plan waiting on approval goes back to the planner with the notes
@@ -146,6 +147,9 @@ else die "ledger: EVAL_GH_BIN=$EVAL_GH_BIN is set but $HERE/lane-lib.sh is missi
 [ -f "$HERE/ledger-priority.sh" ] || die "ledger: $HERE/ledger-priority.sh not found — the plugin install is incomplete (reinstall it)"
 # shellcheck source=hooks/ledger-priority.sh
 . "$HERE/ledger-priority.sh"
+# the pending decisions as JSON (ui-read-contract, HEF-73). A copy run without it beside (the mutation fixtures) works on.
+# shellcheck source=hooks/ledger-reads.sh
+[ ! -f "$HERE/ledger-reads.sh" ] || . "$HERE/ledger-reads.sh"
 cfgp() { # jq over the project config; empty output when there is no config (callers decide what absent means)
   local c; c=$(project_config) || return 0
   jq -r "$@" "$c" 2>/dev/null
@@ -264,7 +268,7 @@ is_protected() { # $1 branch, $2 model JSON — glob match over the effective pr
 }
 
 # Sort ids by prefix then NUMERIC suffix: lexical order would dispatch HEF-10 before HEF-9 (review 2026-09-27).
-ID_SORT='sort_by(.id | (capture("^(?<p>.*?)(?<n>[0-9]+)$") // {p: ., n: "0"}) | [.p, (.n | tonumber)])'
+ID_SORT='sort_by(.id | tostring | (capture("^(?<p>.*?)(?<n>[0-9]+)$") // {p: ., n: "0"}) | [.p, (.n | tonumber)])'
 PHASES=(queued intake spec plan plan-review tasks implement verify quality security pr merged released)
 KINDS="human:clarify human:plan-review human:plan-approval human:merge human:intake ci conflict budget stall verdict"
 GATES="verify review quality scan mutate incident vulnerability tests"   # incident, vulnerability: item-kinds FR-002; tests: tier 1 (single-lane-driver FR-015)
@@ -463,7 +467,7 @@ caller_gate "$@"
 launcher_gate "$@"
 DIR=$(ledger_dir) || exit 1
 ledger_settle "$DIR" "$(jq -r '.git_common // empty' <<<"$BCTX")" || exit 1
-case "$SUB" in dir|show|where|list|next|metrics|questions|lanes|actions|directives|park|merge-by|-h|--help) ;; *) ledger_mkdir ;; esac
+case "$SUB" in dir|show|where|list|decisions|next|metrics|questions|lanes|actions|directives|park|merge-by|-h|--help) ;; *) ledger_mkdir ;; esac
 
 case "$SUB" in
   dir) echo "$DIR" ;;
@@ -871,6 +875,7 @@ case "$SUB" in
     while [ $# -gt 0 ]; do case "$1" in --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; *) usage ;; esac; shift; done
     E=$(entry "$ID") || exit 1; release_item ;;
   lanes) lanes_print "$@" ;;
+  decisions) declare -F decisions_cmd >/dev/null || die "ledger decisions: $HERE/ledger-reads.sh not found — the plugin install is incomplete (reinstall it)"; decisions_cmd "$@" ;;   # read-only; HEF-73
   prioritize) prioritize_cmd "$@" ;;   # next-priority FR-008/FR-009 — person-only; ledger-priority.sh
   register)
     if [ "${1:-}" = --board ]; then [ $# -eq 1 ] || usage; register_board; exit $?; fi   # FR-016; ledger-priority.sh

@@ -76,11 +76,18 @@ ghb_text() { # $1 id → '## <id> — <title>' and the body, CR stripped: the te
   jq -r --arg id "$1" '"## \($id) — \(.title | gsub("[\r\n]"; " "))\n\(.body // "" | gsub("\r"; ""))"' <<<"$GQ_JSON"
 }
 
+ghb_labels_map() { # $1 the option a refusal names → {label name, lower-case: {kind, label}} from kinds_labels
+  jq -ce --argjson d "$GHB_KINDS_DEFAULT" "$KIND_JQ"' (.kinds_labels // $d) | if type == "object" then with_entries(.key |= ascii_downcase | .value |= kind_value) else error("bad") end' "$CONFIG" 2>/dev/null \
+    || die "status-board $1: kinds_labels in $CONFIG must map label names to feature, incident or vulnerability, or to {\"kind\", \"label\"}"
+}
+# an issue's kind and category from its label names, for --item-kind and --json alike (ui-read-contract FR-003, FR-004)
+GHB_LABELS_JQ='def mapped($m): [.[] | ascii_downcase | $m[.] // empty];
+  def kind_of($m): [mapped($m)[].kind] | if index(["vulnerability"]) != null then "vulnerability" elif index(["incident"]) != null then "incident" else "feature" end;
+  def category_of($m): mapped($m)[0] | if . == null then null else {glyph: null, label} end;'
 ghb_kind() { # $1 id → feature|incident|vulnerability, from the labels (FR-004)
   local map; gh_issue_q "$1"
-  map="$(jq -ce --argjson d "$GHB_KINDS_DEFAULT" '(.kinds_labels // $d) | if type == "object" and all(.[]; . == "feature" or . == "incident" or . == "vulnerability") then with_entries(.key |= ascii_downcase) else error("bad") end' "$CONFIG" 2>/dev/null)" \
-    || die "status-board --item-kind: kinds_labels in $CONFIG must map label names to feature, incident or vulnerability"
-  jq -r --argjson m "$map" '[.labels.nodes[].name | ascii_downcase | $m[.] // empty] | if index("vulnerability") then "vulnerability" elif index("incident") then "incident" else "feature" end' <<<"$GQ_JSON"
+  map="$(ghb_labels_map --item-kind)" || exit 1
+  jq -r --argjson m "$map" "$GHB_LABELS_JQ"' [.labels.nodes[].name] | kind_of($m)' <<<"$GQ_JSON"
 }
 
 ghb_url() { gh_issue_q "$1"; jq -r .url <<<"$GQ_JSON"; }
@@ -91,18 +98,24 @@ ghb_assoc_ok() { # $1 association → 0 when in the trusted set; dies on a set t
   jq -e --arg a "$1" 'index($a)' <<<"$set" >/dev/null
 }
 
+ghb_editor_ok() { # $1 login, $2 the option a refusal names → 0 a collaborator, 3 not one; dies when it cannot be checked
+  # GraphQL gives no editor association: an editor other than the author must be a collaborator (204; 404 = not)
+  local err
+  # an underscore: a managed enterprise account (ana_acme); one such login must not refuse a whole board read
+  [[ "$1" =~ ^[A-Za-z0-9_-]+$ ]] || die "status-board $2: the editor login has an unexpected shape"
+  err="$(mktemp "${TMPDIR:-/tmp}/hef-gh.XXXXXX")" || die "status-board: mktemp failed"
+  if "$GH" api "repos/$GREPO/collaborators/$1" --silent >/dev/null 2>"$err"; then rm -f "$err"; return 0; fi
+  if grep -qF '(HTTP 404)' "$err"; then rm -f "$err"; return 3; fi
+  rm -f "$err"; die "status-board $2: could not check whether $1 is a collaborator of $GREPO"
+}
 ghb_trust() { # $1 id → "trusted" (0), "untrusted: <why>" (3); any other non-zero = could not read (FR-007)
-  local a au ed err
+  local a au ed
   gh_issue_q "$1"
   a="$(jq -r '.authorAssociation // "NONE"' <<<"$GQ_JSON")"; au="$(jq -r '.author.login // ""' <<<"$GQ_JSON")"; ed="$(jq -r '.editor.login // ""' <<<"$GQ_JSON")"
   ghb_assoc_ok "$a" || { echo "untrusted: author $(if [ -n "$au" ]; then safe_label "$au"; else echo '(deleted)'; fi) is $(safe_label "$a"), not in orchestrate.trusted_associations"; return 3; }
   [ -n "$ed" ] && [ "$ed" != "$au" ] || { echo trusted; return 0; }
-  # GraphQL gives no editor association: an editor other than the author must be a collaborator (204; 404 = not)
-  [[ "$ed" =~ ^[A-Za-z0-9-]+$ ]] || die "status-board --item-trust $1: the editor login has an unexpected shape"
-  err="$(mktemp)" || die "status-board: mktemp failed"
-  if "$GH" api "repos/$GREPO/collaborators/$ed" --silent >/dev/null 2>"$err"; then rm -f "$err"; echo trusted; return 0; fi
-  if grep -qF '(HTTP 404)' "$err"; then rm -f "$err"; echo "untrusted: last edited by $ed, who is not a collaborator of $GREPO"; return 3; fi
-  rm -f "$err"; die "status-board --item-trust $1: could not check whether $ed is a collaborator of $GREPO"
+  ghb_editor_ok "$ed" "--item-trust $1" && { echo trusted; return 0; }
+  echo "untrusted: last edited by $ed, who is not a collaborator of $GREPO"; return 3
 }
 
 GHB_OWNERKIND=""
@@ -152,6 +165,50 @@ ghb_list() { # $1 column key → the ids of its items, every page (FR-001)
     [ -n "$c" ] || die "status-board --list $1: a page says there is more but gives no cursor"
   done
   printf '%s' "$ids" | sed '/^$/d'
+}
+
+# --- --json (ui-read-contract FR-024): the rows board-json.sh reads, from the whole Project in paged queries ----------
+ghb_json_columns() { # → [{key, label}] in the order the config lists its columns; the label is the Status option
+  jq -ce --argjson d "$GHB_COLUMNS_DEFAULT" '(.columns // $d) | [to_entries[] | select(.key | IN("todo", "doing", "review", "done", "backlog")) | {key, label: .value}]
+    | if length > 0 and all(.[]; .label | type == "string") then . else error("bad") end' "$CONFIG" 2>/dev/null \
+    || die "status-board --json: columns in $CONFIG must map todo, doing, review, done or backlog to Status options"
+}
+ghb_json_pages() { # → every issue card of the Project, one JSON line per page; a page that fails refuses, never a short list
+  local q raw c="" more
+  q="query(\$l:String!,\$p:Int!,\$f:String!,\$c:String){owner: $GHB_OWNERKIND(login:\$l){projectV2(number:\$p){items(first:100, after:\$c){pageInfo{hasNextPage endCursor} nodes{content{__typename ... on Issue{number title body authorAssociation author{login} editor{login} labels(first:50){nodes{name}} repository{nameWithOwner}}} fieldValueByName(name:\$f){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}"
+  while :; do
+    raw="$(gql "$q" -F l="$OWNER" -F p="$PROJECT" -F f="$SFIELD" ${c:+-F c="$c"})" || exit 1
+    jq -ce '.data.owner.projectV2.items.nodes | if type == "array" then . else error("no nodes") end' <<<"$raw" 2>/dev/null || die "status-board --json: the Project's item page has no nodes"
+    more="$(jq -r '.data.owner.projectV2.items.pageInfo.hasNextPage' <<<"$raw")"; c="$(jq -r '.data.owner.projectV2.items.pageInfo.endCursor // empty' <<<"$raw")"
+    [ "$more" = true ] || break
+    [ -n "$c" ] || die "status-board --json: a page says there is more but gives no cursor"
+  done
+}
+ghb_json_trusted() { # stdin the cards → {"assocs": […], "editors": […]}: what the intake rule (ghb_trust) accepts. Each
+  # association and each login is asked about once, however many issues carry it
+  local cards v assocs="" editors="" rc; cards="$(cat)"
+  while IFS= read -r v; do [ -z "$v" ] || ! ghb_assoc_ok "$v" || assocs+="$v"$'\n'; done < <(jq -r '[.[].assoc] | unique[]' <<<"$cards")
+  while IFS= read -r v; do
+    [ -n "$v" ] || continue
+    rc=0; ghb_editor_ok "$v" --json || rc=$?
+    [ "$rc" -ne 0 ] || editors+="$v"$'\n'
+  done < <(jq -r --arg a "$assocs" '($a | split("\n")) as $ok | [.[] | select(.editor != "" and .editor != .author) | select(.assoc as $x | $ok | index([$x]) != null) | .editor] | unique[]' <<<"$cards")
+  jq -nc --arg a "$assocs" --arg e "$editors" '{assocs: ($a | split("\n") | map(select(. != ""))), editors: ($e | split("\n") | map(select(. != "")))}'
+}
+ghb_json_rows() { # $1 ghb_json_columns' answer → one JSON array of rows; a card in a Status no column maps is no item, as in --list
+  local map k pages cards ok
+  map="$(ghb_labels_map --json)" || exit 1
+  gh_project_ids; for k in $(jq -r '.[].key' <<<"$1"); do ghb_option "$k" >/dev/null || exit 1; done
+  pages="$(ghb_json_pages)" || exit 1
+  cards="$(jq -sc --argjson cols "$1" --arg r "$GREPO" --arg p "$PREFIX" '($cols | map({key: .label, value: .key}) | from_entries) as $of
+    | [.[][] | select(.content.__typename == "Issue" and (.content.repository.nameWithOwner | ascii_downcase) == ($r | ascii_downcase)) | select($of[.fieldValueByName.name // ""] != null)
+      | {column: $of[.fieldValueByName.name], id: "\($p)-\(.content.number)", assoc: (.content.authorAssociation // "NONE"), author: (.content.author.login // ""), editor: (.content.editor.login // ""),
+         labels: [.content.labels.nodes[].name], text: "## \($p)-\(.content.number) — \(.content.title | gsub("[\r\n]"; " "))\n\(.content.body // "" | gsub("\r"; ""))"}]' <<<"$pages")" \
+    && [ -n "$cards" ] || die "status-board --json: the Project's items could not be read"
+  ok="$(ghb_json_trusted <<<"$cards")" && [ -n "$ok" ] || exit 1
+  jq -c --argjson ok "$ok" --argjson m "$map" "$GHB_LABELS_JQ"' group_by(.column) | map(to_entries[] | .value + {position: (.key + 1)})
+    | map({column, position, id, text, kind: (.labels | kind_of($m)), category: (.labels | category_of($m)),
+        trusted: ((.assoc as $x | $ok.assocs | index([$x]) != null) and (.editor == "" or .editor == .author or (.editor as $x | $ok.editors | index([$x]) != null)))})' <<<"$cards"
 }
 
 GHB_STATES='{"plan":"doing","build":"doing","block":"doing","human_block":"doing","pr":"review","done":"done"}'
