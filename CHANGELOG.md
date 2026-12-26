@@ -62,6 +62,14 @@ it is what caught the hand-bumped era:
 
 ### Fixed
 
+- **The two JSON reads for a UI: seven defects of HEF-73 (HEF-93; `docs/hooks.md`, "The read contract").**
+  `ledger.sh decisions --json` judges the file it opened, never its name a second time, so a file or a worktree folder
+  swapped for a link during the read is never followed. A recorded worktree counts only when `git worktree list` names it
+  too: a copied `.git` file no longer makes any folder pass.
+  `status-board.sh --json` lists every heading that carries an id. One that may stand inside an HTML comment is there by
+  its id alone, with a problem naming the line of the `<!--`; a `## ` line in a code block, CRLF line ends or a longer
+  fence no longer shows commented text or drops a live item. An item moved between two columns during the read is listed
+  once, and a board that keeps changing is refused.
 - **A configured 🛡 is no longer overridden by the default one (HEF-73).** `kinds` with `🛡` spelled without the emoji
   variation selector lost to the built-in `🛡️`, so mapping it to another kind had no effect.
 - **A new item worktree starts from the integration branch, not the default branch (HEF-87).** On a board with a

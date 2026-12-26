@@ -10,7 +10,9 @@
 # the texts it quotes hold. `--commands` is the orchestrator's and a person's in a terminal: the exact command lines too.
 #
 # This helper runs OUTSIDE the sandbox, and the texts it quotes are written INSIDE it, by a session that read untrusted
-# text. So a file is read only through dc_file_read, and the classifiers, which read the same files, run after it.
+# text. So each read of a file is one open by dc_open_read, judged on what was opened (HEF-93): the worktree's .git file, the
+# evidence, and the files the classifiers judge, which get a private copy and never open the worktree's names. A question
+# row reads its files twice, for the kind and for the evidence: each read is safe, the two may see different texts.
 
 DC_NOT_SHOWN="not shown: the file is not where the pipeline writes it"
 DC_HIDDEN="[not shown here: read it in the orchestrator session]"
@@ -103,34 +105,56 @@ dc_load() { # $1 entry|action, then the files → {sound: [record], faults: [{id
   done
   die "ledger decisions: the ledger changed during the read — run it again"
 }
-dc_file_read() { # $1 a file, $2 the entry's worktree or repository top → its text, or 1 when it may not be read. A link, a
-  # big file, or a path that resolves elsewhere is refused: a sandboxed session could have planted it (plan Sketch 8)
+dc_open_read() { # $1 a name in the current folder, $2 the most bytes → its text, or 1. The name is opened once, on descriptor 9;
+  # the size, the type and the text are that open file's. Neither stat of the name follows a link, so a link at the moment of
+  # the open gives another inode than the name has, also when the plain file is back right after (HEF-93). GNU stat, then BSD
+  local o n id size type
+  { o=$(export LC_ALL=C; stat -c '%d:%i %s %F' - <&9 2>/dev/null || stat -f '%d:%i %z %HT' <&9 2>/dev/null) \
+      && n=$(stat -c %d:%i "./$1" 2>/dev/null || stat -f %d:%i "./$1" 2>/dev/null) || return 1
+    read -r id size type <<<"$o"
+    [ -n "$n" ] && [ "$id" = "$n" ] && [ "$size" -le "$2" ] || return 1
+    case "$type" in [Rr]egular*) head -c "$2" <&9 ;; *) return 1 ;; esac
+  } 2>/dev/null 9< "./$1"
+}
+dc_file_read() { # $1 a file, $2 dc_base's answer → its text, or 1 when it may not be read. A link, a big file, or a path that
+  # resolves elsewhere is refused: a sandboxed session could have planted it (plan Sketch 8). $2 is already resolved and is
+  # compared as it is: resolved again here, a folder swapped for a link since would pass on both sides (HEF-93)
   # The folder is entered first, then judged and read from inside: a parent swapped for a link between the check and the
   # read changes nothing. `env pwd`, not the builtin: that one answers from the path given to cd, not from where cd landed.
   local f="./${1##*/}" d r p roots=()
   case "$1" in */*) d="${1%/*}/" ;; *) d=./ ;; esac
-  for r in "$2" "$DIR"; do [ -z "$r" ] || ! r=$(au_realpath "$r") || roots+=("$r"); done
-  (cd -P -- "$d" 2>/dev/null && p=$(env pwd -P) && [ -f "$f" ] && [ ! -L "$f" ] && [ "$(wc -c < "$f" | tr -d ' ')" -le 32768 ] || exit 1
+  [ -z "$2" ] || roots+=("$2"); ! r=$(au_realpath "$DIR") || roots+=("$r")
+  # -f and -L only keep a pipe or a link at rest from being opened; dc_open_read decides, and refuses a link too
+  (cd -P -- "$d" 2>/dev/null && [ -f "$f" ] && [ ! -L "$f" ] && p=$(env pwd -P) || exit 1
     for r in ${roots[@]+"${roots[@]}"}; do
-      case "$p/" in "$r"/*) head -c 32768 "$f"; exit 0 ;; esac
+      case "$p/" in "$r"/*) dc_open_read "${1##*/}" 32768; exit ;; esac
     done
     exit 1)
 }
 dc_there() { [ -e "$1" ] || [ -L "$1" ]; }   # a dangling link is there too, and is refused
-dc_base() { # $1 entry → the folder its files must lie in: its worktree, or its repository's top when it has none; nothing
-  # when the recorded worktree is not one of that repository. A worker records any path (`record --worktree`), so it would
-  # choose its own boundary. The worktree's own .git file decides, read here and never by a git run in that folder: its
-  # config would be the worker's, and the list of worktrees in the repository is writable by a worker for its own entry
-  local w top c g
-  top=$(entry_repo_top "$1" 2>/dev/null) || top=""
+dc_git_pointer() { # $1 a resolved folder → the resolved path its own .git file names, or 1 (a link and a .git folder are none)
+  local g
+  g=$(cd -P -- "$1" 2>/dev/null && [ -f .git ] && [ ! -L .git ] && dc_open_read .git 4096) || return 1
+  g="${g#gitdir: }"; case "$g" in /*) ;; *) g="$1/$g" ;; esac
+  au_realpath "$g"
+}
+dc_is_worktree() { # $1 the repository's top, $2 a resolved folder → 0 when git lists it there and its own .git points back.
+  # Both are needed: the list is writable by a worker for its own entry, and a .git file is copied into any folder (HEF-93).
+  # git runs in the repository's top only, never in $2: its config would be the worker's
+  local l c g
+  l=$(git -C "$1" worktree list --porcelain 2>/dev/null) && grep -qxF -- "worktree $2" <<<"$l" || return 1
+  c=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && c=$(au_realpath "$c") || return 1
+  g=$(dc_git_pointer "$2") && [ "${g%/*}" = "$c/worktrees" ]
+}
+dc_base() { # $1 entry → the folder its files must lie in, resolved once, here: its worktree, or its repository's top when it
+  # has none; nothing when the recorded worktree is not one of that repository. A worker records any path
+  # (`record --worktree`), so it would choose its own boundary
+  local w top
+  top=$(entry_repo_top "$1" 2>/dev/null) && top=$(au_realpath "$top") || top=""
   w=$(jq -r '.worktree // empty' <<<"$1"); [ -n "$w" ] || { printf '%s' "$top"; return 0; }
   [ -n "$top" ] && w=$(au_realpath "$w") && [ -n "$w" ] || return 0
   [ "$w" != "$(au_realpath "$top")" ] || { printf '%s' "$w"; return 0; }
-  c=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && c=$(au_realpath "$c") || return 0
-  [ -f "$w/.git" ] && [ ! -L "$w/.git" ] && g=$(head -c 4096 "$w/.git") || return 0
-  g="${g#gitdir: }"; case "$g" in /*) ;; *) g="$w/$g" ;; esac
-  g=$(au_realpath "$g") && [ "${g%/*}" = "$c/worktrees" ] || return 0
-  printf '%s' "$w"
+  ! dc_is_worktree "$top" "$w" || printf '%s' "$w"
 }
 # Not au_strip_comments: that one keeps a comment that opens after text and closes on a later line, so the classifier
 # misses no question; here it would show hidden text (review of HEF-73). A comment runs from <!-- to the first -->.
@@ -189,7 +213,7 @@ dc_action_text() { # $1 action → its scope: these commands are what the person
 }
 
 # --- the kind of a decision, and what the ledger delegates (FR-010, FR-011) --------------------------------------------------
-DC_GRANT=0; DC_CAP_FILE=""; DC_MERGE_BY=""
+DC_GRANT=0; DC_TMP=""; DC_CAP_FILE=""; DC_MERGE_BY=""
 dc_line_kind() { # $1 a classifier's line → 1-4 or an added kind's name; 4 for anything else
   local n='^kind ([1-4])[: ]' a='^kind ([a-z][a-z0-9_-]{0,31}) '
   if [[ "$1" =~ $n ]] || [[ "$1" =~ $a ]]; then echo "${BASH_REMATCH[1]}"; else echo 4; fi
@@ -198,18 +222,29 @@ dc_top_tag() { # stdin au_question_tags' lines → the highest kind among them (
   awk '{ t = ($2 == "unclassified") ? 4 : $2 } t ~ /^[1-4]$/ { if (t + 0 > n) n = t + 0; next } t != "none" && added == "" { added = t }
     END { if (n) print n; else if (added != "") print added }'
 }
-dc_question_kind() { # $1 entry, $2 base → "delegated", or the row's kind. The classifiers read the files, so each is checked first
-  local k sd qp f l rc t
-  k=$(jq -r '.blocked_on.kind' <<<"$1"); qp=$(jq -r '.blocked_on.question_path // empty' <<<"$1"); sd=$(entry_spec_dir "$1" 2>/dev/null) || sd=""
-  for f in ${sd:+"$sd/spec.md"} ${sd:+"$sd/plan-review.md"} ${qp:+"$qp"}; do
-    ! dc_there "$f" || dc_file_read "$f" "$2" >/dev/null || { echo 4; return 0; }
-  done
-  if [ "$k" = human:clarify ]; then l=$(au_classify_answer "$1" 2>/dev/null); rc=$?
-  else l=$(au_classify_plan_cap "$1" --file "$DC_CAP_FILE" 2>/dev/null); rc=$?; fi
+dc_copy_file() { [ -n "$1" ] && dc_there "$1" || return 0; dc_file_read "$1" "$2" > "$3"; }   # $3 the copy; an absent file stays absent
+dc_lies_in() { local d f; d=$(au_realpath "$2") && f=$(au_realpath "$1") || return 1; [ "${f#"$d"/}" != "$f" ]; }   # $1 a file, $2 a folder
+dc_checked_copy() { # $1 entry, $2 base, $3 an empty folder → the entry pointing at copies of its files; 1 when one may not be read
+  local sd qp q="$3/question.md"
+  sd=$(entry_spec_dir "$1" 2>/dev/null) || sd=""; qp=$(jq -r '.blocked_on.question_path // empty' <<<"$1"); mkdir "$3/spec" || return 1
+  # inside or outside the spec folder is part of what the classifier judges (au_answer_sources), so the copy keeps it
+  ! dc_lies_in "$qp" "$sd" || q="$3/spec/question.md"
+  dc_copy_file "${sd:+$sd/spec.md}" "$2" "$3/spec/spec.md" && dc_copy_file "${sd:+$sd/plan-review.md}" "$2" "$3/spec/plan-review.md" \
+    && dc_copy_file "$qp" "$2" "$q" || return 1
+  jq -c --arg s "${sd:+$3/spec}" --arg q "${qp:+$q}" '(if $s != "" then .spec_dir = $s else . end) | (if $q != "" then .blocked_on.question_path = $q else . end)' <<<"$1"
+}
+dc_question_kind() { # $1 entry, $2 base → "delegated", or the row's kind. The classifiers open files by name, so they get a private
+  # copy of the checked text: a worktree's file swapped for a link after its check would change the kind (HEF-93)
+  local k d e q l rc t
+  d=$(mktemp -d "$DC_TMP/q.XXXXXX") || die "ledger decisions: cannot create a temp folder"
+  e=$(dc_checked_copy "$1" "$2" "$d") || { echo 4; return 0; }
+  k=$(jq -r '.blocked_on.kind' <<<"$e"); q=$(jq -r '.blocked_on.question_path // empty' <<<"$e")
+  if [ "$k" = human:clarify ]; then l=$(au_classify_answer "$e" 2>/dev/null); rc=$?
+  else l=$(au_classify_plan_cap "$e" --file "$DC_CAP_FILE" 2>/dev/null); rc=$?; fi
   if [ "$DC_GRANT" = 1 ] && [ "$rc" = 0 ] && [[ "$l" =~ ^delegable:[a-z-]+$ ]]; then echo delegated; return 0; fi
   # the tags rank a clarify row only: a plan-review row has the kind of the line the cap's classifier printed (the table of
   # commands/hef.orchestrate.md), so a {kind: 2} question never hides that the round asked for a decision, kind 1
-  t=""; [ "$k" != human:clarify ] || t=$(au_question_tags "${sd:+$sd/spec.md}" "$qp" "$(au_kinds_added)" | dc_top_tag)
+  t=""; [ "$k" != human:clarify ] || t=$(au_question_tags "$d/spec/spec.md" "$q" "$(au_kinds_added)" | dc_top_tag)
   if [ -n "$t" ]; then echo "$t"; else dc_line_kind "$l"; fi
 }
 dc_action_kind() { # $1 action → "delegated", or the row's kind
@@ -254,7 +289,7 @@ dc_block_row() { # $1 a blocked entry, $2 the actions → its raw row, or {"dele
   case "$k" in
     human:plan-approval) dc_overview_text "$1" "$base" | dc_row "$1" null block 1 plan-approval ;;
     human:clarify|human:plan-review)
-      kd=$(dc_question_kind "$1" "$base")
+      kd=$(dc_question_kind "$1" "$base") || exit 1
       [ "$kd" != delegated ] || { echo '{"delegated": true}'; return 0; }
       dc_question_text "$1" "$base" | dc_row "$1" null block "$kd" questions ;;
     human:intake) dc_question_text "$1" "$base" | dc_row "$1" null block 1 intake ;;
@@ -345,17 +380,18 @@ dc_decider() { # → orchestrate.decider when it is a person's name, else nothin
   local n; n=$(cfgp '.orchestrate.decider // empty | strings') || n=""
   ! au_person_name_ok "$n" || printf '%s' "$n"
 }
-dc_prepare() { # $1 entries → DC_GRANT, DC_MERGE_BY and DC_CAP_FILE, each settled once per call
+dc_prepare() { # $1 entries → DC_GRANT, DC_MERGE_BY, DC_TMP and DC_CAP_FILE, each settled once per call
   DC_GRANT=0; ( au_grant_match decisions ) >/dev/null 2>&1 && DC_GRANT=1
   if jq -e 'any(.[]; .blocked_on.kind == "human:merge")' <<<"$1" >/dev/null; then
     DC_MERGE_BY=$(merge_by_resolve >/dev/null; printf '%s' "$MB_EFF") && [ -n "$DC_MERGE_BY" ] || exit 1
   fi
-  # the plan-review cap's classifier wants an answer to judge: one of its own two, outside the ledger folder. Made only
-  # when an entry waits on it, so a read that needs no temp file never fails for want of one
-  jq -e 'any(.[]; .blocked_on.kind == "human:plan-review")' <<<"$1" >/dev/null || return 0
-  DC_CAP_FILE=$(mktemp "${TMPDIR:-/tmp}/hef-cap.XXXXXX") || die "ledger decisions: cannot create a temp file"
-  trap 'rm -f "$DC_CAP_FILE"' EXIT
-  printf '%s\n' "$AU_CAP_A2" > "$DC_CAP_FILE"
+  # a private folder, outside the ledger folder, for the copies the question classifiers judge. The plan-review cap's
+  # classifier also wants an answer to judge: one of its own two. Made only when an entry waits on such a question, so a
+  # read that needs no temp file never fails for want of one
+  jq -e 'any(.[]; .blocked_on.kind | IN("human:clarify", "human:plan-review"))' <<<"$1" >/dev/null || return 0
+  DC_TMP=$(mktemp -d "${TMPDIR:-/tmp}/hef-decisions.XXXXXX") || die "ledger decisions: cannot create a temp folder"
+  trap 'rm -rf -- "${DC_TMP:?}"' EXIT
+  DC_CAP_FILE="$DC_TMP/cap"; printf '%s\n' "$AU_CAP_A2" > "$DC_CAP_FILE"
 }
 dc_assemble() { # $1 true with --commands, $2 the lane map, $3 the raw rows, $4 the faults → the object the UI reads
   jq -sc --argjson cmds "$1" --slurpfile faults <(printf '%s' "$4") --argjson names "$DC_KIND_NAMES" --argjson options "$DC_OPTIONS" --arg ledger "$HERE/ledger.sh" \

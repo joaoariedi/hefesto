@@ -76,45 +76,48 @@ BJ_VALUES_JQ='def safe: gsub("[^a-z0-9_-]"; "?") | .[0:32];
     | (if ($p | length) > 1 then ($p[1:] | join($id)) else $h end) | gsub("[[:cntrl:]]"; " ")
     | sub("^[ )\\]—–:|*_~-]+"; "") | trim_end | if . == "" then $id else . end;'
 
-# The comments of a column file that can hide a heading, as [first line, last line]. One item's text must not hide the items
-# after it (rework 1 of HEF-73, F7), and a commented heading must never be listed (F4). Markdown decides both: only a <!--
-# that starts its line, outside a code fence, comments out the lines after it, up to the first -->. One named in a sentence
-# or a code block ends with its paragraph or its fence, so before the next heading. One that nothing closes hides no heading
-# here. $heading holds the lines of the item headings, as strings: a fence left open ends there.
-BJ_COMMENTS_JQ='def fence_mark: if test("^ {0,3}```[^`]*$") then "`" elif test("^ {0,3}~~~") then "~" else null end;
-  def comment_spans($heading): split("\n") as $l | reduce range($l | length) as $i ({from: 0, fence: null, spans: []};
-      $l[$i] as $s | ($i + 1) as $n
-      | if .from > 0 then (if ($s | contains("-->")) then .spans += [[.from, $n]] | .from = 0 else . end)
-        else (if $heading[$n | tostring] != null then .fence = null else . end) | ($s | fence_mark) as $m
-          | if .fence != null then (if $m == .fence and ($s | test("^ {0,3}(```+|~~~+)[ \t]*$")) then .fence = null else . end)
-            elif $m != null then .fence = $m
-            elif ($s | test("^ {0,3}<!--")) and ($s | contains("-->") | not) then .from = $n
-            else . end end) | .spans;
+# The lines of a column file that a comment may cover, as [line of the <!--, line of the -->]: the heading at line n may be
+# commented when .[0] < n <= .[1]. Code fences are not read (HEF-93): the reader that did lost items and showed hidden text
+# in four ways (a `## ` line in a block, CRLF ends, longer fences), and whether a mark in a block is one is a judgement this
+# read cannot make safely. So every <!-- counts, up to the first -->, and an unsure heading is listed by its id alone. One
+# exception: a mark with a letter or a backtick before it on its line is a word of a sentence when no --> follows it before
+# the next <!--; Markdown ends such a comment with its paragraph, so it reaches no heading. in_words looks back only to the
+# last --> of the line: what stands before a closed comment is not before this mark.
+BJ_COMMENTS_JQ='def nl: explode | map(select(. == 10)) | length;
+  def in_words: split("-->") | last // "" | split("\n") | last // "" | test("[[:alpha:]`]");
+  def comment_spans: (. + "\n" | split("<!--")) as $p
+    | reduce range(1; $p | length) as $k ({line: (1 + ($p[0] | nl)), from: null, spans: []};
+        ($p[$k] | split("-->")) as $c
+        | (if ($c | length) > 1 then .spans += [[(.from // .line), (.line + ($c[0] | nl))]] | .from = null
+           elif .from == null and ($p[$k - 1] | in_words | not) then .from = .line else . end)
+        | .line += ($p[$k] | nl))
+    | if .from then .spans += [[.from, infinite]] else . end | .spans;
   # A <!-- in an item that is not closed before the next one, or at all, hides lines of the item itself. --item-priority does
-  # not see them either, so the values are as it gives them, but never silently
-  def stray_mark: any(split("<!--")[1:][]; contains("-->") | not);
-  def stray_problem($id): . as $t | [("priority", "size", "subject", "repo", "app", "rfc") as $k | select([$t | lines_in($k)] != [$t | lines_of($k)]) | $k + ":"]
+  # not see them either, so the values are as it gives them, but never silently. Only what follows such a mark is searched: a
+  # value in a closed comment is hidden on purpose. The mark goes back in front, so a key on its own line is no value line
+  def stray_problem($id): [split("<!--")[1:][] | select(contains("-->") | not) | "<!--" + .] as $lost
+    | [("priority", "size", "subject", "repo", "app", "rfc") as $k | select(any($lost[]; [lines_in($k)] != [])) | $k + ":"]
     | if . == [] then empty else {id: $id, field: "text", why: "a <!-- in its text is not closed and hides its \(join(", ")) line — close it, or reword it"} end;'
 
 # One row {column, position, id, text, trusted, …} → {item, problems}. `places` marks an id that owns several headings:
 # every single-item read refuses it (HEF-90), so nothing is read from its text.
-# `hidden` marks a heading inside a comment that opened above it, or whose id is: it is named in problems, and none of its
-# text is shown. `parks` marks an item whose last comment goes on over the next headings: that one does close.
-BJ_ITEM_JQ='def item_of($c): if .hidden then {item: null, problems: [{id, field: "column", why: "its heading in \(.column) is inside an HTML comment, so it is not listed"}]} else
-    . as $r | (.trusted and .places == null) as $readable
+# `commented` marks a heading a comment may cover, or whose id is inside one: the line of the <!--. It is listed, so no item
+# is ever lost, but by its id alone: none of its text is read or shown.
+BJ_ITEM_JQ='def item_of($c): . as $r | (.trusted and .places == null and .commented == null) as $readable
     | (if $readable then .text | {priority: board_priority($r.id), repo: repo_of($c.repos), app: app_of, rfc: rfc_of($c.rfc_dir),
          size: size_of, subject: subject_line($c.subjects)} else {} end) as $v
-    | (if .places != null then {} elif has("kind") then {kind, category} else (.text | glyph_of($c.kinds; $r.id)) as $g
+    | (if .places != null or .commented != null then {} elif has("kind") then {kind, category} else (.text | glyph_of($c.kinds; $r.id)) as $g
          | {kind: ($c.kinds[$g // ""].kind // "feature"), category: (if $g then {glyph: $g, label: $c.kinds[$g].label} else null end)} end) as $k
     | {category: $k.category.label, kind: $k.kind, repo: $v.repo.value, app: $v.app.value} as $f
-    | (if $v.subject.value != null then $v.subject.value elif $v.subject.bad != null or .places != null then null else $f | place($c.subjects) end) as $s
-    | {item: {id, title: (.text | title_of($r.id)), column, position, category: $k.category, priority: $v.priority.value, kind: $k.kind,
+    | (if $v.subject.value != null then $v.subject.value elif $v.subject.bad != null or .places != null or .commented != null then null else $f | place($c.subjects) end) as $s
+    | {item: {id, title: (if .commented != null then .id else (.text | title_of($r.id)) end), column, position, category: $k.category, priority: $v.priority.value, kind: $k.kind,
          repo: $v.repo.value, app: $v.app.value, rfc: $v.rfc.value, subject: $s, size: $v.size.value,
          blocked_kind: $c.ledger.entries[$r.id].blocked_kind, pr: $c.ledger.entries[$r.id].pr, waits_on: $c.ledger.waits[$r.id], trusted},
-       problems: ([if .places then {id, field: "column", why: .places} else empty end]
-         + [if $readable and (.parks | not) and (.text | stray_mark) then .text | stray_problem($r.id) else empty end] + [$v | to_entries[] | select(.value.bad != null) | {id: $r.id, field: .key, why: .value.bad}])} end;
+       problems: ([if .places then {id, field: "column", why: .places}
+           elif .commented != null then {id, field: "column", why: "a <!-- on line \(.commented) of the \(.column) column may comment out its heading, so only its id is shown — close the comment above it, or reword the mark"} else empty end]
+         + [if $readable then .text | stray_problem($r.id) else empty end] + [$v | to_entries[] | select(.value.bad != null) | {id: $r.id, field: .key, why: .value.bad}])};
   # an id in several headings is listed once, where --item-position looks first (a commented heading last)
-  def once: group_by(.id) | map(sort_by([(.hidden // false), (.column as $x | ["doing", "todo", "backlog"] | index([$x]) // 3), .position])
+  def once: group_by(.id) | map(sort_by([(.commented != null), (.column as $x | ["doing", "todo", "backlog"] | index([$x]) // 3), .position])
     | if length == 1 then .[0] else (length) as $n | (map("\(.column) \(.position)") | .[0:5] | join(", ")) as $w
         | .[0] + {places: "\($n) headings have \(.[0].id) as their first id (\($w)\(if $n > 5 then ", +\($n - 5) more" else "" end)) — only one may; reword the others"} end);'
 
@@ -127,28 +130,47 @@ bj_tasks_config_ok() { # a pattern grep cannot read would find no heading, and t
   grep -qE -- "$ITEM_HEADING" </dev/null 2>/dev/null; [ $? -le 1 ] || bj_die "item_heading in $CONFIG is not a valid grep -E pattern"
   grep -qE -- "$ID_PATTERN" </dev/null 2>/dev/null; [ $? -le 1 ] || bj_die "id_pattern in $CONFIG is not a valid grep -E pattern"
 }
-bj_column_rows() { # $1 column key, $2 its file → one row per item heading, as one JSON array
-  # The file is read once: its headings and its bodies are the same text, whatever is written meanwhile. An item runs
-  # from its own heading to the next one that matches item_heading, as item_body has it; its position is its rank among
-  # the headings that carry an id, as steer_position has it.
-  local txt
-  { [ -f "$2" ] && txt="$(cat -- "$2" 2>/dev/null && printf x)"; } || bj_die "the $1 column $2 is missing or unreadable"
-  txt="${txt%x}"
+bj_column_rows() { # $1 column key, $2 its text → one row per item heading, as one JSON array
+  # Its headings and its bodies are the same text, whatever is written meanwhile. An item runs from its own heading to the
+  # next one that matches item_heading, as item_body has it; its position is its rank among the headings that carry an id,
+  # as steer_position has it.
+  local txt="$2"
   jq -Rsc --arg c "$1" --rawfile own <(column_headings - <<<"$txt" | cut -f1,2) --rawfile heads <(grep -naE -- "$ITEM_HEADING" <<<"$txt" | cut -d: -f1) "$STEER_JQ$BJ_COMMENTS_JQ"'
     split("\n") as $l | ($heads | split("\n") | map(select(. != "") | tonumber)) as $h
     | ([range($h | length) as $k | {key: ($h[$k] | tostring), value: ($h[$k + 1] // (($l | length) + 1))}] | from_entries) as $end
-    | comment_spans($end) as $spans | [$own | split("\n")[] | select(. != "") | split("\t")] | to_entries
+    | ($l | join("\n") | comment_spans) as $spans | [$own | split("\n")[] | select(. != "") | split("\t")] | to_entries
     | map((.value[0] | tonumber) as $n | .value[1] as $id | $end[.value[0]] as $stop | {column: $c, position: (.key + 1), id: $id, trusted: true,
-        hidden: (any($spans[]; .[0] < $n and $n <= .[1]) or ($l[$n - 1] | visible | contains($id) | not)),
-        parks: any($spans[]; .[0] >= $n and .[0] < $stop and .[1] >= $stop), text: ($l[$n - 1:$stop - 1] | join("\n"))})' <<<"$txt"
+        commented: (first($spans[] | select(.[0] < $n and $n <= .[1]) | .[0]) // (if $l[$n - 1] | visible | contains($id) then null else $n end)),
+        text: ($l[$n - 1:$stop - 1] | join("\n"))})' <<<"$txt"
 }
-bj_tasks_rows() { # → every row of the four columns; a file under two column keys counts once, as owned_heading has it
-  local c f s r all="" seen=()
+bj_tasks_files() { # → BJ_COLS and BJ_FILES: each column key and its file; a file under two keys counts once, as owned_heading has it
+  local c f s; BJ_COLS=(); BJ_FILES=()
   for c in doing todo backlog 'done'; do
     f="$TROOT/$(col "$c")"
-    for s in ${seen[@]+"${seen[@]}"}; do [ "$f" -ef "$s" ] && continue 2; done
-    seen+=("$f")
-    r="$(bj_column_rows "$c" "$f")" && [ -n "$r" ] || exit 1
+    for s in ${BJ_FILES[@]+"${BJ_FILES[@]}"}; do [ "$f" -ef "$s" ] && continue 2; done
+    BJ_COLS+=("$c"); BJ_FILES+=("$f")
+  done
+}
+bj_tasks_texts() { # → BJ_TEXTS: the text of each file of BJ_FILES, all as they stood at one moment. Read one after another, an
+  # item moved meanwhile was in neither column at exit 0 (HEF-93): two passes in a row must agree. Not the files' times, which
+  # can stay the same across an edit
+  local i t same pass=0; BJ_TEXTS=()
+  while [ "$pass" -lt 4 ]; do
+    same=$pass   # the first pass has nothing to compare with
+    for i in "${!BJ_FILES[@]}"; do
+      { [ -f "${BJ_FILES[$i]}" ] && t="$(cat -- "${BJ_FILES[$i]}" 2>/dev/null && printf x)"; } || bj_die "the ${BJ_COLS[$i]} column ${BJ_FILES[$i]} is missing or unreadable"
+      [ "$t" = "${BJ_TEXTS[$i]:-}" ] || same=0
+      BJ_TEXTS[$i]="$t"
+    done
+    [ "$same" = 0 ] || return 0
+    pass=$((pass + 1))
+  done
+  bj_die "the board changed during the read; run it again"
+}
+bj_tasks_rows() { # → every row of the four columns
+  local i r all=""; bj_tasks_files; bj_tasks_texts
+  for i in "${!BJ_COLS[@]}"; do
+    r="$(bj_column_rows "${BJ_COLS[$i]}" "${BJ_TEXTS[$i]%x}")" && [ -n "$r" ] || exit 1
     all+="$r"$'\n'
   done
   printf '%s' "$all"
@@ -199,7 +221,7 @@ board_json() { # the board as one object on stdout (FR-001, FR-002), or nothing 
   jq -sc --argjson conf "$conf" --argjson columns "$columns" --slurpfile ledger <(printf '%s' "$ledger") --arg source "$SOURCE" \
     "$STEER_JQ$KIND_JQ$BJ_VALUES_JQ$BJ_COMMENTS_JQ$BJ_ITEM_JQ"'
     ($conf + {ledger: $ledger[0]}) as $c | ($columns | map(.key)) as $order
-    | (add // [] | once | sort_by([(.column as $x | $order | index([$x])), .position]) | map(item_of($c))) as $rows | [$rows[].item | select(. != null)] as $items
+    | (add // [] | once | sort_by([(.column as $x | $order | index([$x])), .position]) | map(item_of($c))) as $rows | [$rows[].item] as $items
     | {schema_version: 1, as_of: (now | todate), source: $source, ledger: ($c.ledger != null), columns: $columns,
        subjects: ($c.subjects | map({id, label, rank, sub: (.sub | map({id, label, rank}))})),
        items: $items, unplaced: [$items[] | select(.subject == null) | .id], problems: ([$rows[].problems[]] + ($c.ledger.problems // []))}' <<<"$rows" \

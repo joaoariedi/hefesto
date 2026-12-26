@@ -11,12 +11,12 @@ SC-001), then the fix, then its mutants (`mut_run`, right after the assertions t
 No existing assertion is loosened except those plan.md names under "Existing checks that change".
 
 ## Phase 1: Setup
-- [ ] T001 [US2] [US3] Create the new test part with its source guard and head comment, the `ur_quoted`/`ur_ids` helpers' fixture
+- [x] T001 [US2] [US3] Create the new test part with its source guard and head comment, the `ur_quoted`/`ur_ids` helpers' fixture
   boards, and source it after `smoke-ui-reads.sh` and before the security part, which removes the fixture. Done when the suite
   runs it and stays green. `tests/smoke-ui-reads-fixes.sh`, `tests/smoke.sh`
 
 ## Phase 2: Foundational
-- [ ] T002 [US1] [FR-001] D1: `us_file_swap` (a), (b), (c) and `us_root_swap`, red; then `dc_open_read`, `dc_file_read` on it with
+- [x] T002 [US1] [FR-001] D1: `us_file_swap` (a), (b), (c) and `us_root_swap`, red; then `dc_open_read`, `dc_file_read` on it with
   the root compared as given, and `dc_base` always printing a resolved path (Sketch 1, first line of Sketch 2). Mutants: the
   identity test dropped (against `us_file_swap`), `head` given the name, the base resolved again at the read. Retire the mutant
   at `:86` with its reason beside the `-L` test; re-point `:88` and `:93`; run `:87`, `:89-92`. Correct the header comment
@@ -24,37 +24,37 @@ No existing assertion is loosened except those plan.md names under "Existing che
 
 ## Phase 3: User Stories (by priority)
 ### P1 — Must Have
-- [ ] T003 [US1] [FR-003] D2: the four added cases of `us_worktree` (copied `.git` file, red; the real worktree still reads; a listed
+- [x] T003 [US1] [FR-003] D2: the four added cases of `us_worktree` (copied `.git` file, red; the real worktree still reads; a listed
   folder whose `.git` points elsewhere); then `dc_is_worktree`, with `.git` read by `dc_open_read` (Sketch 2). git runs in the
   repository's top only. Mutants: the list test dropped; the `.git` test dropped.
   `hooks/ledger-reads.sh`, `tests/smoke-ui-reads-security.sh`
-- [ ] T004 [US1] [FR-002] The classifiers judge a private copy: `us_kind_swap`, red; then `dc_copy_file`, `dc_lies_in`,
+- [x] T004 [US1] [FR-002] The classifiers judge a private copy: `us_kind_swap`, red; then `dc_copy_file`, `dc_lies_in`,
   `dc_checked_copy`, and `DC_TMP` with its EXIT trap (Sketch 3). Kinds and `delegated` stay the same for unchanged files: the
   existing decision checks stay green unchanged. Mutants: the classifiers given the entry instead of the copy; `:94` copies
   with `cat`. `hooks/ledger-reads.sh`, `tests/smoke-ui-reads-security.sh`
-- [ ] T005 [US2] [FR-004] [FR-005] D3 to D6: `ur_fence_heading`, `ur_fence_mark`, `ur_crlf`, `ur_long_fence`, `ur_quoted`,
+- [x] T005 [US2] [FR-004] [FR-005] D3 to D6: `ur_fence_heading`, `ur_fence_mark`, `ur_crlf`, `ur_long_fence`, `ur_quoted`,
   `ur_all_commented` and `ur_ids`, the defect checks red; then the new `comment_spans` (Sketch 4) and the `commented` row in
   `bj_column_rows`, `item_of`, `once` (Sketch 5), with the header comment rewritten. Update `ur_parked` and `ur_stray` as plan.md
   lists them. Mutants: ranges of closed comments not kept; a commented row dropped from `items`; the sentence exception
   dropped; a mark never closed ignored; the title taken from a commented heading's text. Re-point `smoke-ui-reads.sh:195-197`,
   `:210`, `:216`, `:241` and `smoke-github-board.sh:551`; retire `:198-199`. `hooks/board-json.sh`,
   `tests/smoke-ui-reads-fixes.sh`, `tests/smoke-ui-reads.sh`, `tests/smoke-github-board.sh`
-- [ ] T006 [US2] [FR-006] `ur_lost_line`, red, and `ur_closed_value` (priority 3 and no `text` problem; it guards against the
+- [x] T006 [US2] [FR-006] `ur_lost_line`, red, and `ur_closed_value` (priority 3 and no `text` problem; it guards against the
   whole-text comparison); then drop `parks` and `stray_mark` and make `stray_problem` look only after a `<!--` left open
   (Sketch 5; not run with jq while planning, so try it on both fixtures and `ur_stray` first). Mutants: the `parks` condition put back; the
   whole-text comparison put back; `smoke-ui-reads.sh:200` still caught. `hooks/board-json.sh`, `tests/smoke-ui-reads-fixes.sh`
-- [ ] T007 [US3] [FR-007] D7: `ur_moved`, both cases (a move between two reads listed once at exit 0, red; a change at every read
+- [x] T007 [US3] [FR-007] D7: `ur_moved`, both cases (a move between two reads listed once at exit 0, red; a change at every read
   refuses with empty stdout and says the board changed); then `bj_tasks_texts`, with `bj_column_rows` taking the text (Sketch 6).
   Mutant: the comparison dropped. The unreadable-column check and its mutant (`smoke-ui-reads.sh:213-217`) stay caught.
   `hooks/board-json.sh`, `tests/smoke-ui-reads-fixes.sh`, `tests/smoke-ui-reads.sh`
 
 ### P2 — Should Have
-- [ ] T008 [US1] [US2] [US3] [FR-008] `ur_fix_docs`, red; then the read contract's paragraph and `evidence` row: evidence, a heading
+- [x] T008 [US1] [US2] [US3] [FR-008] `ur_fix_docs`, red; then the read contract's paragraph and `evidence` row: evidence, a heading
   that may be commented, a board that changes; the two old sentences gone. Mutant: one new sentence deleted. One entry under
   `[Unreleased]`, Fixed. `docs/hooks.md`, `CHANGELOG.md`, `tests/smoke-ui-reads-fixes.sh`
 
 ## Phase 4: Polish
-- [ ] T009 [US1] [US2] [US3] Full check: `bash tests/smoke.sh --changed` green with every mutant caught (SC-002), the red output of
+- [~] T009 (all done but the read of this repository's own board: the headless session was refused that command) [US1] [US2] [US3] Full check: `bash tests/smoke.sh --changed` green with every mutant caught (SC-002), the red output of
   D1 to D7 in the build's summary (SC-001), the 300-item timing printed (SC-006), functions and files within the limits;
   `status-board.sh --json` run on this repository's own board loses no id against `--list` (SC-003, SC-005). BSD `stat` on
   stdin is confirmed only by the macOS CI job (SC-004): say so until it has run.
