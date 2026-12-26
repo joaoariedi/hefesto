@@ -39,3 +39,24 @@ that plan's). Tests cite this spec's name; a shared rule is cited with `ui-read-
   the default tick holds the five-second bound, one runs on a board with no column files (SC-009). Mutants: a watch
   that never notices its reader is gone; the heartbeat dropped. `hooks/ledger-reads-live.sh`,
   `tests/smoke-ui-reads-live.sh`
+
+## Orchestrator note: one self-review round
+
+- Run ONE self-review round after the tasks (owner decision 2026-12-24): fix only the blockers it reproduces, each with its
+  own check, list its suggestions in the summary, then push and open the PR against `dev`. Verify runs the full review.
+- Every mutation check goes into a registered block (`docs/contributing.md`). The final run is
+  `tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not run. You may run `lizard`.
+- The 11.1.0 guard refuses a command line whose heredoc or multi-line quote names a destructive command, even as text.
+  Write such text with the Write tool.
+- The branch holds HEF-69 (#297, in verify): it and T015 change the same lines of the launcher. It is no part of this item's
+  scope. `hooks/session-launch.sh` is at 500 of 500 code lines and `hooks/hefesto-setup.sh` at 493: a line you add to the first
+  needs one taken out, so put new code in `hooks/launch-item.sh`. `usage` in `hooks/ledger.sh` is at 50 of 50 lines.
+- The plan's line numbers are from before HEF-73, 88, 92, 93 and 69: find the code by its text.
+- Measure each function you add or change alone (extract it to its own file): lizard misreads these files as a whole. Limits:
+  50 lines, complexity 10.
+- HEF-93 changed `hooks/ledger-reads.sh` since the plan. Reuse its helpers (`dc_load_all`, `dc_open_read`, `dc_write_new`) and keep
+  its rules here: one odd record neither hides nor refuses the others, and is named; nothing is dropped at exit 0 without
+  a word; a file a sandboxed session can write is opened once and judged by what was opened, never by its name; bytes go
+  through a pipe, not a shell variable; a text that git or a worker recorded is never printed raw.
+- Timing checks run on a loaded machine: wait up to 30 s for a start and stop as soon as it is there. Only the five-second
+  bound of FR-020 is asserted, in one check.
