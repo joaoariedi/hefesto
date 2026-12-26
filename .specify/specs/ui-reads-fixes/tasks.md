@@ -77,3 +77,9 @@ No task is `[P]`: T002 to T004 share `hooks/ledger-reads.sh`, T005 to T007 share
   50 lines, complexity 10. HEF-73 and HEF-88 each lost a verify round to this.
 - The clone's own `.git/config` and `.git/hooks` are the person's and trusted (`.claude/rules/llm-security.md`). A worktree's
   `.git` file is a worker's, and is not.
+
+## Orchestrator note (2026-12-26): what else this branch holds
+
+It merges two pull requests that wait for the owner and pass CI: #292 (11.2.0 back into `dev`: version numbers, CHANGELOG) and
+#291 (`tests/smoke.sh`: the stopped-launcher check waits up to 30 s). They are no part of this item's scope. This item is
+merged into `dev` only after both.
