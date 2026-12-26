@@ -48,13 +48,9 @@ The orchestrator's rule "exit 1 → report its stderr as a failure" (`commands/h
    stderr into `relay_err`. `pipefail` is already on (`:18`) and `relay_err` ends 0, so the command's code is the result.
 4. **Mid-run.** `drv_list`, `pick` and `drive_pass` call `relay_err` on the file they already capture, then set a
    `DRV_ERR` that names the call only. `next`'s exit 3 stays "nothing to do", with its stderr discarded.
-5. **The static check** reads the driver's code lines and is an allowlist, in two halves (Sketch 7):
-   - *Calls:* the text from each `drv_call "$LEDGER"` or `drv_call "$SL"` to the next `|` or `;` must hold a `2>`, or the
-     call must stand directly behind `relayed_call <program> <what>`. A `2>` after a pipe belongs to another command.
-   - *Files:* a captured stderr file (`"$CHDIR/….err"` or `"$err"`) may appear only as a `2>` target, in its assignment,
-     in the write to `$CHDIR/$3.res`, in the empty test `[ -z "$err" ]`, or as an argument of `relay_err` or `fail_add`.
-     Any other use fails, whatever command reads it.
-   The check names each offending line. Fewer than five calls found is a failure, so an empty file never passes.
+5. **The static check** compares lines, it reads no shell (rework rounds 1 and 2; Sketch 7 is the first design). Every code
+   line of the driver that holds one of FR-005's words must be, word for word, in `tests/fixtures/lane-driver-relay.txt`. A
+   new or changed line fails until a person has read it and written it there. A missing list and an empty driver fail too.
 
 **Alternative rejected:** `exec 2> >(clean_lines …)` for the whole process. It would cover every line at once, but bash
 does not wait for a process substitution, so the last lines before an exit could be lost, and it leaves stdout (the `✖`

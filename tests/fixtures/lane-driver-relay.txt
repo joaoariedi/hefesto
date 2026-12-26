@@ -10,6 +10,7 @@ mkdir -p "$RUNDIR" && chmod 700 "$RUNDIR" 2>/dev/null || die "lane-driver: canno
 TRACE="$RUNDIR/driver.trace"; ( umask 077; touch "$TRACE" ) && chmod 600 "$TRACE" || die "lane-driver: cannot write $TRACE"
 drv_trace "$LEDGER" dir; trace_trim   # the dir call ran before the trace had a path
 cfgf="$(relayed_call ledger.sh board drv_call "$LEDGER" board | relayed_call jq board jq -r '.config // empty')" || die "lane-driver: ledger.sh board failed — the board could not be resolved"
+RUN_CAP=2; MAX_BUILDERS=1   # claim's defaults (ledger.sh), read from the same resolved board config
 RUN_CAP="$(relayed_call jq 'board config' jq -r '.orchestrate.max_concurrent_runs // 2' "$cfgf")" || die "lane-driver: $(cfg_q "$cfgf" 300) is not valid JSON"
 MAX_BUILDERS="$(relayed_call jq 'board config' jq -r '.orchestrate.max_builders // 1' "$cfgf")" || die "lane-driver: $(cfg_q "$cfgf" 300) is not valid JSON"
 entry_digest() { drv_call "$LEDGER" show "$1" 2>/dev/null | cksum; }   # FR-007: content, not `updated` (1 s resolution)

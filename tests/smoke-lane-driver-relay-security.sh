@@ -88,11 +88,12 @@ dr_sc010 qa "$dq_fmf"; dr_waitpid "$DR_PID" 600 || { dr_stop; DR_RC=124; }
 # --- FR-005, static: every line that can touch a helper's stderr is a reviewed one -----------------------------------------
 # tests/fixtures/lane-driver-relay.txt holds, word for word, each code line of the driver that names a helper script, a call
 # of one, the scratch or runs folder, or a captured stderr file. A line that is new or changed is an offence, whatever it
-# does: nothing here reads shell. The check that did passed three raw relays its patterns had not thought of (verify round 1).
+# does: nothing here reads shell. The words below are the guarantee, no more (FR-005): a line with none of them is not judged. The check that did passed three raw relays its patterns had not thought of (verify round 1).
 DQ_LINES="$REPO/tests/fixtures/lane-driver-relay.txt"
-dq_lines() { grep -vE '^[[:space:]]*(#|$)' "$1" | grep -wE 'LEDGER|SL|HERE|CHDIR|RUNDIR|err|drv_call|relayed_call' | sed 's/^[[:space:]]*//'; }
+dq_lines() { grep -vE '^[[:space:]]*(#|$)' "$1" | grep -wE 'LEDGER|SL|HERE|CHDIR|RUNDIR|err|drv_call|relayed_call|ledger\.sh|session-launch\.sh' | sed 's/^[[:space:]]*//'; }
 dq_static() { # $1 a lane-driver.sh → empty when its lines are the reviewed ones; else each line that is not (<) or is gone (>)
   local n; n="$(dq_lines "$1" 2>/dev/null | grep -c .)"; [ "$n" -ge 20 ] || echo "only $n lines that touch a helper found in $1"
+  [ -s "$DQ_LINES" ] || { echo "the reviewed list $DQ_LINES is missing or empty"; return; }
   diff <(dq_lines "$1" 2>/dev/null) "$DQ_LINES" | grep '^[<>]'
 }
 dq_st="$(dq_static "$REPO/hooks/lane-driver.sh")"
@@ -152,7 +153,12 @@ mut_run hooks/lane-driver.sh "relay static: a raw call behind a quoted number si
 mut_run hooks/lane-driver.sh "relay static: a raw read behind a nested quote" dq_st_mut 'x="$(printf "%s" " #1")"; cat "$CHDIR/list.err" >&2'
 mut_run hooks/lane-driver.sh "relay static: a raw call spelled with braces" dq_st_mut 'x="$(drv_call "${LEDGER}" board)"'
 mut_run hooks/lane-driver.sh "relay static: a capture undone by a second redirect" dq_st_mut 'drv_call "$LEDGER" board 2>/dev/null 2>&1'
+mut_run hooks/lane-driver.sh "relay static: the ledger called by its file name" dq_st_mut 'x="$(bash "${0%/*}/ledger.sh" board)"'
+mut_run hooks/lane-driver.sh "relay static: the launcher called by its file name" dq_st_mut 'bash hooks/session-launch.sh verify "$1"'
 mut_run hooks/lane-driver.sh "relay static: the scratch folder read whole" dq_st_mut 'cat "$CHDIR"/* >&2'
+if mut_begin hooks/lane-driver.sh "relay static: no reviewed list"; then
+  [ -n "$(DQ_LINES="$dr_t/no-list" dq_static "$REPO/hooks/lane-driver.sh")" ] || dr_survived "the static check passed with its reviewed list missing"
+  mut_end; fi
 if mut_begin hooks/lane-driver.sh "relay static: an empty driver"; then
   : > "$dr_t/st-mut.sh"; [ -n "$(dq_static "$dr_t/st-mut.sh")" ] || dr_survived "the static check passed an empty driver"
   mut_end; fi
@@ -221,4 +227,4 @@ dr_reap
 unset -f dr_g dr_vso dr_cfg dr_entry dr_wt dr_vent dr_put dr_j dr_clean dr_trace dr_hk dr_mut dr_bg dr_reap dr_waitpid dr_run dr_waitf dr_waitl dr_stop dr_n \
   dr_atl dr_poll dr_until dr_dead dr_lock_fresh dr_no_child dr_mtime dr_gap \
   dr_why dr_blk dr_ago dr_sc002 dr_sc009 dr_sc010 dr_sc010s dr_sc014 dr_gate_open dr_gate_close dr_sc019 dr_cap dr_sc020 dr_taken dr_busy dr_static dr_chd dr_refused3 dr_noledger dr_race dr_forge dr_ino dr_trim dr_po_calls \
-  dq_ledger dq_faulty dq_ctl dq_clean dq_relayed dq_silent dq_seen dq_case dq_warn dq_path dq_list3 dq_board dq_static dq_launcher dq_busy dq_live
+  dq_ledger dq_faulty dq_ctl dq_clean dq_relayed dq_silent dq_seen dq_case dq_warn dq_path dq_list3 dq_board dq_lines dq_static dq_launcher dq_busy dq_live
