@@ -1,4 +1,4 @@
-# Hefesto v11.1
+# Hefesto v11.2
 
 ## Custom Agents
 

@@ -145,4 +145,4 @@ MIT — see [LICENSE](LICENSE).
 
 ---
 
-**Framework Version**: 11.1.0 &nbsp;|&nbsp; **Last Updated**: 2026-12-23 &nbsp;|&nbsp; **Compatibility**: Claude Code with sub-agents, hooks, skills (`<name>/SKILL.md`), MCP, Agent Teams
+**Framework Version**: 11.2.0 &nbsp;|&nbsp; **Last Updated**: 2026-12-25 &nbsp;|&nbsp; **Compatibility**: Claude Code with sub-agents, hooks, skills (`<name>/SKILL.md`), MCP, Agent Teams
