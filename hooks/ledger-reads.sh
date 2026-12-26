@@ -229,9 +229,9 @@ dc_write_new() { # $1 a resolved folder, $2 a name; stdin → a new file there, 
   (cd -P -- "$1" 2>/dev/null && [ "$(env pwd -P)" = "$1" ] && set -C && cat > "./$2") 2>/dev/null
 }
 dc_copy_file() { # $1 a file, $2 base, $3 the folder and $4 the name of the copy; an absent file stays absent
-  local t; [ -n "$1" ] && dc_there "$1" || return 0
-  t=$(dc_file_read "$1" "$2") || return 1
-  dc_write_new "$3" "$4" <<<"$t"
+  [ -n "$1" ] && dc_there "$1" || return 0
+  # through a pipe, never a variable: that one drops NULs and end lines, and the plan-review cap compares the log's hash
+  dc_file_read "$1" "$2" | dc_write_new "$3" "$4"; [ "${PIPESTATUS[*]}" = "0 0" ]
 }
 dc_lies_in() { local d f; d=$(au_realpath "$2") && f=$(au_realpath "$1") || return 1; [ "${f#"$d"/}" != "$f" ]; }   # $1 a file, $2 a folder
 dc_checked_copy() { # $1 entry, $2 base, $3 an empty folder → the entry pointing at copies of its files; 1 when one may not be read

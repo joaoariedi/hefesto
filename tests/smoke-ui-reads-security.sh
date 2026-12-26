@@ -124,6 +124,14 @@ us_line_break() { # a folder whose path starts with a listed worktree's and goes
   d="$wt"$'\nx'; rm -rf "${d:?}"; mkdir -p "$d"; cp "$wt/.git" "$d/.git"; printf 'TOP-SECRET\n' > "$d/q.md"
   ur_put "$ur_wd" HEF-1 "$(ur_block human:clarify "\"$wt\\nx/q.md\"") | .worktree = \"$wt\\nx\""; us_hidden "D2: a path with a line break is no listed worktree (ui-reads-fixes/FR-003)"; rm -rf "${d:?}"
 }
+us_copy_bytes() { # the copy is the file, byte for byte: a hash of it is compared, and a NUL can split a word of a question
+  local d="$ur_t/bytes" k; rm -rf "${d:?}"; mkdir -p "$d/wt" "$d/copy"; d="$(cd "$d" && pwd -P)"
+  printf 'log\n\n' > "$d/wt/blank"; printf 'log' > "$d/wt/open"; printf 'Q1: which? {ki\0nd: none}\n' > "$d/wt/nul"; head -c 32768 /dev/zero | tr '\0' x > "$d/wt/full"
+  for k in blank open nul full; do
+    us_lib "$PATH" dc_copy_file "$d/wt/$k" "$d/wt" "$d/copy" "$k" && cmp -s "$d/wt/$k" "$d/copy/$k" || ur_red "D1: the classifiers' copy is the file byte for byte: $k (ui-reads-fixes/FR-002)"
+  done
+  ln -s "$d/wt/open" "$d/wt/link"; ! us_lib "$PATH" dc_copy_file "$d/wt/link" "$d/wt" "$d/copy" link || ur_red "D1: a file that may not be read makes the copy fail (ui-reads-fixes/FR-002)"
+}
 us_planted_copy() { # the private copy is written into a new file of its own folder, never through a link a sandboxed session planted
   local d="$ur_t/planted" rc; rm -rf "${d:?}"; mkdir -p "$d/copy" "$d/elsewhere"; d="$(cd "$d" && pwd -P)"
   printf 'mine\n' > "$d/victim"; ln -s "$d/victim" "$d/copy/spec.md"
@@ -159,7 +167,7 @@ us_pr() { # a worker can record any string as the PR's URL: only an https link l
 us_same_link() { # the two parts hold one rule for a link
   [ "$(grep '^PR_LINK_JQ=' "$REPO/hooks/board-json.sh")" = "$(grep '^PR_LINK_JQ=' "$REPO/hooks/ledger-reads.sh")" ] || ur_red "PR_LINK_JQ is the same line in board-json.sh and ledger-reads.sh (ui-read-contract/FR-009)"
 }
-us_files; us_worktree; us_open_comment; us_swap; us_file_swap; us_root_swap; us_kind_swap; us_line_break; us_planted_copy; us_no_trace; us_text; us_pr; us_same_link
+us_files; us_worktree; us_open_comment; us_swap; us_file_swap; us_root_swap; us_kind_swap; us_line_break; us_copy_bytes; us_planted_copy; us_no_trace; us_text; us_pr; us_same_link
 # Retired (HEF-93): "a linked file read", which dropped the -L test. That test is only an early exit now: the identity test
 # refuses a link at rest too, so no check can go red on it. The mutants of the identity test take its place.
 mut_run hooks/ledger-reads.sh "D1: the opened file not compared with its name (ui-reads-fixes/FR-001)" ur_killed ledger-reads.sh 's/ && \[ "\$id" = "\$n" \]//' us_file_swap
@@ -179,7 +187,9 @@ mut_run hooks/ledger-reads.sh "any recorded folder taken as the worktree (ui-rea
 mut_run hooks/ledger-reads.sh "an open comment in spec.md passed over in silence (ui-read-contract/FR-012)" ur_killed ledger-reads.sh "s/ -e '^\\\\\[a comment that never ends hides the rest\\\\\]\\$'//" us_open_comment
 mut_run hooks/ledger-reads.sh "an open comment read as no Overview (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/{ if (f || !seen) print; next }/{ next }/' us_open_comment
 mut_run hooks/ledger-reads.sh "a file over 32 KB read (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ dc_open_read "\${1##\*\/}" 32768;/ dc_open_read "${1##*\/}" 99999999;/' us_files
-mut_run hooks/ledger-reads.sh "the classifiers run on an unchecked file (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^  t=\$(dc_file_read "\$1" "\$2") || return 1$/  t=$(cat "$1")/' us_files
+mut_run hooks/ledger-reads.sh "the classifiers run on an unchecked file (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^  dc_file_read "\$1" "\$2" | dc_write_new/  cat "$1" | dc_write_new/' us_files
+mut_run hooks/ledger-reads.sh "D1: the copy made through a shell variable (ui-reads-fixes/FR-002)" ur_killed ledger-reads.sh 's/^  dc_file_read "\$1" "\$2" | dc_write_new "\$3" "\$4"; .*/  local t; t=$(dc_file_read "$1" "$2") || return 1; dc_write_new "$3" "$4" <<<"$t"/' us_copy_bytes
+mut_run hooks/ledger-reads.sh "D1: a refused read taken as an empty file (ui-reads-fixes/FR-002)" ur_killed ledger-reads.sh 's/^\(  dc_file_read "\$1" "\$2" | dc_write_new "\$3" "\$4"\); .*/\1; [ "${PIPESTATUS[1]}" = 0 ]/' us_copy_bytes
 mut_run hooks/ledger-reads.sh "evidence uncut (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^DC_EVIDENCE_MAX=4000/DC_EVIDENCE_MAX=99999/' us_text
 mut_run hooks/ledger-reads.sh "control characters kept (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ no_controls | no_comments/ no_comments/' us_text
 mut_run hooks/ledger-reads.sh "comments kept (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ no_controls | no_comments/ no_controls/' us_text
