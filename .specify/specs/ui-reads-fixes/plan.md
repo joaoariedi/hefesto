@@ -109,6 +109,8 @@ under the reader's own `TMPDIR`. At worst a process that can write there changes
 
 ```bash
 dc_copy_file() { [ -n "$1" ] && dc_there "$1" || return 0; dc_file_read "$1" "$2" > "$3"; }   # an absent file stays absent
+# changed after verify round 3 (owner, 2026-12-26): dc_in_spec compares the recorded names only, and the file is then read
+# from that very folder or not at all; a path resolved here followed a link that stood there for a moment
 dc_lies_in() { local d f; d=$(au_realpath "$2") && f=$(au_realpath "$1") || return 1; [ "${f#"$d"/}" != "$f" ]; }
 dc_checked_copy() { # $1 entry, $2 base, $3 an empty folder → the entry pointing at copies of its files; 1 when one is refused
   local sd qp q="$3/question.md"

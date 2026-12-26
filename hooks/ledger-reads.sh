@@ -233,14 +233,23 @@ dc_copy_file() { # $1 a file, $2 base, $3 the folder and $4 the name of the copy
   # through a pipe, never a variable: that one drops NULs and end lines, and the plan-review cap compares the log's hash
   dc_file_read "$1" "$2" | dc_write_new "$3" "$4"; [ "${PIPESTATUS[*]}" = "0 0" ]
 }
-dc_lies_in() { local d f; d=$(au_realpath "$2") && f=$(au_realpath "$1") || return 1; [ "${f#"$d"/}" != "$f" ]; }   # $1 a file, $2 a folder
+dc_in_spec() { # $1 a question file, $2 the spec folder, both as recorded, $3 entry, $4 base → the folder it must really be read
+  # from; 1 when its name is outside the spec folder. Names only: a path resolved here could be a link for just that moment, and
+  # an outside question would be taken for a planner's own and left out of the person's rows (HEF-93, verify round 3)
+  local r s="${2%/}"; [ -n "$s" ] || return 1
+  case "$1" in "${2%/}"/*) ;; *) return 1 ;; esac
+  r=$(jq -r '.worktree // empty' <<<"$3"); [ -n "$r" ] || r=$(entry_repo_top "$3" 2>/dev/null) || return 1
+  case "$s" in "${r%/}"/*) printf '%s%s' "$4" "${s#"${r%/}"}" ;; *) return 1 ;; esac
+}
 dc_checked_copy() { # $1 entry, $2 base, $3 an empty folder → the entry pointing at copies of its files; 1 when one may not be read
-  local sd qp q="$3"
+  local sd qp b q="$3"
   sd=$(entry_spec_dir "$1" 2>/dev/null) || sd=""; qp=$(jq -r '.blocked_on.question_path // empty' <<<"$1"); mkdir "$3/spec" || return 1
   # inside or outside the spec folder is part of what the classifier judges (au_answer_sources), so the copy keeps it
-  ! dc_lies_in "$qp" "$sd" || q="$3/spec"
-  dc_copy_file "${sd:+$sd/spec.md}" "$2" "$3/spec" spec.md && dc_copy_file "${sd:+$sd/plan-review.md}" "$2" "$3/spec" plan-review.md \
-    && dc_copy_file "$qp" "$2" "$q" question.md || return 1
+  dc_copy_file "${sd:+$sd/spec.md}" "$2" "$3/spec" spec.md && dc_copy_file "${sd:+$sd/plan-review.md}" "$2" "$3/spec" plan-review.md || return 1
+  if b=$(dc_in_spec "$qp" "$sd" "$1" "$2"); then
+    q="$3/spec"   # read from that very folder or not at all; the ledger folder, an outside place, does not count (DIR)
+    (DIR="$3/none"; dc_copy_file "$qp" "$b" "$q" question.md) || return 1
+  else dc_copy_file "$qp" "$2" "$q" question.md || return 1; fi
   jq -c --arg s "${sd:+$3/spec}" --arg q "${qp:+$q/question.md}" '(if $s != "" then .spec_dir = $s else . end) | (if $q != "" then .blocked_on.question_path = $q else . end)' <<<"$1"
 }
 dc_question_kind() { # $1 entry, $2 base → "delegated", or the row's kind. The classifiers open files by name, so they get a private

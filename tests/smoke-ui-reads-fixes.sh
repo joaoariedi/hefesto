@@ -114,9 +114,25 @@ mut_run hooks/board-json.sh "D7: the first pass taken as the board (ui-reads-fix
 # ui-reads-fixes/FR-002
 head_ "ui-reads fixes: a question file outside the spec folder is still judged as outside (ui-reads-fixes FR-002)"
 x_fail=0
-ur_outside_question() { # under a matching grant a question of the spec folder is delegated, the same one beside it is the person's
-  local o cfg="$ur_w/.claude/project-status.json" q; ur_clean; mkdir -p "$ur_wd"
+ur_granted() { # $1 on → a matching grant for the fixture; off → the config as it was
+  local cfg="$ur_w/.claude/project-status.json"
+  if [ "$1" = off ]; then mv "$ur_t/cfg.bak" "$cfg"; return; fi
   cp "$cfg" "$ur_t/cfg.bak"; jq '.orchestrate.autonomy = {reversible: ["make read-logs"]}' "$ur_t/cfg.bak" > "$cfg"; ur_grant || ur_red "the fixture's grant must pass"
+}
+ur_linked_question() { # inside by its name, elsewhere by a link: at rest, and only while a path is being resolved
+  local o d="$ur_w/.specify/specs/s13" b="$ur_t/lbin" rp; rp="$(command -v realpath || echo false)"; ur_clean; mkdir -p "$ur_wd" "$ur_w/beside" "$b"; ur_granted on
+  ur_spec s13 $'# Spec\n\nNEEDS CLARIFICATION: which name? {kind: none}'; printf 'Q1: which name? {kind: none}\n' > "$ur_w/beside/q.md"; ln -s "$ur_w/beside" "$d/.questions"
+  ur_put "$ur_wd" HEF-4 "$(ur_block human:clarify "\"$d/.questions/q.md\"") | .spec_dir = \".specify/specs/s13\" | .phase = \"spec\""
+  ur_is "a question file behind a link in the spec folder is the person's (ui-reads-fixes/FR-002)" '.delegated == 0 and .decisions[0].kind.id == 4' "$(ur_dec)"
+  # FakeRealpath: the file beside the spec folder is a link into it for as long as realpath runs, and a plain file again after
+  rm -f "$d/.questions"; cp "$ur_w/beside/q.md" "$d/in.md"
+  printf '#!/bin/bash\nq="%s"\ncase "$*" in *beside/q.md) mv "$q" "$q.kept"; ln -s "%s" "$q"; "%s" "$@"; r=$?; rm -f "$q"; mv "$q.kept" "$q"; : > "%s/ran"; exit "$r" ;; esac\nexec "%s" "$@"\n' "$ur_w/beside/q.md" "$d/in.md" "$rp" "$b" "$rp" > "$b/realpath"; chmod +x "$b/realpath"
+  ur_put "$ur_wd" HEF-4 "$(ur_block human:clarify "\"$ur_w/beside/q.md\"") | .spec_dir = \".specify/specs/s13\" | .phase = \"spec\""
+  o="$(PATH="$b:$PATH" ur_dec)"; ur_is "a question file that is a link only while its path is resolved is the person's (ui-reads-fixes/FR-002)" '.delegated == 0 and .decisions[0].kind.id == 4' "$o"
+  rm -rf "${ur_w:?}/beside"; ur_granted off
+}
+ur_outside_question() { # under a matching grant a question of the spec folder is delegated, the same one beside it is the person's
+  local o q; ur_clean; mkdir -p "$ur_wd"; ur_granted on
   ur_spec s12 $'# Spec\n\nNEEDS CLARIFICATION: which name? {kind: none}'
   for q in "$ur_w/.specify/specs/s12/q.md" "$ur_w/q12.md"; do
     printf 'Q1: which name? {kind: none}\n' > "$q"
@@ -124,10 +140,12 @@ ur_outside_question() { # under a matching grant a question of the spec folder i
     case "$q" in */s12/*) ur_is "a question file of the spec folder (ui-reads-fixes/FR-002)" '.delegated == 1 and .decisions == []' "$o" ;;
       *) ur_is "a question file outside the spec folder stays the person's (ui-reads-fixes/FR-002)" '.delegated == 0 and (.decisions | length) == 1' "$o" ;; esac
   done
-  rm -f "$ur_w/q12.md"; mv "$ur_t/cfg.bak" "$cfg"
+  rm -f "$ur_w/q12.md"; ur_granted off
 }
-ur_outside_question
-mut_run hooks/ledger-reads.sh "an outside question copied into the spec folder (ui-reads-fixes/FR-002)" ur_killed ledger-reads.sh 's/^  ! dc_lies_in "\$qp" "\$sd" || /  /' ur_outside_question
+ur_outside_question; ur_linked_question
+mut_run hooks/ledger-reads.sh "an outside question copied into the spec folder (ui-reads-fixes/FR-002)" ur_killed ledger-reads.sh 's/^  case "\$1" in "\${2%\/}"\/\*) ;; \*) return 1 ;; esac$/  :/; s/^    (DIR="\$3\/none"; dc_copy_file "\$qp" "\$b" /    (dc_copy_file "$qp" "$2" /' ur_outside_question
+mut_run hooks/ledger-reads.sh "a question inside by its name read from anywhere in the worktree (ui-reads-fixes/FR-002)" ur_killed ledger-reads.sh 's/^    (DIR="\$3\/none"; dc_copy_file "\$qp" "\$b" /    (dc_copy_file "$qp" "$2" /' ur_linked_question
+mut_run hooks/ledger-reads.sh "inside or outside asked of a resolved path (ui-reads-fixes/FR-002)" ur_killed ledger-reads.sh 's/^  if b=\$(dc_in_spec "\$qp" "\$sd" "\$1" "\$2"); then$/  if b="$2"; f=$(au_realpath "$qp"); d=$(au_realpath "$sd"); [ "${f#"$d"\/}" != "$f" ]; then/' ur_linked_question
 [ "$x_fail" -eq 0 ] && ok "the copy the classifiers read keeps a question file inside or outside the spec folder, so an outside one is never delegated (ui-reads-fixes/FR-002)"
 
 # --- FR-008: the contract's text ----------------------------------------------------------------------------------------------------------
