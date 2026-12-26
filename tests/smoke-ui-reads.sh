@@ -139,30 +139,32 @@ ur_ext() { # an external board: repo and app equal the single-item reads, for ev
   done
   ur_is "repos read, and the refused ones named (ui-read-contract/FR-005)" '[.items[].repo] == ["app", "ops", null, null, null, null] and [.problems[] | "\(.id) \(.field)"] == ["HEF-3 repo", "HEF-4 repo", "HEF-5 repo", "HEF-6 repo", "HEF-6 app"]' "$o"
 }
-ur_parked() { # a heading inside a comment that opened above it: not an item, and named, so it is never silently gone
+ur_parked() { # a heading inside a comment that opened above it: a row by its id alone, and named (ui-reads-fixes/FR-005)
   local o; ur_clean; ur_board
   ur_col "$ur_w" TODO $'## HEF-1 — visible\nbody\n<!-- parked:\n## HEF-9 — secret plan P0\npriority: P0\n-->\n\n## HEF-2 — after it\n'
   o="$(ur_sb "$ur_w" --json 2>"$ur_t/err")"
-  ur_is "an item inside a comment is not listed, the next one is (ui-read-contract/FR-002)" '[.items[] | select(.column == "todo") | "\(.position) \(.id)"] == ["1 HEF-1", "3 HEF-2"] and [.problems[] | "\(.id) \(.field)"] == ["HEF-9 column"]' "$o"
+  ur_is "an item inside a comment is listed by its id alone, the next one whole (ui-reads-fixes/FR-005)" '[.items[] | select(.column == "todo") | [.position, .id, .title, .priority]] == [[1, "HEF-1", "visible", null], [2, "HEF-9", "HEF-9", null], [3, "HEF-2", "after it", null]] and .items[1].kind == null and [.problems[] | "\(.id) \(.field)"] == ["HEF-9 column"]' "$o"
   ! grep -qF 'secret plan' <<<"$o" || ur_red "its title is not shown (ui-read-contract/FR-002)"
   # the comment closes on the heading's own line, and text that looks like a heading follows it; an id that is itself commented
   ur_col "$ur_w" TODO $'<!-- x\n## HEF-9 SECRET -->## \n\n## <!-- HEF-8 SECRET --> a note\n\n## HEF-2 — after it\n'; o="$(ur_sb "$ur_w" --json 2>"$ur_t/err")"
-  ur_is "a heading whose comment ends on its line, or whose id is commented, is not listed (ui-read-contract/FR-002)" '[.items[] | select(.column == "todo") | .id] == ["HEF-2"] and [.problems[] | "\(.id) \(.field)"] == ["HEF-9 column", "HEF-8 column"]' "$o"
+  ur_is "a heading whose comment ends on its line, or whose id is commented, is listed by its id alone (ui-reads-fixes/FR-005)" '[.items[] | select(.column == "todo") | [.id, .title]] == [["HEF-9", "HEF-9"], ["HEF-8", "HEF-8"], ["HEF-2", "after it"]] and [.problems[] | "\(.id) \(.field)"] == ["HEF-9 column", "HEF-8 column"]' "$o"
   ! grep -qF SECRET <<<"$o" || ur_red "its hidden text is no title (ui-read-contract/FR-002)"
   # a comment inside a parked item does not end the rule: the parked heading stands before the first -->
   ur_col "$ur_w" TODO $'<!-- parked\n## HEF-9 SECRET <!-- x -->\n\n## HEF-2 — after it\n'; o="$(ur_sb "$ur_w" --json 2>"$ur_t/err")"
-  ur_is "a comment in a parked item leaves it parked (ui-read-contract/FR-002)" '[.items[] | select(.column == "todo") | .id] == ["HEF-2"] and [.problems[].id] == ["HEF-9"]' "$o"
+  ur_is "a comment in a parked item leaves it parked (ui-reads-fixes/FR-005)" '[.items[] | select(.column == "todo") | [.id, .title]] == [["HEF-9", "HEF-9"], ["HEF-2", "after it"]] and [.problems[].id] == ["HEF-9"]' "$o"
+  ! grep -qF SECRET <<<"$o" || ur_red "its text is not shown either (ui-reads-fixes/FR-005)"
 }
-ur_stray() { # one item's <!-- that nothing closes hides no other item, and what it hides in its own is named
+ur_stray() { # a <!-- that nothing closes loses no item, and what it hides in its own is named
   local o a; ur_clean; ur_board
   ur_col "$ur_w" TODO $'## HEF-1 — drops a `<!--` mark\nthe parser drops a `<!--` mark\npriority: P1\nsize: M\n\n## HEF-2 — b\npriority: P2\n\n## HEF-3 — c\n<!-- note -->\npriority: P3\n\n## HEF-4 — d\n<!-- never closed\n\n## HEF-5 — e\npriority: P5\n'
   ur_col "$ur_w" DOING ''; ur_col "$ur_w" BACKLOG ''; o="$(ur_sb "$ur_w" --json 2>"$ur_t/err")"; a="$(ur_sb "$ur_w" --list todo 2>/dev/null | grep -oE 'HEF-[0-9]+' | sort -u | tr '\n' ' ')"
-  ur_is "every item after it is listed with its values (ui-read-contract/FR-002, FR-005)" '[.items[] | select(.column == "todo") | [.id, .priority]] == [["HEF-1", null], ["HEF-2", 2], ["HEF-3", 3], ["HEF-4", null], ["HEF-5", 5]]' "$o"
+  ur_is "every item after a mark in a sentence has its values, one after a mark that starts its line is there by its id (ui-reads-fixes/FR-004, FR-005)" '[.items[] | select(.column == "todo") | [.id, .title, .priority]] == [["HEF-1", "drops a `", null], ["HEF-2", "b", 2], ["HEF-3", "c", 3], ["HEF-4", "d", null], ["HEF-5", "HEF-5", null]]' "$o"
   [ "$a" = "HEF-1 HEF-2 HEF-3 HEF-4 HEF-5 " ] || ur_red "the same items as --list (ui-read-contract/FR-002) — '$a'"
-  ur_is "the lines it hides in its own item are named, an item that loses none has no problem (ui-read-contract/FR-005)" '[.problems[] | "\(.id) \(.field) \(.why)"] == ["HEF-1 text a <!-- in its text is not closed and hides its priority:, size: line — close it, or reword it"]' "$o"
-  # closed by an arrow or a note of a later item: in a sentence, and alone on a line of a code block
+  ur_is "the lines it hides in its own item are named, an item that loses none has no problem (ui-read-contract/FR-005)" '[.problems[] | "\(.id) \(.field) \(.why)"] == ["HEF-1 text a <!-- in its text is not closed and hides its priority:, size: line — close it, or reword it", "HEF-5 column a <!-- on line 15 of the todo column may comment out its heading, so only its id is shown — close the comment above it, or reword the mark"]' "$o"
+  # closed by an arrow or a note of a later item: in a sentence, and alone on a line of a code block. Which of these hide a
+  # heading is a judgement the read does not make: each heading in between is there by its id alone
   ur_col "$ur_w" TODO $'## HEF-1 — a\nthe <!-- token is lost\n\n## HEF-2 — b\nA --> B\n\n## HEF-3 — c\n```html\n<!--\n```\n\n## HEF-4 — d\n~~~\n<!--\n\n## HEF-5 — e\n<!-- note -->\n\n<!-- parked\n## HEF-9 — SECRET\n-->\n'; o="$(ur_sb "$ur_w" --json 2>"$ur_t/err")"
-  ur_is "a mark in a sentence or a code block hides no item, whatever closes it (ui-read-contract/FR-002)" '[.items[] | select(.column == "todo") | .id] == ["HEF-1", "HEF-2", "HEF-3", "HEF-4", "HEF-5"] and [.problems[] | "\(.id) \(.field)"] == ["HEF-9 column"]' "$o"
+  ur_is "a mark in a sentence or a code block loses no item, whatever closes it (ui-reads-fixes/FR-004, FR-006)" '[.items[] | select(.column == "todo") | [.id, .title]] == [["HEF-1", "a"], ["HEF-2", "HEF-2"], ["HEF-3", "c"], ["HEF-4", "HEF-4"], ["HEF-5", "HEF-5"], ["HEF-9", "HEF-9"]] and [.problems[] | "\(.id) \(.field)"] == ["HEF-2 column", "HEF-4 column", "HEF-5 column", "HEF-9 column"]' "$o"
 }
 ur_blanks() { # a line of blanks is read in time linear in its length: it refuses nothing, and no value is dropped
   local o b; ur_clean; ur_board; b="$(printf '%5000s' '')"
@@ -192,11 +194,13 @@ mut_run hooks/status-board.sh "the category read after the id (ui-read-contract/
 mut_run hooks/status-board.sh "a publish marker taken as category (ui-read-contract/FR-003)" ur_killed status-board.sh 's/elif (\$k | keys | any(novs as \$g | \$marks | index(\$g))) then/elif false then/' ur_register
 mut_run hooks/status-board.sh "a configured glyph hidden by the default's other spelling (ui-read-contract/FR-003)" ur_killed status-board.sh 's/else \[\$d, \$k | with_entries(.key |= novs | .value |= kind_value)\] | add end/else $d + $k | with_entries(.key |= novs | .value |= kind_value) end/' ur_reads
 mut_run hooks/status-board.sh "{kind, label} refused (ui-read-contract/FR-003)" ur_killed status-board.sh 's/elif type == "object" and keys == \["kind", "label"\]/elif false/' ur_register
-mut_run hooks/board-json.sh "an item inside a comment listed (ui-read-contract/FR-002)" ur_killed board-json.sh 's/hidden: (any(.*) or (\$l/hidden: (false or ($l/' ur_parked
-mut_run hooks/board-json.sh "a heading whose id is commented listed (ui-read-contract/FR-002)" ur_killed board-json.sh 's/ or (\$l\[\$n - 1\] | visible | contains(\$id) | not)),/),/' ur_parked
-mut_run hooks/board-json.sh "a <!-- named in a sentence hides the items after it (ui-read-contract/FR-002)" ur_killed board-json.sh 's/test("^ {0,3}<!--")/test("<!--")/' ur_stray
-mut_run hooks/board-json.sh "a <!-- in a code block hides the items after it (ui-read-contract/FR-002)" ur_killed board-json.sh 's/elif \$m != null then .fence = \$m/elif false then ./' ur_stray
-mut_run hooks/board-json.sh "a code block left open hides a later comment from the read (ui-read-contract/FR-002)" ur_killed board-json.sh 's/(if \$heading\[\$n | tostring\] != null then/(if false then/' ur_stray
+mut_run hooks/board-json.sh "the text of an item inside a comment read (ui-reads-fixes/FR-005)" ur_killed board-json.sh 's/commented: (first(\$spans\[\] | select(.*) | .\[0\]) \/\/ (if/commented: ((if/' ur_parked
+mut_run hooks/board-json.sh "the text of a heading whose id is commented read (ui-reads-fixes/FR-005)" ur_killed board-json.sh 's/ then null else \$n end)),$/ then null else null end)),/' ur_parked
+mut_run hooks/board-json.sh "the title of a commented heading taken from its text (ui-reads-fixes/FR-005)" ur_killed board-json.sh 's/title: (if .commented != null then .id else/title: (if false then .id else/' ur_parked
+mut_run hooks/board-json.sh "a <!-- named in a sentence hides the items after it (ui-reads-fixes/FR-004)" ur_killed board-json.sh 's/ and (\$p\[\$k - 1\] | in_words | not) then/ then/' ur_stray
+mut_run hooks/board-json.sh "a comment that never closes ignored (ui-reads-fixes/FR-004)" ur_killed board-json.sh 's/if .from then .spans += \[\[.from, infinite\]\] else . end/./' ur_stray
+# Retired with the code-fence reader they changed (HEF-93): "a <!-- in a code block hides the items after it" and "a code
+# block left open hides a later comment from the read". tests/smoke-ui-reads-fixes.sh has the mutants of the rule in its place.
 mut_run hooks/board-json.sh "what a stray <!-- hides not named (ui-read-contract/FR-005)" ur_killed board-json.sh 's/then .text | stray_problem(\$r.id) else/then empty else/' ur_stray
 mut_run hooks/board-steer.sh "a line's end trimmed by a pattern that tries every blank again (ui-read-contract/FR-005)" ur_killed board-steer.sh 's/ | \.\[\$n:\] | trim_end | select/ | .[$n:] | capture("^(?<v>.*?)[ \\t]*$").v | select/' ur_blanks
 mut_run hooks/board-json.sh "a line the single-item reads do not see shown (ui-read-contract/FR-005)" ur_killed board-json.sh 's/if \$n == \[lines_of(\$k)\] then \$n | f/if true then [lines_of($k)] | f/' ur_ext
@@ -207,13 +211,13 @@ mut_run hooks/board-json.sh "a comment shown in the title (ui-read-contract/FR-0
 mut_run hooks/board-json.sh "the config's column order ignored (ui-read-contract/FR-002)" ur_killed board-json.sh 's/\[\$c | keys_unsorted\[\] | select(in(\$d))\]/[]/' ur_order
 mut_run hooks/board-json.sh "a file under two keys read twice (ui-read-contract/FR-002)" ur_killed board-json.sh 's/ && continue 2; done/ \&\& :; done/' ur_order
 mut_run hooks/board-json.sh "an id in two columns listed twice (ui-read-contract/FR-005)" ur_killed board-json.sh 's/(add \/\/ \[\] | once |/(add \/\/ [] |/' ur_twice
-mut_run hooks/board-json.sh "values read from a text the single-item reads refuse (ui-read-contract/FR-005)" ur_killed board-json.sh 's/(.trusted and .places == null) as \$readable/(.trusted) as $readable/' ur_twice
+mut_run hooks/board-json.sh "values read from a text the single-item reads refuse (ui-read-contract/FR-005)" ur_killed board-json.sh 's/(.trusted and .places == null and /(.trusted and /' ur_twice
 mut_run hooks/board-json.sh "an unfed repo shown (ui-read-contract/FR-005)" ur_killed board-json.sh 's/elif (\$repos | has(\$n\[0\])) then/elif true then/' ur_ext
 mut_run hooks/board-json.sh "an unreadable pattern reads as an empty board (ui-read-contract/FR-002)" ur_killed board-json.sh 's/|| bj_die "id_pattern in/|| : "id_pattern in/' ur_badconf
 if mut_begin hooks/board-json.sh "an unreadable column read as empty (ui-read-contract/FR-002)"; then
   chmod 000 "$ur_w/tasks/DONE.md"
   if [ -r "$ur_w/tasks/DONE.md" ]; then mut_skip "this user reads a file of mode 000"; chmod 644 "$ur_w/tasks/DONE.md"
-  else chmod 644 "$ur_w/tasks/DONE.md"; ur_killed board-json.sh 's/|| bj_die "the \$1 column/|| : "the $1 column/' ur_unreadable; fi
+  else chmod 644 "$ur_w/tasks/DONE.md"; ur_killed board-json.sh 's/|| bj_die "the \(\${BJ_COLS\[\$i\]}\) column/|| : "the \1 column/' ur_unreadable; fi
   mut_end; fi
 [ "$x_fail" -eq 0 ] && ok "--json lists every item of every column with the priority, kind, repo and app of the single-item reads; a bad value is null and named, a bad config or column refuses (ui-read-contract/FR-001..005, FR-008)"
 
@@ -238,7 +242,7 @@ mut_run hooks/board-json.sh "one key of a match is enough (ui-read-contract/FR-0
 mut_run hooks/board-json.sh "a default subject (ui-read-contract/FR-007)" ur_killed board-json.sh 's/| {id, sub: null})) \/\/ null;/| {id, sub: null})) \/\/ {id: $subjects[0].id, sub: null};/' ur_subjects
 mut_run hooks/board-json.sh "the parent's rank lost (ui-read-contract/FR-007)" ur_killed board-json.sh 's/.rank = (.rank \/\/ \$rank)/./' ur_subjects
 mut_run hooks/board-json.sh "the subject: line losing to a rule (ui-read-contract/FR-007)" ur_killed board-json.sh 's/(if \$v.subject.value != null then \$v.subject.value elif/((\$f | place(\$c.subjects)) as \$pl | if \$pl != null then \$pl elif \$v.subject.value != null then \$v.subject.value elif/' ur_subjects
-mut_run hooks/board-json.sh "an unknown subject id falls through to the rules (ui-read-contract/FR-007)" ur_killed board-json.sh 's/elif \$v.subject.bad != null or .places != null then null/elif .places != null then null/' ur_subjects
+mut_run hooks/board-json.sh "an unknown subject id falls through to the rules (ui-read-contract/FR-007)" ur_killed board-json.sh 's/elif \$v.subject.bad != null or .places != null/elif .places != null/' ur_subjects
 [ "$x_fail" -eq 0 ] && ok "subjects: subs before parents, every key of a match, a subject: line first, ranks inherited or own, no default (ui-read-contract/FR-006, FR-007)"
 
 # --- FR-010, FR-011: the pending decisions ------------------------------------------------------------------------------------------

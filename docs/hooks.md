@@ -88,12 +88,20 @@ shape may change in any release.
 
 `problems` lists `{id, field, why}` for each value a single-item read would refuse. That value is null and the rest of the
 item stands. An id that owns two headings is listed once, with no value read from its text and a problem that names the
-places. A heading inside an HTML comment is not an item; `problems` names its id and column. A `<!--` that starts its line, outside a
-code block, comments out everything up to the next `-->`. One in a sentence or a code block, or one that nothing closes,
-hides no other item; when it hides value lines of its own item, a problem with the field `text` names them. A `repo:`, `app:` or `rfc:`
-line that the single-item reads see differently because of a comment is null and named. A ledger entry or action that
-`decisions` could not read is a problem with the field `ledger`. `pr` is null unless the recorded URL is an https link. A GitHub issue whose Status no `columns` key maps is not an item. A config, column file, page or ledger that
-cannot be read refuses the whole read.
+places. A `repo:`, `app:` or `rfc:` line that the single-item reads see differently because of a comment is null and named.
+A ledger entry or action that `decisions` could not read is a problem with the field `ledger`. `pr` is null unless the
+recorded URL is an https link. A GitHub issue whose Status no `columns` key maps is not an item.
+
+On a tasks board every heading that carries an id is in `items`.
+A heading that may stand inside an HTML comment is listed by its `id` alone: the title is the id, `kind` and every value
+read from its text are null, and a problem with the field `column` names the line of the `<!--`. Any `<!--` counts, in a
+code block too, up to the next `-->`. The one exception is a mark in a sentence, with a letter or a backtick before it on its
+line, that no `-->` follows before the next `<!--`: it hides no heading. A value line that an item's own `<!--` hides
+because nothing closes it there is null, and a problem with the field `text` names it.
+
+A config, column file, page or ledger that cannot be read refuses the whole read. The columns of a tasks board are read
+until two reads in a row agree, so an item that is moved meanwhile is listed once;
+when the columns change at every try, the read refuses and says that the board changed.
 
 **`ledger.sh decisions --json`**: `decisions`; `delegated`, the number of decisions the orchestrator may take itself
 because a matching autonomy grant covers them; and `problems`, `{id, source, why}` for each entry or action file that is
@@ -106,7 +114,7 @@ the read. A row has:
 | `kind` | `{id, name}`: 1 to 4, or a kind added in `orchestrate.autonomy.kinds_add` |
 | `since`, `waits_on`, `pr` | The time it started, `{name}`, and `{number, url}` or null |
 | `answer_in` | `{session, how: "form"}`: the person answers in the orchestrator session, not in the UI |
-| `evidence`, `evidence_truncated` | What the decision is about, at most 4,000 characters, without comments and control characters. A file is quoted only when it is a plain file of at most 32 KB in the entry's worktree, which must be one of its repository, or in the ledger folder |
+| `evidence`, `evidence_truncated` | What the decision is about, at most 4,000 characters, without comments and control characters. A file is quoted only when it is a plain file of at most 32 KB in the entry's worktree or in the ledger folder; the file is opened once and a link is never followed. The worktree must be the repository's top or the folder git lists for that repository, with a `.git` file that points back to it |
 | `options` | `{label, description, recommended}`, at least two, the recommended one first |
 
 An infrastructure stall is no row: its fix is a command to run, not a decision. A merge you approved is no row either,

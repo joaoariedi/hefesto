@@ -5,7 +5,8 @@
 # read (FR-012), what the browser's form may hold (FR-013, owner amendment A1), who may read the commands (FR-014), an
 # untrusted GitHub issue (FR-004), and that no read writes (FR-021). Each rule has its mutant.
 #
-# SOURCED by tests/smoke.sh right after tests/smoke-ui-reads.sh, whose fixture and helpers it uses and removes.
+# SOURCED by tests/smoke.sh after tests/smoke-ui-reads.sh, whose fixture and helpers it uses and removes, and after
+# tests/smoke-ui-reads-fixes.sh, which needs that fixture too.
 
 if ! declare -F ur_lg ur_sb ur_put ur_act ur_killed ur_is ur_no head_ ok bad >/dev/null || [ -z "${ur_t:-}" ]; then
   if declare -F bad >/dev/null; then bad "tests/smoke-ui-reads-security.sh: source it after tests/smoke-ui-reads.sh (needs its ur_ fixture)"
@@ -44,6 +45,20 @@ us_worktree() { # an entry with a worktree: its files lie there, and the project
   # a worker records any path as the worktree: a plain folder, or another repository's, opens nothing
   mkdir -p "$ur_t/private"; printf 'TOP-SECRET\n' > "$ur_t/private/q.md"; ur_put "$ur_wd" HEF-1 "$(ur_block human:clarify "\"$ur_t/private/q.md\"") | .worktree = \"$ur_t/private\""; us_hidden "a recorded worktree that is none"
   printf 'TOP-SECRET\n' > "$ur_kb/q.md"; ur_put "$ur_wd" HEF-1 "$(ur_block human:clarify "\"$ur_kb/q.md\"") | .worktree = \"$ur_kb\""; us_hidden "another repository recorded as the worktree"; rm -f "$ur_kb/q.md"
+  us_worktree_git "$wt"
+}
+us_worktree_git() { # $1 the real worktree. ui-reads-fixes/FR-003: git must list the folder, and its own .git must point back
+  local o other="$ur_t/wt-other" kb="$ur_t/wt-kb"
+  # D2: the real worktree's .git file copied into any folder
+  cp "$1/.git" "$ur_t/private/.git"; ur_put "$ur_wd" HEF-1 "$(ur_block human:clarify "\"$ur_t/private/q.md\"") | .worktree = \"$ur_t/private\""
+  us_hidden "D2: a folder with a copied .git file (ui-reads-fixes/FR-003)"; rm -f "$ur_t/private/.git"
+  ur_put "$ur_wd" HEF-1 "$(ur_block human:plan-approval) | .worktree = \"$1\" | .spec_dir = \".specify/specs/s1\" | .phase = \"tasks\""
+  o="$(ur_dec)"; ur_is "the real worktree still reads (ui-reads-fixes/FR-003)" '.decisions[0].evidence == "in the worktree"' "$o"
+  # a folder git lists here, whose .git points at another repository
+  [ -e "$other/.git" ] || git -C "$ur_w" worktree add -q --detach "$other" 2>/dev/null; [ -e "$kb/.git" ] || git -C "$ur_kb" worktree add -q --detach "$kb" 2>/dev/null
+  cp "$kb/.git" "$other/.git"; printf 'TOP-SECRET\n' > "$other/q.md"
+  o="$(git -C "$ur_w" worktree list --porcelain)"; grep -qxF "worktree $other" <<<"$o" || ur_red "the fixture's folder must be one git lists"
+  ur_put "$ur_wd" HEF-1 "$(ur_block human:clarify "\"$other/q.md\"") | .worktree = \"$other\""; us_hidden "a listed folder whose .git points elsewhere (ui-reads-fixes/FR-003)"
 }
 us_open_comment() { # a <!-- in spec.md that nothing closes: the row says that text is hidden, never that there is none
   local o; ur_clean; ur_spec s8 $'# Spec\nkeeps a <!-- token\n\n## Overview\nDrops a table.\n\nNEEDS CLARIFICATION: which? {kind: 1}'
@@ -59,6 +74,76 @@ us_swap() { # the folder is judged from inside: a parent that becomes a link onc
   o="$(DIR="$d/none"; . "$REPO/hooks/ledger-autonomy.sh" >/dev/null 2>&1; . "${UR_HOOKS:-$REPO/hooks}/ledger-reads.sh"; PATH="$d/bin:$PATH"; dc_file_read "$d/wt/s/q.md" "$d/wt")"
   [ -L "$d/wt/s" ] || ur_red "the fixture must swap the folder during the read"
   [ "$o" = fine ] || ur_red "a folder swapped for a link during the read (ui-read-contract/FR-012) — got '$o'"
+}
+# ui-reads-fixes/FR-001 ui-reads-fixes/FR-002: D1, each race staged by a fake command that changes the files when it is called
+us_lib() { # $1 a PATH, then a function of ledger-reads.sh and its arguments → that call, with $ur_w as the entry's repository
+  # shellcheck disable=SC2034,SC2317  # DIR and entry_repo_top are ledger.sh's, for the sourced part
+  (DIR="$ur_t/none"; entry_repo_top() { printf '%s' "$ur_w"; }; . "$REPO/hooks/ledger-autonomy.sh" >/dev/null 2>&1; . "${UR_HOOKS:-$REPO/hooks}/ledger-reads.sh"
+    PATH="$1"; shift; "$@")
+}
+us_fake() { # $1 the fixture's folder, $2 a command → a fake of it: the shell text on stdin, in which REAL is the real one
+  local t; t="$(cat)"; mkdir -p "$1/bin"; printf '#!/bin/bash\n%s\n' "${t//REAL/$(command -v "$2")}" > "$1/bin/$2"; chmod +x "$1/bin/$2"
+}
+us_file_fx() { rm -rf "${1:?}"; mkdir -p "$1/wt" "$1/bin"; printf 'fine\n' > "$1/wt/q.md"; printf 'TOP-SECRET\n' > "$1/secret"; }   # $1 the fixture's folder
+us_file_swap() { us_swap_at_read; us_swap_at_open; } # the file itself becomes a link between two steps of the read
+us_swap_cmd() { printf "[ -L '%s/wt/q.md' ] || { mv '%s/wt/q.md' '%s/kept'; ln -s '%s/secret' '%s/wt/q.md'; }" "$1" "$1" "$1" "$1" "$1"; }
+us_swap_at_read() {
+  local d="$ur_t/fswap" o rc swap; swap="$(us_swap_cmd "$d")"
+  us_file_fx "$d"; us_fake "$d" head <<<"$swap"$'\nexec REAL "$@"'
+  rc=0; o="$(us_lib "$d/bin:$PATH" dc_file_read "$d/wt/q.md" "$d/wt")" || rc=$?
+  [ -L "$d/wt/q.md" ] || ur_red "the fixture must swap the file when head runs"
+  { [ "$o" = fine ] && [ "$rc" = 0 ]; } || ur_red "D1: a file swapped for a link after its check: the text comes from the file that was opened (ui-reads-fixes/FR-001) — rc $rc '$o'"
+}
+us_swap_at_open() {
+  local d="$ur_t/fswap" o rc swap; swap="$(us_swap_cmd "$d")"
+  us_file_fx "$d"; us_fake "$d" env <<<$'REAL "$@"\n'"$swap"
+  rc=0; o="$(us_lib "$d/bin:$PATH" dc_file_read "$d/wt/q.md" "$d/wt")" || rc=$?
+  { [ -L "$d/wt/q.md" ] && [ -z "$o" ] && [ "$rc" -ne 0 ]; } || ur_red "D1: a link at the moment of the open is refused (ui-reads-fixes/FR-001) — rc $rc '$o'"
+  # the plain file is back right after the open, so only what was opened tells
+  us_file_fx "$d"; us_fake "$d" env <<<$'REAL "$@"\n'"$swap"; us_fake "$d" stat <<<"[ ! -L '$d/wt/q.md' ] || mv -f '$d/kept' '$d/wt/q.md'"$'\nexec REAL "$@"'
+  rc=0; o="$(us_lib "$d/bin:$PATH" dc_file_read "$d/wt/q.md" "$d/wt")" || rc=$?
+  { [ -z "$o" ] && [ "$rc" -ne 0 ]; } || ur_red "D1: a link that is a plain file again after the open is refused (ui-reads-fixes/FR-001) — rc $rc '$o'"
+}
+us_root_swap() { # the approved folder itself becomes a link before the read
+  local d="$ur_t/wt-root" out="$ur_t/root-out" base o rc=0; ur_clean; rm -rf "${d:?}" "${out:?}" "$ur_t/wt-root.old"
+  git -C "$ur_w" worktree prune; git -C "$ur_w" worktree add -q --detach "$d" 2>/dev/null; printf 'fine\n' > "$d/q.md"; mkdir -p "$out"; printf 'TOP-SECRET\n' > "$out/q.md"
+  base="$(us_lib "$PATH" dc_base "{\"worktree\": \"$d\"}")"; [ "$base" = "$d" ] || ur_red "the fixture's worktree must be approved — '$base'"
+  [ "$(us_lib "$PATH" dc_file_read "$d/q.md" "$base")" = fine ] || ur_red "a file of the approved folder is read (ui-reads-fixes/FR-001)"
+  mv "$d" "$ur_t/wt-root.old"; ln -s "$out" "$d"; o="$(us_lib "$PATH" dc_file_read "$d/q.md" "$base")" || rc=$?; rm -f "$d"
+  { [ -z "$o" ] && [ "$rc" -ne 0 ]; } || ur_red "D1: an approved folder swapped for a link is refused (ui-reads-fixes/FR-001) — rc $rc '$o'"
+}
+us_kind_swap() { # spec.md becomes a link when a classifier reads it: the row's kind is that of the text that was checked
+  local s="$ur_w/.specify/specs/s10" d="$ur_t/kswap" o; ur_clean; rm -rf "${s:?}" "${d:?}"; ur_spec s10 'NEEDS CLARIFICATION: which name? {kind: 2}'; mkdir -p "$d"
+  printf 'NEEDS CLARIFICATION: which store? {kind: 1}\n' > "$d/other.md"; us_clarify .specify/specs/s10
+  us_fake "$d" awk <<<"for a; do case \"\$a\" in */spec.md) [ -L '$s/spec.md' ] || { rm -f '$s/spec.md'; ln -s '$d/other.md' '$s/spec.md'; } ;; esac; done"$'\nexec REAL "$@"'
+  o="$(PATH="$d/bin:$PATH" ur_dec)"; [ -L "$s/spec.md" ] || ur_red "the fixture must swap spec.md when a classifier reads it"
+  ur_is "D1: the classifiers never open the worktree's names (ui-reads-fixes/FR-002)" '.decisions[0].kind.id == 2' "$o"; rm -rf "${s:?}"
+}
+us_line_break() { # a folder whose path starts with a listed worktree's and goes on after a line break, with that worktree's .git file
+  local wt="$ur_t/wt" d; ur_clean; [ -e "$wt/.git" ] || git -C "$ur_w" worktree add -q --detach "$wt" 2>/dev/null
+  d="$wt"$'\nx'; rm -rf "${d:?}"; mkdir -p "$d"; cp "$wt/.git" "$d/.git"; printf 'TOP-SECRET\n' > "$d/q.md"
+  ur_put "$ur_wd" HEF-1 "$(ur_block human:clarify "\"$wt\\nx/q.md\"") | .worktree = \"$wt\\nx\""; us_hidden "D2: a path with a line break is no listed worktree (ui-reads-fixes/FR-003)"; rm -rf "${d:?}"
+}
+us_copy_bytes() { # the copy is the file, byte for byte: a hash of it is compared, and a NUL can split a word of a question
+  local d="$ur_t/bytes" k; rm -rf "${d:?}"; mkdir -p "$d/wt" "$d/copy"; d="$(cd "$d" && pwd -P)"
+  printf 'log\n\n' > "$d/wt/blank"; printf 'log' > "$d/wt/open"; printf 'Q1: which? {ki\0nd: none}\n' > "$d/wt/nul"; head -c 32768 /dev/zero | tr '\0' x > "$d/wt/full"
+  for k in blank open nul full; do
+    us_lib "$PATH" dc_copy_file "$d/wt/$k" "$d/wt" "$d/copy" "$k" && cmp -s "$d/wt/$k" "$d/copy/$k" || ur_red "D1: the classifiers' copy is the file byte for byte: $k (ui-reads-fixes/FR-002)"
+  done
+  ln -s "$d/wt/open" "$d/wt/link"; ! us_lib "$PATH" dc_copy_file "$d/wt/link" "$d/wt" "$d/copy" link || ur_red "D1: a file that may not be read makes the copy fail (ui-reads-fixes/FR-002)"
+}
+us_planted_copy() { # the private copy is written into a new file of its own folder, never through a link a sandboxed session planted
+  local d="$ur_t/planted" rc; rm -rf "${d:?}"; mkdir -p "$d/copy" "$d/elsewhere"; d="$(cd "$d" && pwd -P)"
+  printf 'mine\n' > "$d/victim"; ln -s "$d/victim" "$d/copy/spec.md"
+  rc=0; us_lib "$PATH" dc_write_new "$d/copy" spec.md <<<'attacker text' || rc=$?
+  { [ "$rc" -ne 0 ] && [ "$(cat "$d/victim")" = mine ]; } || ur_red "D1: a copy is never written through a link at its name (ui-reads-fixes/FR-002) — rc $rc, '$(cat "$d/victim")'"
+  ln -s "$d/elsewhere" "$d/linked"; rc=0; us_lib "$PATH" dc_write_new "$d/linked" spec.md <<<'attacker text' || rc=$?
+  { [ "$rc" -ne 0 ] && [ -z "$(ls -A "$d/elsewhere")" ]; } || ur_red "D1: a copy is never written into a folder that became a link (ui-reads-fixes/FR-002) — rc $rc, '$(ls -A "$d/elsewhere")'"
+}
+us_no_trace() { # the private copy is gone after the read, and it was never in the ledger folder
+  local t="$ur_t/tmpdir" o; ur_clean; rm -rf "${t:?}"; mkdir -p "$t"; ur_spec s8 'NEEDS CLARIFICATION: which name? {kind: 2}'; us_clarify .specify/specs/s8
+  o="$(TMPDIR="$t" ur_dec)"; ur_is "a clarify row with its own temp folder (ui-reads-fixes/FR-002)" '.decisions[0].kind.id == 2' "$o"
+  [ -z "$(ls -A "$t")" ] || ur_red "the copies are removed when the read ends (ui-reads-fixes/FR-002) — $(ls -A "$t")"
 }
 us_text() { # cut at 4,000 characters, no control characters, no comment
   local o; ur_clean; mkdir -p "$ur_wd"; { printf 'red \033[31mtext\a <!-- hidden words --> end\n'; printf '%05000d\n' 0; } > "$ur_wd/q.md"
@@ -82,16 +167,29 @@ us_pr() { # a worker can record any string as the PR's URL: only an https link l
 us_same_link() { # the two parts hold one rule for a link
   [ "$(grep '^PR_LINK_JQ=' "$REPO/hooks/board-json.sh")" = "$(grep '^PR_LINK_JQ=' "$REPO/hooks/ledger-reads.sh")" ] || ur_red "PR_LINK_JQ is the same line in board-json.sh and ledger-reads.sh (ui-read-contract/FR-009)"
 }
-us_files; us_worktree; us_open_comment; us_swap; us_text; us_pr; us_same_link
-mut_run hooks/ledger-reads.sh "a linked file read (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ && \[ ! -L "\$f" \]//' us_files
+us_files; us_worktree; us_open_comment; us_swap; us_file_swap; us_root_swap; us_kind_swap; us_line_break; us_copy_bytes; us_planted_copy; us_no_trace; us_text; us_pr; us_same_link
+# Retired (HEF-93): "a linked file read", which dropped the -L test. That test is only an early exit now: the identity test
+# refuses a link at rest too, so no check can go red on it. The mutants of the identity test take its place.
+mut_run hooks/ledger-reads.sh "D1: the opened file not compared with its name (ui-reads-fixes/FR-001)" ur_killed ledger-reads.sh 's/ && \[ "\$id" = "\$n" \]//' us_file_swap
+mut_run hooks/ledger-reads.sh "D1: the text read by the name again (ui-reads-fixes/FR-001)" ur_killed ledger-reads.sh 's/head -c "\$2" <&9/head -c "$2" ".\/$1"/' us_file_swap
+mut_run hooks/ledger-reads.sh "D1: the approved folder resolved again at the read (ui-reads-fixes/FR-001)" ur_killed ledger-reads.sh 's/|| roots+=("\$2");/|| roots+=("$(au_realpath "$2")");/' us_root_swap
+mut_run hooks/ledger-reads.sh "D1: the classifiers given the entry's own files (ui-reads-fixes/FR-002)" ur_killed ledger-reads.sh 's/^  e=\$(dc_checked_copy .*/  e="$1"/' us_kind_swap
+mut_run hooks/ledger-reads.sh "the copies left behind (ui-reads-fixes/FR-002)" ur_killed ledger-reads.sh "s/^  trap 'rm -rf -- .*EXIT\$/  :/" us_no_trace
+mut_run hooks/ledger-reads.sh "D2: a folder git does not list taken as the worktree (ui-reads-fixes/FR-003)" ur_killed ledger-reads.sh 's/ && grep -qxF -- "worktree \$2" <<<"\$l" || return 1/ || return 1/' us_worktree
+mut_run hooks/ledger-reads.sh "D2: a line break in the recorded path let through (ui-reads-fixes/FR-003)" ur_killed ledger-reads.sh '/^  case "\$2" in \*\$.\\n.\*) return 1 ;; esac$/d' us_line_break
+mut_run hooks/ledger-reads.sh "D1: a copy written over what stands at its name (ui-reads-fixes/FR-002)" ur_killed ledger-reads.sh 's/ && set -C && cat > / \&\& cat > /' us_planted_copy
+mut_run hooks/ledger-reads.sh "D1: a copy written wherever its folder leads (ui-reads-fixes/FR-002)" ur_killed ledger-reads.sh 's/ && \[ "\$(env pwd -P)" = "\$1" \] && set -C/ \&\& set -C/' us_planted_copy
+mut_run hooks/ledger-reads.sh "D2: a listed folder whose .git points elsewhere taken (ui-reads-fixes/FR-003)" ur_killed ledger-reads.sh 's/^  g=\$(dc_git_pointer "\$2") && \[ "\${g%\/\*}" = "\$c\/worktrees" \]/  :/' us_worktree
 mut_run hooks/ledger-reads.sh "the resolved path not checked: a linked folder (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/case "\$p\/" in "\$r"\/\*)/case x in *)/' us_files
-mut_run hooks/ledger-reads.sh "the file read by its path once checked (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/head -c 32768 "\$f"/head -c 32768 "$1"/' us_swap
+mut_run hooks/ledger-reads.sh "the folder entered again before the open (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ dc_open_read "\${1##\*\/}" 32768; exit ;;/ cd "$d"; dc_open_read "${1##*\/}" 32768; exit ;;/' us_swap
 mut_run hooks/ledger-reads.sh "the entry's worktree ignored (ui-read-contract/FR-012)" ur_killed ledger-reads.sh "s/^  w=\$(jq -r '.worktree .*/  printf '%s' \"\$top\"; return 0/" us_worktree
 mut_run hooks/ledger-reads.sh "any recorded folder taken as the worktree (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^  \[ "\$w" != "\$(au_realpath "\$top")" \] ||/  false ||/' us_worktree
 mut_run hooks/ledger-reads.sh "an open comment in spec.md passed over in silence (ui-read-contract/FR-012)" ur_killed ledger-reads.sh "s/ -e '^\\\\\[a comment that never ends hides the rest\\\\\]\\$'//" us_open_comment
 mut_run hooks/ledger-reads.sh "an open comment read as no Overview (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/{ if (f || !seen) print; next }/{ next }/' us_open_comment
-mut_run hooks/ledger-reads.sh "a file over 32 KB read (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ -le 32768 \]/ -le 99999999 ]/' us_files
-mut_run hooks/ledger-reads.sh "the classifiers run on an unchecked file (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^    ! dc_there "\$f" || dc_file_read.*/    :/' us_files
+mut_run hooks/ledger-reads.sh "a file over 32 KB read (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ dc_open_read "\${1##\*\/}" 32768;/ dc_open_read "${1##*\/}" 99999999;/' us_files
+mut_run hooks/ledger-reads.sh "the classifiers run on an unchecked file (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^  dc_file_read "\$1" "\$2" | dc_write_new/  cat "$1" | dc_write_new/' us_files
+mut_run hooks/ledger-reads.sh "D1: the copy made through a shell variable (ui-reads-fixes/FR-002)" ur_killed ledger-reads.sh 's/^  dc_file_read "\$1" "\$2" | dc_write_new "\$3" "\$4"; .*/  local t; t=$(dc_file_read "$1" "$2") || return 1; dc_write_new "$3" "$4" <<<"$t"/' us_copy_bytes
+mut_run hooks/ledger-reads.sh "D1: a refused read taken as an empty file (ui-reads-fixes/FR-002)" ur_killed ledger-reads.sh 's/^\(  dc_file_read "\$1" "\$2" | dc_write_new "\$3" "\$4"\); .*/\1; [ "${PIPESTATUS[1]}" = 0 ]/' us_copy_bytes
 mut_run hooks/ledger-reads.sh "evidence uncut (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/^DC_EVIDENCE_MAX=4000/DC_EVIDENCE_MAX=99999/' us_text
 mut_run hooks/ledger-reads.sh "control characters kept (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ no_controls | no_comments/ no_comments/' us_text
 mut_run hooks/ledger-reads.sh "comments kept (ui-read-contract/FR-012)" ur_killed ledger-reads.sh 's/ no_controls | no_comments/ no_controls/' us_text
