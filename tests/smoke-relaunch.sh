@@ -42,6 +42,18 @@ wb3_elsewhere() { # .claude/worktrees becomes a link to a folder outside the che
   rmdir "$WB_W/.claude/worktrees" 2>/dev/null
   { mkdir "$WB_W/../disk" && ln -s "$WB_W/../disk" "$WB_W/.claude/worktrees" && [ -L "$WB_W/.claude/worktrees" ]; } 2>/dev/null || wb_bad "link fixture $WB_P: .claude/worktrees could not be made a link"
 }
+wb3_dotlink() { # .claude itself becomes a link, and its worktrees folder is gone: the path git lists cannot be worked out from $WB_WT
+  { rmdir "$WB_W/.claude/worktrees" && mv "$WB_W/.claude" "$WB_W/../dot" && ln -s "$WB_W/../dot" "$WB_W/.claude"; } 2>/dev/null || wb_bad "link fixture $WB_P: .claude could not be made a link"
+}
+wb3_lose() { # <how> → the folder of the item's worktree is gone: removed, or missing while git still lists it
+  case "$1" in
+    removed) return 0 ;;
+    linked) wb3_elsewhere; wb3_by_hand ;;
+    dotlink) wb3_dotlink; wb3_by_hand; rmdir "$WB_W/../dot/worktrees" || wb_bad "link fixture $WB_P: the worktrees folder could not be removed" ;;
+    locked) wb3_by_hand; git -C "$WB_W" worktree lock "$WB_WT" || wb_bad "locked fixture $WB_P" ;;
+    *) wb3_by_hand ;;
+  esac
+}
 wb3_push_tree() { # <mktree lines> → a commit with that tree on the remote's dev
   local t c; t="$(printf '%s\n' "$1" | git -C "$WB_R" mktree)" && c="$(wb_g "$WB_R" commit-tree -p dev -m tree "$t")" \
     && git -C "$WB_R" update-ref refs/heads/dev "$c" || wb_bad "tree fixture $WB_P: dev could not be moved"
@@ -76,17 +88,27 @@ wb3_own_() { # SC-001 relaunch-own-work/FR-001 relaunch-own-work/FR-004: dev has
 }
 wb3_command() { wb_three wb3_command_; }
 wb3_command_() { # SC-002 relaunch-own-work/FR-002: the printed command restores a removed folder, and one git still lists —
-  # also when .claude/worktrees is a link, and when the repository's path has a space (asked once: every path prints the
-  # same message)
-  local c gone more="" WB_DIR; [ "$WB_P" != plain ] || more="linked spaced"
+  # also when it is locked, when .claude/worktrees or .claude is a link, and when the repository's path has a space (asked
+  # once: every path prints the same message)
+  local c gone more="" WB_DIR; [ "$WB_P" != plain ] || more="linked spaced locked dotlink"
   for gone in removed listed $more; do
     WB_DIR=w; [ "$gone" != spaced ] || WB_DIR="w w"
-    wb3_ahead; [ "$gone" != linked ] || wb3_elsewhere; [ "$gone" = removed ] || wb3_by_hand
+    wb3_ahead; wb3_lose "$gone"
     wb_go plan; wb3_refused "SC-002 $gone"; c="$(wb3_cmd)"
-    case "$gone:$c" in removed:*" -f "*) wb_bad "SC-002 $WB_P: -f is only for a folder git still lists: $c" ;; esac
     bash -c "${c:-false}" >/dev/null 2>&1 || wb_bad "SC-002 $gone $WB_P: the printed command must work: '$c'"
     wb_go plan; wb_made "SC-002 $gone" "$WB_H"
   done
+}
+wb3_locked() { # relaunch-own-work/FR-002: a locked entry survives a prune, so the way to the deletion unlocks it first
+  local WB_P=plain p WB_DIR="w w"; wb3_ahead; wb3_lose locked; wb_go plan; wb3_refused "a locked entry"; p="$(wb3_prune)"
+  bash -c "${p:-false}" >/dev/null 2>&1 || wb_bad "a locked entry: the message must name commands that work: '$p'"
+  git -C "$WB_W" branch -q -D worktree-HEF-1 2>/dev/null || wb_bad "a locked entry: after the printed commands the branch can be deleted: '$p'"
+}
+wb3_live() { # relaunch-own-work/FR-002: the branch is checked out in another live folder: the printed command never checks it out twice
+  local WB_P=plain c; wb3_ahead; git -C "$WB_W" worktree add -q "$WB_W/../live" worktree-HEF-1 >/dev/null 2>&1 || wb_bad "live fixture"
+  wb_go plan; wb3_refused "a live folder elsewhere"; c="$(wb3_cmd)"; [ -n "$c" ] || wb_bad "a live folder elsewhere: no command was printed"
+  bash -c "$c" >/dev/null 2>&1
+  [ "$(git -C "$WB_W" worktree list --porcelain | grep -cxF 'branch refs/heads/worktree-HEF-1')" = 1 ] || wb_bad "a live folder elsewhere: '$c' checked the branch out twice"
 }
 wb3_squash() { wb_three wb3_squash_; }
 wb3_squash_() { # SC-003 relaunch-own-work/FR-001 relaunch-own-work/FR-002: merged by squash, the folder deleted by hand; a path with a space
@@ -165,7 +187,7 @@ wb3_dry() { # relaunch-own-work/FR-006: over the same work a dry run prints its 
 }
 
 x_fail=0
-for wb_c in wb3_own wb3_command wb3_squash wb3_failed wb3_unrecorded wb3_noapp wb3_inlink wb3_both wb3_existing wb3_unconfigured wb3_dry; do "$wb_c"; done
+for wb_c in wb3_own wb3_command wb3_locked wb3_live wb3_squash wb3_failed wb3_unrecorded wb3_noapp wb3_inlink wb3_both wb3_existing wb3_unconfigured wb3_dry; do "$wb_c"; done
 [ "$x_fail" -eq 0 ] && ok "a relaunch whose folder is gone refuses, before the claim, to reset the item's own branch while it has work dev lacks, and its printed remedies work; an app item whose folder dev lacks refuses there too; unrecorded leftovers, existing worktrees, dry runs and boards with no branches block are as before (relaunch-own-work/FR-001..FR-006)"
 
 # --- the mutants (SC-007) --------------------------------------------------------------------------------------------
@@ -174,12 +196,13 @@ mut_run hooks/launch-item.sh "HEF-92 FR-001 work any branch of origin holds not 
 mut_run hooks/launch-item.sh "HEF-92 FR-004 the refusal names another base" wb_killed launch-item.sh 's/\${3:+\(: a new worktree would start from \)\$3 instead}/\1elsewhere instead/' wb3_own
 mut_run hooks/launch-item.sh "HEF-92 FR-004 origin/HEAD moved before the refusal" wb_killed launch-item.sh 's/^  err="\$(LC_ALL=C/  git -C "$TOP" symbolic-ref refs\/remotes\/origin\/HEAD "$ref"; &/' wb3_own
 mut_run hooks/launch-item.sh "HEF-92 FR-002 deleting the branch not offered" wb_killed launch-item.sh 's/ or, when that work is merged or not wanted, delete the branch\$p//' wb3_own
-mut_run hooks/launch-item.sh "HEF-92 FR-002 no -f for a folder git still lists" wb_killed launch-item.sh 's/{ f="-f "; /{ f=""; /' wb3_command
-mut_run hooks/launch-item.sh "HEF-92 FR-002 -f for a folder git does not list" wb_killed launch-item.sh 's/^  local f="" p=/  local f="-f " p=/' wb3_command
-mut_run hooks/launch-item.sh "HEF-92 FR-002 a linked worktrees folder not resolved" wb_killed launch-item.sh 's/^  dir="\$(cd "\${WT%\/\*}" 2>\/dev\/null && pwd -P)" ||/ /' wb3_command
+mut_run hooks/launch-item.sh "HEF-92 FR-002 a plain add for a folder git still lists" wb_killed launch-item.sh 's/^  local f="-f -f " /  local f="" /' wb3_command
+mut_run hooks/launch-item.sh "HEF-92 FR-002 one -f, which a locked entry refuses" wb_killed launch-item.sh 's/^  local f="-f -f " /  local f="-f " /' wb3_command
+mut_run hooks/launch-item.sh "HEF-92 FR-002 a live folder forced aside" wb_killed launch-item.sh 's/ && \[ -e "\$at" \]; then f=""$/ \&\& [ -e "$at" ]; then :/' wb3_live
+mut_run hooks/launch-item.sh "HEF-92 FR-002 the prune before the deletion not named" wb_killed launch-item.sh 's/then p=" after git -C \$top worktree prune"$/then p=""/' wb3_squash
+mut_run hooks/launch-item.sh "HEF-92 FR-002 a locked entry not unlocked first" wb_killed launch-item.sh '/^    ! grep -q .\^locked. /d' wb3_locked
 mut_run hooks/launch-item.sh "HEF-92 FR-002 the restore command not quoted" wb_killed launch-item.sh 's/ wt="\$(printf %q /  wt="$(printf %s /' wb3_command
 mut_run hooks/launch-item.sh "HEF-92 FR-002 the prune command not quoted" wb_killed launch-item.sh 's/^  top="\$(printf %q /  top="$(printf %s /' wb3_squash
-mut_run hooks/launch-item.sh "HEF-92 FR-002 the prune before the deletion not named" wb_killed launch-item.sh 's/ p=" after [^"]*"; }/ p=""; }/' wb3_squash
 mut_run hooks/launch-item.sh "HEF-92 FR-001 a comparison that fails read as no work" wb_killed launch-item.sh 's/^\(  own=.*\) || return 0$/\1/' wb3_failed
 mut_run hooks/launch-item.sh "HEF-92 FR-005 a branch the entry does not record refused" wb_killed launch-item.sh 's/^  \[ "\$BRANCH" != "worktree-\$ID" \] || //' wb3_unrecorded
 mut_run hooks/launch-item.sh "HEF-92 FR-003 the app folder not checked before the claim" wb_killed launch-item.sh '/^  wt_app_refuse$/d' wb3_noapp

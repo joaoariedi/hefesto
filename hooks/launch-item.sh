@@ -303,14 +303,19 @@ wt_ahead() {
   own="$(git -C "$TOP" rev-list -n 1 "refs/heads/worktree-$ID" --not "$1" 2>/dev/null)" || return 0
   [ -n "$own" ]
 }
-# wt_own_work_refuse → the refusal, with a restore command that works as printed. -f only for a missing folder git still
-# lists (plain `worktree add` refuses it): it would also allow a branch that is checked out in another live folder
+# wt_own_work_refuse → the refusal, with a restore command that works as printed. -f -f restores a folder git still lists as
+# missing, locked or not, and changes nothing for one it does not list. Never when the branch is checked out in another live
+# folder: forced, it would be checked out twice. The entry is found by its branch, not by a path worked out here: git lists
+# the physical path, and .claude or its worktrees folder may be a link that leads nowhere now (verify round 1)
 wt_own_work_refuse() {
-  local f="" p="" dir top wt
-  # git lists the physical path, and .claude/worktrees may itself be a link (worktrees kept on another disk)
-  dir="$(cd "${WT%/*}" 2>/dev/null && pwd -P)" || dir="$(cd "$TOP" && pwd -P)/.claude/worktrees"
+  local f="-f -f " p="" top wt held at
   top="$(printf %q "$TOP")"; wt="$(printf %q "$WT")"   # a path with a space must work as printed too
-  ! grep -qxF "worktree $dir/$ID" <<<"$(git -C "$TOP" worktree list --porcelain)" || { f="-f "; p=" after git -C $top worktree prune"; }
+  held="$(git -C "$TOP" worktree list --porcelain | awk -v b="branch refs/heads/worktree-$ID" 'BEGIN { RS = ""; FS = "\n" } { for (i = 2; i <= NF; i++) if ($i == b) { print; exit } }')"
+  at="${held%%$'\n'*}"; at="${at#worktree }"
+  if [ -n "$held" ] && [ -e "$at" ]; then f=""
+  elif [ -n "$held" ]; then p=" after git -C $top worktree prune"
+    ! grep -q '^locked' <<<"$held" || p=" after git -C $top worktree unlock $(printf %q "$at") && git -C $top worktree prune"
+  fi
   wt_base_refuse 1 "the branch worktree-$ID holds work of this item that origin/$INTEG does not have, and no worktree (restore it: git -C $top worktree add $f$wt worktree-$ID; or, when that work is merged or not wanted, delete the branch$p)"
 }
 # The steps of wt_point_base, in its order. They read its locals: ref, was (what origin/HEAD names) and from (that, as text).

@@ -344,7 +344,7 @@ wb2_planned() { # [board, dev's when not given] → a fresh item planned on a pu
 wb2_spec() { wb_two wb2_spec_; }
 wb2_spec_() { # app-folder-launch-base/FR-001: a reset would take the item’s spec from under it, though origin holds the commit
   wb2_planned; wb_go plan
-  { [ "$WB_RC" = 1 ] && wb_said 'holds work of this item that origin/dev does not have' && wb_said "worktree add $WB_WT worktree-HEF-1"; } || wb_bad "$WB_P: a leftover branch with the item's spec refuses and says how to restore it — rc $WB_RC: $(wb_short)"
+  { [ "$WB_RC" = 1 ] && wb_said 'holds work of this item that origin/dev does not have' && wb_said "worktree add -f -f $WB_WT worktree-HEF-1"; } || wb_bad "$WB_P: a leftover branch with the item's spec refuses and says how to restore it — rc $WB_RC: $(wb_short)"
   wb_nothing "a planned item $WB_P"; [ "$(git -C "$WB_W" rev-parse refs/heads/worktree-HEF-1)" = "$WB_H" ] || wb_bad "$WB_P: the branch with the spec must stay at $WB_H"
   # the remedy it names works
   git -C "$WB_W" worktree add -q "$WB_WT" worktree-HEF-1 >/dev/null 2>&1; wb_go plan; wb_made "the restored worktree" "$WB_H"
