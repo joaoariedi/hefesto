@@ -36,7 +36,7 @@ allowlist is the table in `spec.md`.
 ## Phase 4: Polish
 - [x] T019 [FR-010] Every mutant of the plan's Test Plan, each after the assertions it re-runs `tests/smoke-worker-env-security.sh`
 - [x] T020 [US4] [FR-009] One entry under `[Unreleased]`, `### Changed`, marked as a behaviour change: what a worker no longer inherits, who must add a name, and where the log says so `CHANGELOG.md`
-- [ ] T021 [FR-010] [FR-008] Run `bash tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not applied, 0 not run; `tests/fixtures/launch-920.txt` unchanged; each new file under 500 code lines; shellcheck clean. Record the result here `.specify/specs/worker-env-allowlist/tasks.md`
+- [x] T021 [FR-010] [FR-008] Run `bash tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not applied, 0 not run; `tests/fixtures/launch-920.txt` unchanged; each new file under 500 code lines; shellcheck clean. Record the result here `.specify/specs/worker-env-allowlist/tasks.md`
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
@@ -52,6 +52,8 @@ allowlist is the table in `spec.md`.
   Green already, and kept because a mutant turns each red or because it guards what must not break: `we_control` (it
   proves the absences mean something), `we_passed` and `we_logins` (inheritance passed everything), `we_argv`, the refused
   claim of `we_last`. The failing `awk` and `sort` cases ran against the new file, which already existed.
+- **T021**, on c5d0714: `behaviour: 738 ok, 0 fail · mutants: 212 caught, 0 survived, 0 not applied, 0 not run, 0 skipped`.
+  `tests/fixtures/launch-920.txt` is unchanged; `hooks/session-launch.sh` is at 500 code lines; shellcheck is clean.
 
 ## For the person, after the release is installed
 One `plan` launch with the stored login, for a new item in a repository with an SSH remote (review round 3, note 2:
