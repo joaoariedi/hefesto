@@ -6,30 +6,41 @@ Every behaviour check cites its requirement as `driver-stderr-relay/FR-NNN`. Mut
 `docs/contributing.md` says ("Where a new mutation check goes"). The sketches are in `plan.md`.
 
 ## Phase 1: Setup
-- [ ] T001 [US1] Create the new part: the source guard and `head_` as in the other driver parts, reusing the `dr_` helpers and `dr_survived`. Move `dr_reap` and the `unset -f` list from the end of `tests/smoke-lane-driver.sh` to the end of the new part, with the note on `dr_survived`; change no assertion. Source the new part in `tests/smoke.sh` right after the `SC-018` timing lines `tests/smoke-lane-driver-relay-security.sh`
+- [x] T001 [US1] Create the new part: the source guard and `head_` as in the other driver parts, reusing the `dr_` helpers and `dr_survived`. Move `dr_reap` and the `unset -f` list from the end of `tests/smoke-lane-driver.sh` to the end of the new part, with the note on `dr_survived`; change no assertion. Source the new part in `tests/smoke.sh` right after the `SC-018` timing lines `tests/smoke-lane-driver-relay-security.sh`
 
 ## Phase 2: Foundational — the tests for findings 1 to 3, red first
-- [ ] T002 [US1] [FR-001] [FR-002] [FR-003] The fake ledger and `dq_clean` (Sketch 4): `dir`, `board`, `reap`, `list` and `next` failing one at a time. Assert exit 1, `dq_clean`, a `lane-driver: ledger.sh <call> stderr | boom` line, no `▷` or `idle`, no launch in the trace. The 2000-byte line covers SC-004 `tests/smoke-lane-driver-relay-security.sh`
-- [ ] T003 [US1] [FR-002] [FR-003] The three other fakes: a warning from a successful `dir`; a `board` whose config path holds a newline and the forged text, over invalid JSON; `list` failing from its third call on (the stop report). Then the real multi-line `.board` with no fake (SC-002) `tests/smoke-lane-driver-relay-security.sh`
-- [ ] T004 [US1] [FR-004] A `min_free_mb` holding ESC and VT: no control character but the line end on stdout, and the `✖` line is there (SC-003) `tests/smoke-lane-driver-relay-security.sh`
-- [ ] T005 [US2] [FR-005] The static check (Sketch 7), run on the driver. Accept only `2>"$CHDIR/….err"`, `2>"$err"` and `2>/dev/null` as a call's own redirect, so `2>&1` and `2>&2` are refused (review round 2, note 2) `tests/smoke-lane-driver-relay-security.sh`
-- [ ] T006 [US1] Run `bash tests/smoke.sh` and record here which of the T002 to T005 checks are red on the unchanged driver, with their output. A check that is green already proves nothing: fix it before going on `.specify/specs/driver-stderr-relay/tasks.md`
+- [x] T002 [US1] [FR-001] [FR-002] [FR-003] The fake ledger and `dq_clean` (Sketch 4): `dir`, `board`, `reap`, `list` and `next` failing one at a time. Assert exit 1, `dq_clean`, a `lane-driver: ledger.sh <call> stderr | boom` line, no `▷` or `idle`, no launch in the trace. The 2000-byte line covers SC-004 `tests/smoke-lane-driver-relay-security.sh`
+- [x] T003 [US1] [FR-002] [FR-003] The three other fakes: a warning from a successful `dir`; a `board` whose config path holds a newline and the forged text, over invalid JSON; `list` failing from its third call on (the stop report). Then the real multi-line `.board` with no fake (SC-002) `tests/smoke-lane-driver-relay-security.sh`
+- [x] T004 [US1] [FR-004] A `min_free_mb` holding ESC and VT: no control character but the line end on stdout, and the `✖` line is there (SC-003) `tests/smoke-lane-driver-relay-security.sh`
+- [x] T005 [US2] [FR-005] The static check (Sketch 7), run on the driver. Accept only `2>"$CHDIR/….err"`, `2>"$err"` and `2>/dev/null` as a call's own redirect, so `2>&1` and `2>&2` are refused (review round 2, note 2) `tests/smoke-lane-driver-relay-security.sh`
+- [x] T006 [US1] Run `bash tests/smoke.sh` and record here which of the T002 to T005 checks are red on the unchanged driver, with their output. A check that is green already proves nothing: fix it before going on `.specify/specs/driver-stderr-relay/tasks.md`
+  - Red run 2026-12-26 on the unchanged driver: every check of T002 to T005 failed, none was green. The run was stopped
+    after this section; the parts after it had not run.
+  - `dir`, `board`, `reap` and the `dir` warning: control characters `1b 0b 0d` in the output and a line of 2000 bytes.
+  - `list --active`, `next --stage build` and `list` at the stop report: the helper's text inside the driver's message
+    (`… exited 1 — old 1.`), no prefixed line. The fixture's first lines are harmless, so these three show no forged line.
+  - The config path and the multi-line `.board`: a stderr line that reads `⏸ Z-9 · human:merge…`.
+  - `min_free_mb`: bytes `1b 0b` on the `✖` line. The static check named lines 79, 87, 217, 222 and more.
 
 ## Phase 3: User Stories
 ### P1 — the fix (US1)
-- [ ] T007 [US1] [FR-001] [FR-004] Sketch 1: `clean_lines`; `cfg_q`, `relay_err` and `fail_add` on it, `clean_lines` and `relay_err` defined above `drv_setup`. Write `cfg_q`'s first step as `LC_ALL=C tr -d '\n'` (review round 2, note 1). Keep the comments that record why each function exists, and the source text listed in `research.md` `hooks/lane-driver.sh`
-- [ ] T008 [US1] [FR-002] Sketch 2: `relayed_call`, used for `dir`, `board` and the three `jq` reads; the config path through `cfg_q "$cfgf" 300` in both refusals `hooks/lane-driver.sh`
-- [ ] T009 [US1] [FR-003] Sketch 3: `drv_list`, `pick` and `drive_pass` relay the captured file and keep only the driver's own line in `DRV_ERR` `hooks/lane-driver.sh`
-- [ ] T010 [US1] [US2] The mutants of FR-001 to FR-005 from the plan's Test Plan, plus one more altered copy for the static check: a call captured with `2>&1` and echoed to stderr `tests/smoke-lane-driver-relay-security.sh`
+- [x] T007 [US1] [FR-001] [FR-004] Sketch 1: `clean_lines`; `cfg_q`, `relay_err` and `fail_add` on it, `clean_lines` and `relay_err` defined above `drv_setup`. Write `cfg_q`'s first step as `LC_ALL=C tr -d '\n'` (review round 2, note 1). Keep the comments that record why each function exists, and the source text listed in `research.md` `hooks/lane-driver.sh`
+- [x] T008 [US1] [FR-002] Sketch 2: `relayed_call`, used for `dir`, `board` and the three `jq` reads; the config path through `cfg_q "$cfgf" 300` in both refusals `hooks/lane-driver.sh`
+- [x] T009 [US1] [FR-003] Sketch 3: `drv_list`, `pick` and `drive_pass` relay the captured file and keep only the driver's own line in `DRV_ERR` `hooks/lane-driver.sh`
+- [x] T010 [US1] [US2] The mutants of FR-001 to FR-005 from the plan's Test Plan, plus one more altered copy for the static check: a call captured with `2>&1` and echoed to stderr `tests/smoke-lane-driver-relay-security.sh`
 
 ### P1 — the three missing tests (US3)
-- [ ] T011 [US3] [FR-006] The busy case (Sketch 5) and its three mutants. `dr_mut` and `dr_hk` rebuild the scratch hooks folder, so write the fake launcher again after each. Remove the symlink first and never write through it: it points at the repository's own `hooks/session-launch.sh` (review round 2, note 3) `tests/smoke-lane-driver-relay-security.sh`
-- [ ] T012 [US3] [FR-007] The live-run case (Sketch 5) and its mutant `tests/smoke-lane-driver-relay-security.sh`
-- [ ] T013 [P] [US3] [FR-008] `ts_hb_case` with the suite as the living child (Sketch 6), and the mutant on `hooks/session-launch-tests.sh`; the worker case's assertions stay as they are `tests/smoke-lane-driver-security.sh` owns: tests/smoke-lane-driver-security.sh
+- [x] T011 [US3] [FR-006] The busy case (Sketch 5) and its three mutants. `dr_mut` and `dr_hk` rebuild the scratch hooks folder, so write the fake launcher again after each. Remove the symlink first and never write through it: it points at the repository's own `hooks/session-launch.sh` (review round 2, note 3) `tests/smoke-lane-driver-relay-security.sh`
+- [x] T012 [US3] [FR-007] The live-run case (Sketch 5) and its mutant `tests/smoke-lane-driver-relay-security.sh`
+- [x] T013 [P] [US3] [FR-008] `ts_hb_case` with the suite as the living child (Sketch 6), and the mutant on `hooks/session-launch-tests.sh`; the worker case's assertions stay as they are `tests/smoke-lane-driver-security.sh` owns: tests/smoke-lane-driver-security.sh
 
 ## Phase 4: Polish
-- [ ] T014 [US1] [US3] One entry under `[Unreleased]` → `### Fixed`: what a config value could do to the driver's output, what the reader sees now, and that three behaviours gained tests `CHANGELOG.md`
-- [ ] T015 [US1] [US2] [US3] Run `bash tests/smoke.sh --changed`: no failure, every new mutant `caught`, none "not run" or "did not apply". Check that the new part stays under 500 code lines and passes shellcheck, then run `graphify update .` `tests/smoke-lane-driver-relay-security.sh`
+- [x] T014 [US1] [US3] One entry under `[Unreleased]` → `### Fixed`: what a config value could do to the driver's output, what the reader sees now, and that three behaviours gained tests `CHANGELOG.md`
+- [~] T015 [US1] [US2] [US3] Run `bash tests/smoke.sh --changed`: no failure, every new mutant `caught`, none "not run" or "did not apply". Check that the new part stays under 500 code lines and passes shellcheck, then run `graphify update .` `tests/smoke-lane-driver-relay-security.sh`
+  - Done 2026-12-26: `--changed origin/dev` gives 734 ok, 0 fail; 108 mutants caught, 0 survived, 0 not applied, 0 not run.
+    The new part has under 230 lines in total.
+  - Open: shellcheck could not run in the builder's sandbox (no systemd user bus). `graphify update .` was not run: the graph
+    is tracked and was last committed with 7.0, so an update here would bury the diff.
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement

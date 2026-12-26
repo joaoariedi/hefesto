@@ -52,6 +52,13 @@ it is what caught the hand-bumped era:
 
 - **A configured 🛡 is no longer overridden by the default one (HEF-73).** `kinds` with `🛡` spelled without the emoji
   variation selector lost to the built-in `🛡️`, so mapping it to another kind had no effect.
+- **A config value can no longer forge a line in the single-lane driver's output (HEF-62; `hooks/lane-driver.sh`).** A
+  multi-line `.board`, or a value with terminal control characters, reached the driver's output raw when a ledger call
+  failed, and a line of it could read `⏸ <id> · human:merge`. A failing helper's text now comes first, on lines that start
+  `lane-driver: <call> stderr | `, without control characters and at most 500 bytes each; the driver's own one-line message
+  follows. The `✖` line is cleaned the same way. Exit codes do not change. Three behaviours that were already right gained
+  tests: a busy item is not relaunched early, another launcher's live run keeps the driver going, and the lease is renewed
+  while the test suite runs without its launcher.
 
 ## [11.2.0] - 2026-12-25
 
