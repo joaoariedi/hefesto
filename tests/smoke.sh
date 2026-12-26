@@ -7774,6 +7774,7 @@ sm_drv_t0=$SECONDS   # SC-018 (amendment A1): the three driver parts are timed a
 sm_drv_s=$((SECONDS - sm_drv_t0))
 if [ "$sm_drv_s" -le 330 ]; then ok "SC-018: the three driver parts took ${sm_drv_s} s (budget 330 s, amendment A1)"
 else printf '  \033[33mWARN\033[0m SC-018: the three driver parts took %s s, over the 330 s budget (amendment A1: measured, not gating)\n' "$sm_drv_s"; fi
+. "$REPO/tests/smoke-lane-driver-relay-security.sh"  # part 20r: the driver's stderr relays, the busy and live-run rules, then part 20b's fixture removed (HEF-62 driver-stderr-relay)
 . "$REPO/tests/smoke-autonomy.sh"           # part 21: who decides — the decider forms, the autonomy grant, the classifier (HEF-61 autonomy-policy)
 . "$REPO/tests/smoke-autonomy-mutants.sh"   # part 21m: part 21's Phase A mutations (HEF-61 autonomy-policy)
 . "$REPO/tests/smoke-autonomy-security.sh"   # part 21s: workers, stage lanes, forged forms, a stale grant (HEF-61 autonomy-policy)
