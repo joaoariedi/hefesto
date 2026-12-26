@@ -579,7 +579,8 @@ never contain it.
    `ledger.sh show <id>`) does — the run stops its worker first and records exit 143, so a released claim never
    leaves a worker running.
    Each worker's sandbox reaches only the hosts in `orchestrate.allowed_domains` (e.g.
-   `["registry.npmjs.org"]` for a dependency upgrade) — a headless worker cannot approve one.
+   `["registry.npmjs.org"]` for a dependency upgrade) — a headless worker cannot approve one. It gets only the allowlisted
+   variables of this shell; `orchestrate.worker_env` (e.g. `["JAVA_HOME"]`) passes more, and the launch log names the rest.
 4. **Narrate the run** (in a stage lane, worker mode): right after the launch, start Claude Code's **Monitor** on
    `${CLAUDE_PLUGIN_ROOT}/hooks/run-follow.sh <id> --live` and relay each line it prints in this conversation
    as it arrives — `· /hefesto:hef.spec`, `· write .specify/…/plan.md`, `· run: go test ./...`, `■ done …`. The lines

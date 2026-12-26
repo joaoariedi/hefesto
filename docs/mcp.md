@@ -22,7 +22,8 @@ The plugin ships `.mcp.json` at its root, so the GitHub server is registered in 
 
 Export `GITHUB_TOKEN` before starting Claude Code, or the server loads with a
 `Missing environment variables` warning. No token is committed — the value is expanded from
-your environment at load time.
+your environment at load time. A background worker gets `GITHUB_TOKEN` only when `orchestrate.worker_env` lists it
+([`install.md`](install.md), "Which variables of your shell a background worker gets").
 
 You do not need to register it yourself — a user-scope `claude mcp add … github` would register it
 twice. Export `GITHUB_TOKEN` before starting Claude Code, then check it:
