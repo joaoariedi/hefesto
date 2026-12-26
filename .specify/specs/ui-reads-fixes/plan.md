@@ -43,7 +43,8 @@ changed during the read.
 3. **The worktree (FR-003).** The list, asked in the repository's top, must name the folder; then the `.git` check as today.
 4. **Comments (FR-004 to FR-006).** `comment_spans` gives the line ranges a comment may cover. A heading in a range, or whose
    own id is commented, is `commented`: `item_of` reads nothing from its text. `parks` goes away: an item whose
-   comment closes in a later item now also names the value lines it loses.
+   comment closes in a later item now also names the value lines it loses. `stray_problem` looks only at the text after a
+   `<!--` that does not close before the next one or the item's end, so a value in a closed comment is never named.
 5. **A board that holds still (FR-007).** `bj_tasks_texts` reads all columns, then again, until two passes agree; the
    rows are made from those texts and no file is opened later.
 6. Each defect: its check first, seen red on today's code, then the fix, then the mutants.
@@ -103,7 +104,8 @@ config is the person's; never in the recorded folder. `$w` is resolved, and git 
 
 ### Sketch 3: the classifiers judge a private copy
 **File:** `hooks/ledger-reads.sh` (new function; `dc_question_kind:201-214` uses it)
-**Intent:** the files are opened once, by `dc_file_read`; the classifiers read the copy at a path no worker can write.
+**Intent:** the files are opened once, by `dc_file_read`; the classifiers read the copy, in a private folder with a random name
+under the reader's own `TMPDIR`. At worst a process that can write there changes a kind; no text is shown from the copy.
 
 ```bash
 dc_copy_file() { [ -n "$1" ] && dc_there "$1" || return 0; dc_file_read "$1" "$2" > "$3"; }   # an absent file stays absent
@@ -148,7 +150,7 @@ heading at line n is covered when `.[0] < n <= .[1]`. An uncovered heading start
 it, so `visible`, which the values and the title already use on the item's own text, hides the rest.
 
 ### Sketch 5: the row of a heading that may be commented
-**File:** `hooks/board-json.sh` (modify `bj_column_rows`, `item_of`, `once`)
+**File:** `hooks/board-json.sh` (modify `bj_column_rows`, `item_of`, `once`, `stray_problem`; `stray_mark` goes)
 **Intent:** listed by its id alone, with one problem; nothing else in the row comes from the text.
 
 ```jq
@@ -158,13 +160,22 @@ commented: (first($spans[] | select(.[0] < $n and $n <= .[1]) | .[0]) // (if $l[
 (.trusted and .places == null and .commented == null) as $readable
 (if .places != null or .commented != null then {} elif has("kind") then … end) as $k
 title: (if .commented != null then .id else (.text | title_of($r.id)) end)
-# subject: null as for .places; stray_problem without the .parks condition
+# subject: null as for .places
 problems: (if .places then [today's] elif .commented != null then [{id, field: "column", why: "a <!-- on line \(.commented) of the \(.column) column may comment out its heading, so only its id is shown — close the comment above it, or reword the mark"}] else [] end) + …
+# the stray line of item_of loses .parks and stray_mark: stray_problem is empty when nothing is lost
++ [if $readable then .text | stray_problem($r.id) else empty end] + …
+# only what follows a <!-- that does not close before the next one or the item's end; the mark is put back in front, so
+# a key on the mark's own line is no value line, as in the raw text
+def stray_problem($id): [split("<!--")[1:][] | select(contains("-->") | not) | "<!--" + .] as $lost
+  | [("priority", "size", "subject", "repo", "app", "rfc") as $k | select(any($lost[]; [lines_in($k)] != [])) | $k + ":"]
+  | …today's `if . == [] then empty else {…} end`;
 # once: sort_by([(.commented != null), …])
 ```
 
 **Why this shape:** the fallback line of `commented` is the heading's own, for `## <!-- HEF-8 … -->`. An id with several headings keeps
-its one `places` problem, which already means that nothing was read from its text; its title comes from a live heading if there is one, and `.commented` still blanks it if not. GitHub rows have no `commented` key, so nothing changes there.
+its one `places` problem, which already means that nothing was read from its text; its title comes from a live heading if there is one, and `.commented` still blanks it if not. GitHub rows have no `commented` key, so no heading changes there.
+Comparing the whole text with the visible one, as today, would name a `priority: P0` in a closed comment as soon as a
+parked item follows. The new `stray_problem` was not run with jq while planning; `ur_closed_value` and `ur_lost_line` run it first.
 
 ### Sketch 6: two equal passes
 **File:** `hooks/board-json.sh` (new `bj_tasks_texts`; `bj_tasks_rows` calls it, `bj_column_rows` takes the text instead of the file)
@@ -206,7 +217,10 @@ whole output. New checks and mutants:
 | D6 | `ur_long_fence`: a four-backtick fence holding a three-backtick line, then a parked item | ranges of closed comments not kept |
 | D7 | `ur_moved`: a fake `cat` moves an item from TODO to DOING after the first read of DOING → listed once, exit 0; one that changes DOING at every read → refusal, empty stdout | the comparison dropped |
 
-Three more checks in `tests/smoke-ui-reads-fixes.sh`:
+Four more checks in `tests/smoke-ui-reads-fixes.sh`:
+- `ur_closed_value` (FR-006): HEF-1 holds a closed comment with `priority: P0`, a visible `priority: P3`, then a `<!-- parked`
+  line and a parked heading. HEF-1's priority is 3 and it has no `text` problem. Mutant: the whole-text comparison put back
+  (`[$t | lines_in($k)] != [$t | lines_of($k)]` whenever a mark is left open).
 - `ur_lost_line` (FR-006): HEF-1 holds a `<!--` in a sentence, then `priority: P1`; only an arrow in HEF-2's text closes it.
   HEF-1's priority is null and one `text` problem names `priority:`. Mutant: the `parks` condition put back (computed in
   `bj_column_rows`, tested in `item_of`, as today).
@@ -260,3 +274,8 @@ code block are by id alone; HEF-1's hidden `priority:` is still named). No other
 2. D3 to D6 checks red, then Sketches 4 and 5; update `ur_parked` and `ur_stray`.
 3. D7 check red, then Sketch 6.
 4. Mutants, docs, CHANGELOG, `bash tests/smoke.sh --changed`.
+5. The planning scratch file `.specify/measure.jq` is not in the tree any more and was never committed; if it turns up, leave
+   it out of the commit.
+
+## Reviewed 2026-12-26 — approved by the person
+Their answer: "apply the last round's changes and approve". Changes 1 to 3 of round 3 are applied above; no later review round ran.

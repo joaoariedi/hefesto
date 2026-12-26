@@ -36,3 +36,5 @@ optional: 2,3
 1. Sketch 5 / FR-006: when the `.parks` condition goes, narrow `stray_problem` to the lines hidden by a `<!--` that does not close before the next one or the item's end, not by every comment of the item. For example, look for the keys only in the `split("<!--")` pieces after the first that hold no `-->`. Add a check: an item with a closed comment holding `priority: P0`, a visible `priority: P3`, then a `<!-- parked` line and a parked heading gives priority 3 and no `text` problem for that item. Add the mutant that puts the whole-text comparison back.
 2. [OPTIONAL] Sketch 3: replace "at a path no worker can write" with what holds: a private folder with a random name under the reader's own TMPDIR, where at worst a kind could change and no text is shown.
 3. [OPTIONAL] Quick Start: say that `.specify/measure.jq` is removed or left out of the commit.
+
+## Segment — person answer — 2026-12-26 — cap 3

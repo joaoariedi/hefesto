@@ -43,7 +43,8 @@ comment, drop a live item, or lose an item that moves while it reads. This item 
 - **Edge:** a `## ` line, CRLF ends, or a fence of any length in a code block → no text of a later comment is shown, and no
   item is missing
 - **Edge:** a `<!--` quoted in a sentence that nothing closes → the items after it keep their title and values
-- **Edge:** a value line that a comment of the item's own text hides → the value is null and a problem names the line
+- **Edge:** a value line hidden by a comment the item's own text leaves open → the value is null and a problem names the line
+- **Edge:** a value in a closed comment, a visible one, then a parked item → the visible value, and no problem for that item
 - **Must NOT:** print a title or a value from the text of a heading that may be commented
 
 ### US3: An item that moves during the read is not lost [P1]
@@ -62,7 +63,7 @@ comment, drop a live item, or lose an item that moves while it reads. This item 
 | FR-003 | A recorded worktree other than the repository's top counts only when `git worktree list`, run in the repository's top, names that folder **and** its own `.git` file points into this repository's `worktrees` folder. Otherwise no file is read from it | P1 | US1 |
 | FR-004 | A heading may be commented when a `<!--` before it is not closed before it. Any `<!--` counts, code block or not, up to the first `-->`, with one exception: a mark with a letter or a backtick before it on its line (looking back only to the last `-->` or `<!--` of that line) is a word of a sentence when no `-->` follows it before the next `<!--` or the end of the file, and hides no heading. No rule reads code fences | P1 | US2 |
 | FR-005 | A heading that may be commented, or whose id is itself inside a comment, is listed once with its `id`, `column` and `position`, the `title` equal to the id, every value read from its text null, and the fields of its ledger entry. Exactly one problem (`field: "column"`) says why, with the line of the `<!--`. An id with several headings keeps the one problem it has today, which names the places | P1 | US2 |
-| FR-006 | Every heading that carries an id is in `items` (an id with several headings once, as today). A value line of a live item that a comment opened in its own text hides without closing before the item ends is named in `problems`, also when a later item's text closes the comment | P1 | US2 |
+| FR-006 | Every heading that carries an id is in `items` (an id with several headings once, as today). A value line of a live item that stands after a `<!--` of its own text, when that mark does not close before the next `<!--` or the item's end, is named in `problems`, also when a later item's text closes the comment. A value line in a closed comment is not named | P1 | US2 |
 | FR-007 | The board read uses the columns only when two reads of all of them, one after the other, gave the same text. It tries at most four reads, then refuses with an empty stdout and says the board changed during the read | P1 | US3 |
 | FR-008 | `docs/hooks.md` states the new rules (evidence, headings that may be commented, a board that changes) and no longer states the old ones; the CHANGELOG names the fix | P2 | US1–US3 |
 
@@ -107,4 +108,6 @@ comment, drop a live item, or lose an item that moves while it reads. This item 
 - A person who removes an item from one file and adds it to the other minutes later: between the two it is in neither.
 
 ## Clarifications
-_None._
+- **2026-12-26, the person who owns the item.** Q: the plan review reached its cap at round 3; apply that round's changes and
+  approve, or revise again? A: "apply the last round's changes and approve". Applied: only value lines after a `<!--` left
+  open are named (FR-006, US2), and two wording changes in the plan.
