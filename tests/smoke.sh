@@ -6581,7 +6581,9 @@ l3set LT-9 '.owner = null'
 # a stopped launcher stops its worker and records the run (FakeClaudeSlow sleeps, writing its pid)
 l3_slow="$(mktemp -d)"; printf '#!/bin/bash\necho $$ > "%s/pid"; sleep 30\n' "$l3_slow" > "$l3_slow/claude"; chmod +x "$l3_slow/claude"
 (cd "$l3_t" && PATH="$l3_slow:$PATH" CLAUDE_CONFIG_DIR="$l3_cfg" exec bash "$SL" implement LT-1) >/dev/null 2>&1 &
-l3_lp=$!; for _ in $(seq 1 50); do [ -s "$l3_slow/pid" ] && break; sleep 0.1; done
+# up to 30 s: on a loaded machine a launch took 5.3 s, and a launcher stopped between its claim and its worker keeps the
+# claim, so every later check that needs the builder slot fails with it
+l3_lp=$!; for _ in $(seq 1 300); do [ -s "$l3_slow/pid" ] && break; sleep 0.1; done
 kill -TERM "$l3_lp" 2>/dev/null; wait "$l3_lp" 2>/dev/null; sleep 0.3
 l3_wp="$(cat "$l3_slow/pid" 2>/dev/null)"
 { [ -n "$l3_wp" ] && ! kill -0 "$l3_wp" 2>/dev/null && l3j LT-1 '.owner == null and .runs[-1].exit == 143'; } \
