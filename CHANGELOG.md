@@ -48,6 +48,16 @@ it is what caught the hand-bumped era:
 - **Labels and subjects in the board config (HEF-73; `docs/install.md`).** A `kinds` or `kinds_labels` value may be
   `{"kind", "label"}`, `subjects` groups items by rules, and an item may carry `subject:` and `size:` lines.
 
+### Changed
+
+- **A background worker no longer inherits your whole shell (HEF-69; `docs/install.md`, "Which variables of your shell a
+  background worker gets").** Every launched worker, and the `orchestrate.tests` command, now starts with an allowlist:
+  the system's variables, Claude Code's login and settings, proxies, git configuration and hefesto's own. `AWS_*` passes
+  only with a Bedrock-type login. **Behaviour change:** `GH_TOKEN`, `GITHUB_TOKEN`, `SSH_AUTH_SOCK` and toolchain
+  variables such as `JAVA_HOME` or `GOPATH` are withheld. If your only `gh` login is a variable, or a build needs one, add
+  its name to `orchestrate.worker_env` in the board config. The last lines of a launch's log name what was passed and
+  what was not, never a value.
+
 ### Fixed
 
 - **The two JSON reads for a UI: seven defects of HEF-73 (HEF-93; `docs/hooks.md`, "The read contract").**
