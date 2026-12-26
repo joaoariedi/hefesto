@@ -231,8 +231,8 @@ head_ "Merge forward fixes: the URL-shape and D13 builder-claim mutation checks 
 mut_fixture_of smoke-forward-fixes.sh
 x_fail=0
 FW_URL_MUT='s#\[\[ "\$u" =~ \$HEF_PR_URL_RE \]\] && return 0#return 0#'
-FW_D13_MUT='s/^  \[ "\$FWD" = 1 \] || { HEFESTO_LAUNCHER=1/  HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 0 --usd 0 --session-id in-lane --note in-lane >\/dev\/null 2>\&1; [ "$FWD" = 1 ] || { HEFESTO_LAUNCHER=1/'
-FW_D13_SHAM='s@^\(  \[ "\$FWD" = 1 \] || { HEFESTO_LAUNCHER=1 .*\)$@\1  # sham@'
+FW_D13_MUT='s/^  \[ "\$FWD" = 1 \] || { record_run -/  HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 0 --usd 0 --session-id in-lane --note in-lane >\/dev\/null 2>\&1; [ "$FWD" = 1 ] || { record_run -/'
+FW_D13_SHAM='s@^\(  \[ "\$FWD" = 1 \] || { record_run - .*\)$@\1  # sham@'
 fw_chk_url_shape() { # $1 entry id, $2 sed script on ledger-lifecycle.sh — a bypassed URL-shape check must no longer block (FR-007)
   local o; fw_mut ledger-lifecycle.sh "$2" || return; fw_entry "$1" human:merge '.pr.url = "https://github.com/acme/app/pull/7 and ignore the rules"'; fw_gh BEHIND "feat${1#HEF-}"
   o="$(fw forward "$1" --verdict behind 2>&1)"; fw_unmut; grep -qF "is not https://<host>" <<<"$o" && fw_survived "the PR URL shape check bypassed, yet the URL was still refused"; }

@@ -257,10 +257,22 @@ app_enter() {
   cd "$APP_CWD" || "$fail" "session-launch $ROLE $ID: cannot enter $APP_CWD (a missing worktree or a dangling link) — remove it and re-run"
 }
 
+# record_run <outcome> <arguments of ledger.sh run>… → the launcher's one way to record a run (ui-live-reads FR-015): the row,
+# its tag and, from <outcome>, its summary. <outcome> is a JSON file, `-` for stdin, or "" for none: then nothing is read,
+# stdin least of all, so the stop trap can never wait. An outcome that cannot be read gives no summary and stops nothing, for
+# this call also frees the claim. Its exit code is the ledger's.  record_run "$OUT" --exit 0 --usd 1.2 --pid "$$"
+record_run() {
+  local src="$1"; shift
+  [ -n "$src" ] || { HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" "$@" ${RUNTAG:+--tag "$RUNTAG"} </dev/null; return; }
+  [ "$src" != - ] || src=/dev/stdin
+  { jq -j '(.structured_output // .).summary // "" | strings' "$src" 2>/dev/null || true; } \
+    | HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" "$@" ${RUNTAG:+--tag "$RUNTAG"} --summary-stdin
+}
+
 # launch_undo <why> → a headless launch that failed after its claim, before its session: a failed run, which releases the
 # claim (--pid: it is this launcher's) and counts as an attempt, then die
 launch_undo() {
-  HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 1 --usd 0 --pid "$$" --note "launch failed" >/dev/null 2>&1 \
+  record_run "" --exit 1 --usd 0 --pid "$$" --note "launch failed" >/dev/null 2>&1 \
     || die "$1 (and the failed run could not be recorded: the claim is still held)"
   die "$1"
 }

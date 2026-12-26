@@ -88,10 +88,17 @@ DC_FAULT_JQ='def texts: all(type | IN("string", "null"));
     elif (.entry | type) != "string" or (.to | type) != "string" or ([.at, .sha256] | texts | not) then "its entry, lane, time or hash is not text"
     elif (.outcome | . == null or (type == "object" and ([.reason, .at] | texts)) | not) then "its outcome is not an object with texts"
     else .scope | scope_fault end;
-  def sorted_out($what): map(. + {fault: (.rec | if $what == "entry" then entry_fault else action_fault end)})
+  # what `lanes --json` reads of an entry: an odd block is no reason to hide who holds it (HEF-91)
+  def claim_fault: if (.id | type != "string" or (test("^[A-Za-z][A-Za-z0-9_-]*\\z") | not)) then "its id is not a name like HEF-12"
+    elif .owner == null then null
+    elif (.owner | type) != "object" then "its owner is not an object"
+    elif (.owner.session_name | type) != "string" or (.owner.role | IN("plan", "implement", "verify", "deploy") | not) then "its owner names no session, or no stage this version knows"
+    elif (.owner.pid | type | IN("number", "null") | not) or (.owner.started | . != null and (try (fromdate | false) catch true)) then "the pid or start time of its owner is not one"
+    else null end;
+  def sorted_out($what): map(. + {fault: (.rec | if $what == "entry" then entry_fault elif $what == "claim" then claim_fault else action_fault end)})
     | {sound: map(select(.fault == null) | .rec), faults: map(select(.fault != null)
-        | {id: (.file | split("/") | last | rtrimstr(".json") | gsub("[^A-Za-z0-9_-]"; "?") | .[0:64]), source: $what, why: .fault})};'
-dc_load() { # $1 entry|action, then the files → {sound: [record], faults: [{id, source, why}]}; a file that is not one object refuses, naming it
+        | {id: (.file | split("/") | last | rtrimstr(".json") | gsub("[^A-Za-z0-9_-]"; "?") | .[0:64]), source: (if $what == "claim" then "entry" else $what end), why: .fault})};'
+dc_load() { # $1 entry|action|claim (an entry, judged by its owner only), then the files → {sound: [record], faults: [{id, source, why}]}; a file that is not one object refuses, naming it
   local what="$1" f out; shift
   [ $# -gt 0 ] || { echo '{"sound": [], "faults": []}'; return 0; }
   # the count: an empty file is valid input to jq and would only make the list one short
@@ -101,9 +108,9 @@ dc_load() { # $1 entry|action, then the files → {sound: [record], faults: [{id
   fi
   for f in "$@"; do
     jq -se 'length == 1 and (.[0] | type) == "object"' "$f" >/dev/null 2>&1 \
-      || die "ledger decisions: the $what file ${f##*/} is not valid JSON — repair or remove it"
+      || die "ledger ${SUB:-decisions}: the ${what/claim/entry} file ${f##*/} is not valid JSON — repair or remove it"
   done
-  die "ledger decisions: the ledger changed during the read — run it again"
+  die "ledger ${SUB:-decisions}: the ledger changed during the read — run it again"
 }
 dc_open_read() { # $1 a name in the current folder, $2 the most bytes → its text, or 1. The name is opened once, on descriptor 9;
   # the size, the type and the text are that open file's. Neither stat of the name follows a link, so a link at the moment of
