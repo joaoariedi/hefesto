@@ -89,6 +89,18 @@ it is what caught the hand-bumped era:
   On every board, a headless launch of an app item makes its new worktree after the claim. A launch refused by a person's
   block, the memory floor or a busy repository no longer leaves a worktree that the retry would enter at an old base.
   When the worktree cannot be made, the launch records a failed run, which releases the claim.
+- **A relaunch keeps the item's own work, and leaves no worktree it cannot use (HEF-92; `hooks/launch-item.sh`).** On a
+  board with a `branches` block, an item whose worktree folder was gone could restart from an older copy of its own spec,
+  and an app item could leave behind a worktree every retry refused. **Two behaviour changes there**, for a headless
+  launch and for `--prepare`, both exit 1 with nothing claimed:
+  - The `worktree-<id>` branch the item's entry records
+    is never reset while it has a commit the integration branch lacks. The refusal prints the `git worktree add` that
+    restores the folder. An item merged by squash meets it once when it is reopened: delete the branch to start over.
+    This replaces the check on the spec folder above, so a leftover branch the entry does not record
+    is reset even when it holds the spec of the item, provided `origin` holds its commits.
+  - An app item whose app folder has no `.specify/` on the integration branch is refused before the claim, not after it.
+    A worktree an earlier version left behind that way stays until you remove it: check that it holds no work, then run
+    `git worktree remove <folder>`.
 
 ### Fixed
 
