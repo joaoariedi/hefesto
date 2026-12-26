@@ -19,9 +19,24 @@ set -uo pipefail
 
 usage() { echo "usage: lane-driver.sh run [--once] [--interval <5..3600>] [--dry-run]" >&2; exit 2; }
 die() { echo "$*" >&2; exit 1; }
+# driver-stderr-relay FR-001: the one cleaning rule — cfg_q, relay_err and fail_add all go through it, so no second copy
+# drifts. LC_ALL=C on both: BSD cut refuses a character the byte cut splits.
+clean_lines() { LC_ALL=C tr -d '\000-\011\013-\037\177' | LC_ALL=C cut -c1-"$1"; }   # stdin → no control character but \n, each line ≤ $1 bytes
 # verifier round 2, blocker 1: a config value quoted in a refusal is stripped of control characters (newlines too) and
-# cut to 40 bytes — a multi-line max_concurrent_runs printed raw could forge a `⏸ <id> · human:merge` report line
-cfg_q() { printf '%s' "$1" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-40; }
+# cut to 40 bytes ($2: another length) — a multi-line max_concurrent_runs printed raw could forge a `⏸ <id> · human:merge` report line
+cfg_q() { printf '%s' "$1" | LC_ALL=C tr -d '\n' | clean_lines "${2:-40}"; }
+relay_err() { # $1 role or program, $2 id or call, [$3 err file, else stdin] → its last 20 lines on stderr (FR-007), each prefixed, no control character
+  # verifier round 1, blocker 1: the launcher's stderr quotes config values a sandboxed session can write (a multi-line
+  # min_free_mb) — relayed raw, a line of it could read `⏸ <id> · human:merge` to whoever reads the driver's output
+  tail -n 20 ${3:+"$3"} 2>/dev/null | clean_lines 500 \
+    | while IFS= read -r l || [ -n "$l" ]; do printf 'lane-driver: %s %s stderr | %s\n' "$1" "$2" "$l"; done >&2
+  return 0   # relayed_call runs under pipefail: the relay never decides the command's exit code
+}
+relayed_call() { # $1 program, $2 call, then the command → its stdout and exit code; its stderr, a warning too, through relay_err
+  # driver-stderr-relay FR-002: start-up has no scratch folder yet (it is made after the lock), so a pipe, not a file
+  local prog="$1" what="$2"; shift 2
+  { "$@" 2>&1 1>&3 3>&- | relay_err "$prog" "$what"; } 3>&1
+}
 
 HERE="$(cd "$(dirname "$0")" && pwd)"; LEDGER="$HERE/ledger.sh"; SL="$HERE/session-launch.sh"
 # FR-011: never from inside a launched worker — a worker that could start the driver could launch its own reviewer
@@ -76,7 +91,7 @@ lock_take() {
 # --- setup: the ledger, the runs folder, the board config ------------------------------------------------------------
 drv_setup() {
   local cfgf
-  LDIR="$(drv_call "$LEDGER" dir)" || exit 1
+  LDIR="$(relayed_call ledger.sh dir drv_call "$LEDGER" dir)" || exit 1
   # FR-012 (review round 2 B2): a board with no ledger folder yet has no entries — idle, not a lock that cannot be made
   [ -d "$LDIR" ] || { echo idle; exit 0; }
   # the launcher's RUNDIR rule (session-launch.sh): the same folder, so the trace sits beside the runs it launched
@@ -84,11 +99,11 @@ drv_setup() {
   mkdir -p "$RUNDIR" && chmod 700 "$RUNDIR" 2>/dev/null || die "lane-driver: cannot create $RUNDIR for the trace"
   TRACE="$RUNDIR/driver.trace"; ( umask 077; touch "$TRACE" ) && chmod 600 "$TRACE" || die "lane-driver: cannot write $TRACE"
   drv_trace "$LEDGER" dir; trace_trim   # the dir call ran before the trace had a path
-  cfgf="$(drv_call "$LEDGER" board | jq -r '.config // empty')" || die "lane-driver: ledger.sh board failed — the board could not be resolved"
+  cfgf="$(relayed_call ledger.sh board drv_call "$LEDGER" board | relayed_call jq board jq -r '.config // empty')" || die "lane-driver: ledger.sh board failed — the board could not be resolved"
   RUN_CAP=2; MAX_BUILDERS=1   # claim's defaults (ledger.sh), read from the same resolved board config
   if [ -n "$cfgf" ] && [ -f "$cfgf" ]; then
-    RUN_CAP="$(jq -r '.orchestrate.max_concurrent_runs // 2' "$cfgf")" || die "lane-driver: $cfgf is not valid JSON"
-    MAX_BUILDERS="$(jq -r '.orchestrate.max_builders // 1' "$cfgf")" || die "lane-driver: $cfgf is not valid JSON"
+    RUN_CAP="$(relayed_call jq 'board config' jq -r '.orchestrate.max_concurrent_runs // 2' "$cfgf")" || die "lane-driver: $(cfg_q "$cfgf" 300) is not valid JSON"
+    MAX_BUILDERS="$(relayed_call jq 'board config' jq -r '.orchestrate.max_builders // 1' "$cfgf")" || die "lane-driver: $(cfg_q "$cfgf" 300) is not valid JSON"
   fi
   [[ "$RUN_CAP" =~ ^[1-8]$ ]] || die "lane-driver: orchestrate.max_concurrent_runs must be a whole number from 1 to 8 (got '$(cfg_q "$RUN_CAP")')"
   [[ "$MAX_BUILDERS" =~ ^[1-8]$ ]] || die "lane-driver: orchestrate.max_builders must be a whole number from 1 to 8 (got '$(cfg_q "$MAX_BUILDERS")')"
@@ -179,13 +194,7 @@ launch_kind() { # $1 kind (verify|build|plan), $2 id → a background child (or,
 }
 fail_add() { # $1 id, $2 rc, $3 err file → never launched again by this driver, reported ✖
   FAILED="${FAILED:+$FAILED }$1"
-  printf '✖ %s · exit %s — %s\n' "$1" "$2" "$(head -n 1 "$3" 2>/dev/null | tr -d '\r')" >> "$CHDIR/failed"   # one line: no CR (round 3 B1)
-}
-relay_err() { # $1 role, $2 id, $3 err file → its last 20 lines on stderr (FR-007), each prefixed, no control character
-  # verifier round 1, blocker 1: the launcher's stderr quotes config values a sandboxed session can write (a multi-line
-  # min_free_mb) — relayed raw, a line of it could read `⏸ <id> · human:merge` to whoever reads the driver's output
-  tail -n 20 "$3" 2>/dev/null | LC_ALL=C tr -d '\000-\010\013-\037\177' \
-    | while IFS= read -r l || [ -n "$l" ]; do printf 'lane-driver: %s %s stderr | %s\n' "$1" "$2" "$l"; done >&2
+  printf '✖ %s · exit %s — %s\n' "$1" "$2" "$(head -n 1 "$3" 2>/dev/null | clean_lines 500)" >> "$CHDIR/failed"   # one line: no CR (round 3 B1), no ESC or VT
 }
 child_exit() { # $1 "pid|kind|id|seq" of an exited child → its code handled (FR-006, FR-007)
   local pid kind id seq rc role err="" dig=""
@@ -214,12 +223,13 @@ children_poll() { # the exited children handled; CHILDREN keeps the live ones (k
 drv_list() { # $1 the variable to fill, then list's flags → 0, or DRV_ERR and 1 (a failing list is an error, never "none")
   local v="$1" out; shift   # not $(drv_list …): DRV_ERR set in a command substitution would be lost with its subshell
   if out="$(drv_call "$LEDGER" list "$@" 2>"$CHDIR/list.err")"; then printf -v "$v" '%s' "$out"; return 0; fi
-  DRV_ERR="lane-driver: ledger.sh list $* failed — $(head -n 3 "$CHDIR/list.err")"; return 1
+  # driver-stderr-relay FR-003: DRV_ERR is the driver's own text only; the helper's goes out through relay_err
+  relay_err ledger.sh "list${*:+ $*}" "$CHDIR/list.err"; DRV_ERR="lane-driver: ledger.sh list${*:+ $*} failed"; return 1
 }
 pick() { # $1 stage, $2 owner role, $3 per-repository limit → 0 launched; 1 not (DRV_ERR set on a ledger error)
   local id rc
   id="$(drv_call "$LEDGER" next --stage "$1" --skip "$(skip_csv)" 2>"$CHDIR/next.err")"; rc=$?
-  case "$rc" in 0) ;; 3) return 1 ;; *) DRV_ERR="lane-driver: ledger.sh next --stage $1 exited $rc — $(head -n 1 "$CHDIR/next.err")"; return 1 ;; esac
+  case "$rc" in 0) ;; 3) return 1 ;; *) relay_err ledger.sh "next --stage $1" "$CHDIR/next.err"; DRV_ERR="lane-driver: ledger.sh next --stage $1 exited $rc"; return 1 ;; esac
   [ "$(slots_taken "$2" "$1" "$(repo_of "$id")")" -lt "$3" ] || return 1   # claim's per-repository stage limit
   launch_kind "$1" "$id"
 }
@@ -229,7 +239,7 @@ drive_pass() { # one pass: reap, the lists, then at most one launch per kind whi
   [ "$DRY" = 1 ] || lock_renew   # no pass launches anything without first proving it holds the lock
   trace_trim
   if [ "$DRY" = 0 ]; then
-    out="$(drv_call "$LEDGER" reap 2>"$CHDIR/reap.err")" || { DRV_ERR="lane-driver: ledger.sh reap failed — nothing launched: $(cat "$CHDIR/reap.err")"; return 1; }
+    out="$(drv_call "$LEDGER" reap 2>"$CHDIR/reap.err")" || { relay_err ledger.sh reap "$CHDIR/reap.err"; DRV_ERR="lane-driver: ledger.sh reap failed — nothing launched"; return 1; }
     [ -z "$out" ] || printf '%s\n' "$out"
   fi
   drv_list ACTIVE --active || return 1
