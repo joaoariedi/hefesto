@@ -49,3 +49,19 @@ log in.
 ## Notes for the builder
 - `.specify/repro.sh` may exist as the planner's scratch file, in this worktree only: never commit it.
 - The code reviewer ran on Opus in all three plan-review rounds: Fable had reached its usage limit.
+
+## Orchestrator note: one self-review round
+
+- Run ONE self-review round after the tasks (owner decision 2026-12-24): fix only the blockers it reproduces, each with its
+  own check, list its suggestions in the summary, then push and open the PR against `dev`. Verify runs the full review.
+- Every mutation check goes into a registered block (`docs/contributing.md`). The final run is
+  `tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not run. You may run `lizard`.
+- The 11.1.0 guard refuses a command line whose heredoc or multi-line quote names a destructive command, even as text.
+  Write such text with the Write tool.
+- Spec D9 is new since the plan's review: five more names in `WENV_NEVER`. T003 checks each one absent in the worker and the suite,
+  T004 each one refused in `worker_env`, T014 names them in the document, T019 has a mutant that drops
+  `CLAUDE_CODE_MESSAGING_TOKEN` from the array.
+- Measure each function you add or change alone (extract it to its own file): lizard misreads these files as a whole. Limits:
+  50 lines, complexity 10. `hooks/session-launch.sh` is at 499 of 500 code lines.
+- A helper that decides must not go through a shell variable when bytes matter, and a refusal prints only names the launcher
+  knows: both cost HEF-93 and HEF-92 a verify round.

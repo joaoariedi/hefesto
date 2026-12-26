@@ -57,7 +57,8 @@ No API changes required. The launcher's stderr gains at most two lines on a run 
 ```bash
 WENV_NAMES=(HOME PATH PWD USER …)                       # exact names, one array per group of the spec's table
 WENV_PREFIXES=(LC_ ANTHROPIC_ CLAUDE_CODE_ GIT_CONFIG_KEY_ GIT_CONFIG_VALUE_)
-WENV_NEVER=(HEFESTO_LAUNCHER HEFESTO_RUN_DETACHED HEFESTO_VERIFIED_IN HEFESTO_LEDGER_DIR CLAUDE_CODE_SESSION_ID)
+WENV_NEVER=(HEFESTO_LAUNCHER HEFESTO_RUN_DETACHED HEFESTO_VERIFIED_IN HEFESTO_LEDGER_DIR CLAUDE_CODE_SESSION_ID
+  CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_CHILD_NOTES_DIR CLAUDE_CODE_SESSION_ATTENDED)   # spec D9
 wenv_in() { local n="$1" x; shift; for x in "$@"; do [ "$x" != "$n" ] || return 0; done; return 1; }
 wenv_allowed() { # <name> → 0 when it passes. Reads WENV_EXTRA (the config) and WENV_AWS (1: an AWS login is on)
   local p
