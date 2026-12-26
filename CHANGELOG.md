@@ -60,6 +60,8 @@ it is what caught the hand-bumped era:
 
 ### Fixed
 
+- **On macOS a failed launch names its cause again (HEF-69; `hooks/session-launch.sh`).** The old bash there announced the
+  launcher's own stopped timer first, and the single-lane driver's `✖` line reports a launch by its first line of output.
 - **A configured 🛡 is no longer overridden by the default one (HEF-73).** `kinds` with `🛡` spelled without the emoji
   variation selector lost to the built-in `🛡️`, so mapping it to another kind had no effect.
 - **A relaunch keeps the item's own work, and leaves no worktree it cannot use (HEF-92; `hooks/launch-item.sh`).** On a
