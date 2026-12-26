@@ -46,7 +46,7 @@ mkdir -p "$we_wt/.claude"; we_ld="$(sld "$we_w")"; cp "$we_ld/HEF-1.json" "$we_t
 
 we_bad() { bad "$1"; x_fail=1; }
 we_entry() { # <role> [jq filter] → HEF-1 as that role's launch expects it, its worktree recorded
-  local p=queued; case "$1" in verify) p=verify ;; deploy) p=pr ;; esac
+  local p="queued"; case "$1" in verify) p="verify" ;; deploy) p="pr" ;; esac
   jq --arg p "$p" --arg wt "$we_wt" '.phase = $p | .owner = null | .blocked_on = null | .runs = [] | .attempts = 0 | .route = "fix" | .worktree = $wt
     | .branch = "worktree-HEF-1" | if $p == "verify" or $p == "pr" then .pr = {url: "https://github.com/acme/app/pull/9", number: 9} | .prs = [.pr] else . end' \
     "$we_t/entry.json" | jq "${2:-.}" > "$we_ld/HEF-1.json"
@@ -220,6 +220,7 @@ mut_run hooks/session-launch-env.sh "FR-001 HEFESTO_ passed by prefix" we_killed
 mut_run hooks/session-launch-env.sh "FR-001 the messaging token no longer withheld" we_killed session-launch-env.sh 's/^  CLAUDE_CODE_MESSAGING_TOKEN /  /' we_roles
 mut_run hooks/session-launch-env.sh "FR-001 the ANTHROPIC_ prefix gone" we_killed session-launch-env.sh '/^WENV_PREFIXES=/s/ ANTHROPIC_//' we_logins
 mut_run hooks/session-launch-env.sh "FR-001 the CLAUDE_CODE_ prefix gone" we_killed session-launch-env.sh '/^WENV_PREFIXES=/s/ CLAUDE_CODE_//' we_logins
+mut_run hooks/session-launch-env.sh "FR-001 a listed name withheld all the same" we_killed session-launch-env.sh 's/^\(  ! wenv_in "\$1" "\${WENV_NAMES\[@\]}"\) \${WENV_EXTRA.* || return 0$/\1 || return 0/' we_passed
 mut_run hooks/session-launch-tests.sh "FR-002 the suite started without the wrapper" we_killed session-launch-tests.sh 's/^  worker_env_exec env /  env /' we_suite
 mut_run hooks/session-launch-env.sh "FR-003 compgen in place of awk" we_killed session-launch-env.sh "s/LC_ALL=C awk 'BEGIN .* }' |/compgen -e |/" we_roles
 mut_run hooks/session-launch-env.sh "FR-003 a line break in a name not looked for" we_killed session-launch-env.sh 's/ || k ~ \/\\n\///' we_listing
