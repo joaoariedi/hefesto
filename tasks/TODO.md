@@ -1438,3 +1438,33 @@ reproduced by its third verify, on a board with a `branches` block.
 - Case 2 refuses with nothing claimed and no worktree, and the same launch works once the integration branch is fixed.
 - Boards with no `branches` block behave as before, and each rule has a mutant that is caught.
 - `docs/hooks.md` names the refusal.
+
+## HEF-93 — the JSON reads for a UI: no text from outside the worktree, no item lost or shown from a comment
+
+Owner decision 2026-12-26 (kind: fix; not placed in the queue yet): HEF-73 merged before its second verify ended. Its
+review had already reproduced these seven defects at 170e4f4, in three groups.
+
+1. **Evidence can come from outside the worktree** (`hooks/ledger-reads.sh`; the reader runs outside the sandbox, the
+   files are a sandboxed worker's).
+   - `dc_file_read` checks that the file is no link, then opens the name again. A file swapped for a link between the two
+     is read, whatever it points at.
+   - `dc_base` accepts a recorded worktree whose `.git` file points into this repository, and never checks that git lists
+     that folder. A copied `.git` file makes any folder pass. Narrow: the worker must be able to write that file.
+2. **Code blocks and comments are misread** (`hooks/board-json.sh`, `BJ_COMMENTS_JQ`), so an item inside a comment is
+   listed with its hidden text, or a live item is dropped as "inside an HTML comment".
+   - A `## ` line inside a code block ends the block, and a later comment is missed, or a `<!--` in the block opens one.
+   - With CRLF line ends a closing fence is not recognised.
+   - A fence of four or more backticks is not recognised.
+3. **An item moved during the read can vanish.** The columns are read one after another, so an item moved from TODO to
+   DOING in between is in neither, at exit 0 with no problem named.
+
+**Change:**
+- One open per file, with the check made on what was opened; a worktree must be one `git worktree list` names.
+- Do not add more fence rules. This parser has had blockers in two reviews: where it cannot be sure a heading is live, list the
+  id alone, with no title or value from its text, and one problem that says why.
+- The board read notices a column that changed while it ran, and reads again or refuses, as the neighbouring reads do.
+
+**Done when:**
+- Each of the seven has a regression test that fails before its fix, and a mutant that is caught.
+- No text from inside an HTML comment is printed, and no heading is missing from both `items` and `problems`.
+- A swapped link is never followed, on Linux and on macOS.
