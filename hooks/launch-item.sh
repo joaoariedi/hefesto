@@ -267,7 +267,8 @@ launch_undo() {
 
 # wt_add <fail-fn> → the item's worktree on worktree-$ID, for an app item and for --prepare. On a board with a `branches`
 # block it starts from origin/$INTEG only: wt_point_base has just fetched it, and has refused a leftover worktree-$ID
-# branch with work of its own, so -B loses nothing (HEF-88). The ref in full: a local branch may be named origin/<x>.
+# branch with work of its own or of this item, so -B loses nothing (HEF-88, HEF-92). The ref in full: a local branch may be
+# named origin/<x>.
 # With no block: the integration branch as this checkout last saw it, or HEAD, as interactive lanes have had since 9.0.
 wt_add() {
   if [ -n "$PR_BASE_RULE" ]; then
@@ -289,27 +290,46 @@ wt_add() {
 # on a board with a `branches` block the launcher fetches the integration branch and points origin/HEAD at it, and the
 # checkout stays Claude Code's: one of our own would run the clone's filters and hooks outside the sandbox.
 # HEF-88: the same check stands before the two launches whose worktree wt_add makes (an app item, --prepare).
-wt_base_refuse() { # <exit code> <why> <what `claude -w` would start from> — called before the claim: nothing to undo but the RFC pin
+wt_base_refuse() { # <exit code> <why> [what `claude -w` would start from] — called before the claim: nothing to undo but the RFC pin
   rm -f "${RFC_PIN:-}"
-  echo "session-launch $ROLE $ID: branches.integration is $INTEG, but $2 — nothing was launched: a new worktree would start from $3 instead" >&2
+  echo "session-launch $ROLE $ID: branches.integration is $INTEG, but $2 — nothing was launched${3:+: a new worktree would start from $3 instead}" >&2
   exit "$1"
 }
-# wt_spec_only_here → 0 when the entry's spec folder is on the leftover worktree-$ID branch and not on origin/$INTEG: a reset
-# would keep every commit (origin holds them) and still take the spec from under the entry, whose prompt says it is there
-wt_spec_only_here() {
-  local s; s="$(jq -r '.spec_dir // empty' <<<"$E")"; s="${s#"$WT"/}"
-  [ -n "$s" ] && git -C "$TOP" cat-file -e "refs/heads/worktree-$ID:$s" 2>/dev/null || return 1
-  ! git -C "$TOP" cat-file -e "refs/remotes/origin/$INTEG:$s" 2>/dev/null
+# wt_ahead <ref> → 0 when the leftover worktree-$ID has a commit <ref> lacks, and when git cannot tell: a comparison that
+# fails must refuse, with or without a message of its own
+wt_ahead() {
+  local own
+  git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" >/dev/null || return 1
+  own="$(git -C "$TOP" rev-list -n 1 "refs/heads/worktree-$ID" --not "$1" 2>/dev/null)" || return 0
+  [ -n "$own" ]
 }
-wt_point_base() { # origin/HEAD → origin/$INTEG, just fetched; nothing on an unconfigured board or when no worktree is made
-  local ref="refs/remotes/origin/$INTEG" was from err
-  case "$ROLE" in implement|plan) ;; *) return 0 ;; esac
-  # PR_BASE_RULE is set only when a branches block is declared
-  { [ -n "$PR_BASE_RULE" ] && [ ! -e "$WT" ] && [ ! -L "$WT" ]; } || return 0
+# wt_own_work_refuse → the refusal, with commands that work as printed. -f -f restores a folder git still lists as missing,
+# locked or not, and changes nothing for one it does not list. A branch checked out in another live folder gets no command:
+# git refuses each of them. The entry is found by its branch: git lists the physical path, and .claude may be a link that
+# leads nowhere now. That path is only looked at, never printed: a sandboxed session can write git's record (verify round 2)
+wt_own_work_refuse() {
+  local p="" top wt held at why="the branch worktree-$ID holds work of this item that origin/$INTEG does not have"
+  top="$(printf %q "$TOP")"; wt="$(printf %q "$WT")"   # a path with a space must work as printed too
+  held="$(git -C "$TOP" worktree list --porcelain | awk -v b="branch refs/heads/worktree-$ID" 'BEGIN { RS = ""; FS = "\n" } { for (i = 2; i <= NF; i++) if ($i == b) { print; exit } }')"
+  at="${held%%$'\n'*}"; at="${at#worktree }"
+  if [ -n "$held" ] && [ -e "$at" ]; then
+    wt_base_refuse 1 "$why, and it is checked out in another folder than $wt (git -C $top worktree list names it): remove that worktree and launch again; when that work is merged or not wanted, delete the branch too"
+  fi
+  if [ -n "$held" ]; then
+    p=" after git -C $top worktree prune"
+    ! grep -q '^locked' <<<"$held" || p=" after git -C $top worktree unlock $wt && git -C $top worktree prune"
+  fi
+  wt_base_refuse 1 "$why, and no worktree (restore it: git -C $top worktree add -f -f $wt worktree-$ID; or, when that work is merged or not wanted, delete the branch$p)"
+}
+# The steps of wt_point_base, in its order. They read its locals: ref, was (what origin/HEAD names) and from (that, as text).
+wt_base_was() { # → was, from
   was="$(git -C "$TOP" symbolic-ref -q refs/remotes/origin/HEAD)"
   case "$was" in "") from="the default branch" ;; "$ref") from="origin/$INTEG as last fetched here" ;; *) from="${was#refs/remotes/}" ;; esac
   # a sandboxed worker can write origin/HEAD, and this name is printed: only a plain branch name is repeated (verify round 4)
   LC_ALL=C grep -qE '^[A-Za-z0-9 ._/-]{1,120}$' <<<"$from" || from="another branch"
+}
+wt_base_fetch() { # origin/$INTEG as the remote has it now, or a refusal
+  local err
   git -C "$TOP" config remote.origin.url >/dev/null || wt_base_refuse 1 "this repository has no remote named origin" "$from"
   # explicit refspec: a single-branch clone's own never fetches it. LC_ALL=C: the message is matched.
   err="$(LC_ALL=C git -C "$TOP" "${GIT_FETCH_SAFE[@]}" -q --no-recurse-submodules origin "+refs/heads/$INTEG:$ref" 2>&1)" || {
@@ -317,13 +337,42 @@ wt_point_base() { # origin/HEAD → origin/$INTEG, just fetched; nothing on an u
     # git's own text is not relayed: a remote writes into it
     wt_base_refuse 75 "origin/$INTEG cannot be fetched (git -C $TOP fetch origin $INTEG shows why; a core.sshCommand in the clone's config is never used here)" "$from"
   }
+}
+wt_leftover_refuse() { # a leftover worktree-$ID a reset must not touch
+  # The entry's own branch: a reset would leave this item's work out of its worktree, though origin holds it (HEF-92).
+  # BRANCH is compared, never printed: a sandboxed session can write the entry.
+  [ "$BRANCH" != "worktree-$ID" ] || ! wt_ahead "$ref" || wt_own_work_refuse
+  # Any other leftover:
   # Only work that is nowhere else is at stake: a commit some branch of origin holds is not lost by the reset, whether or
   # not origin/$INTEG has it (a branch cut from the default branch, or pushed and merged by squash; verify round 4). A
   # rev-list that fails prints its error, and so refuses.
   if git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" >/dev/null && [ -n "$(git -C "$TOP" rev-list -n 1 "refs/heads/worktree-$ID" --not --remotes=origin 2>&1)" ]; then
     wt_base_refuse 1 "the branch worktree-$ID has commits no branch of origin holds and no worktree, and claude -w would reset it (keep it: git -C $TOP worktree add $WT worktree-$ID; or delete the branch)" "$from"
   fi
-  ! wt_spec_only_here || wt_base_refuse 1 "the branch worktree-$ID holds the item's spec, which origin/$INTEG does not have, and no worktree (restore it: git -C $TOP worktree add $WT worktree-$ID)" "$from"
+}
+# wt_app_refuse → app_check's rule, asked of the fetched commit: failing after the claim would leave a worktree that every
+# retry enters (HEF-92). Links are followed as app_check follows them: one that leads to a folder inside the repository
+# prints "tree <id>", one that leaves it prints "symlink …", nothing there prints "… missing". Both folders are asked, and
+# the repository's own top is refused for either: app_check wants a folder strictly inside (a link to `..`, or to `shared/..`).
+wt_app_refuse() {
+  local folder at root
+  [ -n "$APPDIR" ] || return 0
+  root="$(git -C "$TOP" rev-parse "$ref^{tree}" 2>/dev/null)"
+  for folder in "$APPDIR" "$APPDIR/.specify"; do
+    at="$(git -C "$TOP" cat-file --batch-check='%(objecttype) %(objectname)' --follow-symlinks <<<"$ref:$folder" 2>/dev/null)"
+    case "$at" in "tree $root") ;; "tree "*) continue ;; esac
+    wt_base_refuse 1 "the app folder $APPDIR has no .specify/ folder inside the repository on origin/$INTEG (run /hefesto:hef.init from $APPDIR and bring it to $INTEG)"
+  done
+}
+wt_point_base() { # origin/HEAD → origin/$INTEG, just fetched; nothing on an unconfigured board or when no worktree is made
+  local ref="refs/remotes/origin/$INTEG" was from
+  case "$ROLE" in implement|plan) ;; *) return 0 ;; esac
+  # PR_BASE_RULE is set only when a branches block is declared
+  { [ -n "$PR_BASE_RULE" ] && [ ! -e "$WT" ] && [ ! -L "$WT" ]; } || return 0
+  wt_base_was
+  wt_base_fetch
+  wt_leftover_refuse
+  wt_app_refuse
   [ "$was" = "$ref" ] || git -C "$TOP" symbolic-ref refs/remotes/origin/HEAD "$ref" || wt_base_refuse 1 "origin/HEAD cannot be pointed at origin/$INTEG" "$from"
 }
 

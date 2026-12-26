@@ -52,6 +52,18 @@ it is what caught the hand-bumped era:
 
 - **A configured 🛡 is no longer overridden by the default one (HEF-73).** `kinds` with `🛡` spelled without the emoji
   variation selector lost to the built-in `🛡️`, so mapping it to another kind had no effect.
+- **A relaunch keeps the item's own work, and leaves no worktree it cannot use (HEF-92; `hooks/launch-item.sh`).** On a
+  board with a `branches` block, an item whose worktree folder was gone could restart from an older copy of its own spec,
+  and an app item could leave behind a worktree every retry refused. **Two behaviour changes there**, for a headless
+  launch and for `--prepare`, both exit 1 with nothing claimed:
+  - The `worktree-<id>` branch the item's entry records
+    is never reset while it has a commit the integration branch lacks. The refusal prints the `git worktree add` that
+    restores the folder. An item merged by squash meets it once when it is reopened: delete the branch to start over.
+    This replaces 11.2.0's check on the spec folder, so a leftover branch the entry does not record
+    is reset even when it holds the spec of the item, provided `origin` holds its commits.
+  - An app item whose app folder has no `.specify/` on the integration branch is refused before the claim, not after it.
+    A worktree an earlier version left behind that way stays until you remove it: check that it holds no work, then run
+    `git worktree remove <folder>`.
 
 ## [11.2.0] - 2026-12-25
 
