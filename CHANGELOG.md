@@ -48,6 +48,27 @@ it is what caught the hand-bumped era:
 - **Labels and subjects in the board config (HEF-73; `docs/install.md`).** A `kinds` or `kinds_labels` value may be
   `{"kind", "label"}`, `subjects` groups items by rules, and an item may carry `subject:` and `size:` lines.
 
+### Fixed
+
+- **A configured 🛡 is no longer overridden by the default one (HEF-73).** `kinds` with `🛡` spelled without the emoji
+  variation selector lost to the built-in `🛡️`, so mapping it to another kind had no effect.
+- **A relaunch keeps the item's own work, and leaves no worktree it cannot use (HEF-92; `hooks/launch-item.sh`).** On a
+  board with a `branches` block, an item whose worktree folder was gone could restart from an older copy of its own spec,
+  and an app item could leave behind a worktree every retry refused. **Two behaviour changes there**, for a headless
+  launch and for `--prepare`, both exit 1 with nothing claimed:
+  - The `worktree-<id>` branch the item's entry records
+    is never reset while it has a commit the integration branch lacks. The refusal prints the `git worktree add` that
+    restores the folder. An item merged by squash meets it once when it is reopened: delete the branch to start over.
+    This replaces 11.2.0's check on the spec folder, so a leftover branch the entry does not record
+    is reset even when it holds the spec of the item, provided `origin` holds its commits.
+  - An app item whose app folder has no `.specify/` on the integration branch is refused before the claim, not after it.
+    A worktree an earlier version left behind that way stays until you remove it: check that it holds no work, then run
+    `git worktree remove <folder>`.
+
+## [11.2.0] - 2026-12-25
+
+**New item worktrees start from the board's integration branch, or the launch refuses before it claims anything; an item is found by its own heading only; and a build run reviews its own work once.**
+
 ### Changed
 
 - **This repository's suite runs in two tiers (HEF-85; `docs/contributing.md`).** `tests/smoke.sh` alone now runs the
@@ -62,8 +83,6 @@ it is what caught the hand-bumped era:
 
 ### Fixed
 
-- **A configured 🛡 is no longer overridden by the default one (HEF-73).** `kinds` with `🛡` spelled without the emoji
-  variation selector lost to the built-in `🛡️`, so mapping it to another kind had no effect.
 - **A new item worktree starts from the integration branch, not the default branch (HEF-87).** On a board with a
   `branches` block, a headless `plan` or `implement` launch now fetches `origin/<branches.integration>` and points this
   clone's `origin/HEAD` at it before `claude -w` makes the worktree; it used to start every item from the last release
@@ -85,25 +104,12 @@ it is what caught the hand-bumped era:
   and a leftover `worktree-<id>` branch whose work is all on `origin` is reset to the integration branch, not reused.
   A leftover that holds the item's spec, when the integration branch does not, is never reset: every launch refuses and
   names the `git worktree add` that restores the folder.
+  **Known limit (HEF-92):** when the integration branch holds an older copy of that spec, the branch is still reset, and a
+  newer plan or task list is missing from the new worktree. The commits stay on `origin`.
 
   On every board, a headless launch of an app item makes its new worktree after the claim. A launch refused by a person's
   block, the memory floor or a busy repository no longer leaves a worktree that the retry would enter at an old base.
   When the worktree cannot be made, the launch records a failed run, which releases the claim.
-- **A relaunch keeps the item's own work, and leaves no worktree it cannot use (HEF-92; `hooks/launch-item.sh`).** On a
-  board with a `branches` block, an item whose worktree folder was gone could restart from an older copy of its own spec,
-  and an app item could leave behind a worktree every retry refused. **Two behaviour changes there**, for a headless
-  launch and for `--prepare`, both exit 1 with nothing claimed:
-  - The `worktree-<id>` branch the item's entry records
-    is never reset while it has a commit the integration branch lacks. The refusal prints the `git worktree add` that
-    restores the folder. An item merged by squash meets it once when it is reopened: delete the branch to start over.
-    This replaces the check on the spec folder above, so a leftover branch the entry does not record
-    is reset even when it holds the spec of the item, provided `origin` holds its commits.
-  - An app item whose app folder has no `.specify/` on the integration branch is refused before the claim, not after it.
-    A worktree an earlier version left behind that way stays until you remove it: check that it holds no work, then run
-    `git worktree remove <folder>`.
-
-### Fixed
-
 - **An item on a tasks board answers with its own heading (HEF-90; `hooks/status-board.sh`, `hooks/board-mark.sh`,
   `docs/hooks.md`).** `--item` and the other single-item reads, `--mark` and `--locate` took the first heading that
   mentioned the id, so AB-1 could get the text, hash, kind and priority of an "AB-2 — follow-up of AB-1" above it. An
@@ -124,6 +130,13 @@ it is what caught the hand-bumped era:
     earlier, because `grep -E` now finds the end of an item as well as its start. A claimed item there reports
     "item text changed since claim" once: re-hash it as above. Write `[[:space:]]` for a blank or a tab. The default
     pattern has no backslash, so nothing changes under it.
+
+### Upgrading
+
+- Nothing to rerun and nothing to sign again: the lane settings and the autonomy grant are as in 11.1.0.
+- On a board with a `branches` block, push the integration branch before the next launch, and read the two behaviour
+  changes above (offline launches, `core.sshCommand`).
+- On a tasks board, look for an id that owns two headings: its reads now refuse, naming both places.
 
 ## [11.1.0] - 2026-12-23
 
