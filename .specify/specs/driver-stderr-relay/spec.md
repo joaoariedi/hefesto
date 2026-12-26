@@ -67,7 +67,7 @@ strips and cuts one value. They hold two copies of the same rule.
 | FR-002 | At start-up, the stderr of `ledger.sh dir` and `ledger.sh board`, and of the `jq` reads of the board config, reaches the driver's stderr only through `relay_err`: the last 20 lines, each `lane-driver: <call> stderr \| <text>`, cut to 500 bytes. This holds when the call fails and when it succeeds with a warning. The board config's path, which the driver names in two refusals of its own, is cleaned the same way. Exit codes do not change, and start-up creates no temporary file | P1 | US1 |
 | FR-003 | In a pass and in the stop report, a failing `ledger.sh reap`, `list` or `next` (any exit but 0 and 3) has its stderr relayed by `relay_err`, and the driver's own message names the call and carries none of the helper's text. The driver still exits 1, launches nothing after the failure, and prints no `⏸`, `▷` or `idle` line | P1 | US1 |
 | FR-004 | The `✖ <id> · exit <rc> — <text>` line holds the first stderr line cleaned by FR-001's function and cut to 500 bytes | P1 | US1 |
-| FR-005 | A static check in the suite fails when a ledger or launcher `drv_call` in `hooks/lane-driver.sh` neither has a stderr redirect of its own (before any pipe) nor runs through the start-up relay, or when a captured stderr file is read anywhere but in `relay_err` and `fail_add` | P1 | US2 |
+| FR-005 | A static check in the suite fails when a code line of `hooks/lane-driver.sh` that names a helper script or a call of one, the scratch or runs folder, or a captured stderr file is not, word for word, in the reviewed list `tests/fixtures/lane-driver-relay.txt`. A line enters the list only when its call has a stderr redirect of its own or runs through the start-up relay, and a captured file is read in `relay_err` and `fail_add` only | P1 | US2 |
 | FR-006 | A test starts a pass early, by another child's failure, while one verify item and one build item are busy, and requires that neither is launched again before `--interval` has passed | P1 | US3 |
 | FR-007 | A test leaves a live launched owner that is not the driver's child as the only reason not to stop, and requires that the driver makes a second pass, then stops with exit 0 after the owner is gone | P1 | US3 |
 | FR-008 | A test SIGKILLs the launcher while the `orchestrate.tests` suite runs, and requires that the lease keeps being renewed and the entry keeps its owner until the suite ends, and that renewal then stops | P1 | US3 |
@@ -93,7 +93,7 @@ strips and cuts one value. They hold two copies of the same rule.
 - **D3 — The helper's text leaves `DRV_ERR`.** The relayed lines are printed first, the driver's own message last. The
   message stays one line, and there is one way for helper text to reach the output.
 - **D4 — The heartbeat finding is the suite's pid.** The board names only a line; HEF-59's third rework brief says
-  "suite pid under heartbeat (FR-014, session-launch-tests.sh:61)".
+  "suite pid under heartbeat" (requirement 14 of that spec, `session-launch-tests.sh:61`).
 
 ## Out of scope
 

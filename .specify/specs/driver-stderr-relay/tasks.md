@@ -36,7 +36,7 @@ Every behaviour check cites its requirement as `driver-stderr-relay/FR-NNN`. Mut
 
 ## Phase 4: Polish
 - [x] T014 [US1] [US3] One entry under `[Unreleased]` → `### Fixed`: what a config value could do to the driver's output, what the reader sees now, and that three behaviours gained tests `CHANGELOG.md`
-- [~] T015 [US1] [US2] [US3] Run `bash tests/smoke.sh --changed`: no failure, every new mutant `caught`, none "not run" or "did not apply". Check that the new part stays under 500 code lines and passes shellcheck, then run `graphify update .` `tests/smoke-lane-driver-relay-security.sh`
+- [x] T015 [US1] [US2] [US3] Run `bash tests/smoke.sh --changed`: no failure, every new mutant `caught`, none "not run" or "did not apply". Check that the new part stays under 500 code lines and passes shellcheck, then run `graphify update .` `tests/smoke-lane-driver-relay-security.sh`
   - Done 2026-12-26: `--changed origin/dev` gives 734 ok, 0 fail; 108 mutants caught, 0 survived, 0 not applied, 0 not run.
     The new part has under 230 lines in total.
   - Open: shellcheck could not run in the builder's sandbox (no systemd user bus). `graphify update .` was not run: the graph

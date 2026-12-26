@@ -85,24 +85,20 @@ dr_sc010 qa "$dq_fmf"; dr_waitpid "$DR_PID" 600 || { dr_stop; DR_RC=124; }
 { [ "$DR_RC" = 1 ] && dq_clean && grep -q "^✖ DR-Mqa · exit 1 — session-launch implement DR-Mqa: orchestrate.min_free_mb must be .*(got 'x\[2Jy')" "$dr_t/out"; } \
   || { bad "SC-003: a min_free_mb holding ESC and VT leaves no control character in the driver's output, and the ✖ line is there (driver-stderr-relay/FR-001 driver-stderr-relay/FR-004) — $(dq_seen)"; x_fail=1; }
 
-# --- FR-005, static: a captured call and a sanitised read, or the line is named ------------------------------------------
-dq_static() { # $1 a lane-driver.sh → empty when every ledger/launcher call is captured (its own redirect, or the start-up
-  # relay) and no captured stderr file is read outside relay_err and fail_add. An allowlist: what is allowed is removed and
-  # whatever is left is an offence, so the next way to read a file needs no new rule here.
-  # A ` #` starts a comment only outside quotes (tiers_judgeable's rule), and a redirect is the call's own only inside its
-  # `$( )`: neither a quoted "#1" nor a `2>/dev/null` behind the closing parenthesis hides a raw relay (self-review F1, F2)
-  local code n; code="$(grep -nvE '^[[:space:]]*#' "$1" | sed -E 's/^(([^'\''"#[:space:]]#*|[[:space:]]|'\''[^'\'']*'\''|"([^"\\]|\\.)*")*)[[:space:]]#.*$/\1/')"
-  n="$(grep -oE 'drv_call "\$(LEDGER|SL)"' <<<"$code" | grep -c .)"; [ "$n" -ge 5 ] || echo "only $n ledger and launcher calls found in $1"
-  sed -E -e 's/relayed_call [^ ]+ [^ ]+ drv_call//g' -e 's/drv_call "\$(LEDGER|SL)"([^|;&()]|\$\([^()]*\))*2>("\$CHDIR\/[a-z]+\.err"|"\$err"|\/dev\/null)//g' <<<"$code" \
-    | grep -E 'drv_call "\$(LEDGER|SL)"'
-  sed -E -e 's/2>("\$CHDIR\/[a-z]+\.err"|"\$err")//g' -e 's/(relay_err|fail_add)( "[^"]*"| [a-z.]+)+//g' -e 's/err="\$RUNDIR[^;]*;//' \
-    -e 's/"\$err" "\$d" > "\$CHDIR\/\$3\.res"//' -e 's/\[ -z "\$err" \]//' -e 's/ls -1t "\$RUNDIR\/\$2"\.driver\.\*\.err//' <<<"$code" | grep -E '\.err|\$\{?err([^a-zA-Z0-9_]|$)'
+# --- FR-005, static: every line that can touch a helper's stderr is a reviewed one -----------------------------------------
+# tests/fixtures/lane-driver-relay.txt holds, word for word, each code line of the driver that names a helper script, a call
+# of one, the scratch or runs folder, or a captured stderr file. A line that is new or changed is an offence, whatever it
+# does: nothing here reads shell. The check that did passed three raw relays its patterns had not thought of (verify round 1).
+DQ_LINES="$REPO/tests/fixtures/lane-driver-relay.txt"
+dq_lines() { grep -vE '^[[:space:]]*(#|$)' "$1" | grep -wE 'LEDGER|SL|HERE|CHDIR|RUNDIR|err|drv_call|relayed_call' | sed 's/^[[:space:]]*//'; }
+dq_static() { # $1 a lane-driver.sh → empty when its lines are the reviewed ones; else each line that is not (<) or is gone (>)
+  local n; n="$(dq_lines "$1" 2>/dev/null | grep -c .)"; [ "$n" -ge 20 ] || echo "only $n lines that touch a helper found in $1"
+  diff <(dq_lines "$1" 2>/dev/null) "$DQ_LINES" | grep '^[<>]'
 }
 dq_st="$(dq_static "$REPO/hooks/lane-driver.sh")"
-[ -z "$dq_st" ] || { bad "lane-driver.sh: every ledger and launcher call captures its stderr or runs through relayed_call, and a captured file is read by relay_err and fail_add only (driver-stderr-relay/FR-005) — $dq_st"; x_fail=1; }
-printf '#!/bin/bash\n# drv_call "$LEDGER" dir, and cat "$CHDIR/list.err" >&2\n' > "$dr_t/st.sh"
-for dq_i in 1 2 3 4 5; do echo 'x="$(drv_call "$LEDGER" show "$1" 2>/dev/null)"   # not drv_call "$LEDGER" reap'; done >> "$dr_t/st.sh"
-dq_st="$(dq_static "$dr_t/st.sh")"; [ -z "$dq_st" ] || { bad "the static check counts a comment as a call or a read (driver-stderr-relay/FR-005) — $dq_st"; x_fail=1; }
+[ -z "$dq_st" ] || { bad "lane-driver.sh: a line that touches a helper's stderr is not the reviewed one. Check that every call captures its stderr or runs through relayed_call, and that a captured file is read by relay_err and fail_add only; then write the line to tests/fixtures/lane-driver-relay.txt (driver-stderr-relay/FR-005) — $dq_st"; x_fail=1; }
+{ cat "$REPO/hooks/lane-driver.sh"; printf '  # drv_call "$LEDGER" dir, and cat "$CHDIR/list.err" >&2\n'; } > "$dr_t/st.sh"
+dq_st="$(dq_static "$dr_t/st.sh")"; [ -z "$dq_st" ] || { bad "the static check counts a comment line as a call or a read (driver-stderr-relay/FR-005) — $dq_st"; x_fail=1; }
 
 # --- the mutants of FR-001..FR-005 ----------------------------------------------------------------------------------------
 if mut_begin hooks/lane-driver.sh "relay: the control-character rule dropped"; then
@@ -153,6 +149,10 @@ mut_run hooks/lane-driver.sh "relay static: a call captured with its stdout" dq_
 mut_run hooks/lane-driver.sh "relay static: a redirect outside the call's substitution" dq_st_mut 'x="$(drv_call "$LEDGER" board)" 2>/dev/null'
 mut_run hooks/lane-driver.sh "relay static: a raw read behind a quoted number sign" dq_st_mut 'echo "item #1"; cat "$CHDIR/list.err" >&2'
 mut_run hooks/lane-driver.sh "relay static: a raw call behind a quoted number sign" dq_st_mut 'echo "item #1"; x="$(drv_call "$LEDGER" board)"'
+mut_run hooks/lane-driver.sh "relay static: a raw read behind a nested quote" dq_st_mut 'x="$(printf "%s" " #1")"; cat "$CHDIR/list.err" >&2'
+mut_run hooks/lane-driver.sh "relay static: a raw call spelled with braces" dq_st_mut 'x="$(drv_call "${LEDGER}" board)"'
+mut_run hooks/lane-driver.sh "relay static: a capture undone by a second redirect" dq_st_mut 'drv_call "$LEDGER" board 2>/dev/null 2>&1'
+mut_run hooks/lane-driver.sh "relay static: the scratch folder read whole" dq_st_mut 'cat "$CHDIR"/* >&2'
 if mut_begin hooks/lane-driver.sh "relay static: an empty driver"; then
   : > "$dr_t/st-mut.sh"; [ -n "$(dq_static "$dr_t/st-mut.sh")" ] || dr_survived "the static check passed an empty driver"
   mut_end; fi

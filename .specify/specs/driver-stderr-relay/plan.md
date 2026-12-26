@@ -174,6 +174,9 @@ ts_hb_case() { # ts_hb_case <id> [suite]: the launcher SIGKILLed while its worke
 stays the only speed-up.
 
 ### Sketch 7: the static check
+**Replaced in rework round 1:** the check compares the lines with a reviewed list (`tests/fixtures/lane-driver-relay.txt`) and
+parses no shell. Three raw relays passed the patterns below.
+
 **File:** `tests/smoke-lane-driver-relay-security.sh` (new)
 **Intent:** remove what is allowed, then report whatever is left.
 
