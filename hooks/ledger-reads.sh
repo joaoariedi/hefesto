@@ -141,7 +141,9 @@ dc_git_pointer() { # $1 a resolved folder → the resolved path its own .git fil
 dc_is_worktree() { # $1 the repository's top, $2 a resolved folder → 0 when git lists it there and its own .git points back.
   # Both are needed: the list is writable by a worker for its own entry, and a .git file is copied into any folder (HEF-93).
   # git runs in the repository's top only, never in $2: its config would be the worker's
+  # grep reads a line break in $2 as a second pattern, and a listed path before it would match; no real worktree has one
   local l c g
+  case "$2" in *$'\n'*) return 1 ;; esac
   l=$(git -C "$1" worktree list --porcelain 2>/dev/null) && grep -qxF -- "worktree $2" <<<"$l" || return 1
   c=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && c=$(au_realpath "$c") || return 1
   g=$(dc_git_pointer "$2") && [ "${g%/*}" = "$c/worktrees" ]
@@ -222,16 +224,24 @@ dc_top_tag() { # stdin au_question_tags' lines → the highest kind among them (
   awk '{ t = ($2 == "unclassified") ? 4 : $2 } t ~ /^[1-4]$/ { if (t + 0 > n) n = t + 0; next } t != "none" && added == "" { added = t }
     END { if (n) print n; else if (added != "") print added }'
 }
-dc_copy_file() { [ -n "$1" ] && dc_there "$1" || return 0; dc_file_read "$1" "$2" > "$3"; }   # $3 the copy; an absent file stays absent
+dc_write_new() { # $1 a resolved folder, $2 a name; stdin → a new file there, or 1. The folder may stand where a sandboxed session
+  # can write too, so it is entered, judged from inside, and noclobber never opens what stands at the name, a link included
+  (cd -P -- "$1" 2>/dev/null && [ "$(env pwd -P)" = "$1" ] && set -C && cat > "./$2") 2>/dev/null
+}
+dc_copy_file() { # $1 a file, $2 base, $3 the folder and $4 the name of the copy; an absent file stays absent
+  local t; [ -n "$1" ] && dc_there "$1" || return 0
+  t=$(dc_file_read "$1" "$2") || return 1
+  dc_write_new "$3" "$4" <<<"$t"
+}
 dc_lies_in() { local d f; d=$(au_realpath "$2") && f=$(au_realpath "$1") || return 1; [ "${f#"$d"/}" != "$f" ]; }   # $1 a file, $2 a folder
 dc_checked_copy() { # $1 entry, $2 base, $3 an empty folder → the entry pointing at copies of its files; 1 when one may not be read
-  local sd qp q="$3/question.md"
+  local sd qp q="$3"
   sd=$(entry_spec_dir "$1" 2>/dev/null) || sd=""; qp=$(jq -r '.blocked_on.question_path // empty' <<<"$1"); mkdir "$3/spec" || return 1
   # inside or outside the spec folder is part of what the classifier judges (au_answer_sources), so the copy keeps it
-  ! dc_lies_in "$qp" "$sd" || q="$3/spec/question.md"
-  dc_copy_file "${sd:+$sd/spec.md}" "$2" "$3/spec/spec.md" && dc_copy_file "${sd:+$sd/plan-review.md}" "$2" "$3/spec/plan-review.md" \
-    && dc_copy_file "$qp" "$2" "$q" || return 1
-  jq -c --arg s "${sd:+$3/spec}" --arg q "${qp:+$q}" '(if $s != "" then .spec_dir = $s else . end) | (if $q != "" then .blocked_on.question_path = $q else . end)' <<<"$1"
+  ! dc_lies_in "$qp" "$sd" || q="$3/spec"
+  dc_copy_file "${sd:+$sd/spec.md}" "$2" "$3/spec" spec.md && dc_copy_file "${sd:+$sd/plan-review.md}" "$2" "$3/spec" plan-review.md \
+    && dc_copy_file "$qp" "$2" "$q" question.md || return 1
+  jq -c --arg s "${sd:+$3/spec}" --arg q "${qp:+$q/question.md}" '(if $s != "" then .spec_dir = $s else . end) | (if $q != "" then .blocked_on.question_path = $q else . end)' <<<"$1"
 }
 dc_question_kind() { # $1 entry, $2 base → "delegated", or the row's kind. The classifiers open files by name, so they get a private
   # copy of the checked text: a worktree's file swapped for a link after its check would change the kind (HEF-93)
@@ -389,9 +399,9 @@ dc_prepare() { # $1 entries → DC_GRANT, DC_MERGE_BY, DC_TMP and DC_CAP_FILE, e
   # classifier also wants an answer to judge: one of its own two. Made only when an entry waits on such a question, so a
   # read that needs no temp file never fails for want of one
   jq -e 'any(.[]; .blocked_on.kind | IN("human:clarify", "human:plan-review"))' <<<"$1" >/dev/null || return 0
-  DC_TMP=$(mktemp -d "${TMPDIR:-/tmp}/hef-decisions.XXXXXX") || die "ledger decisions: cannot create a temp folder"
+  DC_TMP=$(mktemp -d "${TMPDIR:-/tmp}/hef-decisions.XXXXXX") && DC_TMP=$(au_realpath "$DC_TMP") || die "ledger decisions: cannot create a temp folder"
   trap 'rm -rf -- "${DC_TMP:?}"' EXIT
-  DC_CAP_FILE="$DC_TMP/cap"; printf '%s\n' "$AU_CAP_A2" > "$DC_CAP_FILE"
+  DC_CAP_FILE="$DC_TMP/cap"; dc_write_new "$DC_TMP" cap <<<"$AU_CAP_A2" || die "ledger decisions: cannot write in its temp folder"
 }
 dc_assemble() { # $1 true with --commands, $2 the lane map, $3 the raw rows, $4 the faults → the object the UI reads
   jq -sc --argjson cmds "$1" --slurpfile faults <(printf '%s' "$4") --argjson names "$DC_KIND_NAMES" --argjson options "$DC_OPTIONS" --arg ledger "$HERE/ledger.sh" \

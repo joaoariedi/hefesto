@@ -67,11 +67,16 @@ ur_lost_line() { # a value line hidden by the item's own open mark is named, als
   ur_only "lost line" $'## HEF-1 — a\nthe <!-- token is lost\npriority: P1\n\n## HEF-2 — b\nA --> B\n'
   ur_is "a value line that a later item's arrow hides is null and named (ui-reads-fixes/FR-006)" '.items[0].title == "a" and .items[0].priority == null and [.problems[] | "\(.id) \(.field)"] == ["HEF-1 text", "HEF-2 column"] and (.problems[0].why | contains("hides its priority: line"))' "$UR_O"
 }
-ur_fence_heading; ur_fence_mark; ur_crlf; ur_long_fence; ur_quoted; ur_all_commented; ur_closed_value; ur_lost_line
+ur_id_in_comment() { # the id --list gives the heading stands in a comment, and the visible one only starts like it
+  ur_only "id in a comment" $'## HEF-2 — b\n\n## <!-- HEF-1 --> HEF-12 fix login\npriority: P1\n'
+  ur_is "HEF-1 in a comment is not the visible HEF-12 (ui-reads-fixes/FR-005)" "$UR_BARE"'[.items[].id] == ["HEF-2", "HEF-1"] and (.items[1] | bare) and [.problems[] | "\(.id) \(.field)"] == ["HEF-1 column"]' "$UR_O"
+}
+ur_id_in_comment; ur_fence_heading; ur_fence_mark; ur_crlf; ur_long_fence; ur_quoted; ur_all_commented; ur_closed_value; ur_lost_line
 UR_NO_CLOSED='s/then .spans += \[\[(.from \/\/ .line), (.line + (\$c\[0\] | nl))\]\] | .from = null/then .from = null/'
 mut_run hooks/board-json.sh "D3: the range of a closed comment not kept (ui-reads-fixes/FR-004)" ur_killed board-json.sh "$UR_NO_CLOSED" ur_fence_heading
 mut_run hooks/board-json.sh "D5: the same on a CRLF file (ui-reads-fixes/FR-004)" ur_killed board-json.sh "$UR_NO_CLOSED" ur_crlf
 mut_run hooks/board-json.sh "D6: the same after a long fence (ui-reads-fixes/FR-004)" ur_killed board-json.sh "$UR_NO_CLOSED" ur_long_fence
+mut_run hooks/board-json.sh "the id of a heading looked for as a piece of text (ui-reads-fixes/FR-005)" ur_killed board-json.sh 's/(if \$shown\[\$n | tostring\] == \$id then/(if $l[$n - 1] | visible | contains($id) then/' ur_id_in_comment
 mut_run hooks/board-json.sh "D4: a commented row dropped from items (ui-reads-fixes/FR-006)" ur_killed board-json.sh 's/\[\$rows\[\].item\]/[$rows[] | select(any(.problems[]; .field == "column") | not) | .item]/' ur_fence_mark
 mut_run hooks/board-json.sh "a mark quoted in a sentence comments out the items after it (ui-reads-fixes/FR-004)" ur_killed board-json.sh 's/ and (\$p\[\$k - 1\] | in_words | not) then/ then/' ur_quoted
 mut_run hooks/board-json.sh "the look back past a closed comment (ui-reads-fixes/FR-004)" ur_killed board-json.sh 's/def in_words: split("-->") | last/def in_words: ./' ur_quoted
@@ -104,6 +109,26 @@ ur_moved
 mut_run hooks/board-json.sh "D7: the two passes not compared (ui-reads-fixes/FR-007)" ur_killed board-json.sh 's/|| same=0$/|| :/' ur_moved
 mut_run hooks/board-json.sh "D7: the first pass taken as the board (ui-reads-fixes/FR-007)" ur_killed board-json.sh 's/^    \[ "\$same" = 0 \] || return 0/    return 0/' ur_moved
 [ "$x_fail" -eq 0 ] && ok "a move between two column reads is read again and listed once; columns that change at every read refuse with an empty stdout (ui-reads-fixes/FR-007)"
+
+# --- FR-002: what the private copy keeps -----------------------------------------------------------------------------------------------
+# ui-reads-fixes/FR-002
+head_ "ui-reads fixes: a question file outside the spec folder is still judged as outside (ui-reads-fixes FR-002)"
+x_fail=0
+ur_outside_question() { # under a matching grant a question of the spec folder is delegated, the same one beside it is the person's
+  local o cfg="$ur_w/.claude/project-status.json" q; ur_clean; mkdir -p "$ur_wd"
+  cp "$cfg" "$ur_t/cfg.bak"; jq '.orchestrate.autonomy = {reversible: ["make read-logs"]}' "$ur_t/cfg.bak" > "$cfg"; ur_grant || ur_red "the fixture's grant must pass"
+  ur_spec s12 $'# Spec\n\nNEEDS CLARIFICATION: which name? {kind: none}'
+  for q in "$ur_w/.specify/specs/s12/q.md" "$ur_w/q12.md"; do
+    printf 'Q1: which name? {kind: none}\n' > "$q"
+    ur_put "$ur_wd" HEF-4 "$(ur_block human:clarify "\"$q\"") | .spec_dir = \".specify/specs/s12\" | .phase = \"spec\""; o="$(ur_dec)"
+    case "$q" in */s12/*) ur_is "a question file of the spec folder (ui-reads-fixes/FR-002)" '.delegated == 1 and .decisions == []' "$o" ;;
+      *) ur_is "a question file outside the spec folder stays the person's (ui-reads-fixes/FR-002)" '.delegated == 0 and (.decisions | length) == 1' "$o" ;; esac
+  done
+  rm -f "$ur_w/q12.md"; mv "$ur_t/cfg.bak" "$cfg"
+}
+ur_outside_question
+mut_run hooks/ledger-reads.sh "an outside question copied into the spec folder (ui-reads-fixes/FR-002)" ur_killed ledger-reads.sh 's/^  ! dc_lies_in "\$qp" "\$sd" || /  /' ur_outside_question
+[ "$x_fail" -eq 0 ] && ok "the copy the classifiers read keeps a question file inside or outside the spec folder, so an outside one is never delegated (ui-reads-fixes/FR-002)"
 
 # --- FR-008: the contract's text ----------------------------------------------------------------------------------------------------------
 # ui-reads-fixes/FR-008

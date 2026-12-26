@@ -134,13 +134,15 @@ bj_column_rows() { # $1 column key, $2 its text → one row per item heading, as
   # Its headings and its bodies are the same text, whatever is written meanwhile. An item runs from its own heading to the
   # next one that matches item_heading, as item_body has it; its position is its rank among the headings that carry an id,
   # as steer_position has it.
+  # `shown` is the same reading with each line's own comments taken out: a heading whose id is another there has it in a comment
   local txt="$2"
-  jq -Rsc --arg c "$1" --rawfile own <(column_headings - <<<"$txt" | cut -f1,2) --rawfile heads <(grep -naE -- "$ITEM_HEADING" <<<"$txt" | cut -d: -f1) "$STEER_JQ$BJ_COMMENTS_JQ"'
+  jq -Rsc --arg c "$1" --rawfile shown <(jq -Rsr "$STEER_JQ"' split("\n") | map(visible) | join("\n")' <<<"$txt" | column_headings - | cut -f1,2) --rawfile own <(column_headings - <<<"$txt" | cut -f1,2) --rawfile heads <(grep -naE -- "$ITEM_HEADING" <<<"$txt" | cut -d: -f1) "$STEER_JQ$BJ_COMMENTS_JQ"'
     split("\n") as $l | ($heads | split("\n") | map(select(. != "") | tonumber)) as $h
     | ([range($h | length) as $k | {key: ($h[$k] | tostring), value: ($h[$k + 1] // (($l | length) + 1))}] | from_entries) as $end
+    | ($shown | split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: .[1]}) | from_entries) as $shown
     | ($l | join("\n") | comment_spans) as $spans | [$own | split("\n")[] | select(. != "") | split("\t")] | to_entries
     | map((.value[0] | tonumber) as $n | .value[1] as $id | $end[.value[0]] as $stop | {column: $c, position: (.key + 1), id: $id, trusted: true,
-        commented: (first($spans[] | select(.[0] < $n and $n <= .[1]) | .[0]) // (if $l[$n - 1] | visible | contains($id) then null else $n end)),
+        commented: (first($spans[] | select(.[0] < $n and $n <= .[1]) | .[0]) // (if $shown[$n | tostring] == $id then null else $n end)),
         text: ($l[$n - 1:$stop - 1] | join("\n"))})' <<<"$txt"
 }
 bj_tasks_files() { # → BJ_COLS and BJ_FILES: each column key and its file; a file under two keys counts once, as owned_heading has it
