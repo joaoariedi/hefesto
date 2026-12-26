@@ -54,7 +54,7 @@ No existing assertion is loosened except those plan.md names under "Existing che
   `[Unreleased]`, Fixed. `docs/hooks.md`, `CHANGELOG.md`, `tests/smoke-ui-reads-fixes.sh`
 
 ## Phase 4: Polish
-- [~] T009 (all done but the read of this repository's own board: the headless session was refused that command) [US1] [US2] [US3] Full check: `bash tests/smoke.sh --changed` green with every mutant caught (SC-002), the red output of
+- [x] T009 (the read of this repository's own board was run by the orchestrator on 2026-12-26: 83 ids, the same as `--list`, no problem) [US1] [US2] [US3] Full check: `bash tests/smoke.sh --changed` green with every mutant caught (SC-002), the red output of
   D1 to D7 in the build's summary (SC-001), the 300-item timing printed (SC-006), functions and files within the limits;
   `status-board.sh --json` run on this repository's own board loses no id against `--list` (SC-003, SC-005). BSD `stat` on
   stdin is confirmed only by the macOS CI job (SC-004): say so until it has run.

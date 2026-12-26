@@ -85,12 +85,17 @@ us_fake() { # $1 the fixture's folder, $2 a command → a fake of it: the shell 
   local t; t="$(cat)"; mkdir -p "$1/bin"; printf '#!/bin/bash\n%s\n' "${t//REAL/$(command -v "$2")}" > "$1/bin/$2"; chmod +x "$1/bin/$2"
 }
 us_file_fx() { rm -rf "${1:?}"; mkdir -p "$1/wt" "$1/bin"; printf 'fine\n' > "$1/wt/q.md"; printf 'TOP-SECRET\n' > "$1/secret"; }   # $1 the fixture's folder
-us_file_swap() { # the file itself becomes a link between two steps of the read
-  local d="$ur_t/fswap" o rc swap; swap="[ -L '$d/wt/q.md' ] || { mv '$d/wt/q.md' '$d/kept'; ln -s '$d/secret' '$d/wt/q.md'; }"
+us_file_swap() { us_swap_at_read; us_swap_at_open; } # the file itself becomes a link between two steps of the read
+us_swap_cmd() { printf "[ -L '%s/wt/q.md' ] || { mv '%s/wt/q.md' '%s/kept'; ln -s '%s/secret' '%s/wt/q.md'; }" "$1" "$1" "$1" "$1" "$1"; }
+us_swap_at_read() {
+  local d="$ur_t/fswap" o rc swap; swap="$(us_swap_cmd "$d")"
   us_file_fx "$d"; us_fake "$d" head <<<"$swap"$'\nexec REAL "$@"'
   rc=0; o="$(us_lib "$d/bin:$PATH" dc_file_read "$d/wt/q.md" "$d/wt")" || rc=$?
   [ -L "$d/wt/q.md" ] || ur_red "the fixture must swap the file when head runs"
   { [ "$o" = fine ] && [ "$rc" = 0 ]; } || ur_red "D1: a file swapped for a link after its check: the text comes from the file that was opened (ui-reads-fixes/FR-001) — rc $rc '$o'"
+}
+us_swap_at_open() {
+  local d="$ur_t/fswap" o rc swap; swap="$(us_swap_cmd "$d")"
   us_file_fx "$d"; us_fake "$d" env <<<$'REAL "$@"\n'"$swap"
   rc=0; o="$(us_lib "$d/bin:$PATH" dc_file_read "$d/wt/q.md" "$d/wt")" || rc=$?
   { [ -L "$d/wt/q.md" ] && [ -z "$o" ] && [ "$rc" -ne 0 ]; } || ur_red "D1: a link at the moment of the open is refused (ui-reads-fixes/FR-001) — rc $rc '$o'"
