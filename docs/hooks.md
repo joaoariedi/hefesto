@@ -171,7 +171,7 @@ runs no fetch, so it is as old as `fetched_at`. `problems` names a value git cou
 repository whose branch model or folder cannot be read (`branch` is null): the others stand. Such a repository refuses the read when it is the only one asked for.
 
 **`ledger.sh watch --json`**: a `ready` line, then a line per change within five seconds, and a `heartbeat` every 30 seconds. It ends by itself
-when nobody reads. `event` is one of:
+when nobody reads. The `ready` line has `board_watched`: false where no column file is followed, as on a GitHub board. `event` is one of:
 
 | `event` | Fields |
 |---|---|

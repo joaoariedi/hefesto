@@ -107,16 +107,23 @@ ul_stop() { # a stopped launcher whose stdin nobody closes: the trap records the
   exec 6>&-; [ -z "$op" ] || kill -9 "$op" 2>/dev/null; wait "$lp" 2>/dev/null; rm -f "$ul_t/claude.sleep"
 }
 ul_stop_quick() { ul_stop 80; }
+ul_released() { # the claim is released while its run goes on (dropped, folded): the row still has a start, the launch's
+  local r=(ul_env env HEFESTO_LAUNCHER=1 bash -c 'cd "$1" && bash "$2/ledger.sh" run HEF-4 --role implement --exit 0 --usd 1 --pid 77 --tag "$3"' _ "$ur_w" "$(ul_hooks)")
+  ur_clean; ur_put "$ur_wd" HEF-4 '.owner = null'; "${r[@]}" implement.20261201T000001Z.77 >/dev/null 2>"$ur_t/err"
+  ul_e HEF-4 '.runs[-1].started == "2026-12-01T00:00:01Z" and .runs[-1].tag == "implement.20261201T000001Z.77"' "a run whose claim was released meanwhile keeps its start (ui-live-reads/FR-015)"
+  "${r[@]}" implement.a.1 >/dev/null 2>"$ur_t/err"; ul_e HEF-4 '.runs[-1] | .tag == "implement.a.1" and has("started") and .started == null' "a tag with no time gives none, and the run is recorded (ui-live-reads/FR-015)"
+}
 ul_tag() { # what names a file is held to its shape
   ur_clean; ur_put "$ur_wd" HEF-4 .
   ur_no "a run tag with a path (ui-live-reads/FR-015)" "--tag must be a run tag" ul_env env HEFESTO_LAUNCHER=1 bash -c 'cd "$1" && bash "$2/ledger.sh" run HEF-4 --role plan --exit 0 --usd 0 --tag ../x' _ "$ur_w" "$(ul_hooks)"
 }
-ul_six; ul_none; ul_finish; ul_record; ul_tests; ul_stop; ul_tag
+ul_six; ul_none; ul_finish; ul_record; ul_tests; ul_stop; ul_released; ul_tag
+mut_run hooks/ledger.sh "no start once the claim is released (ui-live-reads/FR-015)" ur_killed ledger.sh 's/^\( *started: ((if .* else null end)\) \/\/ (\$tag .*$/\1),/' ul_released
 if ur_mut session-launch-tests.sh "$UL_CUT"; then ul_cut; else x_fail=1; fi; unset UR_HOOKS
 mut_run hooks/session-launch-tests.sh "an outcome file cut short taken as it is (ui-live-reads/FR-015)" ur_killed session-launch-tests.sh "$UL_CUT; "'s/^  SO="\$(jq -ce .* "\$OUT\.sum" 2/  SO="$(cat "$OUT.sum" 2/' ul_cut
 mut_run hooks/ledger-notes.sh "the summary uncut (ui-live-reads/FR-015)" ur_killed ledger-notes.sh 's/^    | \.\[0:2000\] |/    |/' ul_six
 mut_run hooks/ledger-notes.sh "control characters kept in the summary (ui-live-reads/FR-015)" ur_killed ledger-notes.sh "s/^  head -c 16384 | jq -Rsc 'explode .* | implode\$/  head -c 16384 | jq -Rsc './" ul_six
-mut_run hooks/ledger.sh "the start left off the row (ui-live-reads/FR-015)" ur_killed ledger.sh 's/started: (if \$mine then \.owner\.started else null end), //' ul_six
+mut_run hooks/ledger.sh "the start left off the row (ui-live-reads/FR-015)" ur_killed ledger.sh '/^ *started: ((if \$mine then/d' ul_six
 mut_run hooks/session-launch.sh "the outcome not handed to the record (ui-live-reads/FR-015)" ur_killed session-launch.sh 's/^record_run "\$OUT" /record_run "" /' ul_six
 mut_run hooks/session-launch.sh "--finish without its summary (ui-live-reads/FR-015)" ur_killed session-launch.sh 's/{ record_run - --exit 0/{ record_run "" --exit 0/' ul_finish
 mut_run hooks/launch-item.sh "an unreadable summary stops the record (ui-live-reads/FR-015)" ur_killed launch-item.sh 's/"\$src" 2>\/dev\/null || true; }/"$src" 2>\/dev\/null; }/' ul_record
@@ -227,12 +234,20 @@ ul_live() { # a stream that grows, to its result; a named run that ended without
   ur_is "--live --json follows to the result (ui-live-reads/FR-017)" 'map(.event) == ["started", "done"] and all(.[]; .replay == false and .as_of > "2026-12-05T01:02:03Z")' "$o"
   o="$(UL_WAIT=2 ul_rf HEF-1 --live --json --run plan.a.1 | jq -sc .)"
   ur_is "a run that ended without a result ends the follow, though another one goes on (ui-live-reads/FR-017)" 'map([.event, .text]) == [["started", "started (haiku)"], ["done", "ended without a result"]] and .[1].usd == null and .[1].outcome == null' "$o"
+  # an unreadable line in the same read as the result: one `done`, and no wait
+  ul_stream HEF-1.plan.a.1 $'not json\n{"type":"assistant","message":{"content":[{"type":"text","text":"a\\u009bb"}]}}\n{"type":"result","subtype":"success","total_cost_usd":2}'
+  o="$(UL_WAIT=2 ul_rf HEF-1 --live --json --run plan.a.1 | jq -sc .)"
+  ur_is "a bad line beside the result: the follow ends at it, once (ui-live-reads/FR-017)" 'map(.event) == ["says", "done"] and .[1].usd == 2 and .[0].text == "says: a b"' "$o"
+  o="$(UL_WAIT=2 ul_rf HEF-1 --live --run plan.a.1)"; [ "$o" = $'· says: a b\n■ done (success) · $2 · no outcome' ] || ur_red "and the text form narrates the same (ui-live-reads/FR-017) — got: $o"
   ul_set HEF-1 '.owner = null'; ur_no "--live with no run going (ui-live-reads/FR-017)" "no run of HEF-1 is going" ul_rf_err HEF-1 --live --json
 }
 ul_follow; ul_follow_run; ul_live
 mut_run hooks/run-follow.sh "a narrated event missing from --json (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/(try steps catch "skipped")/(try (steps | select(.event != "agent")) catch "skipped")/' ul_follow
 mut_run hooks/run-follow.sh "a replay that gives the time of the read (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/as_of: (if \$at == "" then (now | todate) else \$at end)/as_of: (now | todate)/' ul_follow
 mut_run hooks/run-follow.sh "--run ignored (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/^if \[ -n "\$TAG" \]; then EV=/if false; then EV=/' ul_follow_run
+mut_run hooks/run-follow.sh "the result missed beside a bad line (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/any(inputs | fromjson?;/any(inputs | fromjson;/' ul_live
+mut_run hooks/run-follow.sh "the text form stopped by a bad line (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/jq -Rr \(--unbuffered .*\) (fromjson? \/\/ empty) | (try steps catch empty)/jq -r \1 steps/' ul_live
+mut_run hooks/run-follow.sh "a C1 control character narrated (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/-\\u009f\]/]/' ul_live
 mut_run hooks/run-follow.sh "a bad line dropped without a word (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/END { if (n) print/END { if (0) print/' ul_follow_run
 [ "$x_fail" -eq 0 ] && ok "run-follow: the text form unchanged; --json gives one object per narrated line, a replay dated by its file, --run a kept run, --live to the result (ui-live-reads/FR-017, SC-008)"
 
@@ -395,8 +410,17 @@ ul_torn() { # a file caught half-written: the others go on, it is named once, an
   printf '{"id": "HEF-1", ' > "$ur_wd/HEF-1.json"; ur_put "$ur_wd" HEF-3 .; ul_saw "another entry meanwhile" '.id == "HEF-3" and .change == "added"'
   ul_saw "the torn file is named" '.event == "entry" and .id == "HEF-1" and .change == "unreadable"'; sleep 3
   [ "$(jq -s 'map(select(.change == "unreadable")) | length' "$ul_t/w.out")" = 1 ] || ur_red "the torn file is named once (ui-live-reads/FR-020)"
-  ur_put "$ur_wd" HEF-1 '.phase = "pr"'; ul_saw "the file is read again when it is whole" '.id == "HEF-1" and .change == "phase" and .phase == "pr"'; ul_watch_off
+  ur_put "$ur_wd" HEF-1 '.phase = "pr"'; ul_saw "the file is read again when it is whole" '.id == "HEF-1" and .change == "phase" and .phase == "pr"'
+  # torn again, then removed with nothing else changing: that is told too
+  printf '{"id": "HEF-3", ' > "$ur_wd/HEF-3.json"; ul_saw "the second torn file is named" '.id == "HEF-3" and .change == "unreadable"'
+  rm -f "$ur_wd/HEF-3.json"; ul_saw "a torn file that is then removed" '.event == "entry" and .id == "HEF-3" and .change == "removed"'; ul_watch_off
 }
+ul_ready() { # whether the board is followed: a tasks board, not a GitHub one, which has no file
+  ur_clean; ul_conf; ur_board; ul_watch_on HEFESTO_WATCH_TICK=1; ul_saw "a tasks board is watched" '.event == "ready" and .board_watched == true'; ul_watch_off
+  printf '{"source": "github-project", "owner": "acme", "project": 1}\n' > "$ur_w/.claude/project-status.json"
+  ul_watch_on HEFESTO_WATCH_TICK=1; ul_saw "a GitHub board is not, and the ready line says so" '.event == "ready" and .board_watched == false'; ul_watch_off; ul_conf
+}
+ul_ready_quick() { UL_MAX=60; ul_ready; UL_MAX=300; }
 ul_torn_quick() { UL_MAX=60; ul_torn; UL_MAX=300; }
 ul_beat() { ur_clean; ul_watch_on HEFESTO_WATCH_TICK=1 HEFESTO_WATCH_BEAT=1; ul_saw "a heartbeat when nothing changes" '.event == "heartbeat"'; ul_watch_off; }
 ul_beat_quick() { UL_MAX=60; ul_beat; UL_MAX=300; }
@@ -438,12 +462,14 @@ ul_tabbed() { # a column whose name holds a tab and the word "entry": what follo
 }
 ul_tabbed_quick() { UL_MAX=60; ul_tabbed; UL_MAX=300; }
 ul_ticks() { local v; for v in 0 61 1.5 x; do ur_no "HEFESTO_WATCH_TICK=$v (ui-live-reads/FR-020)" "HEFESTO_WATCH_TICK must be whole seconds from 1 to 60" ul_env env HEFESTO_WATCH_TICK="$v" bash -c 'cd "$1" && bash "$2/ledger.sh" watch --json' _ "$ur_w" "$(ul_hooks)"; done; }
-ul_changes; ul_torn; ul_beat; ul_closed; ul_bound; ul_unopened; ul_tabbed; ul_ticks
+ul_changes; ul_torn; ul_ready; ul_beat; ul_closed; ul_bound; ul_unopened; ul_tabbed; ul_ticks
 mut_run hooks/ledger-reads-live.sh "a file named inside a column's name opened (ui-live-reads/FR-020)" ur_killed ledger-reads-live.sh "s/^  while IFS=.* read -r _ src _ path; do case .* esac; done < /  while IFS= read -r path; do case \"\$path\" in *\$'\\\\tentry\\\\t'*|*\$'\\\\taction\\\\t'*) paths+=(\"\${path##*\$'\\\\t'}\") ;; esac; done < /" ul_tabbed_quick
 mut_run hooks/ledger-reads-live.sh "the state cut by bash, slow on a large ledger (ui-live-reads/FR-020)" ur_killed ledger-reads-live.sh "s/out=\$(tail -n +2 <<<\"\$out\")\$/out=\"\${out#*\$'\\\\n'}\"/" ul_bound
 mut_run hooks/ledger-reads-live.sh "a column file read at every tick (ui-live-reads/FR-020)" ur_killed ledger-reads-live.sh "s/^  stat -L -c '%i %s %y %z' -- /  cksum /" ul_unopened
 mut_run hooks/ledger-reads-live.sh "a watch that never notices its reader is gone (ui-live-reads/FR-020)" ur_killed ledger-reads-live.sh "s/^wt_emit() { printf '%s.n' \"\\\$1\" 2>.dev.null; }/wt_emit() { printf '%s\\\\n' \"\$1\" 2>\/dev\/null || :; }/" ul_closed_quick
 mut_run hooks/ledger-reads-live.sh "the heartbeat dropped (ui-live-reads/FR-020)" ur_killed ledger-reads-live.sh 's/^    \[ \$((SECONDS - beat)) -ge "\$WT_BEAT" \] || continue/    continue/' ul_beat_quick
+mut_run hooks/ledger-reads-live.sh "a torn file's removal not told (ui-live-reads/FR-020)" ur_killed ledger-reads-live.sh 's/{ print (\$4 in bad ? .* : \$0) }/!($4 in bad)/' ul_torn_quick
+mut_run hooks/ledger-reads-live.sh "a GitHub board said to be watched (ui-live-reads/FR-020)" ur_killed ledger-reads-live.sh 's/board_watched: (\$n > 0)/board_watched: true/' ul_ready_quick
 mut_run hooks/ledger-reads-live.sh "a torn file never read again (ui-live-reads/FR-020)" ur_killed ledger-reads-live.sh 's/^  if \[ -z "\$failed" \]; then/  if true; then/' ul_torn_quick
 [ "$x_fail" -eq 0 ] && ok "watch --json: ready, a line per change of an entry, action, run, lane or column in five seconds, a heartbeat, a torn file retried and named once; it ends with its reader (ui-live-reads/FR-020, SC-009)"
 
@@ -458,7 +484,7 @@ ul_documented() { # each field and event name is a code span of the contract's s
     grep -qE "(^|[^a-z_])$k([^a-z_]|\$)" <<<"$c" || ur_red "docs/hooks.md does not document '$k' (ui-live-reads/FR-023)"
   done < <({ ul_lg runs HEF-1 --json; ul_lg lanes --json; UL_IN="$ul_b" ul_lg branches --json; ul_rf HEF-1 --json --run plan.a.1; } \
     | jq -r '[keys[], (.runs, .lanes, .repos, .problems, .repos[0]?.environments | arrays | .[0] | objects | keys[]), (.lanes[]?.holds | objects | keys[])] | .[]' | sort -u
-    printf '%s\n' started skill write edit run agent says 'done' ready entry action lane board heartbeat added phase blocked updated removed ended holds free unreadable)
+    printf '%s\n' started skill write edit run agent says 'done' ready entry action lane board heartbeat board_watched added phase blocked updated removed ended holds free unreadable)
   for k in 'runs <id> --json' 'lanes --json' 'branches --json' 'watch --json' 'metrics --json' 'run-follow.sh <id> --json'; do grep -qF -- "$k" <<<"$c" || ur_red "docs/hooks.md does not name '$k' (ui-live-reads/FR-023)"; done
   grep -qF 'orchestrate.stale_claim_minutes' "$REPO/docs/install.md" || ur_red "docs/install.md documents stale_claim_minutes (ui-live-reads/FR-023)"
 }

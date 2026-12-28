@@ -773,7 +773,9 @@ case "$SUB" in
     jq --arg r "$ROLE" --argjson rc "$RC" --argjson usd "$USD" --arg sid "$SID" --arg p "$RPID" --arg note "$RNOTE" --arg tag "$RTAG" --argjson sum "${RSUM:-null}" \
       '((.owner.pid // null) == null or ((.owner.pid | tostring) == $p)) as $mine
        | .runs += [{role: $r, session_name: (.owner.session_name // null), session_id: (if $sid == "" then null else $sid end), exit: $rc, usd: $usd, at: (now | todate),
-                    started: (if $mine then .owner.started else null end), tag: (if $tag == "" then null else $tag end), summary: $sum}
+                    # a claim released during the run took its start along: the tag has the time of the launch
+                    started: ((if $mine then .owner.started else null end) // ($tag | capture("\\.(?<y>[0-9]{4})(?<m>[0-9]{2})(?<d>[0-9]{2})T(?<h>[0-9]{2})(?<i>[0-9]{2})(?<s>[0-9]{2})Z\\.") | "\(.y)-\(.m)-\(.d)T\(.h):\(.i):\(.s)Z") // null),
+                    tag: (if $tag == "" then null else $tag end), summary: $sum}
                   + (if $note != "" then {note: $note} else {} end)]
        | .budget.usd_spent += $usd
        # a claim made by a launcher (it has a pid) is released only by that launcher (--pid) — never by a worker or a

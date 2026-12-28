@@ -272,12 +272,13 @@ wt_step() { # $1 the state, $2 the listing, $3 the listing's lines already seen,
   jq -Rsc --slurpfile old <(printf '%s' "$1") --slurpfile reads <(wt_read ${paths[@]+"${paths[@]}"}) --argjson first "$4" --argjson map "$WT_MAP" \
     "$LV_TEXT_JQ$LV_LANE_JQ$WT_STEP_JQ" <<<"$2"
 }
-wt_settled() { # $1 the state, $2 the listing → the lines of the files that were read; a failed one is left out, so the next tick reads it again
+wt_settled() { # $1 the state, $2 the listing → the lines of the files that were read; a failed one's is marked, never left out: it differs
+  # from the file's next line, so the next tick reads it again, and from no line, so a file removed meanwhile is told
   local failed; failed=$(jq -r '.[] | select((.failed // 0) > 0) | .path' <<<"$1")
-  if [ -z "$failed" ]; then printf '%s\n' "$2"; else awk -F'\t' 'NR == FNR { bad[$0] = 1; next } !($4 in bad)' <(printf '%s\n' "$failed") <(printf '%s\n' "$2"); fi
+  if [ -z "$failed" ]; then printf '%s\n' "$2"; else awk -F'\t' 'NR == FNR { bad[$0] = 1; next } { print ($4 in bad ? "unread\t" $4 : $0) }' <(printf '%s\n' "$failed") <(printf '%s\n' "$2"); fi
 }
 wt_emit() { printf '%s\n' "$1" 2>/dev/null; }   # 1 when nobody reads any more
-wt_mark() { jq -nc --arg e "$1" '{schema_version: 1, as_of: (now | todate), event: $e}'; }
+wt_mark() { jq -nc --arg e "$1" --argjson n "${#WT_COL_FILES[@]}" '{schema_version: 1, as_of: (now | todate), event: $e} + (if $e == "ready" then {board_watched: ($n > 0)} else {} end)'; }
 wt_changes() { # one look, on watch_cmd's own st and seen → the lines of what changed; 1 when nobody reads
   local now out new; now=$(wt_listing)
   [ "$now" != "$seen" ] || return 0
