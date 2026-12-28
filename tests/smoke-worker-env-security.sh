@@ -117,6 +117,15 @@ we_broken() { # <awk|sort>: worker_env_plan alone, as session-launch.sh sources 
   WE_RC=0; WE_ENV=(); WE_PATH="$we_t/bad$1:" we_clean bash -c 'set -uo pipefail; die() { echo "$*" >&2; exit 1; }; . "$1/session-launch-env.sh"
     ROLE=implement ID=HEF-1 CFGDIR=/nonexistent; worker_env_plan; echo ACCEPTED' _ "${WE_MD:-$REPO/hooks}" > "$we_t/out" 2> "$we_t/err" || WE_RC=$?
 }
+we_no_file() { # worker-env-allowlist/FR-003: where bash can write no temporary file, the plan withholds all the same
+  # 1500 long names: a short here-string goes through a pipe on bash 5.1+, a long one always needs a file
+  local i out; WE_ENV=("ACME_DEPLOY_TOKEN=x"); for ((i = 0; i < 1500; i++)); do WE_ENV+=("ACME_$(printf '%060d' "$i")=x"); done
+  out="$(WE_PATH="" we_clean bash -c 'set -uo pipefail; die() { echo "$*"; exit 1; }; . "$1/session-launch-env.sh"
+    ROLE=implement ID=HEF-1 CFGDIR=/nonexistent; trap "" XFSZ; ulimit -S -f 0
+    ( : > "$2"; echo x > "$2" ) 2>/dev/null && echo "control: a file can be written"
+    worker_env_plan; case " ${WENV_DROP[*]-} " in *" ACME_DEPLOY_TOKEN "*) echo WITHHELD ;; *) echo PASSED ;; esac' _ "${WE_MD:-$REPO/hooks}" "$we_t/nofile" 2>/dev/null)"
+  [ "$out" = WITHHELD ] || we_bad "no temporary file can be written: every name off the list must still be withheld — got '$out' (worker-env-allowlist/FR-003)"
+}
 we_refused() { # <label> <worker_env JSON> <the words of the refusal>: a run and a dry run, exit 1, nothing written, no canary
   local d; for d in "" --dry-run; do
     we_launch implement "{\"worker_env\": $2}" ${d:+"$d"}
@@ -205,7 +214,7 @@ we_docs() { # worker-env-allowlist/FR-009: the document and the code list the sa
 }
 
 x_fail=0
-for we_c in we_control we_roles we_suite we_argv we_listing we_shapes we_reserved we_passed we_foreign we_aws we_logins we_named we_withheld we_odd we_last; do "$we_c"; done
+for we_c in we_control we_roles we_suite we_argv we_listing we_no_file we_shapes we_reserved we_passed we_foreign we_aws we_logins we_named we_withheld we_odd we_last; do "$we_c"; done
 [ "$x_fail" -eq 0 ] && ok "a worker of every role and the suite start with the allowlist, the AWS group when an AWS login is on, and orchestrate.worker_env, values unchanged; every other name is absent; a bad list or an environment that cannot be listed refuses before the claim; the log names what passed and what did not, last, and no value (worker-env-allowlist/FR-001..FR-008, FR-011)"
 
 # --- the mutants (worker-env-allowlist/FR-010) ------------------------------------------------------------------------
@@ -230,6 +239,7 @@ mut_run hooks/session-launch-tests.sh "FR-002 the suite started without the wrap
 mut_run hooks/session-launch-env.sh "FR-003 compgen in place of awk" we_killed session-launch-env.sh "s/LC_ALL=C awk 'BEGIN .* }' |/compgen -e |/" we_roles
 mut_run hooks/session-launch-env.sh "FR-003 a line break in a name not looked for" we_killed session-launch-env.sh 's/ || k ~ \/\\n\///' we_listing
 mut_run hooks/session-launch-env.sh "FR-003 a failed listing ignored" we_killed session-launch-env.sh 's/^\(  n="\$(LC_ALL=C awk .*)"\) && \[/\1; [/' we_listing
+mut_run hooks/session-launch-env.sh "FR-003 the names read from a temporary file" we_killed session-launch-env.sh 's/^  for n in \$n; do/  while read -r n; do/; s/^  done; set +f$/  done <<<"$n"; set +f/' we_no_file
 mut_run hooks/session-launch-env.sh "FR-003 a value printed" we_killed session-launch-env.sh 's/^    WENV_SEEN+=("\$n");/& echo "${!n:-}" >\&2;/' we_named
 mut_run hooks/session-launch-env.sh "FR-003 a value on the command line" we_killed session-launch-env.sh 's/^\(worker_env_exec() {.*"}\) "\$@"/\1 "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}" "$@"/' we_argv
 mut_run hooks/session-launch-env.sh "FR-004 the refusal repeats the value" we_killed session-launch-env.sh 's/ — got \$bad"/ — got $bad $(cfg .orchestrate.worker_env)"/' we_shapes
