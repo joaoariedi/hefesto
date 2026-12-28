@@ -419,7 +419,7 @@ ul_tabbed() { # a column whose name holds a tab and the word "entry": what follo
   local f="$ul_t/tab.pipe" c; c="a"$'\tentry\t'"$ul_t/tab.pipe"; ur_clean; ur_board; rm -f "$f"; mkfifo "$f"
   mkdir -p "$ur_w/tasks/${c%/*}"; echo x > "$ur_w/tasks/$c"; ur_cfg | jq --arg c "$c" '.columns = {todo: $c}' > "$ur_w/.claude/project-status.json"
   ul_watch_on HEFESTO_WATCH_TICK=1; ur_put "$ur_wd" HEF-1 .; ul_saw "an entry beside a column with a tab in its name" '.id == "HEF-1" and .change == "added"'
-  ul_watch_off; exec 8<>"$f"; exec 8>&-   # frees a reader the mutant left waiting on the pipe
+  ul_watch_off; exec 7<>"$f"; exec 7>&-   # frees a reader the mutant left waiting on the pipe. Never fd 8: smoke-cnf.sh keeps the suite's stderr there
   rm -f "$f"; rm -rf -- "${ur_w:?}/tasks/a"$'\tentry\t'; ul_conf
 }
 ul_tabbed_quick() { UL_MAX=60; ul_tabbed; UL_MAX=300; }
