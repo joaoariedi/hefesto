@@ -34,7 +34,7 @@ WAIT="${RUN_FOLLOW_WAIT:-60}"; [[ "$WAIT" =~ ^[0-9]+$ ]] || WAIT=60
 
 # One event → zero or one step, {mark, event, text}. One definition for the two forms, so they narrate the same steps: the
 # text form prints the mark and the text. The worktree prefix is cut from paths so a line stays short.
-STEPS='def clean: tostring | gsub("[\u0000-\u001f\u007f]"; " ") | gsub("  +"; " ");
+STEPS='def clean: tostring | gsub("[\u0000-\u001f\u007f-\u009f]"; " ") | gsub("  +"; " ");
   def short($n): clean | if length > $n then .[0:$n] + "…" else . end;
   def rel: clean | sub("^.*/\\.claude/worktrees/[^/]+/"; "");
   def step($e; $t): {mark: "·", event: $e, text: $t};
@@ -65,7 +65,7 @@ stream_path() { # $1 a stream's name → its path, or 1: a plain file of this it
   [ -f "$RD/$1" ] && [ ! -L "$RD/$1" ] && printf '%s\n' "$RD/$1"
 }
 narrate() { # stdin stream lines, $1 the time of a replay (none while live) → a line per step, in the form asked for
-  if [ "$JSON" = 0 ]; then jq -r --unbuffered "$STEPS"' steps | "\(.mark) \(.text)"' 2>/dev/null; return; fi
+  if [ "$JSON" = 0 ]; then jq -Rr --unbuffered "$STEPS"' (fromjson? // empty) | (try steps catch empty) | "\(.mark) \(.text)"' 2>/dev/null; return; fi
   jq -Rc --unbuffered --arg at "${1:-}" "$STEPS$STEPS_JSON" 2>/dev/null \
     | awk '$0 == "\"skipped\"" { n++; next } { print } END { if (n) print "run-follow: " n " line(s) of the stream could not be read — skipped" > "/dev/stderr" }'
 }
@@ -102,7 +102,7 @@ while :; do
   if [ "$total" -gt "$n" ]; then
     lines="$(sed -n "$((n + 1)),${total}p" "$EV")"; n="$total"; idle=0
     printf '%s\n' "$lines" | narrate
-    printf '%s\n' "$lines" | jq -e -s 'any(.[]; type == "object" and .type? == "result")' >/dev/null 2>&1 && exit 0
+    printf '%s\n' "$lines" | jq -Rne 'any(inputs | fromjson?; type == "object" and .type == "result")' >/dev/null 2>&1 && exit 0
   else
     sleep 2; idle=$((idle + 2))
     # the claim is gone and nothing moved for $WAIT s: the run ended without a result line (killed, crashed)

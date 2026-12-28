@@ -22,6 +22,11 @@ lv_kept_streams() { # $1 the runs folder, $2 id → the names of the entry's eve
     [ ! -f "$f" ] || [ -L "$f" ] || printf '%s\n' "${f##*/}"
   done | jq -Rsc 'split("\n") | map(select(. != ""))'
 }
+lv_claim_tag() { # $1 id, $2 when its claim started → the tag of the run that claim launched, or nothing. For the reaper, whose dead
+  # launcher records nothing itself: <id>.current names a claim's stream together with that claim's start
+  jq -r --arg p "$1." --arg s "$2" 'select($s != "" and .started == $s) | .file | select(startswith($p) and endswith(".events.jsonl"))
+    | ltrimstr($p) | rtrimstr(".events.jsonl") | select(test("\\A[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*\\z"))' "$(lv_runs_dir)/$1.current" 2>/dev/null || true
+}
 # A row is tied to its stream by its tag alone: a row written before tags existed is matched to nothing by guess. The name
 # must be one of the kept files, so a tag that holds a path never makes one.
 LV_RUNS_JQ='def run_fault: if type != "object" then "is not an object"
@@ -134,10 +139,11 @@ lv_env_row() { # $1 a branch, $2 the final branch's commit or "" → its row; a 
     {name: $n, ref: ($ref | some), head: ($h | some), version: ($v | some), ahead: ($a | some | if . then tonumber else null end), why: ($w | some)}'
 }
 lv_fetched() { # $1 the common git folder → the time of the last fetch, or nothing. Each worktree has a FETCH_HEAD of its own and
-  # they share the refs, so the newest one counts (review of HEF-91)
+  # they share the refs, so the newest one counts (review of HEF-91). An empty one is a fetch that failed: git empties the
+  # file first, so when the fetch before it ran is no longer known there (verify round 1)
   local f t last=""
   for f in "$1/FETCH_HEAD" "$1"/worktrees/*/FETCH_HEAD; do
-    t=$(lv_mtime "$f") && [ "$t" -gt "${last:-0}" ] && last="$t"
+    [ -s "$f" ] && t=$(lv_mtime "$f") && [ "$t" -gt "${last:-0}" ] && last="$t"
   done
   printf '%s' "$last"
 }
@@ -266,12 +272,13 @@ wt_step() { # $1 the state, $2 the listing, $3 the listing's lines already seen,
   jq -Rsc --slurpfile old <(printf '%s' "$1") --slurpfile reads <(wt_read ${paths[@]+"${paths[@]}"}) --argjson first "$4" --argjson map "$WT_MAP" \
     "$LV_TEXT_JQ$LV_LANE_JQ$WT_STEP_JQ" <<<"$2"
 }
-wt_settled() { # $1 the state, $2 the listing → the lines of the files that were read; a failed one is left out, so the next tick reads it again
+wt_settled() { # $1 the state, $2 the listing → the lines of the files that were read; a failed one's is marked, never left out: it differs
+  # from the file's next line, so the next tick reads it again, and from no line, so a file removed meanwhile is told
   local failed; failed=$(jq -r '.[] | select((.failed // 0) > 0) | .path' <<<"$1")
-  if [ -z "$failed" ]; then printf '%s\n' "$2"; else awk -F'\t' 'NR == FNR { bad[$0] = 1; next } !($4 in bad)' <(printf '%s\n' "$failed") <(printf '%s\n' "$2"); fi
+  if [ -z "$failed" ]; then printf '%s\n' "$2"; else awk -F'\t' 'NR == FNR { bad[$0] = 1; next } { print ($4 in bad ? "unread\t" $4 : $0) }' <(printf '%s\n' "$failed") <(printf '%s\n' "$2"); fi
 }
 wt_emit() { printf '%s\n' "$1" 2>/dev/null; }   # 1 when nobody reads any more
-wt_mark() { jq -nc --arg e "$1" '{schema_version: 1, as_of: (now | todate), event: $e}'; }
+wt_mark() { jq -nc --arg e "$1" --argjson n "${#WT_COL_FILES[@]}" '{schema_version: 1, as_of: (now | todate), event: $e} + (if $e == "ready" then {board_watched: ($n > 0)} else {} end)'; }
 wt_changes() { # one look, on watch_cmd's own st and seen → the lines of what changed; 1 when nobody reads
   local now out new; now=$(wt_listing)
   [ "$now" != "$seen" ] || return 0
