@@ -30,7 +30,9 @@ au_words_plain() { # $1 a command → 0 when it is words joined by single spaces
   # the one exception: a fixed --format literal, as the word right after --format in a docker inspect command
   local w prev=""; local -a ws
   case "$1" in ""|" "*|*" "|*"  "*) return 1 ;; esac
-  [ -z "$(printf '%s' "$1" | LC_ALL=C tr -d ' -~')" ] || return 1   # a tab, a newline, any byte outside printable ASCII
+  # a tab, a newline, any byte outside printable ASCII. A command of the characters written out here has none: no process
+  case "$1" in *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\ ._/:=@%+,-]*)
+    [ -z "$(printf '%s' "$1" | LC_ALL=C tr -d ' -~')" ] || return 1 ;; esac
   IFS=' ' read -r -a ws <<<"$1"
   for w in "${ws[@]}"; do
     if [[ "$w" =~ $AU_WORD_RE ]]; then :
@@ -39,9 +41,53 @@ au_words_plain() { # $1 a command → 0 when it is words joined by single spaces
     prev="$w"
   done
 }
-au_in() { jq -e --arg v "$1" --arg k "$2" 'any(.[$k][]; . == $v)' <<<"$3" >/dev/null 2>&1; }   # $1 value, $2 policy key, $3 policy
+# --- the grant's lists, read once (HEF-94) -----------------------------------------------------------------------------------
+# A command used to start a jq for each question about the grant and a tr for each letter case: over twenty programs. The lists
+# are now read by one jq per grant into AU_L… variables, one value per line, and compared by the shell. Two rules keep the
+# answers: the lists are used only while the policy is the very text they came from (AU_LK, AU_GK), and all of them are set
+# here, so none is ever the environment's.
+AU_LK=""; AU_LHOSTS=""; AU_LEXCL=""; AU_LPATHS=""; AU_LREV=""; AU_LCHAN=""; AU_LNAMES=""; AU_LPROT=""; AU_LKA=""; AU_GK=""; AU_GPOL=""; AU_LOW=""
+au_low() { # $1 a text → AU_LOW, in lower case. The characters are written out: a range would follow the locale. No process for these
+  case "$1" in *[!abcdefghijklmnopqrstuvwxyz0123456789\ ._/:=@%+,-]*) AU_LOW=$(au_lower "$1") ;; *) AU_LOW="$1" ;; esac
+}
+# whole: values compared whole, so one that holds a line end or a NUL equals no command and is left out. each_line: values that
+# were read line by line, so each line of one counts. exact: a jq `any` ended at the first value that is no text
+# shellcheck disable=SC2016  # a jq program
+AU_LISTS_JQ="$AU_GLOB_JQ"'
+  def whole: map(strings | select(. != "" and (explode | all(. != 0 and . != 10)))) | join("\n") + "\u0000";
+  def each_line: map(strings | explode | map(select(. != 0)) | implode) | join("\n") + "\u0000";
+  def exact: .[0:(map(type == "string") | index(false))] | map(select(exact_ok)) | whole;
+  (.hosts | whole), (.excluded | whole), (.read_paths | each_line), (.reversible | exact), (.channels | exact),
+  (.names | each_line), (.protected | each_line), (.kinds_add | tojson + "\u0000"), "end\u0000"'
+au_lists() { # $1 the scope policy → its AU_L… lists; 1 when they cannot be read, and then nothing is delegated
+  local end=""; [ -n "$1" ] || return 1; [ "$AU_LK" != "$1" ] || return 0
+  AU_LK=""
+  { IFS= read -r -d '' AU_LHOSTS && IFS= read -r -d '' AU_LEXCL && IFS= read -r -d '' AU_LPATHS && IFS= read -r -d '' AU_LREV \
+    && IFS= read -r -d '' AU_LCHAN && IFS= read -r -d '' AU_LNAMES && IFS= read -r -d '' AU_LPROT && IFS= read -r -d '' AU_LKA \
+    && IFS= read -r -d '' end; } < <(jq -j "$AU_LISTS_JQ" <<<"$1" 2>/dev/null)
+  [ "$end" = end ] || return 1   # the last mark: a jq that failed on the way printed only some of the lists
+  au_low "$AU_LNAMES"; AU_LNAMES="$AU_LOW"; au_low "$AU_LPROT"; AU_LPROT="$AU_LOW"; AU_LK="$1"
+}
+au_grant_policy() { # $1 the grant → AU_GPOL, its au_scope_policy, kept while the grant is the same text; 1 when it cannot be read
+  [ -n "$1" ] || return 1; [ "$AU_GK" != "$1" ] || return 0
+  AU_GK=""; AU_GPOL=$(au_scope_policy "$1") && [ -n "$AU_GPOL" ] || return 1
+  AU_GK="$1"
+}
+au_listed() { # $1 a value of one line, $2 a list → 0 when it is one of its lines. An empty value is none: `/usr/bin/` has an empty last part
+  [ -n "$1" ] && case $'\n'"$2"$'\n' in *$'\n'"$1"$'\n'*) true ;; *) false ;; esac
+}
+au_in() { # $1 value, $2 hosts|excluded, $3 the scope policy → 0 when the grant lists it
+  au_lists "$3" || return 1
+  case "$2" in hosts) au_listed "$1" "$AU_LHOSTS" ;; excluded) au_listed "$1" "$AU_LEXCL" ;; *) return 1 ;; esac
+}
 au_glob_any() { # $1 a command, $2 reversible|channels, $3 the scope policy → 0 when a granted command equals it word for word (A5.1)
-  jq -e --arg c "$1" --arg k "$2" "$AU_GLOB_JQ"'any(.[$k][]; exact_ok and . == $c)' <<<"$3" >/dev/null 2>&1
+  local g l; au_lists "$3" || return 1
+  case "$2" in reversible) l="$AU_LREV" ;; channels) l="$AU_LCHAN" ;; *) return 1 ;; esac
+  while IFS= read -r g; do
+    [ -n "$g" ] || continue
+    [ "$g" = "$1" ] && return 0
+  done <<<"$l"
+  return 1
 }
 # Option specs, one word per option: NAME (a flag), NAME:T (its value is the next word), NAME=:T (joined, NAME=value).
 # T is v (a value not starting - @ +), p (a local path), N (digits), F (a --format literal) or a|b|c (exactly one of those).
@@ -108,20 +154,21 @@ au_url_ok() { # $1 curl's URL, $2 the scope policy → 0 for http(s)://<granted 
 au_dig_ok() { # $1 the scope policy, then dig's arguments → 0 for record types and one name: a granted host or a subdomain of one
   local p="$1" a n="" h; shift
   for a in "$@"; do case "$a" in A|AAAA|CNAME|MX|TXT|NS|SRV) ;; *) [ -z "$n" ] || return 1; n="$a" ;; esac; done
-  [ -n "$n" ] || return 1
-  while IFS= read -r h; do [ -n "$h" ] || continue; [ "$n" = "$h" ] && return 0; case "$n" in *".$h") return 0 ;; esac; done < <(jq -r '.hosts[]' <<<"$p")
+  [ -n "$n" ] && au_lists "$p" || return 1
+  while IFS= read -r h; do [ -n "$h" ] || continue; [ "$n" = "$h" ] && return 0; case "$n" in *".$h") return 0 ;; esac; done <<<"$AU_LHOSTS"
   return 1
 }
 au_cat_path_ok() { # $1 a path, $2 the scope policy → 0 when absolute and plain, under a granted read_paths prefix, not a secret file
   local p="$1" pre f
   case "$p" in /*) ;; *) return 1 ;; esac
   case "$p/" in *//*|*/./*|*/../*) return 1 ;; esac   # an empty, . or .. component (check_path_plain's rule)
-  f=$(printf '%s' "${p##*/}" | tr '[:upper:]' '[:lower:]')
+  au_low "${p##*/}"; f="$AU_LOW"
   case "$f" in .env*|*.key|*.pem|id_*|credentials*|secrets*) return 1 ;; esac
+  au_lists "$2" || return 1
   while IFS= read -r pre; do
     [ -n "$pre" ] || continue
     { [ "$p" = "$pre" ] || [ "${p#"$pre"/}" != "$p" ]; } && return 0   # a whole-component prefix: /var/log/app, never /var/log/appx
-  done < <(jq -r '.read_paths[]' <<<"$2")
+  done <<<"$AU_LPATHS"
   return 1
 }
 au_read_args() { # $1 the scope policy, then the words after the verb (AU_ARGM, AU_POS set) → 0 when the arguments fit the row
@@ -264,38 +311,40 @@ au_max_class() { # $1 the class so far (or empty), $2 the next command's → the
   if [ -n "$1" ] && [ "$(au_class_rank "$1")" -ge "$(au_class_rank "$2")" ]; then echo "$1"; else echo "$2"; fi
 }
 au_shown() { printf '%s' "${1:0:120}" | LC_ALL=C tr -d '\000-\037\177'; }   # a command in a message: no ESC or BEL reaches the terminal (round 2 F14)
-au_cmd_classes() { # $1 JSON array of commands, $2 the scope policy → one line; every command must classify (Sketch 2)
-  local cmd c cls="" n
-  n=$(jq 'length' <<<"$1") || return 1
-  [ "$n" -gt 0 ] || { au_line "kind 4: unclassified — the scope lists no command (prose steps alone are asked)"; return; }
+au_cmd_classes() { # $1 how many lines the commands have, $2 those lines, $3 the scope policy → one line; every command must classify (Sketch 2)
+  local cmd c cls="" i
+  [ "$1" -gt 0 ] || { au_line "kind 4: unclassified — the scope lists no command (prose steps alone are asked)"; return; }
   # one command per line: a newline inside a command fails cmd_ok at request, so one line is one command — never
   # NUL-joined in a bash variable, where bash drops the NULs and two commands become one (Sketch 2)
-  while IFS= read -r cmd; do
-    c=$(au_cmd_class "$cmd" "$2") && [ -n "$c" ] \
+  for ((i = 0; i < $1; i++)); do
+    IFS= read -r cmd || return 1
+    c=$(au_cmd_class "$cmd" "$3") && [ -n "$c" ] \
       || { au_line "kind 4: dangerous — '$(au_shown "$cmd")' is not an exact, plain, delegable command (a read from the fixed table with its options, the fixed tests list under its grammar, or a granted reversible or channel command, word for word; no wrapper program such as sudo or nice; granted hosts only; nothing excluded from the sandbox)"; return; }
-    cls=$(au_max_class "$cls" "$c")
-  done < <(jq -r '.[]' <<<"$1")
+    [ "$c" = "$cls" ] || cls=$(au_max_class "$cls" "$c")
+  done <<<"$2"
   au_line "delegable:$cls"
 }
 au_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
-au_token_guarded() { # $1 a token, $2 the branch names (one per line), $3 the protected globs → 0 when it names one (D4)
+au_token_guarded() { # $1 a token, $2 the branch names (one per line), $3 the protected globs, all three in lower case → 0 when it names one (D4)
   local n g part i; local -a parts
   # HEAD names no branch: `git push origin HEAD`, `+HEAD` or `HEAD:<x>` (split on :) pushes the CURRENT branch, which
   # may be guarded — so HEAD counts as guarded, in any letter case: a delegated push of HEAD is asked (conservative).
   # git's @ is HEAD by another name (quality gate, HEF-61): `git push origin @` passed as delegable:reversible
-  case "$(au_lower "${1#+}")" in head|@) return 0 ;; esac
-  # a leading + is a force refspec (+main is main), and names compare in any letter case (Main, PROD) — code review F2, F8
-  IFS=/ read -r -a parts <<<"$(au_lower "${1#+}")"
+  case "${1#+}" in head|@) return 0 ;; esac
+  # a leading + is a force refspec (+main is main), and names compare in any letter case (Main, PROD): the caller lowers
+  # all three — code review F2, F8
+  IFS=/ read -r -a parts <<<"${1#+}"
+  local IFS=/   # for "${parts[*]:i}" below; every read here sets its own
   while IFS= read -r n; do
     [ -n "$n" ] || continue
     for part in ${parts[@]+"${parts[@]}"}; do [ "$part" = "$n" ] && return 0; done   # whole /-parts: origin/dev, refs/heads/dev
-  done <<<"$(au_lower "$2")"
+  done <<<"$2"
   # a protected glob against the token and each /-tail of it, built from the same parts: refs/heads/release/1.0 →
   # heads/release/1.0 → release/1.0 → 1.0 — the glob release/* matched the whole ref alone before (code review F2)
   for ((i = 0; i < ${#parts[@]}; i++)); do
-    part=$(IFS=/; printf '%s' "${parts[*]:i}")
+    part="${parts[*]:i}"
     # shellcheck disable=SC2053  # a protected glob, matched as a glob on purpose
-    while IFS= read -r g; do [ -n "$g" ] && [[ $part == $g ]] && return 0; done <<<"$(au_lower "$3")"
+    while IFS= read -r g; do [ -n "$g" ] && [[ $part == $g ]] && return 0; done <<<"$3"
   done
   return 1
 }
@@ -344,12 +393,13 @@ au_push_outside_grammar() { # $1 a command → 0 when it is a git push (a push w
   au_push_remapped
 }
 au_names_guarded_branch() { # $1 a command, $2 the scope policy → 0 when a token names final, an environment, main/master or a protected glob
-  local names prot t
-  names=$(jq -r '.names[]' <<<"$2") && prot=$(jq -r '.protected[]' <<<"$2") || return 0   # unreadable: treated as guarded
+  local t; local -a ts
+  au_lists "$2" || return 0   # unreadable: treated as guarded
   # tokens split on space, : and = — so deploy-dev is not dev, while HEAD:dev and --branch=dev are
-  while IFS= read -r t; do
-    [ -n "$t" ] && au_token_guarded "$t" "$names" "$prot" && return 0
-  done < <(printf '%s\n' "$1" | tr ' :=\t' '\n\n\n\n')
+  au_low "$1"; IFS=$' :=\t' read -r -a ts <<<"$AU_LOW"
+  for t in ${ts[@]+"${ts[@]}"}; do
+    [ -n "$t" ] && au_token_guarded "$t" "$AU_LNAMES" "$AU_LPROT" && return 0
+  done
   return 1
 }
 au_scope_policy() { # $1 the grant → its policy for any scope: every board repo's branch names, protected globs and
@@ -372,25 +422,50 @@ au_kind_views() { # $1 JSON array of commands → the same commands, then each r
       for ((i = 0; i + 2 < ${#w[@]}; i++)); do [ "${w[i]##*/}" != ssh ] || (IFS=' '; printf '%s\n' "${w[*]:i+2}"); done
     done < <(jq -r '.[]' <<<"$1"); } | jq -Rsc 'split("\n") | map(select(length > 0))'
 }
-au_classify_action() { # $1 action JSON, $2 the grant → one line; rc 0 delegable, 3 a kind, 1 an internal error (Sketch 2)
-  local cs pol ka k c vs
+au_added_kind() { # $1 action JSON, $2 its scope policy, whose lists are loaded → its line and 3 when a command matches an added
+  # kind, 2 when none does or none is added, 1 when it cannot tell: the caller then asks
+  local cs ka k vs
+  [ "$AU_LKA" != '[]' ] || return 2
   cs=$(jq -c '[.scope.commands[]? | if type == "string" then . else .cmd end | strings]' <<<"$1") && [ -n "$cs" ] || return 1
-  pol=$(au_scope_policy "$2") && [ -n "$pol" ] && ka=$(jq -c '.kinds_add' <<<"$pol") && vs=$(au_kind_views "$cs") && [ -n "$vs" ] || return 1
-  # 1. added kinds first (FR-015): the person asked for these to be asked, whatever class they would otherwise have
+  ka=$(jq -c '.kinds_add' <<<"$2") && vs=$(au_kind_views "$cs") && [ -n "$vs" ] || return 1
   # shellcheck disable=SC2016  # a jq program
   k=$(jq -r --argjson ka "$ka" "$AU_GLOB_JQ"'first(.[] as $c | $ka[] | select(any(.match[]; . as $m | $c | test($m | glob_rx))) | .name) // empty' <<<"$vs") || return 1
-  [ -z "$k" ] || { au_line "kind $k — a command matches the added kind '$k' (orchestrate.autonomy.kinds_add)"; return; }
-  # 2. kind 3: a train or merge scope, or a command naming a guarded branch by whole token
-  case "$(jq -r '.scope.kind // empty' <<<"$1")" in
-    train|merge) au_line "kind 3: promotion — a $(jq -r .scope.kind <<<"$1") scope (integration-branch merges go through merge_by: auto)"; return ;;
-  esac
-  while IFS= read -r c; do
+  [ -n "$k" ] || return 2
+  au_line "kind $k — a command matches the added kind '$k' (orchestrate.autonomy.kinds_add)"
+}
+au_promotion() { # $1 how many lines the commands have, $2 those lines, $3 the scope policy → a line and 3 when one is a push outside
+  # the grammar or names a guarded branch by whole token, 2 when none does, 1 when the lines end early
+  local c i
+  for ((i = 0; i < $1; i++)); do
+    IFS= read -r c || return 1
     au_push_outside_grammar "$c" && { au_line "kind 3: promotion — '$(au_shown "$c")' is a git push outside the one delegable form (git push origin <branch>: a plain ref, no option, no : refspec; where push.default upstream or remote.origin.push remaps it, asked too)"; return; }
-    au_names_guarded_branch "$c" "$pol" && { au_line "kind 3: promotion — '$(au_shown "$c")' names the final, an environment, main/master or a protected branch"; return; }
-  done < <(jq -r '.[]' <<<"$cs")
+    au_names_guarded_branch "$c" "$3" && { au_line "kind 3: promotion — '$(au_shown "$c")' names the final, an environment, main/master or a protected branch"; return; }
+  done <<<"$2"
+  return 2
+}
+# The scope in one read (HEF-94): its kind and its irreversible flag as JSON texts, how many lines its commands have, those
+# lines, and a last mark. The count and the mark keep an empty command at the end, which `$(…)` alone would drop: the rest of
+# the scope would then be delegated without it. A command that is a number fails the read (`.cmd`, never `.cmd?`), so it is asked
+# shellcheck disable=SC2016  # a jq program
+AU_SCOPE_JQ='def cut: explode | map(select(. != 0)) | implode | sub("\n+\\z"; "");
+  [.scope.commands[]? | if type == "string" then . else .cmd end | strings] as $c
+  | (.scope.kind // "" | tostring | cut | tojson), (.scope.irreversible // false | tostring | cut | tojson),
+    ([$c[] | split("\n") | if . == [] then 1 else length end] | add // 0), $c[], "end"'
+au_classify_action() { # $1 action JSON, $2 the grant → one line; rc 0 delegable, 3 a kind, 1 an internal error (Sketch 2)
+  local f kind irr n cmds r
+  f=$(jq -r "$AU_SCOPE_JQ" <<<"$1") || return 1
+  { IFS= read -r kind; IFS= read -r irr; IFS= read -r n; } <<<"$f"; cmds="${f#*$'\n'*$'\n'*$'\n'}"
+  au_grant_policy "$2" && au_lists "$AU_GPOL" || return 1
+  # 1. added kinds first (FR-015): the person asked for these to be asked, whatever class they would otherwise have
+  au_added_kind "$1" "$AU_GPOL"; r=$?; [ "$r" = 2 ] || return "$r"
+  # 2. kind 3: a train or merge scope, or a command naming a guarded branch by whole token
+  case "$kind" in
+    '"train"'|'"merge"') kind="${kind//\"/}"; au_line "kind 3: promotion — a $kind scope (integration-branch merges go through merge_by: auto)"; return ;;
+  esac
+  au_promotion "$n" "$cmds" "$AU_GPOL"; r=$?; [ "$r" = 2 ] || return "$r"
   # 3. kind 4: irreversible; then 4. each command against the delegable classes, the charset first (au_cmd_class)
-  [ "$(jq -r '.scope.irreversible // false' <<<"$1")" != true ] || { au_line "kind 4: dangerous — the scope is irreversible"; return; }
-  au_cmd_classes "$cs" "$pol"
+  [ "$irr" != '"true"' ] || { au_line "kind 4: dangerous — the scope is irreversible"; return; }
+  au_cmd_classes "$n" "$cmds" "$AU_GPOL"
 }
 au_classify_approve() { # <action JSON> (approve_action, through decider_gate) | <aid> [approve's flags] (autonomy classify approve)
   local a="${1:-}" g

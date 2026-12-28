@@ -69,6 +69,11 @@ it is what caught the hand-bumped era:
   variables such as `JAVA_HOME` or `GOPATH` are withheld. If your only `gh` login is a variable, or a build needs one, add
   its name to `orchestrate.worker_env` in the board config. The last lines of a launch's log name what was passed and
   what was not, never a value.
+- **The two JSON reads are fast enough for a large board (HEF-94; `hooks/ledger-reads.sh`, `hooks/ledger-autonomy-cmds.sh`).**
+  On 800 entries, 900 actions and 50 decisions, `ledger.sh decisions --json` takes about 1.6 s instead of 15.8 s and
+  `status-board.sh --json` about 2.3 s instead of 16.5 s. They print what they printed before, and who decides is the same.
+  The approve classifier now asks about two grants that `autonomy grant` refuses anyway and only a hand edit can make: one
+  whose `hosts` is no list, and one with a line end inside a host.
 
 ### Fixed
 

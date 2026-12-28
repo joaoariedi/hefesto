@@ -2,7 +2,7 @@
 # shellcheck disable=SC2016  # jq programs are single-quoted on purpose
 # ledger-reads.sh — `ledger.sh decisions --json [--commands]`: every decision that waits on the person, one row each
 # (ui-read-contract FR-010..FR-014; docs/hooks.md documents the fields). SOURCED by ledger.sh when present; never run on
-# its own. Uses ledger.sh's globals and helpers (DIR, HERE, BCTX, die, usage, cfgp, entry_repo_top, entry_spec_dir),
+# its own. Uses ledger.sh's globals and helpers (DIR, HERE, BCTX, die, usage, cfgp, entry_repo_top, spec_dir_abs),
 # the store (store_get, store_dir, hef_cache), the caller checks (am_not_worker, am_lane_role), merge_by_resolve and the
 # classifiers (au_*). It writes nothing in the ledger folder or the approval store (FR-021).
 #
@@ -98,13 +98,19 @@ DC_FAULT_JQ='def texts: all(type | IN("string", "null"));
   def sorted_out($what): map(. + {fault: (.rec | if $what == "entry" then entry_fault elif $what == "claim" then claim_fault else action_fault end)})
     | {sound: map(select(.fault == null) | .rec), faults: map(select(.fault != null)
         | {id: (.file | split("/") | last | rtrimstr(".json") | gsub("[^A-Za-z0-9_-]"; "?") | .[0:64]), source: (if $what == "claim" then "entry" else $what end), why: .fault})};'
-dc_load() { # $1 entry|action|claim (an entry, judged by its owner only), then the files → {sound: [record], faults: [{id, source, why}]}; a file that is not one object refuses, naming it
+# What a row reads of a sound record (HEF-94): of an entry that waits on nothing its id, its pr and that it waits on nothing; of
+# the actions those that ask or that a person approved. The rest leaves here, after the judgement, so that no later process
+# parses it: on a board of 800 items that is 6 MB each time. A claim stays whole: `lanes --json` reads its owner
+DC_KEPT_JQ='def kept($what): if $what == "entry" then (if .blocked_on == null then {id, pr, blocked_on} else . end)
+    elif $what == "action" then select(.status | IN("pending", "stopped", "approved", "taken")) else . end;'
+dc_load() { # $1 entry|action|claim (an entry, judged by its owner only), then the files → {sound: [what a row reads], faults: [{id, source, why}]}; a file that is not one object refuses, naming it
   local what="$1" f out; shift
   [ $# -gt 0 ] || { echo '{"sound": [], "faults": []}'; return 0; }
   # the count: an empty file is valid input to jq and would only make the list one short
-  if out=$(jq -nc '[inputs | {file: input_filename, rec: .}]' "$@" 2>/dev/null) \
-    && jq -e --argjson n $# 'length == $n and (map(.file) | unique | length) == $n and all(.rec | type == "object")' <<<"$out" >/dev/null 2>&1; then
-    jq -c --arg what "$what" "$DC_FAULT_JQ"' sorted_out($what)' <<<"$out"; return
+  if out=$(jq -nc --argjson n $# --arg what "$what" "$DC_FAULT_JQ$DC_KEPT_JQ"' [inputs | {file: input_filename, rec: .}]
+      | if length == $n and (map(.file) | unique | length) == $n and all(.rec | type == "object") then sorted_out($what) | .sound |= map(kept($what))
+        else error("not one object per file") end' "$@" 2>/dev/null) && [ -n "$out" ]; then
+    printf '%s\n' "$out"; return
   fi
   for f in "$@"; do
     jq -se 'length == 1 and (.[0] | type) == "object"' "$f" >/dev/null 2>&1 \
@@ -188,41 +194,46 @@ dc_question_lines() { # stdin spec.md's text → its question lines, as au_quest
   # The note of an open comment stays: what it hides may be the question, and "no reason is recorded" would be false
   grep -iE -e '^\[a comment that never ends hides the rest\]$' -e 'needs clarification' -e '^[[:space:]]*(([-*>#|]+|[0-9]+[.)])[[:space:]]*)*q[0-9]+[*]*[:.)]' -e '[{][[:space:]]*kind[[:space:]]*:' -e "^$DC_NOT_SHOWN\$"
 }
-dc_question_text() { # $1 entry, $2 base → the open questions: spec.md's markers (a planner's block), then the question file
-  local sd qp t
-  case "$(jq -r '.blocked_on.kind' <<<"$1")" in human:clarify|human:plan-review)
-    sd=$(entry_spec_dir "$1" 2>/dev/null) || sd=""
-    if [ -n "$sd" ] && dc_there "$sd/spec.md"; then t=$(dc_shown "$sd/spec.md" "$2"); dc_question_lines <<<"$t"; fi ;;
-  esac
-  qp=$(jq -r '.blocked_on.question_path // empty' <<<"$1")
-  [ -z "$qp" ] || dc_shown "$qp" "$2"
+dc_fields() { # $1 entry → DC_K, DC_W, DC_QP, DC_TOP and DC_SD, which the functions below read: its block's kind, its worktree and
+  # its question file as recorded, its repository's top and its spec folder. Names only, from a record that does not change
+  # during the row; every file behind one is still judged when it is opened. Each was looked up again wherever it was used (HEF-94)
+  { IFS= read -r -d '' DC_K && IFS= read -r -d '' DC_W && IFS= read -r -d '' DC_QP; } < <(jq -j "$DC_CUT_JQ"'
+    (.blocked_on.kind, (.worktree // ""), (.blocked_on.question_path // "")) | cut + "\u0000"' <<<"$1") || return 1
+  DC_TOP=$(entry_repo_top "$1" 2>/dev/null) || DC_TOP=""
+  DC_SD=$(spec_dir_abs "$1" "$DC_TOP" 2>/dev/null) || DC_SD=""
 }
-dc_overview_text() { # $1 entry, $2 base → the spec's Overview section
-  local sd t; sd=$(entry_spec_dir "$1" 2>/dev/null) || sd=""
-  [ -n "$sd" ] && dc_there "$sd/spec.md" || { echo "the entry records no spec to read"; return 0; }
-  t=$(dc_file_read "$sd/spec.md" "$2") || { printf '%s\n' "$DC_NOT_SHOWN"; return 0; }
+dc_question_text() { # $1 base, after dc_fields → the open questions: spec.md's markers (a planner's block), then the question file
+  local t
+  case "$DC_K" in human:clarify|human:plan-review)
+    if [ -n "$DC_SD" ] && dc_there "$DC_SD/spec.md"; then t=$(dc_shown "$DC_SD/spec.md" "$1"); dc_question_lines <<<"$t"; fi ;;
+  esac
+  [ -z "$DC_QP" ] || dc_shown "$DC_QP" "$1"
+}
+dc_overview_text() { # $1 base, after dc_fields → the spec's Overview section
+  local t
+  [ -n "$DC_SD" ] && dc_there "$DC_SD/spec.md" || { echo "the entry records no spec to read"; return 0; }
+  t=$(dc_file_read "$DC_SD/spec.md" "$1") || { printf '%s\n' "$DC_NOT_SHOWN"; return 0; }
   t=$(dc_plain <<<"$t" | awk '/^\[a comment that never ends hides the rest\]$/ { if (f || !seen) print; next }
     /^## /{ f = ($0 ~ /^## Overview/); if (f) seen = 1; next } f')
   printf '%s\n' "${t:-the spec has no Overview section}"
 }
-dc_merge_text() { # $1 entry → the PR and the latest verdict of each gate
-  jq -r "$PR_LINK_JQ"' "PR \(pr_link.url // "not recorded as an https link")", ((.verdicts // []) | group_by(.gate) | .[] | last | "\(.gate): \(.verdict)")' <<<"$1" | dc_plain
-}
-dc_run_text() { # $1 entry → what the last run left, and the latest FAIL
-  jq -r '((.runs // [])[-1] | if . == null then "no run is recorded" else "last run: \(.role // "unknown"), exit \(.exit // "unknown")", (.summary // empty), (.note // empty) end),
-    ([(.verdicts // [])[] | select(.verdict == "FAIL")][-1] | if . == null then empty else "latest FAIL: \(.gate) — \(.evidence // "no evidence recorded")" end)' <<<"$1" | dc_plain
-}
-dc_action_text() { # $1 action → its scope: these commands are what the person is asked to allow, so they are evidence. A
-  # comment is stripped as anywhere else, so a command that holds one is named instead of shown shorter than it is
-  jq -r "$DC_PLAIN_JQ"' def shown: no_controls | if contains("<!--") then "(a line that holds an HTML comment: read it in the orchestrator session)" else . end;
-    .scope as $s | "for the lane \(.to): \($s.title | shown)", ($s.steps // [] | to_entries[] | "\(.key + 1). \(.value | shown)"),
+# The evidence the ledger itself holds, as lines: DC_PICK_JQ prints them. merge_lines: the PR and the latest verdict of each
+# gate. run_lines: what the last run left, and the latest FAIL. action_lines: an action's scope — its commands are what the
+# person is asked to allow, so they are evidence. A comment is stripped as anywhere else, so a command that holds one is named
+# instead of shown shorter than it is
+DC_LINES_JQ='def merge_lines: "PR \(pr_link.url // "not recorded as an https link")", ((.verdicts // []) | group_by(.gate) | .[] | last | "\(.gate): \(.verdict)");
+  def run_lines: ((.runs // [])[-1] | if . == null then "no run is recorded" else "last run: \(.role // "unknown"), exit \(.exit // "unknown")", (.summary // empty), (.note // empty) end),
+    ([(.verdicts // [])[] | select(.verdict == "FAIL")][-1] | if . == null then empty else "latest FAIL: \(.gate) — \(.evidence // "no evidence recorded")" end);
+  def shown: no_controls | if contains("<!--") then "(a line that holds an HTML comment: read it in the orchestrator session)" else . end;
+  def action_lines: .scope as $s | "for the lane \(.to): \($s.title | shown)", ($s.steps // [] | to_entries[] | "\(.key + 1). \(.value | shown)"),
     ($s.commands // [] | .[] | "command: \((if type == "string" then . else .cmd end) | shown)"), ($s.heads // {} | to_entries[] | "head: \(.key) \(.value)"),
     ($s.stop_checks // [] | .[] | "stop if: \(shown)"), ($s.not_covered // [] | .[] | "not covered: \(shown)"),
-    (if .status == "stopped" then "stopped at step \(.outcome.step // "unknown"): \(.outcome.reason // "no reason recorded" | shown)" else empty end)' <<<"$1"
-}
+    (if .status == "stopped" then "stopped at step \(.outcome.step // "unknown"): \(.outcome.reason // "no reason recorded" | shown)" else empty end);'
 
 # --- the kind of a decision, and what the ledger delegates (FR-010, FR-011) --------------------------------------------------
 DC_GRANT=0; DC_TMP=""; DC_CAP_FILE=""; DC_MERGE_BY=""
+DC_K=""; DC_W=""; DC_QP=""; DC_TOP=""; DC_SD=""   # dc_fields' answers, set here so that none is the environment's
+DC_CUT_JQ='def cut: explode | map(select(. != 0)) | implode | sub("\n+\\z"; "");'   # a text as `$(…)` keeps it: no NUL, no line end at its end
 dc_line_kind() { # $1 a classifier's line → 1-4 or an added kind's name; 4 for anything else
   local n='^kind ([1-4])[: ]' a='^kind ([a-z][a-z0-9_-]{0,31}) '
   if [[ "$1" =~ $n ]] || [[ "$1" =~ $a ]]; then echo "${BASH_REMATCH[1]}"; else echo 4; fi
@@ -240,18 +251,18 @@ dc_copy_file() { # $1 a file, $2 base, $3 the folder and $4 the name of the copy
   # through a pipe, never a variable: that one drops NULs and end lines, and the plan-review cap compares the log's hash
   dc_file_read "$1" "$2" | dc_write_new "$3" "$4"; [ "${PIPESTATUS[*]}" = "0 0" ]
 }
-dc_in_spec() { # $1 a question file, $2 the spec folder, both as recorded, $3 entry, $4 base → the folder it must really be read
+dc_in_spec() { # $1 a question file, $2 the spec folder, both as recorded, $3 entry (its names in DC_W and DC_TOP), $4 base → the folder it must really be read
   # from; 1 when its name is outside the spec folder. Names only: a path resolved here could be a link for just that moment, and
   # an outside question would be taken for a planner's own and left out of the person's rows (HEF-93, verify round 3)
   # No base is a worktree dc_base refused: joined to the names it would be a path of the whole disk (verify round 4)
   local r s="${2%/}"; [ -n "$s" ] && [ -n "$4" ] || return 1
   case "$1" in "${2%/}"/*) ;; *) return 1 ;; esac
-  r=$(jq -r '.worktree // empty' <<<"$3"); [ -n "$r" ] || r=$(entry_repo_top "$3" 2>/dev/null) || return 1
+  r="${DC_W:-$DC_TOP}"; [ -n "$r" ] || return 1
   case "$s" in "${r%/}"/*) printf '%s%s' "$4" "${s#"${r%/}"}" ;; *) return 1 ;; esac
 }
 dc_checked_copy() { # $1 entry, $2 base, $3 an empty folder → the entry pointing at copies of its files; 1 when one may not be read
-  local sd qp b q="$3"
-  sd=$(entry_spec_dir "$1" 2>/dev/null) || sd=""; qp=$(jq -r '.blocked_on.question_path // empty' <<<"$1"); mkdir "$3/spec" || return 1
+  local sd="$DC_SD" qp="$DC_QP" b q="$3"
+  mkdir "$3/spec" || return 1
   # inside or outside the spec folder is part of what the classifier judges (au_answer_sources), so the copy keeps it
   dc_copy_file "${sd:+$sd/spec.md}" "$2" "$3/spec" spec.md && dc_copy_file "${sd:+$sd/plan-review.md}" "$2" "$3/spec" plan-review.md || return 1
   if b=$(dc_in_spec "$qp" "$sd" "$1" "$2"); then
@@ -265,7 +276,7 @@ dc_question_kind() { # $1 entry, $2 base → "delegated", or the row's kind. The
   local k d e q l rc t
   d=$(mktemp -d "$DC_TMP/q.XXXXXX") || die "ledger decisions: cannot create a temp folder"
   e=$(dc_checked_copy "$1" "$2" "$d") || { echo 4; return 0; }
-  k=$(jq -r '.blocked_on.kind' <<<"$e"); q=$(jq -r '.blocked_on.question_path // empty' <<<"$e")
+  k="$DC_K"; q=$(jq -r '.blocked_on.question_path // empty' <<<"$e")
   if [ "$k" = human:clarify ]; then l=$(au_classify_answer "$e" 2>/dev/null); rc=$?
   else l=$(au_classify_plan_cap "$e" --file "$DC_CAP_FILE" 2>/dev/null); rc=$?; fi
   if [ "$DC_GRANT" = 1 ] && [ "$rc" = 0 ] && [[ "$l" =~ ^delegable:[a-z-]+$ ]]; then echo delegated; return 0; fi
@@ -274,10 +285,8 @@ dc_question_kind() { # $1 entry, $2 base → "delegated", or the row's kind. The
   t=""; [ "$k" != human:clarify ] || t=$(au_question_tags "$d/spec/spec.md" "$q" "$(au_kinds_added)" | dc_top_tag)
   if [ -n "$t" ]; then echo "$t"; else dc_line_kind "$l"; fi
 }
-dc_action_kind() { # $1 action → "delegated", or the row's kind
+dc_action_kind() { # $1 a pending action that is no merge and no train (DC_PICK_JQ answers those) → "delegated", or the row's kind
   local l rc
-  [ "$(jq -r .status <<<"$1")" = pending ] || { echo 4; return 0; }
-  case "$(jq -r '.scope.kind // empty' <<<"$1")" in merge|train) echo 3; return 0 ;; esac   # never delegated, grant or not
   l=$(au_classify_approve "$1" 2>/dev/null); rc=$?
   if [ "$DC_GRANT" = 1 ] && [ "$rc" = 0 ] && [[ "$l" =~ ^delegable:[a-z-]+$ ]]; then echo delegated; else dc_line_kind "$l"; fi
 }
@@ -299,64 +308,75 @@ DC_DRAFT_JQ="$PR_LINK_JQ"'
     and any($actions[]; .entry == $e.id and (.status | IN("approved", "taken")) and .scope.kind == "merge" and merges($k));'
 
 # --- rows -------------------------------------------------------------------------------------------------------------------
-dc_row() { # $1 entry (or {}), $2 action (or null), $3 source, $4 kind, $5 option set; stdin the evidence → one raw row
-  jq -Rsc --slurpfile e <(printf '%s' "$1") --slurpfile a <(printf '%s' "$2") --arg src "$3" --arg k "$4" --arg set "$5" "$PR_LINK_JQ"'
-    $e[0] as $e | $a[0] as $a
-    | {source: $src, kind: $k, set: $set, entry: ($e.id // $a.entry), block: (if $src == "block" then $e.blocked_on.kind else null end), action: $a.aid,
-       since: (if $src == "block" then $e.blocked_on.since elif $a.status == "stopped" then ($a.outcome.at // $a.at) else $a.at end),
-       pr: ($e | pr_link),
-       question_path: $e.blocked_on.question_path,
-       fill: {aid: $a.aid, to: $a.to, sha: ($a.sha256 // "" | .[0:12]), title: $a.scope.title, head: ([$a.scope.heads // {} | .[]][0] // "of the PR"),
-         irreversible: ($a.scope.irreversible == true)},
-       evidence: (explode | until(length == 0 or .[-1] != 10; .[:-1]) | implode | if . == "" then "no reason is recorded" else . end)}'
+# One jq picks every row of the ledger, whole but for what only the shell can tell (HEF-94: a row started ten programs of
+# its own, and thirty for an action). `how` says what is missing: nothing (known), the kind the approve classifier gives (classify), or the text of a
+# file (overview, text), with its kind from a classifier too (question). `rec` is what the shell needs for that, else null.
+# pretty: a value that is no text as `jq -r` prints it. printed: lines as they were read back through dc_plain.
+DC_PICK_JQ='def pretty($i): if type == "object" and length > 0 then "{\n" + (to_entries | map($i + "  " + (.key | tojson) + ": " + (.value | pretty($i + "  "))) | join(",\n")) + "\n" + $i + "}"
+    elif type == "array" and length > 0 then "[\n" + (map($i + "  " + pretty($i + "  ")) | join(",\n")) + "\n" + $i + "]" else tojson end;
+  def printed(f): [f | if type == "string" then . else pretty("") end | . + "\n"] | add // "" | no_controls | no_comments;
+  def has_question: (.blocked_on.question_path // "" | cut) != "";
+  def row_of($e; $a; $src; $set): {source: $src, set: $set, entry: ($e.id // $a.entry), block: (if $src == "block" then $e.blocked_on.kind else null end), action: $a.aid,
+    since: (if $src == "block" then $e.blocked_on.since elif $a.status == "stopped" then ($a.outcome.at // $a.at) else $a.at end),
+    pr: ($e | pr_link),
+    question_path: $e.blocked_on.question_path,
+    fill: {aid: $a.aid, to: $a.to, sha: ($a.sha256 // "" | .[0:12]), title: $a.scope.title, head: ([$a.scope.heads // {} | .[]][0] // "of the PR"),
+      irreversible: ($a.scope.irreversible == true)}};
+  def filed($how; $set; $kind): {how: $how, kind: $kind, rec: ., row: row_of(.; null; "block"; $set)};
+  # the text of a joined draft has its own steps and commands too: the option approves exactly them
+  def merge_pick($all; $by): draft_in($all) as $d | (if $by != "lane" then "merge-person" elif $d == null then "merge-undrafted" else "merge-lane" end) as $set
+    | {how: "known", kind: "3", text: (printed(merge_lines) + (if $d == null then "" else $d | printed(action_lines) end)), row: row_of(.; $d; "block"; $set)};
+  def block_pick($all; $by): .blocked_on.kind as $k
+    | if $k == "human:plan-approval" then filed("overview"; "plan-approval"; "1")
+      elif $k | IN("human:clarify", "human:plan-review") then filed("question"; "questions"; null)
+      elif $k == "human:intake" then filed("text"; "intake"; "1")
+      elif $k == "human:merge" then merge_pick($all; $by)
+      elif $k == "conflict" then filed("text"; "conflict"; "2")
+      elif $k == "verdict" and has_question then filed("text"; "verdict-cap"; "2")
+      elif $k | IN("verdict", "ci", "budget", "stall") then {how: "known", kind: "2", text: printed(run_lines), row: row_of(.; null; "block"; "retry")}
+      else error("entry \(.id) waits on a block kind this version does not know — update hefesto") end;
+  # a stopped action is kind 4 whatever it is; a merge or a train is kind 3, never delegated, grant or not
+  def action_pick($entries): . as $a | (.entry | cut) as $id | ([$entries[] | select(.id == $id)][0] // {}) as $e
+    | (if .status == "stopped" then "action-stopped" elif .scope.kind == "merge" then "merge-lane" else "action-pending" end) as $set
+    | {text: printed(action_lines), row: row_of($e; $a; "action"; $set)}
+      + (if .status == "stopped" then {how: "known", kind: "4"} elif .scope.kind // "" | cut | IN("merge", "train") then {how: "known", kind: "3"}
+         else {how: "classify", rec: {scope: (.scope | {commands, kind, irreversible})}} end);'
+dc_pick() { # $1 entries, $2 actions → one list: every decision that waits, the entries' first; an infrastructure stall is a fix to run, not a decision
+  jq -nc --slurpfile e <(printf '%s' "$1") --slurpfile a <(printf '%s' "$2") --arg by "$DC_MERGE_BY" "$DC_CUT_JQ$DC_PLAIN_JQ$DC_DRAFT_JQ$DC_LINES_JQ$DC_PICK_JQ"'
+    $e[0] as $entries | $a[0] as $all | ($all | map(select(.status | IN("approved", "taken")))) as $open | [$entries[] | select(.blocked_on != null)] as $blocked
+    | [$blocked[] | draft_in($all) | select(. != null) | .aid] as $joined
+    | [($blocked[] | select(merge_decided($open) | not)
+          | select((.blocked_on.kind == "stall" and (.blocked_on.cause // "") != "") | not) | block_pick($all; $by)),
+       ($all[] | select(.status == "stopped" or (.status == "pending" and (.aid as $x | $joined | index([$x]) == null))) | action_pick($entries))]'
 }
-dc_block_row() { # $1 a blocked entry, $2 the actions → its raw row, or {"delegated": true}
-  local k base kd set draft=null
-  k=$(jq -r '.blocked_on.kind' <<<"$1"); base=$(dc_base "$1")
-  case "$k" in
-    human:plan-approval) dc_overview_text "$1" "$base" | dc_row "$1" null block 1 plan-approval ;;
-    human:clarify|human:plan-review)
-      kd=$(dc_question_kind "$1" "$base") || exit 1
-      [ "$kd" != delegated ] || { echo '{"delegated": true}'; return 0; }
-      dc_question_text "$1" "$base" | dc_row "$1" null block "$kd" questions ;;
-    human:intake) dc_question_text "$1" "$base" | dc_row "$1" null block 1 intake ;;
-    human:merge)
-      draft=$(jq -c --slurpfile a <(printf '%s' "$2") "$DC_DRAFT_JQ"' draft_in($a[0])' <<<"$1") && [ -n "$draft" ] || exit 1
-      set=merge-person; if [ "$DC_MERGE_BY" = lane ]; then set=merge-lane; [ "$draft" != null ] || set=merge-undrafted; fi
-      # the draft's own steps and commands too: the option approves exactly them
-      { dc_merge_text "$1"; [ "$draft" = null ] || dc_action_text "$draft" | dc_plain; } | dc_row "$1" "$draft" block 3 "$set" ;;
-    conflict) dc_question_text "$1" "$base" | dc_row "$1" null block 2 conflict ;;
-    verdict) if [ -n "$(jq -r '.blocked_on.question_path // empty' <<<"$1")" ]; then dc_question_text "$1" "$base" | dc_row "$1" null block 2 verdict-cap
-      else dc_run_text "$1" | dc_row "$1" null block 2 retry; fi ;;
-    ci|budget|stall) dc_run_text "$1" | dc_row "$1" null block 2 retry ;;
-    *) die "ledger decisions: entry $(jq -r .id <<<"$1") waits on a block kind this version does not know — update hefesto" ;;
-  esac
+dc_file_row() { # $1 overview|question|text, $2 entry → what the shell adds to that pick: {text}, {kind, text}, or {"kind": "delegated"}
+  local base k=""
+  dc_fields "$2" || exit 1; base=$(dc_base "$2")
+  if [ "$1" = question ]; then
+    k=$(dc_question_kind "$2" "$base") || exit 1
+    [ "$k" != delegated ] || { echo '{"kind": "delegated"}'; return 0; }
+  fi
+  { if [ "$1" = overview ]; then dc_overview_text "$base"; else dc_question_text "$base"; fi; } \
+    | jq -Rsc --arg k "$k" '{text: .} + (if $k != "" then {kind: $k} else {} end)'
 }
-dc_action_row() { # $1 a pending or stopped action, $2 the entries → its raw row, or {"delegated": true}
-  local kd set e
-  kd=$(dc_action_kind "$1"); [ "$kd" != delegated ] || { echo '{"delegated": true}'; return 0; }
-  set=$(jq -r 'if .status == "stopped" then "action-stopped" elif .scope.kind == "merge" then "merge-lane" else "action-pending" end' <<<"$1")
-  e=$(jq -c --arg e "$(jq -r .entry <<<"$1")" '[.[] | select(.id == $e)][0] // {}' <<<"$2")
-  dc_action_text "$1" | dc_plain | dc_row "$e" "$1" action "$kd" "$set"
+dc_answer() { # $1 how, $2 rec → what the shell adds to one pick, as one line of JSON; an added kind's name is [a-z0-9_-] only
+  local k; [ "$1" = classify ] || { dc_file_row "$1" "$2"; return; }
+  k=$(dc_action_kind "$2") && [ -n "$k" ] && printf '{"kind": "%s"}\n' "$k"
 }
 dc_rows() { # $1 entries, $2 actions → the raw rows, one per line; dies on anything it cannot answer
-  local l r out="" waits asks
-  # each list goes into a variable first: a jq that fails inside `done < <(…)` ends the loop early, and its rows are gone at exit 0
-  waits=$(jq -c --slurpfile a <(printf '%s' "$2") "$DC_DRAFT_JQ"' ($a[0] | map(select(.status | IN("approved", "taken")))) as $open | .[] | select(.blocked_on != null) | select(merge_decided($open) | not)
-    | select((.blocked_on.kind == "stall" and (.blocked_on.cause // "") != "") | not)' <<<"$1") || exit 1   # an infrastructure stall is a fix to run, not a decision
-  asks=$(jq -c --slurpfile e <(printf '%s' "$1") "$DC_DRAFT_JQ"' . as $all | [$e[0][] | draft_in($all) | select(. != null) | .aid] as $joined
-    | .[] | select(.status == "stopped" or (.status == "pending" and (.aid as $x | $joined | index([$x]) == null)))' <<<"$2") || exit 1
-  while IFS= read -r l; do
-    [ -n "$l" ] || continue
-    r=$(dc_block_row "$l" "$2") && [ -n "$r" ] || exit 1
+  local picks heads how rec r out=""
+  picks=$(dc_pick "$1" "$2") && [ -n "$picks" ] || exit 1
+  # into a variable first: a jq that fails inside `done < <(…)` ends the loop early, and its rows are gone at exit 0
+  heads=$(jq -r '.[] | "\(.how) \(.rec // null | tojson)"' <<<"$picks") || exit 1
+  while IFS=' ' read -r how rec; do
+    [ -n "$how" ] || continue
+    r='{}'; [ "$how" = known ] || r=$(dc_answer "$how" "$rec") && [ -n "$r" ] || exit 1
     out+="$r"$'\n'
-  done <<<"$waits"
-  while IFS= read -r l; do
-    [ -n "$l" ] || continue
-    r=$(dc_action_row "$l" "$1") && [ -n "$r" ] || exit 1
-    out+="$r"$'\n'
-  done <<<"$asks"
-  printf '%s' "$out"
+  done <<<"$heads"
+  # one answer per pick, in order: a missing one refuses the read
+  jq -sc --slurpfile p <(printf '%s' "$picks") '. as $a | $p[0] as $p | if ($a | length) != ($p | length) then error("a row has no answer") else range($p | length) as $i
+    | $p[$i] as $x | $a[$i] as $y | if $y.kind == "delegated" then {delegated: true} else $x.row + {kind: ($y.kind // $x.kind), evidence: ($y.text // $x.text
+      | explode | until(length == 0 or .[-1] != 10; .[:-1]) | implode | if . == "" then "no reason is recorded" else . end)} end end' <<<"$out"
 }
 
 # --- assembly, and the browser's filter -----------------------------------------------------------------------------------------
@@ -408,7 +428,11 @@ dc_decider() { # → orchestrate.decider when it is a person's name, else nothin
   ! au_person_name_ok "$n" || printf '%s' "$n"
 }
 dc_prepare() { # $1 entries → DC_GRANT, DC_MERGE_BY, DC_TMP and DC_CAP_FILE, each settled once per call
+  local g
   DC_GRANT=0; ( au_grant_match decisions ) >/dev/null 2>&1 && DC_GRANT=1
+  # each action is classified in a subshell, which keeps nothing: the grant's lists are read here, once, for all of them. When
+  # they cannot be read, each classifier tries again and asks
+  g=$(store_get autonomy) || g=""; [ -z "$g" ] || { au_grant_policy "$g" && au_lists "$AU_GPOL"; } 2>/dev/null || :
   if jq -e 'any(.[]; .blocked_on.kind == "human:merge")' <<<"$1" >/dev/null; then
     DC_MERGE_BY=$(merge_by_resolve >/dev/null; printf '%s' "$MB_EFF") && [ -n "$DC_MERGE_BY" ] || exit 1
   fi
