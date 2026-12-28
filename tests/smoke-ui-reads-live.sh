@@ -214,6 +214,19 @@ ul_follow() {
   ur_is "done has the cost and the outcome (ui-live-reads/FR-017)" '.[-1] | .usd == 0.4242 and .outcome == "pr"' "$o"
   ur_is "a replay says so, with the time of the file (ui-live-reads/FR-017, ui-read-contract/FR-001)" 'all(.[]; .schema_version == 1 and .replay == true and .as_of == "2026-12-05T01:02:03Z")' "$o"
 }
+ul_text_was() { # today's text form against the program of 11.2.0 itself, on the fixture and on odd events; the two exceptions of the
+  # spec's amendment A3 (a C1 control character, a line that is no JSON) are held by ul_live
+  local was now; ul_follow_fx
+  jq -nc '("word " * 60) as $long | {type: "assistant", message: {content: .}} as $_ | def said: {type: "assistant", message: {content: .}};
+    {type: "system", subtype: "init"}, {type: "system", subtype: "other"}, 5, null, [], "text", {}, {type: "assistant"}, {type: "assistant", message: {content: "a string"}},
+    ([{type: "tool_use", name: ("Skill", "Write", "Edit", "Bash", "Agent", "Task", "Read")}] | said),
+    ([{type: "tool_use", name: "Skill", input: {command: $long}}, {type: "tool_use", name: "Bash", input: {command: ("a\nb\tc  d " + $long)}}, {type: "tool_use", name: "Edit", input: {file_path: ("/elsewhere/" + $long)}}] | said),
+    ([{type: "text", text: $long}, {type: "text", text: " \u00e9\u4e16 \u001b[31m "}, {type: "text", text: 7}, {type: "text"}, {type: "text", text: "after"}] | said),
+    {type: "result"}, {type: "result", subtype: $long, total_cost_usd: "free", structured_output: {verdict: "PASS"}}, {type: "result", total_cost_usd: 12.999, structured_output: {outcome: 3}}' >> "$ul_rd/HEF-1.implement.b.2.events.jsonl"
+  was="$(jq -r -f "$REPO/tests/fixtures/run-follow-11.2.0.jq" "$ul_rd/HEF-1.implement.b.2.events.jsonl" 2>/dev/null; echo x)"; now="$(ul_rf HEF-1; echo x)"
+  [ "$(wc -l <<<"$was")" -gt 25 ] || ur_red "control: the old program narrates the odd events too — $was"
+  [ "$was" = "$now" ] || ur_red "the text form is 11.2.0's, byte for byte (ui-live-reads/FR-017, SC-008) — $(diff <(printf '%s' "$was") <(printf '%s' "$now") | head -c 600)"
+}
 ul_follow_run() { # one kept run by its tag; one that is gone; no run at all; a line that is no JSON
   local o; ul_follow_fx
   o="$(ul_rf HEF-1 --json --run plan.a.1 | jq -sc .)"; ur_is "--run replays that run, not the last one (ui-live-reads/FR-017)" 'map(.text) == ["started (haiku)"]' "$o"
@@ -241,7 +254,8 @@ ul_live() { # a stream that grows, to its result; a named run that ended without
   o="$(UL_WAIT=2 ul_rf HEF-1 --live --run plan.a.1)"; [ "$o" = $'· says: a b\n■ done (success) · $2 · no outcome' ] || ur_red "and the text form narrates the same (ui-live-reads/FR-017) — got: $o"
   ul_set HEF-1 '.owner = null'; ur_no "--live with no run going (ui-live-reads/FR-017)" "no run of HEF-1 is going" ul_rf_err HEF-1 --live --json
 }
-ul_follow; ul_follow_run; ul_live
+ul_follow; ul_text_was; ul_follow_run; ul_live
+mut_run hooks/run-follow.sh "the text form changed for an odd event (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/\/\/ "no outcome" | short(30)/\/\/ "no outcome" | short(40)/; s/"says: " + short(120)/"says: " + short(119)/' ul_text_was
 mut_run hooks/run-follow.sh "a narrated event missing from --json (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/(try steps catch "skipped")/(try (steps | select(.event != "agent")) catch "skipped")/' ul_follow
 mut_run hooks/run-follow.sh "a replay that gives the time of the read (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/as_of: (if \$at == "" then (now | todate) else \$at end)/as_of: (now | todate)/' ul_follow
 mut_run hooks/run-follow.sh "--run ignored (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/^if \[ -n "\$TAG" \]; then EV=/if false; then EV=/' ul_follow_run
@@ -249,7 +263,7 @@ mut_run hooks/run-follow.sh "the result missed beside a bad line (ui-live-reads/
 mut_run hooks/run-follow.sh "the text form stopped by a bad line (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/jq -Rr \(--unbuffered .*\) (fromjson? \/\/ empty) | (try steps catch empty)/jq -r \1 steps/' ul_live
 mut_run hooks/run-follow.sh "a C1 control character narrated (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/-\\u009f\]/]/' ul_live
 mut_run hooks/run-follow.sh "a bad line dropped without a word (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/END { if (n) print/END { if (0) print/' ul_follow_run
-[ "$x_fail" -eq 0 ] && ok "run-follow: the text form unchanged; --json gives one object per narrated line, a replay dated by its file, --run a kept run, --live to the result (ui-live-reads/FR-017, SC-008)"
+[ "$x_fail" -eq 0 ] && ok "run-follow: the text form unchanged from 11.2.0 but for the two named exceptions; --json gives one object per narrated line, a replay dated by its file, --run a kept run, --live to the result (ui-live-reads/FR-017, SC-008)"
 
 # --- FR-018: the lanes --------------------------------------------------------------------------------------------------------------------
 # ui-live-reads/FR-018

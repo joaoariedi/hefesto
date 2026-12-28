@@ -60,7 +60,7 @@ approval store, is allowed by setup, and is documented in `docs/hooks.md`.
 |----|-------------|----------|----------|
 | FR-015 | The launcher stores on each run's row `summary` (from the structured outcome, control characters removed, cut at 2,000 characters), `started` and `tag` (the event stream's name without its suffix); an interactive `--finish` stores the summary; a missing summary never stops the run from being recorded | P1 | US5 |
 | FR-016 | `ledger.sh runs <id> --json` lists the entry's runs, oldest first, with `role`, `session_name`, `state` (`running` or `ended`), `exit`, `usd`, `started`, `at`, `summary`, `note`, `tag`, and `events`: the stream's path while the file exists, else null | P1 | US5 |
-| FR-017 | `run-follow.sh <id> --json` prints each narrated event as one JSON line `{event, text, …}`; `--run <tag>` selects a kept run; `--live` follows as today. Without `--json` the output is unchanged | P1 | US6 |
+| FR-017 | `run-follow.sh <id> --json` prints each narrated event as one JSON line `{event, text, …}`; `--run <tag>` selects a kept run; `--live` follows as today. Without `--json` the output is unchanged, but for the two exceptions of amendment A3 | P1 | US6 |
 | FR-018 | `ledger.sh lanes --json` prints a row per lane of the lane map: `name`, `role`, `running` (true, false, or null when unknown), `holds` (`{entry, stage, since, stale, lease}` or null), `lease` being `live`, `dead` or `none`, `stale` when the claim is older than `orchestrate.stale_claim_minutes` (default 60); a claim no single lane can own is in `unattributed` | P2 | US7 |
 | FR-019 | `ledger.sh branches --json [--repo <name>]` prints per repository its model and per environment `{name, ref, head, version, ahead}`, plus `fetched_at`; it runs no fetch | P2 | US8 |
 | FR-020 | `ledger.sh watch --json` prints a `ready` line, then one line per change of an entry, action, run (start, end), lane (what it holds; whether its session runs is read with `lanes --json`) or board column, within five seconds, and a heartbeat every 30 seconds; it ends when its output closes | P2 | US9 |
@@ -70,5 +70,11 @@ approval store, is allowed by setup, and is documented in `docs/hooks.md`.
 | ID | Criterion | Validation Method |
 |----|-----------|-------------------|
 | SC-007 | A launcher run with a fake `claude` leaves summary, started and tag on its row; six runs leave six summaries and five streams | smoke fixture + mutants |
-| SC-008 | `run-follow.sh` text output is byte-identical to before; `--json` yields one valid object per narrated line | smoke fixture + mutant |
+| SC-008 | `run-follow.sh` text output is byte-identical to release 11.2.0's, but for the two exceptions of amendment A3; `--json` yields one valid object per narrated line | smoke fixture + mutant |
 | SC-009 | `watch` reports each of the five change types within five seconds and exits after its reader closes | smoke fixture + mutants |
+
+## Owner amendment A3 (2026-12-28, answered on a form)
+
+The text form of `run-follow.sh` differs from release 11.2.0's in two cases, both kept because they are safer:
+- a C1 control character (U+0080 to U+009F) in a worker's text leaves as a blank, as the other control characters did already;
+- a line of the stream that is no JSON hides only itself; the narration used to stop there without a word.
