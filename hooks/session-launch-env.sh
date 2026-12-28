@@ -82,11 +82,14 @@ worker_env_plan() { # → WENV_SEEN and WENV_DROP=(-u NAME …), or die before t
   # line break would read as two. pipefail (the launcher's) makes a failing awk or sort refuse.
   n="$(LC_ALL=C awk 'BEGIN { for (k in ENVIRON) { if (k == "" || k ~ /\n/) exit 3; print k } }' | LC_ALL=C sort)" && [ -n "$n" ] \
     || { rm -f "${RFC_PIN:-}"; die "session-launch $ROLE $ID: cannot list this shell's environment (awk or sort failed, or a variable's name is empty or holds a line break) — nothing was launched"; }
-  while IFS= read -r n; do
+  # Split in memory, never `done <<<"$n"`: bash writes a here-string to a temporary file, and when it cannot (a full disk)
+  # the loop reads nothing, WENV_DROP stays empty and every variable passes (HEF-69, verify round 3)
+  local IFS=$'\n'; set -f
+  for n in $n; do
     # gawk adds AWKPATH and AWKLIBPATH, and the call above LC_ALL: seen only when this shell has them too
     case "$n" in AWKPATH|AWKLIBPATH|LC_ALL) [ -n "${!n+x}" ] || continue ;; esac
     WENV_SEEN+=("$n"); wenv_allowed "$n" || WENV_DROP+=(-u "$n")
-  done <<<"$n"
+  done; set +f
 }
 
 # The two log lines, on stderr, names only. A run prints them from its EXIT trap, after everything else: lane-driver.sh
