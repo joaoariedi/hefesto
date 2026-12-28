@@ -53,10 +53,13 @@ ug_scopes() {
   ug_is "an irreversible scope" "kind 4: dangerous — the scope is irreversible" 3 "$(ug_cmds 'df -h' | jq -c '.scope.irreversible = true')" "$g"
   long=(); for ((c = 0; c < 29; c++)); do long+=('df -h'); done
   ug_is "the last of thirty commands is named" "kind 4: dangerous — 'make other'" 3 "$(ug_cmds "${long[@]}" 'make other')" "$g"
+  ug_is "a guarded branch in a later command" "kind 3: promotion — 'make deploy dev' names" 3 "$(ug_cmds 'df -h' 'make deploy dev')" "$(ug_pol '.reversible += ["make deploy dev"]')"
+  ug_is "a push outside the grammar as the last command" "kind 3: promotion — 'git push origin :' is a git push" 3 "$(ug_cmds "${long[@]}" 'git push origin :')" "$(ug_pol '.reversible += ["git push origin :"]')"
   ug_is "the most consequential class of a scope" delegable:reversible 0 "$(ug_cmds 'df -h' 'make read-logs' 'make test')" "$g"
   ug_is "an action that is no JSON" "" 1 '{"scope": ' "$g"; ug_is "a grant that is no JSON" "" 1 "$(ug_cmds 'df -h')" '{"hosts": '; ug_is "no grant" "" 1 "$(ug_cmds 'df -h')" ""
 }
 ug_scopes
+mut_run hooks/ledger-autonomy-cmds.sh "only the first command looked at for a promotion (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/^  au_promotion "\$n" /  au_promotion 1 /' ug_scopes
 mut_run hooks/ledger-autonomy-cmds.sh "an empty command not counted (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/ | if \. == \[\] then 1 else length end\]/ | length]/' ug_scopes
 mut_run hooks/ledger-autonomy-cmds.sh "a command that is a number passed over (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/else \.cmd end | strings\] as \$c$/else .cmd? end | strings] as $c/' ug_scopes
 mut_run hooks/ledger-autonomy-cmds.sh "upper case not lowered (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/AU_LOW=\$(au_lower "\$1")/AU_LOW="$1"/' ug_scopes
@@ -97,8 +100,21 @@ ug_grants() {
 }
 ug_refused() { # a grant that autonomy grant refuses, written by hand: one check alone failed on it before, now every scope asks (spec FR-005)
   ug_is "hosts that is no list" "" 1 "$(ug_cmds 'df -h')" "$(ug_pol '.hosts = "app1"')"
+  # au_lists itself refuses lists that broke off: au_added_kind would stop on them too, and hide it
+  # shellcheck disable=SC1090,SC1091  # the real classifier files, or a changed copy
+  if (h="${UR_HOOKS:-$REPO/hooks}"; . "$h/ledger-autonomy.sh"; . "$h/ledger-autonomy-cmds.sh"; au_lists "$(au_scope_policy "$(ug_pol '.channels = 5')")") 2>/dev/null; then
+    ur_red "lists that broke off are refused by au_lists itself (fast-json-reads/FR-005)"; fi
 }
-ug_grants; ug_refused
+ug_broken() { # a grant that cannot be read, asked between two uses of a sound one in one shell: neither its values nor its failure stay
+  local a b c o; a="$(ug_pol .)"
+  b="$(ug_pol '.hosts = ["evil"] | .reversible = 5')"; c="$(ug_cmds 'ssh evil df -h')"   # its lists break off after the hosts
+  o="$(ug_ask "${UR_HOOKS:-$REPO/hooks}" "$c" "$a" "$c" "$b" "$c" "$a" | cut -d: -f1 | tr '\n' '|')"
+  [ "$o" = 'kind 4|= 3|= 1|kind 4|= 3|' ] || ur_red "the hosts of a grant that broke off are never another's (fast-json-reads/FR-005) — got '$o'"
+  b="$(ug_pol '.branches = 5')"; c="$(ug_cmds 'df -h')"                                # its policy cannot be made at all
+  o="$(ug_ask "${UR_HOOKS:-$REPO/hooks}" "$c" "$a" "$c" "$b" "$c" "$a" | cut -d: -f1 | tr '\n' '|')"
+  [ "$o" = 'delegable|= 0|= 1|delegable|= 0|' ] || ur_red "a sound grant answers as before after one with no policy (fast-json-reads/FR-005) — got '$o'"
+}
+ug_grants; ug_refused; ug_broken
 mut_run hooks/ledger-autonomy-cmds.sh "a policy kept for another grant (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/\[ "\$AU_GK" != "\$1" \] || return 0/[ -z "$AU_GK" ] || return 0/' ug_grants
 mut_run hooks/ledger-autonomy-cmds.sh "the lists kept for another policy (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/\[ "\$AU_LK" != "\$1" \] || return 0/[ -z "$AU_LK" ] || return 0/' ug_grants
 mut_run hooks/ledger-autonomy-cmds.sh "the kept values taken from the environment (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh '/^AU_LK=""; AU_LHOSTS="";/d' ug_planted
@@ -108,7 +124,9 @@ mut_run hooks/ledger-autonomy-cmds.sh "dig given the hosts compared whole (fast-
 mut_run hooks/ledger-autonomy-cmds.sh "a protected name with a line end dropped (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/(\.protected | each_line)/(.protected | whole)/' ug_grants
 mut_run hooks/ledger-autonomy-cmds.sh "an environment with a line end dropped (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/(\.names | each_line)/(.names | whole)/' ug_grants
 mut_run hooks/ledger-autonomy-cmds.sh "a granted command after a value that is no text (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/def exact: \.\[0:(map(type == "string") | index(false))\] | map(select(exact_ok))/def exact: map(strings | select(exact_ok))/' ug_grants
-mut_run hooks/ledger-autonomy-cmds.sh "an added kind that cannot be read taken as none (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/^  au_added_kind "\$1" "\$AU_GPOL"; r=\$?; .*/  au_added_kind "$1" "$AU_GPOL"; r=$?; [ "$r" != 3 ] || return 3/' ug_grants
+mut_run hooks/ledger-autonomy-cmds.sh "an added kind that cannot be read taken as none (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/^  au_added_kind "\$1"; r=\$?; .*/  au_added_kind "$1"; r=$?; [ "$r" != 3 ] || return 3/' ug_grants
+mut_run hooks/ledger-autonomy-cmds.sh "the lists' key kept while other lists are read (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/^  AU_LK=""$/  :/' ug_broken
+mut_run hooks/ledger-autonomy-cmds.sh "the policy's key kept while another policy is read (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/^  AU_GK=""; AU_GPOL=/  AU_GPOL=/' ug_broken
 mut_run hooks/ledger-autonomy-cmds.sh "a host with a line end granted line by line (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/ | select(explode | all(\. != 0 and \. != 10))//' ug_grants
 mut_run hooks/ledger-autonomy-cmds.sh "lists that broke off taken as whole (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/^  \[ "\$end" = end \] || return 1 .*/  :/' ug_refused
 [ "$x_fail" -eq 0 ] && ok "two grants in one shell keep their own lists, planted variables are not read, and odd values in a grant never delegate more than before (fast-json-reads/FR-005)"

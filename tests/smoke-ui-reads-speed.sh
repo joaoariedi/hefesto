@@ -96,7 +96,22 @@ uf_commands() { # one more plain command of a scope starts at most one program
   [ $((UF_N - a)) -le 27 ] || ur_red "27 more plain commands start $((UF_N - a)) programs, more than one each (fast-json-reads/FR-003)"
   mv "$ur_t/cfg.bak" "$cfg"
 }
-uf_bin; uf_rows; uf_preload; uf_commands
+uf_policy() { # $1 orchestrate.autonomy → that policy in the fixture's config, granted; "" → the config as it was
+  local cfg="$ur_w/.claude/project-status.json"; [ -n "$1" ] || { mv "$ur_t/cfg.bak" "$cfg"; return; }
+  cp "$cfg" "$ur_t/cfg.bak"; jq --argjson g "$1" '.orchestrate.autonomy = $g' "$ur_t/cfg.bak" > "$cfg"; ur_grant || ur_red "the fixture's grant must pass"
+}
+uf_added() { # the bound for an action holds under a grant that adds a kind too, where each command is held against its patterns
+  uf_policy '{"kinds_add": [{"name": "audit", "match": ["cat *"]}], "hosts": ["app1"]}'; uf_row uf_act; uf_policy ""
+  uf_most "a row for an action under an added kind" 8
+}
+uf_describe() { # kubectl describe is none of the three commands that may start more than one program (FR-003)
+  local a n; uf_policy '{"hosts": ["app1"]}'; uf_empty
+  for n in 1 5; do uf_act 1 ".scope.commands = [(range($n) | {cmd: \"kubectl describe deployment web -n app\"}), {cmd: \"make other\"}]"; a=${UF_N:-0}; uf_count 1; done
+  uf_policy ""; [ $((UF_N - a)) -le 4 ] || ur_red "four more kubectl describe start $((UF_N - a)) programs, more than one each (fast-json-reads/FR-003)"
+}
+uf_bin; uf_rows; uf_preload; uf_commands; uf_added; uf_describe
+mut_run hooks/ledger-autonomy-cmds.sh "the added kinds read again for each action (fast-json-reads/FR-002)" ur_killed ledger-autonomy-cmds.sh 's/^  local cs ka="\$AU_LKA" k vs$/  local cs ka k vs; ka=$(jq -c .kinds_add <<<"$AU_GPOL")/' uf_added
+mut_run hooks/ledger-autonomy-cmds.sh "a process for each resource name (fast-json-reads/FR-003)" ur_killed ledger-autonomy-cmds.sh 's/^  au_low "\$1"; IFS=, read/  AU_LOW=$(au_lower "$1"); IFS=, read/' uf_describe
 mut_run hooks/ledger-reads.sh "a program for each row the ledger answers (fast-json-reads/FR-002)" ur_killed ledger-reads.sh 's/^    r=.{}.; \[ "\$how" = known \] ||/    r=$(jq -nc "{}"); [ "$how" = known ] ||/' uf_rows
 mut_run hooks/ledger-reads.sh "the grant's lists read again for each action (fast-json-reads/FR-002)" ur_killed ledger-reads.sh 's/^  g=\$(store_get autonomy) || g="";.*/  :/' uf_preload
 mut_run hooks/ledger-autonomy-cmds.sh "the grant's lists read again for each question about them (fast-json-reads/FR-003)" ur_killed ledger-autonomy-cmds.sh 's/AU_LPROT="\$AU_LOW"; AU_LK="\$1"$/AU_LPROT="$AU_LOW"/' uf_commands

@@ -141,10 +141,11 @@ au_read_row() { # $1 a program [and verb] → AU_SPEC (its options) and AU_ARGM 
   esac
 }
 au_secret_resource() { # $1 a kubectl get argument → 0 when it names a secret resource, in any letter case, alone or in a comma list
-  local r
-  while IFS= read -r r; do
+  local r; local -a rs
+  au_low "$1"; IFS=, read -r -a rs <<<"$AU_LOW"
+  for r in ${rs[@]+"${rs[@]}"}; do
     case "$r" in secret|secrets|secret/*|secrets/*|secret.*|secrets.*) return 0 ;; esac
-  done < <(printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]' | tr ',' '\n')
+  done
   return 1
 }
 au_url_ok() { # $1 curl's URL, $2 the scope policy → 0 for http(s)://<granted host>[:<port>][/<path>]
@@ -418,18 +419,17 @@ au_scope_policy() { # $1 the grant → its policy for any scope: every board rep
 au_kind_views() { # $1 JSON array of commands → the same commands, then each remote command behind `ssh <host>`, as a
   # JSON array: an added kind is matched against every view, each anchored at both ends (A5.4, verify of rework 3 F3)
   local c i; local -a w
-  { jq -r '.[]' <<<"$1"
-    while IFS= read -r c; do
-      read -r -a w <<<"$c"
-      for ((i = 0; i + 2 < ${#w[@]}; i++)); do [ "${w[i]##*/}" != ssh ] || (IFS=' '; printf '%s\n' "${w[*]:i+2}"); done
-    done < <(jq -r '.[]' <<<"$1"); } | jq -Rsc 'split("\n") | map(select(length > 0))'
+  while IFS= read -r c; do
+    read -r -a w <<<"$c"
+    for ((i = 0; i + 2 < ${#w[@]}; i++)); do [ "${w[i]##*/}" != ssh ] || (IFS=' '; printf '%s\n' "${w[*]:i+2}"); done
+  done < <(jq -r '.[]' <<<"$1") | jq -Rsc --slurpfile c <(printf '%s' "$1") '[$c[0][], .] | map(split("\n")[] | select(length > 0))'
 }
-au_added_kind() { # $1 action JSON, $2 its scope policy, whose lists are loaded → its line and 3 when a command matches an added
-  # kind, 2 when none does or none is added, 1 when it cannot tell: the caller then asks
-  local cs ka k vs
-  [ "$AU_LKA" != '[]' ] || return 2
+au_added_kind() { # $1 action JSON, after au_lists → its line and 3 when a command matches an added kind, 2 when none does or none
+  # is added, 1 when it cannot tell: the caller then asks
+  local cs ka="$AU_LKA" k vs
+  [ "$ka" != '[]' ] || return 2
   cs=$(jq -c '[.scope.commands[]? | if type == "string" then . else .cmd end | strings]' <<<"$1") && [ -n "$cs" ] || return 1
-  ka=$(jq -c '.kinds_add' <<<"$2") && vs=$(au_kind_views "$cs") && [ -n "$vs" ] || return 1
+  vs=$(au_kind_views "$cs") && [ -n "$vs" ] || return 1
   # shellcheck disable=SC2016  # a jq program
   k=$(jq -r --argjson ka "$ka" "$AU_GLOB_JQ"'first(.[] as $c | $ka[] | select(any(.match[]; . as $m | $c | test($m | glob_rx))) | .name) // empty' <<<"$vs") || return 1
   [ -n "$k" ] || return 2
@@ -459,7 +459,7 @@ au_classify_action() { # $1 action JSON, $2 the grant → one line; rc 0 delegab
   { IFS= read -r kind; IFS= read -r irr; IFS= read -r n; } <<<"$f"; cmds="${f#*$'\n'*$'\n'*$'\n'}"
   au_grant_policy "$2" && au_lists "$AU_GPOL" || return 1
   # 1. added kinds first (FR-015): the person asked for these to be asked, whatever class they would otherwise have
-  au_added_kind "$1" "$AU_GPOL"; r=$?; [ "$r" = 2 ] || return "$r"
+  au_added_kind "$1"; r=$?; [ "$r" = 2 ] || return "$r"
   # 2. kind 3: a train or merge scope, or a command naming a guarded branch by whole token
   case "$kind" in
     '"train"'|'"merge"') kind="${kind//\"/}"; au_line "kind 3: promotion — a $kind scope (integration-branch merges go through merge_by: auto)"; return ;;
