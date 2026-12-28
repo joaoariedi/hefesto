@@ -175,6 +175,23 @@ mut_run hooks/ledger-reads.sh "an action's entry looked up with its line end (fa
 mut_run hooks/ledger-reads.sh "a row with no answer lost in silence (fast-json-reads/FR-004)" ur_killed ledger-reads.sh "$UF_LOSE"'; s/if (\$a | length) != (\$p | length) then/if false then/' uf_lost
 [ "$x_fail" -eq 0 ] && ok "a summary that is no text, a question path and a scope kind that end in line ends read as before, and a row with no answer refuses the read (fast-json-reads/FR-004)"
 
+# --- FR-004: an item's `key:` lines, found without lowering every line ------------------------------------------------------------
+# fast-json-reads/FR-004
+head_ "ui-reads speed: a value line is found by the quick test wherever the exact one finds it (fast-json-reads FR-004)"
+x_fail=0
+uf_lines() { # the reader's lines_in against the plain form of it, on lines made to part them
+  local o q; q="$(. "${UR_HOOKS:-$REPO/hooks}/board-steer.sh" >/dev/null 2>&1; printf '%s' "$STEER_JQ")"
+  o="$(jq -nc "$q"' def plain($k): gsub("\r"; "") | split("\n")[] | select(ascii_downcase | contains($k + ":"))
+      | (match("^[ \t\u000b\f]*([-*][ \t\u000b\f]+)?" + $k + ":[ \t\u000b\f]*"; "i").length) as $n | .[$n:] | trim_end | select(. != "");
+    ["size: m", "SIZE: M", "- Size:l", "\u017fize: s", "si\rze: xl", "a size: s", "x\nsize: s\ny\n* sIzE:  m  ", "size:", "size : m", "none", ""]
+    | map({q: [lines_in("size")], p: [plain("size")]}) | {same: all(.[]; .q == .p), found: (map(.q | length) | add)}')"
+  [ "$o" = '{"same":true,"found":6}' ] || ur_red "a value line passed over or added (fast-json-reads/FR-004) — got '$o'"
+}
+uf_lines
+mut_run hooks/board-steer.sh "a key in capitals passed over (fast-json-reads/FR-004)" ur_killed board-steer.sh 's/select(test(\$k + ":"; "i")) | split/select(test($k + ":")) | split/' uf_lines
+mut_run hooks/board-steer.sh "a key looked for before the line ends are cleaned (fast-json-reads/FR-004)" ur_killed board-steer.sh 's/gsub("\\r"; "") | \(select(test(\$k + ":"; "i"))\) | split/\1 | gsub("\\r"; "") | split/' uf_lines
+[ "$x_fail" -eq 0 ] && ok "the quick test finds a key in any letter case, after a list mark and across a carriage return, as the exact one does (fast-json-reads/FR-004)"
+
 # --- FR-006, FR-007: the board's two reads, and the rules of HEF-73 and HEF-93 ------------------------------------------------------------
 # fast-json-reads/FR-006 fast-json-reads/FR-007
 head_ "ui-reads speed: the board still asks the ledger twice and refuses with it; one odd record hides no other and no link is followed (fast-json-reads FR-006, FR-007)"
