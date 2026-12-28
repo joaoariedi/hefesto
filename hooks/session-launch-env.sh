@@ -33,10 +33,11 @@ WENV_NAMES=(
 )
 WENV_PREFIXES=(LC_ ANTHROPIC_ CLAUDE_CODE_ GIT_CONFIG_KEY_ GIT_CONFIG_VALUE_)
 # Never passed, not even when listed: hefesto's own markers, and what describes the calling session (spec D9 — its
-# messaging socket and token are that session's inbox)
+# messaging socket and token are that session's inbox), and the person's own bypass switches: the list stands in a file a lane
+# can write, and a worker with one would skip its own gate
 WENV_NEVER=(HEFESTO_LAUNCHER HEFESTO_RUN_DETACHED HEFESTO_VERIFIED_IN HEFESTO_LEDGER_DIR CLAUDE_CODE_SESSION_ID
   CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_CHILD_NOTES_DIR
-  CLAUDE_CODE_SESSION_ATTENDED)
+  CLAUDE_CODE_SESSION_ATTENDED CLAUDE_SKIP_VERIFY_GATE CLAUDE_ALLOW_DESTRUCTIVE)
 # Withheld without a word: every shell sets the first three, and the launcher gives a worker its own of the others
 WENV_QUIET=(OLDPWD SHLVL _ XDG_CACHE_HOME GOCACHE npm_config_cache)
 WENV_EXTRA=(); WENV_AWS=0; WENV_SEEN=(); WENV_DROP=()

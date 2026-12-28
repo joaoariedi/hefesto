@@ -60,8 +60,9 @@ it is what caught the hand-bumped era:
 
 ### Fixed
 
-- **On macOS a failed launch names its cause again (HEF-69; `hooks/session-launch.sh`).** The old bash there announced the
-  launcher's own stopped timer first, and the single-lane driver's `✖` line reports a launch by its first line of output.
+- **On macOS the launcher no longer announces its own stopped timer (HEF-69; `hooks/session-launch.sh`).** The old bash there
+  printed `Terminated: 15` before a failed run's cause, and the single-lane driver's `✖` line shows the first line of output. The
+  launcher's notes about a missing `systemd-run`, `setsid` or `/proc` still come first there.
 - **The two JSON reads for a UI: seven defects of HEF-73 (HEF-93; `docs/hooks.md`, "The read contract").**
   `ledger.sh decisions --json` judges the file it opened, never its name a second time, so a file or a worktree folder
   swapped for a link during the read is never followed. A recorded worktree counts only when `git worktree list` names it

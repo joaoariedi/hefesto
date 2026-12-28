@@ -550,7 +550,8 @@ For the short path — install, one lane or four, a new or a running project —
    - **Never passed, listed or not:** `HEFESTO_LAUNCHER`, `HEFESTO_RUN_DETACHED`, `HEFESTO_VERIFIED_IN`,
      `HEFESTO_LEDGER_DIR`, and what describes the session that launched the worker: `CLAUDE_CODE_SESSION_ID`,
      `CLAUDE_CODE_MESSAGING_TOKEN`, `CLAUDE_CODE_MESSAGING_SOCKET`, `CLAUDE_CODE_CHILD_SESSION`,
-     `CLAUDE_CODE_CHILD_NOTES_DIR`, `CLAUDE_CODE_SESSION_ATTENDED`. Listing one, or `HEFESTO_WORKER`, refuses the launch.
+     `CLAUDE_CODE_CHILD_NOTES_DIR`, `CLAUDE_CODE_SESSION_ATTENDED`, nor hefesto's
+     bypass switches `CLAUDE_SKIP_VERIFY_GATE` and `CLAUDE_ALLOW_DESTRUCTIVE`. Listing one, or `HEFESTO_WORKER`, refuses the launch.
    - **What this does not cover.** A variable in the `env` block of a Claude Code settings file still reaches every
      worker: its CLI reads that file itself. `GIT_CONFIG_VALUE_*` passes and can hold a credential (an
      `http.extraHeader`). `XDG_CACHE_HOME`, `GOCACHE` and `npm_config_cache` are always the launcher's own, and a listed
