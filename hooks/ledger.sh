@@ -894,7 +894,7 @@ case "$SUB" in
     while [ $# -gt 0 ]; do case "$1" in --ref) REF="${2:-}"; shift ;; *) usage ;; esac; shift; done
     valid_id "$ID" || exit 1
     register_item "$ID" "$REF" ;;
-  show) ID="${1:-}"; [ -n "$ID" ] || usage; E=$(entry "$ID") || exit 1
+  show) ID="${1:-}"; [ -n "$ID" ] || usage; E=$(entry "$ID") && E=$(jq "$JQ_NO_SUMMARY" <<<"$E") || exit 1
     set -- "$DIR"/actions/"$ID"-A*.json
     if [ -f "$1" ]; then jq -s --argjson e "$E" '$e + {actions: [sort_by(.at)[] | {aid, status, to, sha256, title: .scope.title, approved_by, at, outcome}]}' "$@"; else printf '%s\n' "$E"; fi ;;
   where)   # branch-model FR-006 — computed from git, never stored
@@ -1050,7 +1050,7 @@ case "$SUB" in
     [ "${#FILES[@]}" -gt 0 ] || { echo '[]'; exit 0; }              # an empty ledger is an answer; an unreadable one is not
     jq -s --arg ph "$PH" --argjson b "$BLOCKED" --argjson a "$ACTIVE" --argjson t "$TODAY" --arg d "$D" "$JQ_LIVE_OWNER
       map(select((\$ph == \"\" or .phase == \$ph) and (\$b == 0 or .blocked_on != null) and (\$a == 0 or .owner != null)
-                 and (\$t == 0 or (.updated | startswith(\$d))))) | $ID_SORT | $JQ_OPS_APART | $JQ_LIST_STALE" "${FILES[@]}" \
+                 and (\$t == 0 or (.updated | startswith(\$d))))) | $ID_SORT | $JQ_OPS_APART | $JQ_LIST_STALE | map($JQ_NO_SUMMARY)" "${FILES[@]}" \
       || die "ledger list: an entry in $DIR is not valid JSON — repair or remove it (jq . $DIR/*.json names it)" ;;
 
   next)

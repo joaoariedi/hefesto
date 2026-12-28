@@ -6571,7 +6571,7 @@ l3l run LT-9 --role plan --exit 0 --usd 0 >/dev/null 2>&1; l3j LT-9 ".owner.pid 
 (cd "$l3_t" && HEFESTO_WORKER=1 launcher bash "$LG" run LT-9 --role plan --exit 0 --usd 0 --pid $$) >/dev/null 2>&1 && { bad "run must be refused inside a launched worker, even with the right pid"; l3_fail=1; }
 l3j LT-9 ".owner.pid == $$" || { bad "a worker's run must leave the claim"; l3_fail=1; }
 if mut_begin hooks/ledger.sh "run releases any claim"; then
-  l3_mut ledger.sh 's/ or ((.owner.pid | tostring) == $p) then/ or true then/'
+  l3_mut ledger.sh 's/ or ((.owner.pid | tostring) == $p)) as $mine/ or true) as $mine/'
   L3_LG="$l3_md/ledger.sh"; l3l run LT-9 --role plan --exit 0 --usd 0 --pid 1 >/dev/null 2>&1; l3j LT-9 '.owner == null' || bad "mutation survived: run releases any claim, yet the other launcher's claim stayed"; l3_restore ledger.sh; L3_LG=""
   mut_end; fi
 l3set LT-9 '.owner = null'; l3l claim LT-9 --session s --role plan >/dev/null 2>&1

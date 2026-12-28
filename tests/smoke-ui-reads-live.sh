@@ -67,6 +67,11 @@ ul_finish() { # an interactive lane's outcome
   printf '{"summary": "done in the lane", "route": "fix", "outcome": "failed"}\n' > "$ul_t/out.json"
   ul_sl implement HEF-5 --prepare --lane ur-build; ul_sl implement HEF-5 --finish --lane ur-build --outcome-file "$ul_t/out.json"
   ul_e HEF-5 '.owner == null and .runs[-1].summary == "done in the lane" and .runs[-1].tag == null and .runs[-1].started != null and .runs[-1].note == "in-lane"' "--finish stores the lane's summary (ui-live-reads/FR-015)"
+  # a worker's words are no output of the launcher, nor of what a session reads: only `runs` prints them (forge-setup SC-004)
+  ! grep -qF 'done in the lane' "$ul_t/sl.out" || ur_red "--finish does not print the summary (ui-live-reads/FR-015)"
+  { [ "$(ul_lg show HEF-5 | jq -c '[.id, (.runs | length), (.runs[-1] | has("summary"))]')" = '["HEF-5",1,false]' ] && [ "$(ul_lg list | jq -c '[.[] | .id, (.runs[-1] | has("summary"))]')" = '["HEF-5",false]' ]; } \
+    || ur_red "show and list leave the summary out, and nothing else (ui-live-reads/FR-015) — $(ul_lg show HEF-5 | head -c 400)"
+  ur_is "runs prints it (ui-live-reads/FR-015)" '.runs[-1].summary == "done in the lane"' "$(ul_lg runs HEF-5 --json)"
   ul_conf
 }
 ul_record() { # record_run on its own, with a ledger that prints its arguments and its stdin
@@ -117,6 +122,8 @@ mut_run hooks/session-launch.sh "--finish without its summary (ui-live-reads/FR-
 mut_run hooks/launch-item.sh "an unreadable summary stops the record (ui-live-reads/FR-015)" ur_killed launch-item.sh 's/"\$src" 2>\/dev\/null || true; }/"$src" 2>\/dev\/null; }/' ul_record
 mut_run hooks/session-launch-tests.sh "an unwritable outcome file stops the record (ui-live-reads/FR-015)" ur_killed session-launch-tests.sh 's/> "\$OUT\.sum"; } 2>\/dev\/null || true/> "$OUT.sum"; } 2>\/dev\/null || exit 1/' ul_tests
 mut_run hooks/session-launch.sh "the summary read in the stop trap (ui-live-reads/FR-015)" ur_killed session-launch.sh 's/record_run "" --exit 143/record_run - --exit 143/' ul_stop_quick
+mut_run hooks/ledger.sh "show prints a run's summary (ui-live-reads/FR-015)" ur_killed ledger.sh 's/ \&\& E=\$(jq "\$JQ_NO_SUMMARY" <<<"\$E") || exit 1$/ || exit 1/' ul_finish
+mut_run hooks/ledger.sh "list prints a run's summary (ui-live-reads/FR-015)" ur_killed ledger.sh 's/ | map(\$JQ_NO_SUMMARY)"/"/' ul_finish
 mut_run hooks/ledger.sh "any text taken as a run tag (ui-live-reads/FR-015)" ur_killed ledger.sh 's/^    \[ -z "\$RTAG" \] || .*$/    :/' ul_tag
 [ "$x_fail" -eq 0 ] && ok "a run's row: summary (at most 2,000 characters, no control characters), start and tag, from a launch, a red suite and --finish; one that cannot be read, a crash and a stopped launcher still record the run and free the claim (ui-live-reads/FR-015, SC-007)"
 
@@ -296,12 +303,22 @@ ul_branches() {
   ul_g "$ul_b" tag -d 'v3$(x)'
 }
 ul_no_fetch() { # the remote moves on, and the read does not see it; the plain form is what it was
-  local o UL_IN="$ul_b" h; h="$(git -C "$ul_b" rev-parse origin/dev)"; ul_g "$ul_b" fetch origin; TZ=UTC touch -t 202612050102.03 "$ul_b/.git/FETCH_HEAD"
+  # the head is taken after this fetch: a second run finds the commit the first one pushed, and would be red on any hook
+  local o UL_IN="$ul_b" h; ul_g "$ul_b" fetch origin; h="$(git -C "$ul_b" rev-parse origin/dev)"; TZ=UTC touch -t 202612050102.03 "$ul_b/.git/FETCH_HEAD"
   [ -d "$ul_t/b2" ] || git clone -q "$ul_t/b.git" "$ul_t/b2" 2>/dev/null; ul_g "$ul_t/b2" checkout dev; ul_g "$ul_t/b2" commit --allow-empty -m later; ul_g "$ul_t/b2" push origin dev
   o="$(ul_lg branches --json)"
   { [ "$(git -C "$ul_b" rev-parse origin/dev)" = "$h" ] && [ "$(git -C "$ul_t/b.git" rev-parse dev)" != "$h" ]; } || ur_red "branches --json runs no fetch (ui-live-reads/FR-019)"
   ur_is "and says when the last one was (ui-live-reads/FR-019)" '.repos[0].fetched_at == "2026-12-05T01:02:03Z"' "$o"
   [ "$(ul_lg branches)" = "$UL_MODEL" ] || ur_red "branches without --json prints what it did (ui-live-reads/FR-019) — $(ul_lg branches)"
+}
+ul_fetched() { # a worktree's fetch moves the shared refs: the newest fetch counts, wherever it ran. In the second clone, whose refs no other check reads
+  local UL_IN="$ul_t/b2" w="$ul_t/b2/.git/worktrees/b2w"
+  [ -d "$ul_t/b2w" ] || ul_g "$ul_t/b2" worktree add "$ul_t/b2w" -b feat
+  ul_g "$ul_t/b2" fetch origin; ul_g "$ul_t/b2w" fetch origin; [ -f "$w/FETCH_HEAD" ] || ur_red "the fixture's worktree must have its own FETCH_HEAD"
+  TZ=UTC touch -t 202601010000.00 "$ul_t/b2/.git/FETCH_HEAD"; TZ=UTC touch -t 202612060102.03 "$w/FETCH_HEAD"
+  ur_is "a fetch in a worktree is the last one (ui-live-reads/FR-019)" '.repos[0].fetched_at == "2026-12-06T01:02:03Z"' "$(ul_lg branches --json)"
+  TZ=UTC touch -t 202612070102.03 "$ul_t/b2/.git/FETCH_HEAD"
+  ur_is "and one in the main checkout when that is newer (ui-live-reads/FR-019)" '.repos[0].fetched_at == "2026-12-07T01:02:03Z"' "$(ul_lg branches --json)"
 }
 ul_ext() { # an external board: one object per repository, or the one named
   local UL_IN="$ur_kb"
@@ -317,7 +334,9 @@ ul_bad_repo() { # one repository's bad config is named and hides no other; asked
   printf '{"board": "../kb"}\n' > "$c"
 }
 ul_lg_err() { (cd "${UL_IN:-$ur_w}" && ul_env bash "$(ul_hooks)/ledger.sh" "$@"); }   # its stderr left for ur_no
-ul_branches; ul_no_fetch; ul_ext; ul_bad_repo
+ul_branches; ul_no_fetch; ul_fetched; ul_ext; ul_bad_repo
+mut_run hooks/ledger-reads-live.sh "a worktree's fetch not counted (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/^  for f in "\$1\/FETCH_HEAD" .*; do$/  for f in "$1\/FETCH_HEAD"; do/' ul_fetched
+mut_run hooks/ledger-reads-live.sh "the last FETCH_HEAD listed taken for the newest (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/ \&\& \[ "\$t" -gt "\${last:-0}" \]//' ul_fetched
 mut_run hooks/ledger-reads-live.sh "one bad repository refuses them all (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/ || one=\$(lv_unread_repo "\$name" "\$list") || exit 1/ || die "ledger branches: repo $name could not be read"/' ul_bad_repo
 mut_run hooks/ledger-reads-live.sh "ahead counted the other way (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/rev-list --count "\$2\.\.\$head"/rev-list --count "$head..$2"/' ul_branches
 mut_run hooks/ledger-reads-live.sh "the local branch before the remote's (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/^  if h=\$(git rev-parse -q --verify "refs\/remotes/  if false \&\& h=$(git rev-parse -q --verify "refs\/remotes/' ul_branches
@@ -377,8 +396,12 @@ ul_closed() { # the reader closes the pipe → the watch ends by itself, exit 0
   else wait "$UL_WP" || rc=$?; UL_WP=""; [ "$rc" = 0 ] || ur_red "and its exit code is 0 (ui-live-reads/FR-020) — $rc"; fi
 }
 ul_closed_quick() { UL_MAX=60; ul_closed; UL_MAX=300; }
-ul_bound() { # the default interval, on a board with no column files: a change is there in five seconds
-  local t0; ur_clean; printf '{"source": "github-project", "owner": "acme", "project": 1}\n' > "$ur_w/.claude/project-status.json"; ul_watch_on
+ul_bound() { # the default interval, on a board with no column files and a ledger of 240 entries: a change is there in five seconds
+  # UTF-8, where a cut of the state by bash took 10 s of CPU at this size
+  local t0 i r; ur_clean; mkdir -p "$ur_wd"; printf '{"source": "github-project", "owner": "acme", "project": 1}\n' > "$ur_w/.claude/project-status.json"
+  r='{"role":"implement","exit":0,"usd":1,"tag":"implement.20261201T000000Z.1"}'; r="$r,$r,$r,$r,$r,$r,$r,$r"
+  i=100; while [ "$i" -lt 340 ]; do printf '{"id":"HEF-%s","phase":"queued","owner":null,"runs":[%s]}\n' "$i" "$r" > "$ur_wd/HEF-$i.json"; i=$((i + 1)); done
+  ul_watch_on LC_ALL=C.UTF-8
   ur_put "$ur_wd" HEF-1 .; t0=$SECONDS; ul_saw "an entry on a board with no column files" '.id == "HEF-1" and .change == "added"'
   [ $((SECONDS - t0)) -le 5 ] || ur_red "a change is reported in five seconds at the default interval (ui-live-reads/FR-020) — $((SECONDS - t0)) s"; ul_watch_off; ul_conf
 }
@@ -392,8 +415,18 @@ ul_unopened() { # a column file is never opened: a sandboxed session can make it
   grep -qF "$ur_wd/HEF-1.json" "$ul_t/ck.log" || ur_red "the fixture's cksum must be the one the watch calls"
   ! grep -qF "$ur_w/tasks/" "$ul_t/ck.log" || ur_red "a column file is never opened (ui-live-reads/FR-020) — $(grep -F -m1 "$ur_w/tasks/" "$ul_t/ck.log")"
 }
+ul_tabbed() { # a column whose name holds a tab and the word "entry": what follows it is never opened. The pipe there would hang the watch
+  local f="$ul_t/tab.pipe" c; c="a"$'\tentry\t'"$ul_t/tab.pipe"; ur_clean; ur_board; rm -f "$f"; mkfifo "$f"
+  mkdir -p "$ur_w/tasks/${c%/*}"; echo x > "$ur_w/tasks/$c"; ur_cfg | jq --arg c "$c" '.columns = {todo: $c}' > "$ur_w/.claude/project-status.json"
+  ul_watch_on HEFESTO_WATCH_TICK=1; ur_put "$ur_wd" HEF-1 .; ul_saw "an entry beside a column with a tab in its name" '.id == "HEF-1" and .change == "added"'
+  ul_watch_off; exec 8<>"$f"; exec 8>&-   # frees a reader the mutant left waiting on the pipe
+  rm -f "$f"; rm -rf -- "${ur_w:?}/tasks/a"$'\tentry\t'; ul_conf
+}
+ul_tabbed_quick() { UL_MAX=60; ul_tabbed; UL_MAX=300; }
 ul_ticks() { local v; for v in 0 61 1.5 x; do ur_no "HEFESTO_WATCH_TICK=$v (ui-live-reads/FR-020)" "HEFESTO_WATCH_TICK must be whole seconds from 1 to 60" ul_env env HEFESTO_WATCH_TICK="$v" bash -c 'cd "$1" && bash "$2/ledger.sh" watch --json' _ "$ur_w" "$(ul_hooks)"; done; }
-ul_changes; ul_torn; ul_beat; ul_closed; ul_bound; ul_unopened; ul_ticks
+ul_changes; ul_torn; ul_beat; ul_closed; ul_bound; ul_unopened; ul_tabbed; ul_ticks
+mut_run hooks/ledger-reads-live.sh "a file named inside a column's name opened (ui-live-reads/FR-020)" ur_killed ledger-reads-live.sh "s/^  while IFS=.* read -r _ src _ path; do case .* esac; done < /  while IFS= read -r path; do case \"\$path\" in *\$'\\\\tentry\\\\t'*|*\$'\\\\taction\\\\t'*) paths+=(\"\${path##*\$'\\\\t'}\") ;; esac; done < /" ul_tabbed_quick
+mut_run hooks/ledger-reads-live.sh "the state cut by bash, slow on a large ledger (ui-live-reads/FR-020)" ur_killed ledger-reads-live.sh "s/out=\$(tail -n +2 <<<\"\$out\")\$/out=\"\${out#*\$'\\\\n'}\"/" ul_bound
 mut_run hooks/ledger-reads-live.sh "a column file read at every tick (ui-live-reads/FR-020)" ur_killed ledger-reads-live.sh "s/^  stat -L -c '%i %s %y %z' -- /  cksum /" ul_unopened
 mut_run hooks/ledger-reads-live.sh "a watch that never notices its reader is gone (ui-live-reads/FR-020)" ur_killed ledger-reads-live.sh "s/^wt_emit() { printf '%s.n' \"\\\$1\" 2>.dev.null; }/wt_emit() { printf '%s\\\\n' \"\$1\" 2>\/dev\/null || :; }/" ul_closed_quick
 mut_run hooks/ledger-reads-live.sh "the heartbeat dropped (ui-live-reads/FR-020)" ur_killed ledger-reads-live.sh 's/^    \[ \$((SECONDS - beat)) -ge "\$WT_BEAT" \] || continue/    continue/' ul_beat_quick

@@ -133,6 +133,14 @@ lv_env_row() { # $1 a branch, $2 the final branch's commit or "" → its row; a 
   jq -nc --arg n "$1" --arg ref "$ref" --arg h "$head" --arg v "$v" --arg a "$ahead" --arg w "$why" 'def some: if . == "" then null else . end;
     {name: $n, ref: ($ref | some), head: ($h | some), version: ($v | some), ahead: ($a | some | if . then tonumber else null end), why: ($w | some)}'
 }
+lv_fetched() { # $1 the common git folder → the time of the last fetch, or nothing. Each worktree has a FETCH_HEAD of its own and
+  # they share the refs, so the newest one counts (review of HEF-91)
+  local f t last=""
+  for f in "$1/FETCH_HEAD" "$1"/worktrees/*/FETCH_HEAD; do
+    t=$(lv_mtime "$f") && [ "$t" -gt "${last:-0}" ] && last="$t"
+  done
+  printf '%s' "$last"
+}
 lv_repo_branches() { # $1 repository name, $2 its folder → its object. Runs in a subshell: it changes folder
   local blk rc=0 bm final="" common at="" rows="" b
   cd "$2" 2>/dev/null || die "ledger branches: cannot enter the folder of repo $1"
@@ -140,7 +148,7 @@ lv_repo_branches() { # $1 repository name, $2 its folder → its object. Runs in
   bm=$(branches_model "$blk") || return 1
   ! b=$(lv_ref "$(jq -r .final <<<"$bm")") || final="${b#*$'\t'}"
   while IFS= read -r b; do rows+="$(lv_env_row "$b" "$final")"$'\n' || return 1; done <<<"$(jq -r '.environments[]' <<<"$bm")"
-  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && at=$(lv_mtime "$common/FETCH_HEAD") || at=""
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && at=$(lv_fetched "$common") || at=""
   jq -sc --arg n "$1" --argjson m "$bm" --arg at "$at" '. as $r | {name: $n, integration: $m.integration, final: $m.final, source: $m.source,
       fetched_at: (if $at == "" then null else ($at | tonumber | todate) end), environments: map(del(.why)),
       problems: [$r[] | select(.why != null) | {repo: $n, branch: .name, why}]}' <<<"$rows"
@@ -251,8 +259,10 @@ WT_STEP_JQ='def stamp: {schema_version: 1, as_of: (now | todate)} + .;
       (holds($old) as $a | holds($new) as $b | [$a, $b | keys[]] | unique[] | select($a[.] != $b[.]) | ($b[.] // []) as $h
         | {event: "lane", name: ., change: (if $h == [] then "free" else "holds" end), holds: ($h[0] // null), holds_more: $h[1:]} | stamp) end)'
 wt_step() { # $1 the state, $2 the listing, $3 the listing's lines already seen, $4 true for the first look → the new state, then the lines
-  local l paths=()
-  while IFS= read -r l; do case "$l" in *$'\tentry\t'*|*$'\taction\t'*) paths+=("${l##*$'\t'}") ;; esac; done < <(grep -vxF -f <(printf '%s\n' "${3:--}") <<<"$2")   # never an empty pattern: some greps take it for every line
+  # by the line's own second field, never by a text found in it: a column's path is the config's, and a tab in it would name
+  # another file to open (review of HEF-91)
+  local src path paths=()
+  while IFS=$'\t' read -r _ src _ path; do case "$src" in entry|action) paths+=("$path") ;; esac; done < <(grep -vxF -f <(printf '%s\n' "${3:--}") <<<"$2")   # never an empty pattern: some greps take it for every line
   jq -Rsc --slurpfile old <(printf '%s' "$1") --slurpfile reads <(wt_read ${paths[@]+"${paths[@]}"}) --argjson first "$4" --argjson map "$WT_MAP" \
     "$LV_TEXT_JQ$LV_LANE_JQ$WT_STEP_JQ" <<<"$2"
 }
@@ -263,11 +273,13 @@ wt_settled() { # $1 the state, $2 the listing → the lines of the files that we
 wt_emit() { printf '%s\n' "$1" 2>/dev/null; }   # 1 when nobody reads any more
 wt_mark() { jq -nc --arg e "$1" '{schema_version: 1, as_of: (now | todate), event: $e}'; }
 wt_changes() { # one look, on watch_cmd's own st and seen → the lines of what changed; 1 when nobody reads
-  local now out; now=$(wt_listing)
+  local now out new; now=$(wt_listing)
   [ "$now" != "$seen" ] || return 0
-  out=$(wt_step "$st" "$now" "$seen" false) && [ -n "$out" ] || return 0   # tried again at the next tick
-  st="${out%%$'\n'*}"; seen=$(wt_settled "$st" "$now")
-  [ "$out" = "$st" ] || wt_emit "${out#*$'\n'}"
+  # head and tail, never "${out#*$'\n'}": in a UTF-8 locale bash takes a time that grows with the square of the state, and
+  # 120 entries went past FR-020's five seconds (review of HEF-91)
+  out=$(wt_step "$st" "$now" "$seen" false) && new=$(head -n 1 <<<"$out") && [ -n "$new" ] || return 0   # tried again at the next tick
+  st="$new"; seen=$(wt_settled "$st" "$now"); out=$(tail -n +2 <<<"$out")
+  [ -z "$out" ] || wt_emit "$out"
 }
 wt_prepare() { # → the intervals, the lane map and the column files, each read once per watch; or a refusal
   WT_TICK=$(wt_seconds HEFESTO_WATCH_TICK 2) || exit 1
