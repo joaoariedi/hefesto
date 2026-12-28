@@ -4606,7 +4606,7 @@ if mut_begin hooks/speckit-helper.sh "pr_base integration base removed"; then
   mut_end; fi
 bmg checkout -q HEF-S >/dev/null 2>&1; bmg branch -f dev HEF-1 >/dev/null 2>&1
 if mut_begin hooks/speckit-helper.sh "newest merge-base replaced by local-first"; then
-  bmm speckit-helper.sh 's/if \[ -z "\$best" \] || git merge-base --is-ancestor "\$best" "\$mb" 2>\/dev\/null; then/if [ -z "$best" ]; then/; s/for r in "origin\/\$i" "\$i"; do/for r in "$i" "origin\/$i"; do/'
+  bmm speckit-helper.sh 's/if \[ -z "\$best" \] || git merge-base --is-ancestor "\$best" "\$mb" 2>\/dev\/null; then/if [ -z "$best" ]; then/; s/newest_merge_base "origin\/\$i" "\$i"/newest_merge_base "$i" "origin\/$i"/'
   grep -q 'd2.txt' <<<"$(bmh)" || bad "mutation survived: newest merge-base replaced by local-first, stale dev still excluded"
   mut_end; fi
 bmc ''
