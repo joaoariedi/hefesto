@@ -273,15 +273,16 @@ wb4_same() { # <label> [lock] → .git/config as copied, the lock in place and e
 wb4_own_commit() { # a leftover worktree-HEF-1 with a commit of its own → WB_H
   WB_H="$(wb_g "$WB_W" commit-tree -p origin/dev -m work 'origin/dev^{tree}')" && git -C "$WB_W" branch -q --no-track worktree-HEF-1 "$WB_H" || wb_bad "leftover fixture $WB_P"
 }
-wb4_break() { # <cause> → `git worktree add` fails: .claude/worktrees is a file, or the branch's ref is locked
+wb4_break() { # <cause> → `git worktree add` fails: .claude/worktrees is a file, the branch's ref is locked, or it holds no commit
   case "$1" in
     file) : > "$WB_W/.claude/worktrees" ;;
     ref) mkdir -p "$WB_W/.git/refs/heads" && : > "$WB_W/.git/$WB4_LK" ;;
+    broken) mkdir -p "$WB_W/.git/refs/heads" && echo garbage > "$WB_W/.git/${WB4_LK%.lock}" ;;
   esac || wb_bad "cause fixture $1 $WB_P"
 }
-wb4_mend() { case "$1" in file) rm -f "$WB_W/.claude/worktrees" ;; ref) rm -f "$WB_W/.git/$WB4_LK" ;; esac; }
+wb4_mend() { case "$1" in file) rm -f "$WB_W/.claude/worktrees" ;; ref) rm -f "$WB_W/.git/$WB4_LK" ;; broken) rm -f "$WB_W/.git/${WB4_LK%.lock}" ;; esac; }
 wb4_cmd() { sed -n 's/.*makes the worktree: \(git .*\))$/\1/p' <<<"$WB_O"; }   # the command, as printed
-wb4_quiet() { { ! wb_said 'fatal:' && ! wb_said 'error:'; } || wb_bad "$1 $WB_P: git's own text is relayed: $(wb_short)"; }   # the launch ran under LC_ALL=C
+wb4_quiet() { { ! wb_said 'fatal:' && ! wb_said 'error:' && ! wb_said 'warning:'; } || wb_bad "$1 $WB_P: git's own text is relayed: $(wb_short)"; }   # the launch ran under LC_ALL=C
 wb4_printed() { # <label> <cause> <sha> → the printed command fails with git's reason, then makes the worktree at <sha>
   local c o; c="$(wb4_cmd)"
   case " $c " in "  "|*" -B "*|*" -f "*|*" -D "*) wb_bad "$1 $WB_P: a command with no -B, -f or deletion must be printed — got '$c': $(wb_short)"; return ;; esac
@@ -309,9 +310,10 @@ wb4_config_() { # SC-002 config-lock-worktree/FR-002: git told to record an upst
   wb_made "SC-002 always" "$(wb_tip dev)"; wb4_same "SC-002 always" lock
 }
 wb4_by_hand() { git -C "$WB_W" worktree add -q --no-track -b worktree-HEF-1 "$WB_WT" "$1" 2>/dev/null || wb_bad "by-hand fixture: no worktree from $1"; }   # as `claude -w` makes it: no upstream
+wb4_items() { local f; for f in item1 item2; do { echo x > "$WB_WT/$f" && wb_g "$WB_WT" add "$f" && wb_g "$WB_WT" commit -q -m "$f"; } || wb_bad "$1: the item's $f could not be committed"; done; }
+wb4_helper() { (cd "$WB_WT" && bash "${WB_MD:-$REPO/hooks}/speckit-helper.sh" "$1" 2>&1); }
 wb4_files() { # <label> <a file that is not the item's> → two item files in two commits; pr-files lists both and not the other
-  local f o; for f in item1 item2; do { echo x > "$WB_WT/$f" && wb_g "$WB_WT" add "$f" && wb_g "$WB_WT" commit -q -m "$f"; } || wb_bad "$1: the item's $f could not be committed"; done
-  o="$(cd "$WB_WT" && bash "${WB_MD:-$REPO/hooks}/speckit-helper.sh" pr-files 2>&1)"
+  local o; wb4_items "$1"; o="$(wb4_helper pr-files)"
   { grep -q '[[:space:]]item1$' <<<"$o" && grep -q '[[:space:]]item2$' <<<"$o" && ! grep -q "[[:space:]]$2\$" <<<"$o"; } || wb_bad "$1: pr-files must list item1 and item2, not $2 — got: $(tr '\n' '|' <<<"$o")"
 }
 wb4_base() { # SC-003 config-lock-worktree/FR-003: no branches block, a branch with no upstream
@@ -329,10 +331,15 @@ wb4_base() { # SC-003 config-lock-worktree/FR-003: no branches block, a branch w
   wb_new ""; { echo x > "$WB_W/lead" && wb_g "$WB_W" add lead && wb_g "$WB_W" commit -q -m lead; } || wb_bad "SC-003 fixture: no local commit"
   wb4_by_hand main; wb4_files "SC-003 main ahead" lead
 }
+wb4_unrelated() { # config-lock-worktree/FR-003: a main with no merge base (a shallow clone) keeps the answer of before, never HEAD~1 in silence
+  local WB_P=prepare o; wb_new ""; wb4_by_hand "$(wb_g "$WB_W" commit-tree -m root 'main^{tree}')"; wb4_items "no merge base"; o="$(wb4_helper pr-commits)"
+  { grep -q ' item1$' <<<"$o" && grep -q ' item2$' <<<"$o"; } || wb_bad "no merge base with main: pr-commits must list the whole branch, not its last commit — got: $(tr '\n' '|' <<<"$o")"
+}
 wb4_reason() { wb_two wb4_reason_; }
-wb4_reason_() { # SC-004 config-lock-worktree/FR-004: the branch made and no folder (file), then no branch either (ref); a path with a space
-  local t cause WB_DIR; for t in dev main; do for cause in file ref; do for WB_DIR in w "w w"; do
+wb4_reason_() { # SC-004 config-lock-worktree/FR-004: the branch made and no folder (file), then no branch either (ref, broken); a path with a space
+  local t cause WB_DIR; for t in dev main; do for cause in file ref broken; do for WB_DIR in w "w w"; do
     [ "$WB_DIR" = w ] || [ "$t" = dev ] || continue   # the space asked once per form of the command
+    [ "$cause" != broken ] || [ "$t" = main ] || continue   # on a configured board the check before the claim warns about the ref itself
     if [ "$t" = dev ]; then wb_new "$WB_DEV"; else wb_new ""; fi
     wb4_break "$cause"; LC_ALL=C wb_go implement
     wb_undone "SC-004 $t $cause $WB_P" "cannot create the worktree $WB_WT from origin/$t"; wb4_quiet "SC-004 $t $cause"
@@ -343,6 +350,18 @@ wb4_reused() { wb_two wb4_reused_; }
 wb4_reused_() { # SC-004 config-lock-worktree/FR-004: no branches block, the call that checks out a leftover branch where it is
   wb_new ""; wb4_own_commit; wb4_break file; LC_ALL=C wb_go implement
   wb_undone "SC-004 reused $WB_P" "cannot add the worktree $WB_WT on worktree-HEF-1"; wb4_quiet "SC-004 reused"; wb4_printed "SC-004 reused" file "$WB_H"
+}
+wb4_hook() { wb_two wb4_hook_; }
+wb4_hook_() { # config-lock-worktree/FR-004: git makes the worktree, then its post-checkout hook fails: another `worktree add` would only say "already exists"
+  local t c o h WB_DIR="w w"; for t in dev main; do
+    if [ "$t" = dev ]; then wb_new "$WB_DEV"; else wb_new ""; fi
+    h="$WB_W/.git/hooks/post-checkout"; mkdir -p "${h%/*}"; printf '#!/bin/sh\necho PLANTED >&2\nexit 1\n' > "$h"; chmod +x "$h"
+    LC_ALL=C wb_go implement; wb_undone "a failed hook $t $WB_P" "cannot create the worktree $WB_WT from origin/$t"; wb4_quiet "a failed hook $t"
+    { ! wb_said PLANTED && ! wb_said 'worktree add'; } || wb_bad "a failed hook $t $WB_P: neither the hook's text nor a second worktree add: $(wb_short)"
+    c="$(sed -n 's/.*This command shows why: \(git .*\))$/\1/p' <<<"$WB_O")"
+    if o="$(bash -c "${c:-true}" 2>&1)" || ! grep -q PLANTED <<<"$o"; then wb_bad "a failed hook $t $WB_P: the printed command must fail with the hook's text: '$c' → $o"; fi
+    rm -f "$h"; wb_go implement; wb_made "the hook mended, $t" "$(wb_tip "$t")"
+  done
 }
 wb4_unmoved() { wb_two wb4_unmoved_; }
 wb4_unmoved_() { # SC-004 config-lock-worktree/FR-004: a leftover git could not move to dev: no command that would check out the old commit
@@ -362,7 +381,7 @@ wb4_unmoved_() { # SC-004 config-lock-worktree/FR-004: a leftover git could not 
 }
 
 x_fail=0
-for wb_c in wb4_locked wb4_config wb4_base wb4_reason wb4_reused wb4_unmoved; do "$wb_c"; done
+for wb_c in wb4_locked wb4_config wb4_base wb4_unrelated wb4_reason wb4_reused wb4_hook wb4_unmoved; do "$wb_c"; done
 [ "$x_fail" -eq 0 ] && ok "beside an empty .git/config.lock an app item and --prepare get their worktree from the integration branch, .git/config and the lock untouched, no upstream; pr-files without one leaves out what main gained since; a failed git worktree add names a command that shows why, or what holds a leftover branch (config-lock-worktree/FR-001..FR-004)"
 
 # --- the mutants (SC-005) --------------------------------------------------------------------------------------------
@@ -377,7 +396,11 @@ mut_run hooks/launch-item.sh "HEF-95 FR-004 git's text relayed by -B" wb_killed 
 mut_run hooks/launch-item.sh "HEF-95 FR-004 git's text relayed by -b" wb_killed launch-item.sh 's/^\(.* -q --no-track -b .*\) >\/dev\/null 2>&1 /\1 /' wb4_reason
 mut_run hooks/launch-item.sh "HEF-95 FR-004 a reused branch's refusal names no command" wb_killed launch-item.sh 's/wt_add_refuse "\$1" "cannot add /"$1" "cannot add /' wb4_reused
 mut_run hooks/launch-item.sh "HEF-95 FR-004 git's text relayed for a reused branch" wb_killed launch-item.sh 's/^\(.* worktree add -q "\$WT" "worktree-\$ID"\) >\/dev\/null 2>&1 /\1 /' wb4_reused
-mut_run hooks/launch-item.sh "HEF-95 FR-004 an unmoved leftover gets the plain command" wb_killed launch-item.sh 's/^  if \[ -n "\$at" \] && .*/  if false; then/' wb4_unmoved
+mut_run hooks/launch-item.sh "HEF-95 FR-004 an unmoved leftover gets the plain command" wb_killed launch-item.sh 's/^  elif \[ -n "\$at" \] && .*/  elif false; then/' wb4_unmoved
+mut_run hooks/launch-item.sh "HEF-95 FR-004 git's warning about a broken ref relayed" wb_killed launch-item.sh '/^wt_add_refuse() {/,/^}/s/ 2>\/dev\/null//g' wb4_reason
+mut_run hooks/launch-item.sh "HEF-95 FR-004 a worktree the hook failed on added again" wb_killed launch-item.sh '/^wt_add_refuse() {/,/^}/s/^  if \[ -e "\$WT" \]; then$/  if false; then/' wb4_hook
+mut_run hooks/launch-item.sh "HEF-95 FR-004 the command for a failed hook not quoted" wb_killed launch-item.sh "s/printf ' %q' git -C \"\\\$WT\"/printf ' %s' git -C \"\$WT\"/" wb4_hook
+mut_run hooks/speckit-helper.sh "HEF-95 FR-003 a main with no merge base passed over" wb_killed speckit-helper.sh '/^    git rev-parse --verify -q "\$b" /d' wb4_unrelated
 mut_run hooks/speckit-helper.sh "HEF-95 FR-003 only the local branch asked" wb_killed speckit-helper.sh 's/newest_merge_base "origin\/\$b" "\$b"/newest_merge_base "$b"/' wb4_base
 mut_run hooks/speckit-helper.sh "HEF-95 FR-003 only origin's branch asked" wb_killed speckit-helper.sh 's/newest_merge_base "origin\/\$b" "\$b"/newest_merge_base "origin\/$b"/' wb4_base
 mut_run hooks/speckit-helper.sh "HEF-95 FR-003 master left out" wb_killed speckit-helper.sh 's/^  for b in main master; do$/  for b in main; do/' wb4_base
