@@ -122,7 +122,8 @@ we_no_file() { # worker-env-allowlist/FR-003: where bash can write no temporary 
   local i out; WE_ENV=("ACME_DEPLOY_TOKEN=x"); for ((i = 0; i < 1500; i++)); do WE_ENV+=("ACME_$(printf '%060d' "$i")=x"); done
   out="$(WE_PATH="" we_clean bash -c 'set -uo pipefail; die() { echo "$*"; exit 1; }; . "$1/session-launch-env.sh"
     ROLE=implement ID=HEF-1 CFGDIR=/nonexistent; trap "" XFSZ; ulimit -S -f 0
-    ( : > "$2"; echo x > "$2" ) 2>/dev/null && echo "control: a file can be written"
+    # by cat, not by echo: on macOS the text of an echo that could not be written came out on stdout later (CI, 2026-12-28)
+    printf x | cat 2>/dev/null > "$2" && echo "control: a file can be written"
     worker_env_plan; case " ${WENV_DROP[*]-} " in *" ACME_DEPLOY_TOKEN "*) echo WITHHELD ;; *) echo PASSED ;; esac' _ "${WE_MD:-$REPO/hooks}" "$we_t/nofile" 2>/dev/null)"
   [ "$out" = WITHHELD ] || we_bad "no temporary file can be written: every name off the list must still be withheld — got '$out' (worker-env-allowlist/FR-003)"
 }
