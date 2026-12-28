@@ -59,3 +59,15 @@ Planning could run nothing but plain `jq`: every time and count in plan.md is an
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
 
 No task is `[P]`: they share `hooks/ledger-reads.sh`, `hooks/ledger-autonomy-cmds.sh` and the two new test parts.
+
+## Orchestrator note (2026-12-28)
+
+- The branch holds HEF-69 (#297) and HEF-91 (#298), both in verify. They are no part of this item's scope. The PR goes against `dev`.
+- T009 and T010 change who decides what (`hooks/ledger-autonomy-cmds.sh`), so keep them as small as FR-003 allows. Measure after T008 and
+  write the time here. After each of the two, run the comparison of old and new answers (`ug_table`) before going on. If one row
+  differs in the direction of delegating, revert that step and report it instead of adjusting the table.
+- Bytes go through a pipe, never a shell variable; a kept list never comes from the environment.
+- Measure each function you add or change alone (extract it to its own file): lizard misreads these files as a whole. Limits:
+  50 lines, complexity 10.
+- One self-review round only: fix the blockers it reproduces, each with its own check, and list its suggestions in the summary.
+- The machine is shared: quote a time only with the load average beside it, and take the best of three.
