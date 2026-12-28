@@ -72,8 +72,8 @@ it is what caught the hand-bumped era:
 - **The two JSON reads are fast enough for a large board (HEF-94; `hooks/ledger-reads.sh`, `hooks/ledger-autonomy-cmds.sh`).**
   On 800 entries, 900 actions and 50 decisions, `ledger.sh decisions --json` takes about 1.6 s instead of 15.8 s and
   `status-board.sh --json` about 2.3 s instead of 16.5 s. They print what they printed before, and who decides is the same.
-  The approve classifier now asks about two grants that `autonomy grant` refuses anyway and only a hand edit can make: one
-  whose `hosts` is no list, and one with a line end inside a host.
+  One grant is stricter: when a hand edit made one of its lists something else than a list of texts, which `autonomy grant` refuses,
+  the approve classifier now asks about every scope.
 
 ### Fixed
 

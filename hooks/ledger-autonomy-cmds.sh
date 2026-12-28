@@ -46,23 +46,24 @@ au_words_plain() { # $1 a command → 0 when it is words joined by single spaces
 # are now read by one jq per grant into AU_L… variables, one value per line, and compared by the shell. Two rules keep the
 # answers: the lists are used only while the policy is the very text they came from (AU_LK, AU_GK), and all of them are set
 # here, so none is ever the environment's.
-AU_LK=""; AU_LHOSTS=""; AU_LEXCL=""; AU_LPATHS=""; AU_LREV=""; AU_LCHAN=""; AU_LNAMES=""; AU_LPROT=""; AU_LKA=""; AU_GK=""; AU_GPOL=""; AU_LOW=""
+AU_LK=""; AU_LHOSTS=""; AU_LDIG=""; AU_LEXCL=""; AU_LPATHS=""; AU_LREV=""; AU_LCHAN=""; AU_LNAMES=""; AU_LPROT=""; AU_LKA=""; AU_GK=""; AU_GPOL=""; AU_LOW=""
 au_low() { # $1 a text → AU_LOW, in lower case. The characters are written out: a range would follow the locale. No process for these
   case "$1" in *[!abcdefghijklmnopqrstuvwxyz0123456789\ ._/:=@%+,-]*) AU_LOW=$(au_lower "$1") ;; *) AU_LOW="$1" ;; esac
 }
-# whole: values compared whole, so one that holds a line end or a NUL equals no command and is left out. each_line: values that
-# were read line by line, so each line of one counts. exact: a jq `any` ended at the first value that is no text
+# whole: values compared whole, so one that holds a line end or a NUL equals no command and is left out; each ends in a line
+# end, so an empty value differs from no value (au_listed). each_line: values that were read line by line, so each line of one
+# counts. exact: a jq `any` ended at the first value that is no text. The hosts are read both ways: dig always read their lines
 # shellcheck disable=SC2016  # a jq program
 AU_LISTS_JQ="$AU_GLOB_JQ"'
-  def whole: map(strings | select(. != "" and (explode | all(. != 0 and . != 10)))) | join("\n") + "\u0000";
+  def whole: (map(strings | select(explode | all(. != 0 and . != 10)) | . + "\n") | add // "") + "\u0000";
   def each_line: map(strings | explode | map(select(. != 0)) | implode) | join("\n") + "\u0000";
   def exact: .[0:(map(type == "string") | index(false))] | map(select(exact_ok)) | whole;
-  (.hosts | whole), (.excluded | whole), (.read_paths | each_line), (.reversible | exact), (.channels | exact),
+  (.hosts | whole), (.hosts | each_line), (.excluded | whole), (.read_paths | each_line), (.reversible | exact), (.channels | exact),
   (.names | each_line), (.protected | each_line), (.kinds_add | tojson + "\u0000"), "end\u0000"'
 au_lists() { # $1 the scope policy → its AU_L… lists; 1 when they cannot be read, and then nothing is delegated
   local end=""; [ -n "$1" ] || return 1; [ "$AU_LK" != "$1" ] || return 0
   AU_LK=""
-  { IFS= read -r -d '' AU_LHOSTS && IFS= read -r -d '' AU_LEXCL && IFS= read -r -d '' AU_LPATHS && IFS= read -r -d '' AU_LREV \
+  { IFS= read -r -d '' AU_LHOSTS && IFS= read -r -d '' AU_LDIG && IFS= read -r -d '' AU_LEXCL && IFS= read -r -d '' AU_LPATHS && IFS= read -r -d '' AU_LREV \
     && IFS= read -r -d '' AU_LCHAN && IFS= read -r -d '' AU_LNAMES && IFS= read -r -d '' AU_LPROT && IFS= read -r -d '' AU_LKA \
     && IFS= read -r -d '' end; } < <(jq -j "$AU_LISTS_JQ" <<<"$1" 2>/dev/null)
   [ "$end" = end ] || return 1   # the last mark: a jq that failed on the way printed only some of the lists
@@ -73,8 +74,9 @@ au_grant_policy() { # $1 the grant → AU_GPOL, its au_scope_policy, kept while 
   AU_GK=""; AU_GPOL=$(au_scope_policy "$1") && [ -n "$AU_GPOL" ] || return 1
   AU_GK="$1"
 }
-au_listed() { # $1 a value of one line, $2 a list → 0 when it is one of its lines. An empty value is none: `/usr/bin/` has an empty last part
-  [ -n "$1" ] && case $'\n'"$2"$'\n' in *$'\n'"$1"$'\n'*) true ;; *) false ;; esac
+au_listed() { # $1 a value of one line, $2 a list of `whole` → 0 when it is one of its values. No line end is added after the list:
+  # `/usr/bin/` has an empty last part, which an empty list does not hold and a list with an empty value does
+  case $'\n'"$2" in *$'\n'"$1"$'\n'*) true ;; *) false ;; esac
 }
 au_in() { # $1 value, $2 hosts|excluded, $3 the scope policy → 0 when the grant lists it
   au_lists "$3" || return 1
@@ -155,7 +157,7 @@ au_dig_ok() { # $1 the scope policy, then dig's arguments → 0 for record types
   local p="$1" a n="" h; shift
   for a in "$@"; do case "$a" in A|AAAA|CNAME|MX|TXT|NS|SRV) ;; *) [ -z "$n" ] || return 1; n="$a" ;; esac; done
   [ -n "$n" ] && au_lists "$p" || return 1
-  while IFS= read -r h; do [ -n "$h" ] || continue; [ "$n" = "$h" ] && return 0; case "$n" in *".$h") return 0 ;; esac; done <<<"$AU_LHOSTS"
+  while IFS= read -r h; do [ -n "$h" ] || continue; [ "$n" = "$h" ] && return 0; case "$n" in *".$h") return 0 ;; esac; done <<<"$AU_LDIG"
   return 1
 }
 au_cat_path_ok() { # $1 a path, $2 the scope policy → 0 when absolute and plain, under a granted read_paths prefix, not a secret file

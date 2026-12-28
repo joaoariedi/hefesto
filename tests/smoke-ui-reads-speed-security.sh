@@ -81,6 +81,10 @@ ug_grants() {
   [ "$o" = 'delegable|= 0|kind 4|= 3|delegable|= 0|' ] || ur_red "two grants asked in one shell, each by its own lists (fast-json-reads/FR-005) — got '$o'"
   ug_planted
   ug_is "a program path that ends in / under an empty excluded" delegable:reversible 0 "$(ug_cmds '/usr/bin/')" "$(ug_pol '.reversible = ["/usr/bin/"]')"
+  ug_is "the same path when excluded holds an empty value" "kind 4: dangerous" 3 "$(ug_cmds '/usr/bin/')" "$(ug_pol '.reversible = ["/usr/bin/"] | .excluded = {api: ["docker", ""]}')"
+  ug_is "a host that ends in a line end, which the preview takes: dig reads its line" delegable:read 0 "$(ug_cmds 'dig app1')" "$(ug_pol '.hosts = ["app1\n"]')"
+  ug_is "and each line of one that holds more" delegable:read 0 "$(ug_cmds 'dig www.app9')" "$(ug_pol '.hosts = ["evil\napp9"]')"
+  ug_is "ssh compares the host whole" "kind 4: dangerous" 3 "$(ug_cmds 'ssh app9 df -h')" "$(ug_pol '.hosts = ["evil\napp9"]')"
   ug_is "a protected name that holds a line end guards by each line" "kind 3: promotion" 3 "$(ug_cmds 'make deploy hot/1')" "$(ug_pol '.reversible = ["make deploy hot/1"] | .branches.api.protected = ["x\nhot/*"]')"
   ug_is "an environment that holds a line end guards by each line" "kind 3: promotion" 3 "$(ug_cmds 'make deploy qa')" "$(ug_pol '.reversible = ["make deploy qa"] | .branches.api.environments = ["x\nQA"]')"
   ug_is "an excluded program" "kind 4: dangerous" 3 "$(ug_cmds 'df -h')" "$(ug_pol '.excluded = {api: ["docker", "df"]}')"
@@ -91,20 +95,21 @@ ug_grants() {
   ug_is "an added kind that does not match changes nothing" delegable:read 0 "$(ug_cmds 'df -h')" "$(ug_pol '.kinds_add = [{name: "audit", match: ["cat *"]}]')"
   ug_is "an added kind that cannot be read asks" "" 1 "$(ug_cmds 'df -h')" "$(ug_pol '.kinds_add = [{name: "audit", match: 5}]')"
 }
-ug_refused() { # two grants that autonomy grant refuses, written by hand: today one check alone read them, now both ask (spec FR-005)
-  ug_is "a host that holds a line end" "kind 4: dangerous" 3 "$(ug_cmds 'dig app9')" "$(ug_pol '.hosts = ["evil\napp9"]')"
+ug_refused() { # a grant that autonomy grant refuses, written by hand: one check alone failed on it before, now every scope asks (spec FR-005)
   ug_is "hosts that is no list" "" 1 "$(ug_cmds 'df -h')" "$(ug_pol '.hosts = "app1"')"
 }
 ug_grants; ug_refused
 mut_run hooks/ledger-autonomy-cmds.sh "a policy kept for another grant (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/\[ "\$AU_GK" != "\$1" \] || return 0/[ -z "$AU_GK" ] || return 0/' ug_grants
 mut_run hooks/ledger-autonomy-cmds.sh "the lists kept for another policy (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/\[ "\$AU_LK" != "\$1" \] || return 0/[ -z "$AU_LK" ] || return 0/' ug_grants
 mut_run hooks/ledger-autonomy-cmds.sh "the kept values taken from the environment (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh '/^AU_LK=""; AU_LHOSTS="";/d' ug_planted
-mut_run hooks/ledger-autonomy-cmds.sh "an empty value found in an empty list (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/^  \[ -n "\$1" \] && case/  case/' ug_grants
+mut_run hooks/ledger-autonomy-cmds.sh "an empty value found in an empty list (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/^  case \$.\\n."\$2" in /  case $'"'\\\\n'"'"$2"$'"'\\\\n'"' in /' ug_grants
+mut_run hooks/ledger-autonomy-cmds.sh "an empty excluded value dropped (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/def whole: (map(strings | select(explode/def whole: (map(strings | select(. != "") | select(explode/' ug_grants
+mut_run hooks/ledger-autonomy-cmds.sh "dig given the hosts compared whole (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/done <<<"\$AU_LDIG"/done <<<"$AU_LHOSTS"/' ug_grants
 mut_run hooks/ledger-autonomy-cmds.sh "a protected name with a line end dropped (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/(\.protected | each_line)/(.protected | whole)/' ug_grants
 mut_run hooks/ledger-autonomy-cmds.sh "an environment with a line end dropped (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/(\.names | each_line)/(.names | whole)/' ug_grants
 mut_run hooks/ledger-autonomy-cmds.sh "a granted command after a value that is no text (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/def exact: \.\[0:(map(type == "string") | index(false))\] | map(select(exact_ok))/def exact: map(strings | select(exact_ok))/' ug_grants
 mut_run hooks/ledger-autonomy-cmds.sh "an added kind that cannot be read taken as none (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/^  au_added_kind "\$1" "\$AU_GPOL"; r=\$?; .*/  au_added_kind "$1" "$AU_GPOL"; r=$?; [ "$r" != 3 ] || return 3/' ug_grants
-mut_run hooks/ledger-autonomy-cmds.sh "a host with a line end granted line by line (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/ and (explode | all(\. != 0 and \. != 10))//' ug_refused
+mut_run hooks/ledger-autonomy-cmds.sh "a host with a line end granted line by line (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/ | select(explode | all(\. != 0 and \. != 10))//' ug_grants
 mut_run hooks/ledger-autonomy-cmds.sh "lists that broke off taken as whole (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/^  \[ "\$end" = end \] || return 1 .*/  :/' ug_refused
 [ "$x_fail" -eq 0 ] && ok "two grants in one shell keep their own lists, planted variables are not read, and odd values in a grant never delegate more than before (fast-json-reads/FR-005)"
 
