@@ -1468,3 +1468,28 @@ review had already reproduced these seven defects at 170e4f4, in three groups.
 - Each of the seven has a regression test that fails before its fix, and a mutant that is caught.
 - No text from inside an HTML comment is printed, and no heading is missing from both `items` and `problems`.
 - A swapped link is never followed, on Linux and on macOS.
+
+## HEF-94 — the JSON reads are fast enough for a large board
+
+Owner decision 2026-12-28 (kind: improvement; next, before the 11.3.0 release). Measured on a real board of 821 entries, 912
+actions and 53 rows to decide, on a quiet machine: `ledger.sh decisions --json` takes about 16 s, almost all of it processor
+time, and `status-board.sh --json` takes as long, because it calls it. A UI that asks again every few seconds gives up after 5 s
+and never shows that board.
+
+Where the time goes (a trace of the same read): about 0.3 s per row. `dc_action_kind` classifies each action on its own (up to
+2 s for one), and `dc_rows`, `dc_block_row` and `dc_action_row` hand the whole list of entries or actions to a new `jq` for each
+row. Loading and checking the files costs about 1.5 s in all.
+
+**Change:**
+- A row is built without passing the whole ledger to a process again: what the rows need is picked once.
+- The classifiers' answers do not change. One that is slow on a long scope is made faster, or asked once for equal scopes.
+- `status-board.sh --json` keeps reading the ledger and the decisions, at the lower cost.
+- The output is the same, byte for byte but for `as_of`.
+
+**Done when:**
+- On a generated ledger of 800 entries, 900 actions and 50 rows (a mix of blocks and actions, some with long scopes),
+  `decisions --json` takes under 3 s and `status-board.sh --json` under 4 s on the development machine. The suite measures both
+  and prints them; the check that gates is one that a loaded machine cannot fail: the number of processes started per row is
+  bounded.
+- On every fixture ledger of the suite, the old and the new code print the same rows.
+- Every rule of HEF-73 and HEF-93 still holds: one odd record hides no other, a file is opened once, a link is never followed.
