@@ -59,3 +59,19 @@ This headless session may not write `.git/config.lock`, run a script, or start `
 
 ## Open Questions
 _None._
+
+## FR-006 measured (orchestrator, 2026-12-28)
+
+`measure.sh` was run outside the sandbox, signed in, with git 2.98.0 and Claude Code 2.1.358 on Linux. In all four clones
+`claude -w` made the worktree on `worktree-HEF-1` with exit 0, `.git/config` unchanged and no upstream set. The two control runs
+made theirs, so the result counts.
+
+| Board | No lock | Empty `.git/config.lock` |
+|---|---|---|
+| with a `branches` block | made, config unchanged, no upstream | the same; the lock is still there |
+| without one | made, config unchanged, no upstream | the same; the lock is still there |
+
+So a headless launch is not affected by the lock, and only the worktrees `wt_add` makes need the change. The build runs no
+`claude`: it writes this result, with both versions and the date, into the HEF-95 item under `tasks/` on its own branch, and the
+check of FR-006 reads it there. The three optional changes of review round 3 are to be taken too. The builder runs ONE
+self-review round.
