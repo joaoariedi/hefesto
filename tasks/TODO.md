@@ -1493,3 +1493,27 @@ row. Loading and checking the files costs about 1.5 s in all.
   bounded.
 - On every fixture ledger of the suite, the old and the new code print the same rows.
 - Every rule of HEF-73 and HEF-93 still holds: one odd record hides no other, a file is opened once, a link is never followed.
+
+## HEF-95 — a leftover .git/config.lock no longer stops a new worktree
+
+Owner decision 2026-12-28 (kind: bug; next after HEF-94, before the 11.3.0 release). Claude Code's sandbox masks
+`.git/config.lock` and leaves an empty file of that name behind. While it is there, a launch that makes the item's worktree itself
+(`--prepare`, an app item) stops with "cannot create the worktree".
+
+The cause, reproduced on a scratch repository (git 2.98): `wt_add` in `hooks/launch-item.sh` runs `git worktree add -b` or `-B` from
+a remote-tracking ref, so git also writes the branch's upstream into `.git/config`. With the lock there, git has already made the
+branch, fails on that write and makes no worktree. On a board with a `branches` block a retry fails too, until somebody removes
+the lock.
+
+**Change:**
+- The `git worktree add` calls of `wt_add` that make a branch pass `--no-track`: the launch writes nothing to `.git/config`.
+- Whatever relied on the upstream they set keeps working without it; check the launcher, the ledger and the stage guides for
+  `@{u}`, `git pull` and a bare `git push`.
+- When `git worktree add` fails for another reason, the refusal says why in words of our own, or names the command that shows it.
+
+**Done when:**
+- With an empty `.git/config.lock` in the repository, a new `--prepare` claim and a new app item each get their worktree on
+  `worktree-<id>` from the integration branch, on a board with a `branches` block and on one without. The checks fail on today's
+  code, on Linux and macOS.
+- The lock file and `.git/config` are as they were before the launch. Setup still reports the lock (HEF-22).
+- What a headless launch does with that lock (there `claude -w` makes the worktree) is measured and written down here.
