@@ -760,7 +760,8 @@ LEASE="$("$LEDGER" dir)/$ID.lease"; touch "$LEASE" 2>/dev/null || true; CHILD=""
 ( while kill -0 "$$" 2>/dev/null || { c="$(cat "$CHILDF" 2>/dev/null)"; [ -n "$c" ] && kill -0 "$c" 2>/dev/null; }; do touch "$LEASE" 2>/dev/null; sleep 20; done ) >/dev/null 2>&1 &
 # HEF-69 FR-011: worker_env_log here, so its lines print on every exit after this trap is set and come last: lane-driver.sh
 # reports a failure by the first line of this stderr. No `exit` in the trap: it would replace the run's code.
-HB=$!; trap 'rm -f "$CHILDF" "$OUT.tests" "$OUT.sum"; worker_env_log' EXIT   # after the fork: the per-run files go on every exit path but a SIGKILL
+# disown: macOS's bash 3.2 announces a killed job ("Terminated: 15 …") on stderr, and that was the first line the driver read.
+HB=$!; disown; trap 'rm -f "$CHILDF" "$OUT.tests" "$OUT.sum"; worker_env_log' EXIT   # after the fork: the per-run files go on every exit path but a SIGKILL
 trap '[ -z "$CHILD" ] || { kill "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; }; kill "$HB" 2>/dev/null; record_run "" --exit 143 --usd 0 --pid "$$" >/dev/null 2>&1; exit 143' TERM INT HUP
 [ "$ROLE" != verify ] || tests_run_step || { "$LEDGER" show "$ID"; exit 0; }   # tier 1 (FR-014): a FAIL is already recorded and transcribed
 worker_env_exec "${CMD[@]}" > "$EVENTS" 2>"$OUT.err" & CHILD=$!; echo "$CHILD" > "$CHILDF"

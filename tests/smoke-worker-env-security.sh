@@ -71,7 +71,7 @@ we_no_canary() { # <label> → the canary is in no output, run file or ledger fi
 }
 
 # --- the cases, one function each so a mutant can re-run its own ------------------------------------------------------
-WE_NEVER="HEFESTO_LAUNCHER HEFESTO_RUN_DETACHED HEFESTO_VERIFIED_IN HEFESTO_LEDGER_DIR CLAUDE_CODE_SESSION_ID CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_CHILD_NOTES_DIR CLAUDE_CODE_SESSION_ATTENDED"
+WE_NEVER="HEFESTO_LAUNCHER HEFESTO_RUN_DETACHED HEFESTO_VERIFIED_IN HEFESTO_LEDGER_DIR CLAUDE_CODE_SESSION_ID CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_CHILD_NOTES_DIR CLAUDE_CODE_SESSION_ATTENDED CLAUDE_SKIP_VERIFY_GATE CLAUDE_ALLOW_DESTRUCTIVE"
 WE_OUT="ACME_DEPLOY_TOKEN GH_TOKEN GITHUB_TOKEN SSH_AUTH_SOCK AWS_SECRET_ACCESS_KEY CLAUDE_SKIP_VERIFY_GATE CLAUDE_ALLOW_DESTRUCTIVE HEFESTO_TESTS_SHA MCP_CLIENT_SECRET foo.bar"
 WE_IN="HOME PATH TMPDIR CLAUDE_CONFIG_DIR HEFESTO_GH_BIN LANG LC_TIME TERM https_proxy NO_PROXY ANTHROPIC_MODEL CLAUDE_CODE_MAX_OUTPUT_TOKENS DISABLE_TELEMETRY GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0"
 we_canaries() { # → WE_ENV: every withheld name with the canary as its value, and the allowlisted names of WE_IN
@@ -183,6 +183,11 @@ we_withheld() { # worker-env-allowlist/FR-007: 3 of smoke.sh's seams and W01..W4
   we_launch implement '{}'; { [ "$WE_RC" = 0 ] && grep -qxF -- "$want" "$we_t/err"; } || we_bad "the withheld names, sorted, 40 at most, the rest counted (worker-env-allowlist/FR-007) — expected: $want — got: $(head -c 900 "$we_t/err")"
   we_launch implement '{}' --dry-run; { [ "$WE_RC" = 0 ] && ! grep -qF 'not passed on' "$we_t/err"; } || we_bad "a dry run names no withheld variable (worker-env-allowlist/FR-007 worker-env-allowlist/FR-008) — rc $WE_RC: $(we_err)"
 }
+we_odd() { # worker-env-allowlist/FR-007: far from the bound of 40, so only its shape keeps the odd name out of the line
+  WE_ENV=(GOCACHE=g npm_config_cache=n OLDPWD=/ foo.bar=1 1ABC=1 W01=1); we_launch implement '{}'
+  { [ "$WE_RC" = 0 ] && grep -qxF -- "session-launch implement HEF-1: not passed on from this shell: HEFESTO_PROC_MEMINFO HEFESTO_PROC_PRESSURE HEFESTO_RUN_DETACH W01 … and 2 more — list a name in orchestrate.worker_env to pass it" "$we_t/err"; } \
+    || we_bad "a name that is no shell identifier is counted, never printed (worker-env-allowlist/FR-007) — rc $WE_RC: $(we_err)"
+}
 we_last() { # worker-env-allowlist/FR-011: a refused claim prints its refusal alone; a run's cause stays first and the two lines last
   WE_ENV=(GH_TOKEN=x ACME_DEPLOY_TOKEN=x); we_entry implement '.owner = {session_name: "b1", role: "implement", mode: "interactive", started: (now | todate)}'
   we_cfg '{"worker_env": ["GH_TOKEN"]}'; we_run implement
@@ -200,7 +205,7 @@ we_docs() { # worker-env-allowlist/FR-009: the document and the code list the sa
 }
 
 x_fail=0
-for we_c in we_control we_roles we_suite we_argv we_listing we_shapes we_reserved we_passed we_foreign we_aws we_logins we_named we_withheld we_last; do "$we_c"; done
+for we_c in we_control we_roles we_suite we_argv we_listing we_shapes we_reserved we_passed we_foreign we_aws we_logins we_named we_withheld we_odd we_last; do "$we_c"; done
 [ "$x_fail" -eq 0 ] && ok "a worker of every role and the suite start with the allowlist, the AWS group when an AWS login is on, and orchestrate.worker_env, values unchanged; every other name is absent; a bad list or an environment that cannot be listed refuses before the claim; the log names what passed and what did not, last, and no value (worker-env-allowlist/FR-001..FR-008, FR-011)"
 
 # --- the mutants (worker-env-allowlist/FR-010) ------------------------------------------------------------------------
@@ -240,7 +245,9 @@ mut_run hooks/session-launch-env.sh "FR-006 a secret's name not marked" we_kille
 mut_run hooks/session-launch-env.sh "FR-006 the names not set left out" we_killed session-launch-env.sh 's/\${a:+; not set here:\$a}//' we_named
 mut_run hooks/session-launch-env.sh "FR-006 the launcher's own variables counted as set" we_killed session-launch-env.sh 's/^    if ! wenv_in "\$n" "\${WENV_SEEN\[@\]}"; then/    if [ -z "${!n+x}" ]; then/' we_named
 mut_run hooks/session-launch-env.sh "FR-007 the line not bounded" we_killed session-launch-env.sh 's/if \[ "\$shown" -lt 40 \] && /if /' we_withheld
-mut_run hooks/session-launch-env.sh "FR-007 an odd name printed" we_killed session-launch-env.sh '/-lt 40 \]/s/ && wenv_plain "\$n"//; s/-lt 40/-lt 99/' we_withheld
+mut_run hooks/session-launch-env.sh "FR-007 an odd name printed" we_killed session-launch-env.sh '/-lt 40 \]/s/ && wenv_plain "\$n"//' we_odd
+mut_run hooks/session-launch-env.sh "FR-007 a name that starts with a digit printed" we_killed session-launch-env.sh "s/''|\[0-9\]\*|/''|/" we_odd
+mut_run hooks/session-launch-env.sh "FR-007 a name with a dot printed" we_killed session-launch-env.sh 's/|\*\[!A-Za-z0-9_\]\*) return 1/) return 1/' we_odd
 mut_run hooks/session-launch-env.sh "FR-007 the quiet names logged" we_killed session-launch-env.sh 's/^WENV_QUIET=(.*/WENV_QUIET=(NONE)/' we_withheld
 mut_run hooks/session-launch-env.sh "FR-007 the line in a dry run" we_killed session-launch-env.sh 's/\[ "\$DRY" = 1 \] || wenv_log_withheld/wenv_log_withheld/' we_withheld
 mut_run hooks/session-launch.sh "FR-011 the lines printed before the claim" we_killed session-launch.sh 's/^\(  \[ "\${#PRE.*unset HEFESTO_RUN_DETACHED; worker_env_plan\)/\1; worker_env_log/' we_last
