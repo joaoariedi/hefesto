@@ -34,7 +34,7 @@ See `research.md`. Decisions:
 | `tests/smoke-worktree-base.sh` | modify | the seds of mutants `:431` and `:435` follow the new line |
 | `tests/smoke.sh` | modify | the sed of the mutant at `:4609` follows the new function |
 | `CHANGELOG.md` | modify | a HEF-95 entry under `[Unreleased]`, `### Fixed` |
-| `tasks/TODO.md` | modify | the measurement, in the HEF-95 item |
+| `tasks/TODO.md` (or the file under `tasks/` the item sits in by then) | modify | the measurement of `research.md`, in the HEF-95 item |
 
 ## Data Model
 No data model changes required.
@@ -45,7 +45,7 @@ gain a suffix.
 
 ## Implementation Approach
 Tests first: `wb4_locked` must be red on today's code for all four launches. Then `pr_base`, then `wt_add`, so that no
-commit takes the upstream away before its reader can do without it. Then the texts and the measurement.
+commit takes the upstream away before its reader can do without it. Then the texts, and the measured result copied into the board item, all before verify.
 
 ### Cases
 All in `tests/smoke-relaunch.sh`. "Both paths" is `wb_two` (an app item, and `--prepare`); "both boards" is `$WB_DEV` and `""`.
@@ -54,11 +54,12 @@ All in `tests/smoke-relaunch.sh`. "Both paths" is `wb_two` (an app item, and `--
 |------|--------------|-----------|
 | `wb4_locked` | both paths, both boards: copy `.git/config`, make an empty `config.lock`, launch; `wb_made` at the tip of `dev`, or of `main` with no block; config equal to the copy, lock there with size 0, no `branch.worktree-HEF-1.*` entry. Then one launch per path without the lock, with the same checks on the config and no lock left | yes, all of them |
 | `wb4_config` | both paths, no block, no `origin/main` (as `wb2_unconfigured_` does), `branch.autoSetupMerge=always`, the lock: started from `HEAD`; the same three checks | yes |
-| `wb4_base` | no block; `main` moves on the remote with file `f`; the worktree is made by the launcher, then by hand with `--no-track`. Two item files are committed there, in two commits, so that `HEAD~1` cannot give the same answer. `pr-files` lists both and not `f`. Once more, by hand, with `main` and `origin/main` renamed to `master` | by hand: yes; by the launcher: no, it guards D2 |
+| `wb4_base` | no block; `main` moves on the remote with file `f`; the worktree is made by the launcher, then by hand with `--no-track`. Two item files are committed there, in two commits, so that `HEAD~1` cannot give the same answer. `pr-files` lists both and not `f`. Once more, by hand, with `main` and `origin/main` renamed to `master`. One more arm, by hand: local `main` one commit ahead of `origin/main`, the branch cut from local `main`; `pr-files` lists the item's files and not that commit's | by hand with the stale `main`: yes; by the launcher, and with `main` ahead: no, they guard D2 and US2's edge |
 | `wb4_reason` | both paths, both boards, two causes: `.claude/worktrees` is a file (the branch gets made); a leftover `refs/heads/worktree-HEF-1.lock` (it does not). `wb_undone`; the printed command has no ` -B ` or ` -f ` and fails; with the cause removed it works as printed, and the worktree is at the right commit with no upstream. Once with a space in the path. Every launch here runs under `LC_ALL=C`, and its output has no `fatal:` and no `error:`, which git prints for these causes in that locale | yes |
 | `wb4_reused` | both paths, no block, a leftover `worktree-HEF-1` with a commit of its own, `.claude/worktrees` is a file: the third call. The sentence "cannot add the worktree"; the plain command as printed fails, then works once the file is gone, at the leftover's commit; `LC_ALL=C`, no `fatal:` | yes |
 | `wb4_unmoved` | both paths, configured board, a leftover `worktree-HEF-1` at `origin/main` with no work of its own; three causes: the ref lock, the branch checked out in another live folder, and its own folder moved away by hand while git still lists it. `wb_undone`; the refusal names `worktree list`, `worktree prune` and the lock file, and prints no `worktree add`; the branch is where it was. With the cause removed (for the third, by the prune it names), the next launch makes the worktree at the tip of `dev` | yes |
 | `wb4_docs` | the two CHANGELOG sentences of FR-005 | yes |
+| `wb4_measured` | cites `config-lock-worktree/FR-006`. Reads the HEF-95 section wherever it sits in `tasks/*.md` (a `## ` heading that names HEF-95, up to the next `## `; `DONE.md` puts a date before the id): it holds the measured result and "Claude Code 2.1.358". The files come from `${WB_D4:-$REPO/tasks}`, so that the mutant can hand it a copy. It never runs `measure.sh` or `claude` | yes |
 
 ### Mutants
 | Target | Mutant | Case |
@@ -73,10 +74,18 @@ All in `tests/smoke-relaunch.sh`. "Both paths" is `wb_two` (an app item, and `--
 | `launch-item.sh` | the third call: its refusal back to the bare sentence, and its `>/dev/null 2>&1` cut (two mutants) | `wb4_reused` |
 | `launch-item.sh` | the comparison with the start commit removed, so an unmoved branch gets the plain command | `wb4_unmoved` |
 | `speckit-helper.sh` | `pr_base` asks only the local branch | `wb4_base` |
+| `speckit-helper.sh` | `pr_base` asks only `origin/<b>` | `wb4_base` |
 | `speckit-helper.sh` | `master` left out | `wb4_base` |
-| `CHANGELOG.md` | each sentence cut | `wb4_docs` |
+| `CHANGELOG.md` | each sentence cut (two mutants) | `wb4_docs` |
+| `tests/smoke-relaunch.sh` | the result, and the version, cut from a copy of `tasks/` (two mutants) | `wb4_measured` |
 
 `wb4_base` runs the helper as `"${WB_MD:-$REPO/hooks}/speckit-helper.sh"`, so that `wb_killed` reaches it.
+
+The CHANGELOG mutants use `wb3_doc_cut`, which re-runs `wb3_docs` by name (`tests/smoke-relaunch.sh:247`): it gets the case as
+an optional fourth parameter, `${4:-wb3_docs}`, also in its failure message, so today's calls stay as they are. `wb4_measured`
+needs a small helper of its own, `wb4_task_cut`, declared with `mut_helper`: it copies `tasks/*.md`, cuts the sentence there and
+expects the case to go red. Its mutants declare `tests/smoke-relaunch.sh` as their target, because a target must be an existing
+file and the item's file changes.
 
 ## Code Sketches (Mental Alignment)
 
@@ -87,11 +96,11 @@ All in `tests/smoke-relaunch.sh`. "Both paths" is `wb_two` (an app item, and `--
 ```bash
 wt_add_refuse() { # <fail-fn> <sentence> [start] — git's own text is not relayed: a hook or a filter can write into it
   local at add=(git -C "$TOP" worktree add "$WT" "worktree-$ID") why
-  at="$(git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID")" || add=(git -C "$TOP" worktree add --no-track -b "worktree-$ID" "$WT" "${3:-HEAD}")   # :-HEAD: set -u, before the claim is released
+  at="$(git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" 2>/dev/null)" || add=(git -C "$TOP" worktree add --no-track -b "worktree-$ID" "$WT" "${3:-HEAD}")   # :-HEAD: set -u, before the claim is released
   # never -B: the command may be pasted later, when the branch holds work
   why="this command shows why, or makes the worktree:$(printf ' %q' "${add[@]}")"
   # a leftover that git did not move: checking it out would start the item from an old commit (HEF-87, HEF-88)
-  if [ -n "$at" ] && [ -n "${3:-}" ] && [ "$at" != "$(git -C "$TOP" rev-parse -q --verify "$3^{commit}")" ]; then
+  if [ -n "$at" ] && [ -n "${3:-}" ] && [ "$at" != "$(git -C "$TOP" rev-parse -q --verify "$3^{commit}" 2>/dev/null)" ]; then   # 2>/dev/null on both: a broken ref must not put git's text into the output (FR-004)
     why="the leftover branch worktree-$ID could not be moved there: git still lists it at a folder (git -C $(printf %q "$TOP") worktree list names it; worktree prune clears one that is gone), or its ref cannot be written, as beside a leftover worktree-$ID.lock under refs/heads; clear that and launch again"
   fi
   "$1" "session-launch $ROLE $ID: $2 ($why)"
@@ -130,12 +139,13 @@ bases moves with the loop. The sed at `tests/smoke.sh:4609` still changes the `i
 No sketch — trivial: the test seds, `CHANGELOG.md`, `tasks/TODO.md`.
 
 ## The measurement (FR-006)
-`bash .specify/specs/config-lock-worktree/measure.sh` starts Claude Code four times on scratch clones, one short haiku turn
-each: beside the lock and without it, as the launcher starts it on a configured board and on one with no block. It needs a signed-in Claude Code outside the
-sandbox, which a headless builder most likely does not have, so the orchestrator or the person runs it. The builder tries
-once; when that is refused, the pull request's description says that FR-006 is open and gives the command, and whoever runs
-it writes the result into the item. A control run without a worktree means no result, and the script says so. The builder never writes a result that was not measured. If `claude -w` fails
-beside the lock, the item says so and nothing else changes here (spec, Out of Scope).
+Done: the orchestrator ran `measure.sh` on 2026-12-28, signed in and outside the sandbox, with git 2.98.0 and Claude Code
+2.1.358 on Linux. The table is in `research.md`, "FR-006 measured": with and without the lock, on both boards, `claude -w` made
+the worktree, left `.git/config` unchanged and set no upstream; the control runs made theirs, so the result counts.
+
+The builder starts no `claude`. Before verify it copies that result, with the date and both versions, into the HEF-95 item under
+`tasks/`, on this branch, and `wb4_measured` reads it there. It writes nothing that `research.md` does not hold; if that section
+is missing, it ends blocked on this step instead of opening the pull request.
 
 ## Constitution Compliance
 - [x] **1, payload outside `.claude/`**: only files at the repository root change.
@@ -149,7 +159,7 @@ beside the lock, the item says so and nothing else changes here (spec, Out of Sc
 | Risk | Impact | Mitigation |
 |------|--------|------------|
 | A person's habit of a bare `git pull` in an item's worktree | It stops with git's own explanation | FR-005 says so in the changelog |
-| A project whose local `main` is ahead of `origin/main` | A wrong base would list those commits | The newest merge base picks the local one |
+| A project whose local `main` is ahead of `origin/main` | A wrong base would list those commits | The newest merge base picks the local one; an arm of `wb4_base` holds it |
 | The printed command succeeds, since the cause was passing | A worktree exists | It is on the branch the launcher would have used, at the same commit (D5); the next launch enters it |
 | bash 3.2 on macOS | `printf %q`, arrays | Both are used in these hooks already; the arrays are never empty |
 | The ref lock in `wb4_reason` needs git's `files` ref storage | The fixture would do nothing with another | `git clone` uses `files` by default; the case first checks that the launch failed |
@@ -158,3 +168,5 @@ beside the lock, the item says so and nothing else changes here (spec, Out of Sc
 1. Write the cases in `tests/smoke-relaunch.sh` and see them red as the table says.
 2. Sketch 2, then Sketch 1; adjust the three old seds.
 3. `bash tests/smoke.sh --changed`: 0 failed, 0 survived, 0 not applied.
+
+## Reviewed 2026-12-28 — approved at the plan-review cap by the orchestrator (round 3)
