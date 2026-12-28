@@ -60,3 +60,9 @@ that plan's). Tests cite this spec's name; a shared rule is cited with `ui-read-
   through a pipe, not a shell variable; a text that git or a worker recorded is never printed raw.
 - Timing checks run on a loaded machine: wait up to 30 s for a start and stop as soon as it is there. Only the five-second
   bound of FR-020 is asserted, in one check.
+
+## Orchestrator note for the verifier (2026-12-28)
+
+The worktree is read-only for a verify session, so the suite cannot run in it: its fixtures write beside the repository
+(31 failures in round 2, none of them the branch's). Run it in a writable clone of HEAD. The whole `--changed` run is close
+to the 60-minute limit of a background command: start it early, and run the ui-reads parts and their mutants first.
