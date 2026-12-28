@@ -22,6 +22,11 @@ lv_kept_streams() { # $1 the runs folder, $2 id → the names of the entry's eve
     [ ! -f "$f" ] || [ -L "$f" ] || printf '%s\n' "${f##*/}"
   done | jq -Rsc 'split("\n") | map(select(. != ""))'
 }
+lv_claim_tag() { # $1 id, $2 when its claim started → the tag of the run that claim launched, or nothing. For the reaper, whose dead
+  # launcher records nothing itself: <id>.current names a claim's stream together with that claim's start
+  jq -r --arg p "$1." --arg s "$2" 'select($s != "" and .started == $s) | .file | select(startswith($p) and endswith(".events.jsonl"))
+    | ltrimstr($p) | rtrimstr(".events.jsonl") | select(test("\\A[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*\\z"))' "$(lv_runs_dir)/$1.current" 2>/dev/null || true
+}
 # A row is tied to its stream by its tag alone: a row written before tags existed is matched to nothing by guess. The name
 # must be one of the kept files, so a tag that holds a path never makes one.
 LV_RUNS_JQ='def run_fault: if type != "object" then "is not an object"
@@ -134,10 +139,11 @@ lv_env_row() { # $1 a branch, $2 the final branch's commit or "" → its row; a 
     {name: $n, ref: ($ref | some), head: ($h | some), version: ($v | some), ahead: ($a | some | if . then tonumber else null end), why: ($w | some)}'
 }
 lv_fetched() { # $1 the common git folder → the time of the last fetch, or nothing. Each worktree has a FETCH_HEAD of its own and
-  # they share the refs, so the newest one counts (review of HEF-91)
+  # they share the refs, so the newest one counts (review of HEF-91). An empty one is a fetch that failed: git empties the
+  # file first, so when the fetch before it ran is no longer known there (verify round 1)
   local f t last=""
   for f in "$1/FETCH_HEAD" "$1"/worktrees/*/FETCH_HEAD; do
-    t=$(lv_mtime "$f") && [ "$t" -gt "${last:-0}" ] && last="$t"
+    [ -s "$f" ] && t=$(lv_mtime "$f") && [ "$t" -gt "${last:-0}" ] && last="$t"
   done
   printf '%s' "$last"
 }

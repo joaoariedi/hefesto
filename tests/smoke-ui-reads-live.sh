@@ -155,7 +155,17 @@ ul_runs_other() { # .current belongs to another claim; a lane's own claim is no 
   ul_set HEF-1 'del(.owner.pid)'; o="$(ul_lg runs HEF-1 --json)"; ur_is "a claim with no launcher is no run (ui-live-reads/FR-016)" '[.runs[].state] | index("running") == null' "$o"
   ur_no "an unknown id (ui-live-reads/FR-016)" "no entry 'HEF-9'" ur_lg runs HEF-9 --json
 }
-ul_runs; ul_runs_other
+ul_runs_reaped() { # the launcher died: `reap` writes the row, which keeps the claim's start and stream; not another claim's stream
+  local o; ul_runs_fx; ul_set HEF-1 '.owner.pid = null | .owner.mode = "headless"'; TZ=UTC touch -t 202612050000.00 "$ur_wd/HEF-1.lease"
+  ul_lg reap >/dev/null; o="$(ul_lg runs HEF-1 --json)"
+  ur_is "a run whose launcher died keeps its start and its stream (ui-live-reads/FR-016)" ".runs[-1] | .state == \"ended\" and .started == \"2026-12-05T00:00:00Z\" and .tag == \"verify.c.3\" and .events == \"$ul_rd/HEF-1.verify.c.3.events.jsonl\" and (.note | contains(\"lease\"))" "$o"
+  ul_runs_fx; ul_set HEF-1 '.owner.pid = null | .owner.mode = "headless" | .owner.started = "2026-12-04T00:00:00Z"'; TZ=UTC touch -t 202612050000.00 "$ur_wd/HEF-1.lease"
+  ul_lg reap >/dev/null; o="$(ul_lg runs HEF-1 --json)"
+  ur_is "and never another claim's stream (ui-live-reads/FR-016)" '.runs[-1] | .state == "ended" and .started == "2026-12-04T00:00:00Z" and .tag == null and .events == null' "$o"
+}
+ul_runs; ul_runs_other; ul_runs_reaped
+mut_run hooks/ledger-lanes.sh "a dead launcher's run without its start (ui-live-reads/FR-016)" ur_killed ledger-lanes.sh 's/ started: (\.owner\.started \/\/ null),//' ul_runs_reaped
+mut_run hooks/ledger-reads-live.sh "a dead launcher's run given any stream of the item (ui-live-reads/FR-016)" ur_killed ledger-reads-live.sh 's/select(\$s != "" and \.started == \$s) | //' ul_runs_reaped
 mut_run hooks/ledger-reads-live.sh "a pruned stream still given a path (ui-live-reads/FR-016)" ur_killed ledger-reads-live.sh 's/if \.tag != null and (\$kept | index(\[\$f\])) then/if .tag != null then/' ul_runs
 mut_run hooks/ledger-reads-live.sh "a running run left out (ui-live-reads/FR-016)" ur_killed ledger-reads-live.sh 's/if (\$o | type) != "object" or \$o\.pid == null then empty/if true then empty/' ul_runs
 mut_run hooks/ledger-reads-live.sh "any stream of the item taken for the run going on (ui-live-reads/FR-016)" ur_killed ledger-reads-live.sh 's/ and \$cur\.started == \$o\.started and/ and/' ul_runs_other
@@ -319,6 +329,9 @@ ul_fetched() { # a worktree's fetch moves the shared refs: the newest fetch coun
   ur_is "a fetch in a worktree is the last one (ui-live-reads/FR-019)" '.repos[0].fetched_at == "2026-12-06T01:02:03Z"' "$(ul_lg branches --json)"
   TZ=UTC touch -t 202612070102.03 "$ul_t/b2/.git/FETCH_HEAD"
   ur_is "and one in the main checkout when that is newer (ui-live-reads/FR-019)" '.repos[0].fetched_at == "2026-12-07T01:02:03Z"' "$(ul_lg branches --json)"
+  # the main checkout's next fetch fails: git empties its FETCH_HEAD, and the worktree's fetch is the last one known
+  ! git -C "$ul_t/b2" fetch "$ul_t/gone.git" 2>/dev/null && [ ! -s "$ul_t/b2/.git/FETCH_HEAD" ] || ur_red "control: a failed fetch must leave FETCH_HEAD empty"
+  ur_is "a fetch that failed is not the last one (ui-live-reads/FR-019)" '.repos[0].fetched_at == "2026-12-06T01:02:03Z"' "$(ul_lg branches --json)"
 }
 ul_ext() { # an external board: one object per repository, or the one named
   local UL_IN="$ur_kb"
@@ -337,6 +350,7 @@ ul_lg_err() { (cd "${UL_IN:-$ur_w}" && ul_env bash "$(ul_hooks)/ledger.sh" "$@")
 ul_branches; ul_no_fetch; ul_fetched; ul_ext; ul_bad_repo
 mut_run hooks/ledger-reads-live.sh "a worktree's fetch not counted (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/^  for f in "\$1\/FETCH_HEAD" .*; do$/  for f in "$1\/FETCH_HEAD"; do/' ul_fetched
 mut_run hooks/ledger-reads-live.sh "the last FETCH_HEAD listed taken for the newest (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/ \&\& \[ "\$t" -gt "\${last:-0}" \]//' ul_fetched
+mut_run hooks/ledger-reads-live.sh "a failed fetch counted (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/\[ -s "\$f" \] \&\& t=/t=/' ul_fetched
 mut_run hooks/ledger-reads-live.sh "one bad repository refuses them all (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/ || one=\$(lv_unread_repo "\$name" "\$list") || exit 1/ || die "ledger branches: repo $name could not be read"/' ul_bad_repo
 mut_run hooks/ledger-reads-live.sh "ahead counted the other way (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/rev-list --count "\$2\.\.\$head"/rev-list --count "$head..$2"/' ul_branches
 mut_run hooks/ledger-reads-live.sh "the local branch before the remote's (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/^  if h=\$(git rev-parse -q --verify "refs\/remotes/  if false \&\& h=$(git rev-parse -q --verify "refs\/remotes/' ul_branches

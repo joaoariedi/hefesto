@@ -165,7 +165,7 @@ the stream that cannot be read is skipped, and counted on stderr.
   one of them runs. Any other claim is in `unattributed`: it is never assigned by guess.
 
 **`ledger.sh branches --json`**: `repos`, each with `name` (`.` on an in-repo board), `integration`, `final`, `source`, `fetched_at` (the last
-`git fetch` in the main checkout or a worktree of it, or null) and `environments`, `{name, ref, head, version, ahead}`. `ref` is `origin/<name>`, or the
+`git fetch` in the main checkout or a worktree of it that did not fail there since, or null) and `environments`, `{name, ref, head, version, ahead}`. `ref` is `origin/<name>`, or the
 local branch when the remote has none. `version` is the nearest `v<number>` tag, `ahead` the commits the final branch lacks. A branch that is nowhere has null values. It
 runs no fetch, so it is as old as `fetched_at`. `problems` names a value git could not give, `{repo, branch, why}`, and a
 repository whose branch model or folder cannot be read (`branch` is null): the others stand. Such a repository refuses the read when it is the only one asked for.
