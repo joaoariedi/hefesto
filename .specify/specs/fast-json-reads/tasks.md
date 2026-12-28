@@ -51,7 +51,7 @@ Planning could run nothing but plain `jq`: every time and count in plan.md is an
 
 ## Phase 4: Polish
 - [x] T013 [US1] [US2] [FR-004] One entry under `[Unreleased]`, Changed: both reads are fast on a large board, with the measured times, and print the same. `CHANGELOG.md`
-- [~] T014 [US1] [US2] [US3] [FR-005] [FR-007] Full check: `bash tests/smoke.sh --changed` with 0 failed, 0 survived, 0 not applied, 0 not run; one run with `UR_OLD_HOOKS` with no `differ`
+- [x] T014 [US1] [US2] [US3] [FR-005] [FR-007] Full check: `bash tests/smoke.sh --changed` with 0 failed, 0 survived, 0 not applied, 0 not run; one run with `UR_OLD_HOOKS` with no `differ`
   (SC-003, SC-004), its counts in the pull request beside the times of T004 and T012; limits of functions and files. The macOS CI job confirms the counts and `jq -j` there: say
   so until it has run. `tests/smoke-ui-reads-speed.sh`, `tests/smoke-ui-reads-speed-security.sh`
 
@@ -66,6 +66,10 @@ No task is `[P]`: they share `hooks/ledger-reads.sh`, `hooks/ledger-autonomy-cmd
 - T009 and T010 change who decides what (`hooks/ledger-autonomy-cmds.sh`), so keep them as small as FR-003 allows. Measure after T008 and
   write the time here. After each of the two, run the comparison of old and new answers (`ug_table`) before going on. If one row
   differs in the direction of delegating, revert that step and report it instead of adjusting the table.
+  Measured, `decisions --json` and `status-board.sh --json` on the ledger of T003, load average (1 min) beside each: before 15.76 s and
+  16.57 s (2.3); after T008 9.99 s and 10.47 s (1.5); after T010 1.62 s and 2.28 s (2.2). At the end, old and new in turn, three times each on a
+  busy machine, best of three: old 15.98 s and 16.51 s (4.7), new 1.66 s and 2.40 s (6.4). The slowest new pair, 6.96 s and 6.77 s, was at load 8.9,
+  where the old one took 29.5 s and 45.8 s. `ledger.sh list` 0.09 s; a `jq` start 3.6 ms, another program 1.2 ms, a subshell 0.7 ms (load 8.8).
 - Bytes go through a pipe, never a shell variable; a kept list never comes from the environment.
 - Measure each function you add or change alone (extract it to its own file): lizard misreads these files as a whole. Limits:
   50 lines, complexity 10.
