@@ -56,7 +56,9 @@ it is what caught the hand-bumped era:
   - `branches --json`: per environment its head, its version and the commits the final branch lacks.
   - `watch --json`: one line per change of an entry, action, run, lane or board column, within five seconds.
 
-  `metrics --json` gains `schema_version` and `as_of`. `run-follow.sh` now refuses an argument it does not know.
+  `metrics --json` gains `schema_version` and `as_of`. `run-follow.sh` now refuses an argument it does not know. Its text
+  form is as before in all but two cases: hidden C1 control characters are blanked too, and a damaged line of the stream hides
+  only itself, where the narration used to stop.
 - **Labels and subjects in the board config (HEF-73; `docs/install.md`).** A `kinds` or `kinds_labels` value may be
   `{"kind", "label"}`, `subjects` groups items by rules, and an item may carry `subject:` and `size:` lines.
 
