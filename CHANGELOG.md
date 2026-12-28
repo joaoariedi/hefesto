@@ -50,6 +50,14 @@ it is what caught the hand-bumped era:
 
 ### Fixed
 
+- **A leftover `.git/config.lock` no longer stops a new item worktree (HEF-95; `hooks/launch-item.sh`).** Claude Code's
+  sandbox can leave that empty file behind, and `--prepare` or the launch of an app item then failed with "cannot create
+  the worktree" until somebody removed it. The launcher now writes nothing to `.git/config` when it makes the worktree,
+  and leaves the lock alone. When `git worktree add` fails for another reason, the refusal names a command that shows it.
+  **Behaviour change:** an item branch the launcher makes
+  has no upstream, so a bare `git pull` there names no branch: use `git pull origin <branch>`. On a board with no
+  `branches` block, `pr-files` and its siblings compare such a branch with the newer of `origin/main` and `main`, so a
+  local `main` that is behind no longer adds other people's changes.
 - **The two JSON reads for a UI: seven defects of HEF-73 (HEF-93; `docs/hooks.md`, "The read contract").**
   `ledger.sh decisions --json` judges the file it opened, never its name a second time, so a file or a worktree folder
   swapped for a link during the read is never followed. A recorded worktree counts only when `git worktree list` names it

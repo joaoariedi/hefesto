@@ -428,7 +428,7 @@ mut_run hooks/session-launch.sh "HEF-88 FR-004 the worktree never made after the
 mut_run hooks/session-launch.sh "HEF-88 FR-003 --prepare checks after its claim" wb_killed session-launch.sh '/^  wt_point_base /d; s/^  # the RFC pin, recorded after the claim here too.*/  wt_point_base/' wb2_missing
 mut_run hooks/session-launch.sh "HEF-88 FR-003 an app launch checks after the worktree is made" wb_killed session-launch.sh '/^wt_point_base /d; s/^mkdir -p "\$RUNDIR" .*/wt_point_base; &/' wb2_missing
 mut_run hooks/launch-item.sh "HEF-88 FR-003 a failed fetch ignored" wb_killed launch-item.sh 's/^    wt_base_refuse 75 /    : /' wb2_unreachable
-mut_run hooks/launch-item.sh "HEF-88 FR-002 a leftover branch reused, not reset" wb_killed launch-item.sh 's/ worktree add -q -B "worktree-\$ID" "\$WT" "refs\/remotes\/\$BASE"/ worktree add -q "$WT" "worktree-$ID"/' wb2_leftover
+mut_run hooks/launch-item.sh "HEF-88 FR-002 a leftover branch reused, not reset" wb_killed launch-item.sh 's/ worktree add -q --no-track -B "worktree-\$ID" "\$WT" "refs\/remotes\/\$BASE"/ worktree add -q "$WT" "worktree-$ID"/' wb2_leftover
 mut_run hooks/launch-item.sh "HEF-88 FR-001 a leftover branch with work reset" wb_killed launch-item.sh 's/^  if git -C "\$TOP" rev-parse -q --verify "refs\/heads\/worktree-\$ID" .*rev-list.*/  if false; then/' wb2_leftover
 mut_run hooks/launch-item.sh "HEF-88 FR-001 a leftover branch with the item’s spec reset" wb_killed launch-item.sh '/^  \[ "\$BRANCH" != "worktree-\$ID" \] /d' wb2_spec
 mut_run hooks/launch-item.sh "HEF-92 FR-005 a recorded branch the integration branch contains refused" wb_killed launch-item.sh 's/ ! wt_ahead "\$ref" || / /' wb2_spec_on_dev

@@ -1517,3 +1517,8 @@ the lock.
   code, on Linux and macOS.
 - The lock file and `.git/config` are as they were before the launch. Setup still reports the lock (HEF-22).
 - What a headless launch does with that lock (there `claude -w` makes the worktree) is measured and written down here.
+
+**Measured 2026-12-28** (git 2.98.0, Claude Code 2.1.358, Linux; `measure.sh` in the spec folder, run by the orchestrator):
+`claude -w` made the worktree with and without the lock, on both boards, left `.git/config` unchanged and set no upstream.
+The lock was still there afterwards. So a headless launch is not affected by it; only the worktrees `wt_add` makes needed the
+change.

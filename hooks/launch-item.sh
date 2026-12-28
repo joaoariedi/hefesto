@@ -270,19 +270,40 @@ launch_undo() {
 # branch with work of its own or of this item, so -B loses nothing (HEF-88, HEF-92). The ref in full: a local branch may be
 # named origin/<x>.
 # With no block: the integration branch as this checkout last saw it, or HEAD, as interactive lanes have had since 9.0.
+# --no-track wherever a branch is made: git would record its upstream in .git/config, and fails, with the branch made and no
+# worktree, beside the empty .git/config.lock Claude Code's sandbox leaves behind (HEF-95). Also for HEAD: with
+# branch.autoSetupMerge=always git records one there too. The lock is never touched: a live git may hold it.
 wt_add() {
   if [ -n "$PR_BASE_RULE" ]; then
     BASE="origin/$INTEG"
-    git -C "$TOP" worktree add -q -B "worktree-$ID" "$WT" "refs/remotes/$BASE" >/dev/null 2>&1 || "$1" "session-launch $ROLE $ID: cannot create the worktree $WT from $BASE"
+    git -C "$TOP" worktree add -q --no-track -B "worktree-$ID" "$WT" "refs/remotes/$BASE" >/dev/null 2>&1 \
+      || wt_add_refuse "$1" "cannot create the worktree $WT from $BASE" "refs/remotes/$BASE"
     return 0
   fi
   git -C "$TOP" "${GIT_FETCH_SAFE[@]}" -q origin 2>/dev/null || true
   BASE="origin/$INTEG"; git -C "$TOP" rev-parse -q --verify "$BASE^{commit}" >/dev/null 2>&1 || BASE=HEAD
   if git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" >/dev/null 2>&1; then
-    git -C "$TOP" worktree add -q "$WT" "worktree-$ID" >/dev/null 2>&1 || "$1" "session-launch $ROLE $ID: cannot add the worktree $WT on worktree-$ID"
+    # no start passed: with no block a leftover is reused where it is
+    git -C "$TOP" worktree add -q "$WT" "worktree-$ID" >/dev/null 2>&1 || wt_add_refuse "$1" "cannot add the worktree $WT on worktree-$ID"
   else
-    git -C "$TOP" worktree add -q -b "worktree-$ID" "$WT" "$BASE" >/dev/null 2>&1 || "$1" "session-launch $ROLE $ID: cannot create the worktree $WT from $BASE"
+    git -C "$TOP" worktree add -q --no-track -b "worktree-$ID" "$WT" "$BASE" >/dev/null 2>&1 \
+      || wt_add_refuse "$1" "cannot create the worktree $WT from $BASE" "$BASE"
   fi
+}
+# wt_add_refuse <fail-fn> <sentence> [start] → the sentence, and a command that shows git's reason. git's own text is not
+# relayed: a hook or a filter of the repository can write into it. Never -B: the command may be pasted later, when the
+# branch holds work.
+wt_add_refuse() {
+  local at why add; add=(git -C "$TOP" worktree add "$WT" "worktree-$ID")
+  # ${3:-HEAD}: under set -u a missing start would abort here, before the claim is released
+  at="$(git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" 2>/dev/null)" \
+    || add=(git -C "$TOP" worktree add --no-track -b "worktree-$ID" "$WT" "${3:-HEAD}")
+  why="this command shows why, or makes the worktree:$(printf ' %q' "${add[@]}")"
+  # a leftover git did not move to the start: checking it out would begin the item on an old commit (HEF-87, HEF-88)
+  if [ -n "$at" ] && [ -n "${3:-}" ] && [ "$at" != "$(git -C "$TOP" rev-parse -q --verify "$3^{commit}" 2>/dev/null)" ]; then
+    why="the leftover branch worktree-$ID could not be moved there: git still lists it at a folder ($(printf 'git -C %q' "$TOP") worktree list names it; worktree prune clears one that is gone), or its ref cannot be written, as beside a leftover worktree-$ID.lock under refs/heads; clear that and launch again"
+  fi
+  "$1" "session-launch $ROLE $ID: $2 ($why)"
 }
 
 # HEF-87 (worktree-integration-base, amendment A2). Measured with Claude Code 2.1.357: `claude -w` does not fetch; it cuts

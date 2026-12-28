@@ -5,7 +5,7 @@
 # relaunch-own-work (HEF-92) smoke checks, part 26b — a launch whose worktree folder is gone. On a board with a `branches`
 # block it refuses, before the claim, to reset the item's own branch when that branch has a commit the integration branch
 # lacks, and to start an app item whose app folder the integration branch does not have. Its own part because part 26 sits
-# near the 500-code-line limit.
+# near the 500-code-line limit. Then config-lock-worktree (HEF-95): a new worktree beside a leftover .git/config.lock.
 # Every assertion reads git state, the ledger or what the fake claude saw (constitution 3); the remedies a refusal prints
 # are taken from its own output and run as printed.
 #
@@ -240,11 +240,11 @@ wb3_docs() { # relaunch-own-work/FR-007
 }
 x_fail=0; wb3_docs
 [ "$x_fail" -eq 0 ] && ok "docs/hooks.md names both refusals and whose step the deletion is; CHANGELOG.md says what changed and how to clear a worktree left behind (relaunch-own-work/FR-007)"
-wb3_doc_cut() { # <variable of the copy> <file> <sentence> — wb3_docs must go red on a copy without that sentence alone
+wb3_doc_cut() { # <variable of the copy> <file> <sentence> [case, wb3_docs when not given] — it must go red on a copy without that sentence alone
   local t="$wb_t/cut3.md"
   CUT="$3" awk '{ i = index($0, ENVIRON["CUT"]); if (i) $0 = substr($0, 1, i - 1) substr($0, i + length(ENVIRON["CUT"])); print }' "$REPO/$2" > "$t"
   cmp -s "$REPO/$2" "$t" && { mut_not_applied "the sentence is not in $2"; return; }
-  [ "$(export "$1=$t"; wb_red wb3_docs)" = 1 ] || bad "wb3_docs stayed green with a sentence cut from $2 (relaunch-own-work/FR-007)"
+  [ "$(export "$1=$t"; wb_red "${4:-wb3_docs}")" = 1 ] || bad "${4:-wb3_docs} stayed green with a sentence cut from $2"
 }
 mut_helper wb3_doc_cut
 mut_run docs/hooks.md "HEF-92 FR-007 the refusal over the item's own work cut" wb3_doc_cut WB_D1 docs/hooks.md "$WB3_D_OWN"
@@ -254,5 +254,161 @@ mut_run CHANGELOG.md "HEF-92 FR-007 the own-work change cut" wb3_doc_cut WB_D3 C
 mut_run CHANGELOG.md "HEF-92 FR-007 the reset of an unrecorded leftover cut" wb3_doc_cut WB_D3 CHANGELOG.md "$WB3_L_RESET"
 mut_run CHANGELOG.md "HEF-92 FR-007 the app folder change cut" wb3_doc_cut WB_D3 CHANGELOG.md "$WB3_L_APP"
 mut_run CHANGELOG.md "HEF-92 FR-007 how to clear a worktree left behind cut" wb3_doc_cut WB_D3 CHANGELOG.md "$WB3_L_CLEAR"
+
+# --- config-lock-worktree (HEF-95): Claude Code's sandbox leaves an empty .git/config.lock behind ---------------------
+head_ "config-lock-worktree: a new item worktree writes nothing to .git/config, and a failed one names the way to its reason (HEF-95 FR-001..FR-004)"
+WB4_LK=refs/heads/worktree-HEF-1.lock   # beside the ref: git cannot write the item's branch
+wb4_snap() { # [lock] → .git/config copied; with `lock`, the leftover empty config.lock too
+  cp "$WB_W/.git/config" "$WB_W/../config.was" || wb_bad "config fixture $WB_P"
+  [ -z "${1:-}" ] || : > "$WB_W/.git/config.lock" || wb_bad "lock fixture $WB_P"
+}
+wb4_untracked() { [ -z "$(git -C "$WB_W" config --get-regexp '^branch\.worktree-HEF-1\.' 2>/dev/null)" ] || wb_bad "$1 $WB_P: the item's branch must have no upstream"; }
+wb4_same() { # <label> [lock] → .git/config as copied, the lock in place and empty (or none), no upstream
+  local l="$WB_W/.git/config.lock"
+  cmp -s "$WB_W/.git/config" "$WB_W/../config.was" || wb_bad "$1 $WB_P: the launch changed .git/config"
+  if [ -n "${2:-}" ]; then { [ -f "$l" ] && [ ! -s "$l" ]; } || wb_bad "$1 $WB_P: config.lock must stay, empty"
+  else [ ! -e "$l" ] || wb_bad "$1 $WB_P: the launch left a config.lock"; fi
+  wb4_untracked "$1"
+}
+wb4_own_commit() { # a leftover worktree-HEF-1 with a commit of its own → WB_H
+  WB_H="$(wb_g "$WB_W" commit-tree -p origin/dev -m work 'origin/dev^{tree}')" && git -C "$WB_W" branch -q --no-track worktree-HEF-1 "$WB_H" || wb_bad "leftover fixture $WB_P"
+}
+wb4_break() { # <cause> → `git worktree add` fails: .claude/worktrees is a file, or the branch's ref is locked
+  case "$1" in
+    file) : > "$WB_W/.claude/worktrees" ;;
+    ref) mkdir -p "$WB_W/.git/refs/heads" && : > "$WB_W/.git/$WB4_LK" ;;
+  esac || wb_bad "cause fixture $1 $WB_P"
+}
+wb4_mend() { case "$1" in file) rm -f "$WB_W/.claude/worktrees" ;; ref) rm -f "$WB_W/.git/$WB4_LK" ;; esac; }
+wb4_cmd() { sed -n 's/.*makes the worktree: \(git .*\))$/\1/p' <<<"$WB_O"; }   # the command, as printed
+wb4_quiet() { { ! wb_said 'fatal:' && ! wb_said 'error:'; } || wb_bad "$1 $WB_P: git's own text is relayed: $(wb_short)"; }   # the launch ran under LC_ALL=C
+wb4_printed() { # <label> <cause> <sha> → the printed command fails with git's reason, then makes the worktree at <sha>
+  local c o; c="$(wb4_cmd)"
+  case " $c " in "  "|*" -B "*|*" -f "*|*" -D "*) wb_bad "$1 $WB_P: a command with no -B, -f or deletion must be printed — got '$c': $(wb_short)"; return ;; esac
+  if o="$(LC_ALL=C bash -c "$c" 2>&1)" || ! grep -q '^fatal: ' <<<"$o"; then wb_bad "$1 $WB_P: the printed command must fail with git's reason: '$c' → $o"; fi
+  wb4_mend "$2"
+  bash -c "$c" >/dev/null 2>&1 || wb_bad "$1 $WB_P: once the cause is gone the printed command must work: '$c'"
+  { [ "$(git -C "$WB_WT" rev-parse HEAD 2>/dev/null)" = "$3" ] && [ "$(git -C "$WB_WT" branch --show-current 2>/dev/null)" = worktree-HEF-1 ]; } || wb_bad "$1 $WB_P: the printed command must make the worktree on worktree-HEF-1 at $3"
+  wb4_untracked "$1"
+}
+
+wb4_locked() { wb_two wb4_locked_; }
+wb4_locked_() { # SC-001 SC-002 config-lock-worktree/FR-001 config-lock-worktree/FR-002: beside the lock, on both boards; then without it
+  local b t; for b in "$WB_DEV" ""; do
+    t=main; [ -z "$b" ] || t=dev
+    wb_new "$b"; wb4_snap lock; wb_go implement; wb_made "SC-001 [$t]" "$(wb_tip "$t")"; wb4_same "SC-002 [$t]" lock
+  done
+  wb_new "$WB_DEV"; wb4_snap; wb_go implement; wb_made "SC-002 no lock" "$(wb_tip dev)"; wb4_same "SC-002 no lock"
+}
+wb4_config() { wb_two wb4_config_; }
+wb4_config_() { # SC-002 config-lock-worktree/FR-002: git told to record an upstream always, also for a branch cut from HEAD
+  wb_new ""; wb_g "$WB_W" commit -q --allow-empty -m local; git -C "$WB_W" remote set-head origin -d; git -C "$WB_W" update-ref -d refs/remotes/origin/main
+  git -C "$WB_W" config branch.autoSetupMerge always; wb_offline; wb4_snap lock; wb_go implement
+  wb_made "SC-002 from HEAD" "$(git -C "$WB_W" rev-parse HEAD)"; wb4_same "SC-002 from HEAD" lock
+  wb_new "$WB_DEV"; git -C "$WB_W" config branch.autoSetupMerge always; wb4_snap lock; wb_go implement
+  wb_made "SC-002 always" "$(wb_tip dev)"; wb4_same "SC-002 always" lock
+}
+wb4_by_hand() { git -C "$WB_W" worktree add -q --no-track -b worktree-HEF-1 "$WB_WT" "$1" 2>/dev/null || wb_bad "by-hand fixture: no worktree from $1"; }   # as `claude -w` makes it: no upstream
+wb4_files() { # <label> <a file that is not the item's> → two item files in two commits; pr-files lists both and not the other
+  local f o; for f in item1 item2; do { echo x > "$WB_WT/$f" && wb_g "$WB_WT" add "$f" && wb_g "$WB_WT" commit -q -m "$f"; } || wb_bad "$1: the item's $f could not be committed"; done
+  o="$(cd "$WB_WT" && bash "${WB_MD:-$REPO/hooks}/speckit-helper.sh" pr-files 2>&1)"
+  { grep -q '[[:space:]]item1$' <<<"$o" && grep -q '[[:space:]]item2$' <<<"$o" && ! grep -q "[[:space:]]$2\$" <<<"$o"; } || wb_bad "$1: pr-files must list item1 and item2, not $2 — got: $(tr '\n' '|' <<<"$o")"
+}
+wb4_base() { # SC-003 config-lock-worktree/FR-003: no branches block, a branch with no upstream
+  local WB_P=prepare how; for how in launcher hand master; do   # the local main (then master) is behind: f was merged since
+    wb_new ""; wb_push main f
+    if [ "$how" = launcher ]; then wb_go implement; wb_made "SC-003 launcher" "$(wb_tip main)"
+    else git -C "$WB_W" fetch -q origin 2>/dev/null; wb4_by_hand origin/main; fi
+    if [ "$how" = master ]; then
+      { git -C "$WB_W" remote set-head origin -d; git -C "$WB_W" branch -m main master && git -C "$WB_W" update-ref refs/remotes/origin/master origin/main \
+        && git -C "$WB_W" update-ref -d refs/remotes/origin/main; } >/dev/null 2>&1 || wb_bad "SC-003 fixture: main could not become master"
+    fi
+    wb4_files "SC-003 $how" f
+  done
+  # the local main is ahead of origin/main, and the branch was cut from it
+  wb_new ""; { echo x > "$WB_W/lead" && wb_g "$WB_W" add lead && wb_g "$WB_W" commit -q -m lead; } || wb_bad "SC-003 fixture: no local commit"
+  wb4_by_hand main; wb4_files "SC-003 main ahead" lead
+}
+wb4_reason() { wb_two wb4_reason_; }
+wb4_reason_() { # SC-004 config-lock-worktree/FR-004: the branch made and no folder (file), then no branch either (ref); a path with a space
+  local t cause WB_DIR; for t in dev main; do for cause in file ref; do for WB_DIR in w "w w"; do
+    [ "$WB_DIR" = w ] || [ "$t" = dev ] || continue   # the space asked once per form of the command
+    if [ "$t" = dev ]; then wb_new "$WB_DEV"; else wb_new ""; fi
+    wb4_break "$cause"; LC_ALL=C wb_go implement
+    wb_undone "SC-004 $t $cause $WB_P" "cannot create the worktree $WB_WT from origin/$t"; wb4_quiet "SC-004 $t $cause"
+    wb4_printed "SC-004 $t $cause [$WB_DIR]" "$cause" "$(wb_tip "$t")"
+  done; done; done
+}
+wb4_reused() { wb_two wb4_reused_; }
+wb4_reused_() { # SC-004 config-lock-worktree/FR-004: no branches block, the call that checks out a leftover branch where it is
+  wb_new ""; wb4_own_commit; wb4_break file; LC_ALL=C wb_go implement
+  wb_undone "SC-004 reused $WB_P" "cannot add the worktree $WB_WT on worktree-HEF-1"; wb4_quiet "SC-004 reused"; wb4_printed "SC-004 reused" file "$WB_H"
+}
+wb4_unmoved() { wb_two wb4_unmoved_; }
+wb4_unmoved_() { # SC-004 config-lock-worktree/FR-004: a leftover git could not move to dev: no command that would check out the old commit
+  local why was; for why in ref live gone; do
+    wb_new "$WB_DEV"; git -C "$WB_W" branch -q --no-track worktree-HEF-1 origin/main; was="$(git -C "$WB_W" rev-parse worktree-HEF-1)"
+    case "$why" in
+      ref) wb4_break ref ;;
+      live) git -C "$WB_W" worktree add -q "$WB_W/../live" worktree-HEF-1 2>/dev/null || wb_bad "SC-004 live fixture $WB_P" ;;
+      gone) wb3_by_hand ;;
+    esac
+    LC_ALL=C wb_go implement; wb_undone "SC-004 unmoved $why $WB_P" "cannot create the worktree $WB_WT from origin/dev"; wb4_quiet "SC-004 unmoved $why"
+    { wb_said 'worktree list' && wb_said 'worktree prune' && wb_said 'worktree-HEF-1.lock' && ! wb_said 'worktree add'; } || wb_bad "SC-004 unmoved $why $WB_P: name the three ways out and no worktree add: $(wb_short)"
+    [ "$(git -C "$WB_W" rev-parse refs/heads/worktree-HEF-1)" = "$was" ] || wb_bad "SC-004 unmoved $why $WB_P: the branch must stay at $was"
+    case "$why" in ref) wb4_mend ref ;; live) git -C "$WB_W" worktree remove "$WB_W/../live" ;; gone) git -C "$WB_W" worktree prune ;; esac
+    wb_go implement; wb_made "SC-004 unmoved $why, cleared" "$(wb_tip dev)"
+  done
+}
+
+x_fail=0
+for wb_c in wb4_locked wb4_config wb4_base wb4_reason wb4_reused wb4_unmoved; do "$wb_c"; done
+[ "$x_fail" -eq 0 ] && ok "beside an empty .git/config.lock an app item and --prepare get their worktree from the integration branch, .git/config and the lock untouched, no upstream; pr-files without one leaves out what main gained since; a failed git worktree add names a command that shows why, or what holds a leftover branch (config-lock-worktree/FR-001..FR-004)"
+
+# --- the mutants (SC-005) --------------------------------------------------------------------------------------------
+mut_run hooks/launch-item.sh "HEF-95 FR-001 -B records an upstream" wb_killed launch-item.sh 's/ worktree add -q --no-track -B / worktree add -q -B /' wb4_locked
+mut_run hooks/launch-item.sh "HEF-95 FR-002 -b records an upstream" wb_killed launch-item.sh 's/ worktree add -q --no-track -b / worktree add -q -b /' wb4_config
+mut_run hooks/launch-item.sh "HEF-95 FR-004 the command not printed" wb_killed launch-item.sh 's/^  why="this command shows why.*/  why="git refused"/' wb4_reason
+mut_run hooks/launch-item.sh "HEF-95 FR-004 the command always makes the branch" wb_killed launch-item.sh 's/^    || add=(/    ; add=(/' wb4_reason
+mut_run hooks/launch-item.sh "HEF-95 FR-004 the command never makes the branch" wb_killed launch-item.sh 's/^    || add=(.*/    || :/' wb4_reason
+mut_run hooks/launch-item.sh "HEF-95 FR-004 the command not quoted" wb_killed launch-item.sh "s/printf ' %q' \"\\\${add/printf ' %s' \"\${add/" wb4_reason
+mut_run hooks/launch-item.sh "HEF-95 FR-004 the printed command records an upstream" wb_killed launch-item.sh 's/^\(    || add=(.*\) --no-track /\1 /' wb4_reason
+mut_run hooks/launch-item.sh "HEF-95 FR-004 git's text relayed by -B" wb_killed launch-item.sh 's/^\(.* -q --no-track -B .*\) >\/dev\/null 2>&1 /\1 /' wb4_reason
+mut_run hooks/launch-item.sh "HEF-95 FR-004 git's text relayed by -b" wb_killed launch-item.sh 's/^\(.* -q --no-track -b .*\) >\/dev\/null 2>&1 /\1 /' wb4_reason
+mut_run hooks/launch-item.sh "HEF-95 FR-004 a reused branch's refusal names no command" wb_killed launch-item.sh 's/wt_add_refuse "\$1" "cannot add /"$1" "cannot add /' wb4_reused
+mut_run hooks/launch-item.sh "HEF-95 FR-004 git's text relayed for a reused branch" wb_killed launch-item.sh 's/^\(.* worktree add -q "\$WT" "worktree-\$ID"\) >\/dev\/null 2>&1 /\1 /' wb4_reused
+mut_run hooks/launch-item.sh "HEF-95 FR-004 an unmoved leftover gets the plain command" wb_killed launch-item.sh 's/^  if \[ -n "\$at" \] && .*/  if false; then/' wb4_unmoved
+mut_run hooks/speckit-helper.sh "HEF-95 FR-003 only the local branch asked" wb_killed speckit-helper.sh 's/newest_merge_base "origin\/\$b" "\$b"/newest_merge_base "$b"/' wb4_base
+mut_run hooks/speckit-helper.sh "HEF-95 FR-003 only origin's branch asked" wb_killed speckit-helper.sh 's/newest_merge_base "origin\/\$b" "\$b"/newest_merge_base "origin\/$b"/' wb4_base
+mut_run hooks/speckit-helper.sh "HEF-95 FR-003 master left out" wb_killed speckit-helper.sh 's/^  for b in main master; do$/  for b in main; do/' wb4_base
+
+# its own section: a missing sentence must not keep the mutants above from running
+head_ "config-lock-worktree: the changelog names the missing upstream, the board item holds the measurement (HEF-95 FR-005 FR-006)"
+WB4_L_FIX='A leftover `.git/config.lock` no longer stops a new item worktree (HEF-95'
+WB4_L_PULL='has no upstream, so a bare `git pull` there names no branch: use `git pull origin <branch>`'
+wb4_docs() { # config-lock-worktree/FR-005
+  local w; for w in "$WB4_L_FIX" "$WB4_L_PULL"; do grep -qF -- "$w" "${WB_D3:-$REPO/CHANGELOG.md}" || wb_bad "FR-005: CHANGELOG.md must say: $w"; done
+}
+WB4_M_RESULT='`claude -w` made the worktree with and without the lock, on both boards, left `.git/config` unchanged and set no upstream'
+WB4_M_VERSION='Claude Code 2.1.358'
+wb4_measured() { # SC-007 config-lock-worktree/FR-006: in the HEF-95 item, whichever column of the board it sits in; runs no claude
+  local s w; s="$(awk 'FNR == 1 { on = 0 } /^## / { on = /HEF-95([^0-9]|$)/ } on' "${WB_D4:-$REPO/tasks}"/*.md)"
+  for w in "$WB4_M_RESULT" "$WB4_M_VERSION"; do grep -qF -- "$w" <<<"$s" || wb_bad "FR-006: the HEF-95 item under tasks/ must say: $w"; done
+}
+x_fail=0; wb4_docs; wb4_measured
+[ "$x_fail" -eq 0 ] && ok "CHANGELOG.md says what is fixed and that git pull needs a branch there; the HEF-95 item holds what claude -w does beside the lock (config-lock-worktree/FR-005, FR-006)"
+wb4_task_cut() { # <sentence> — wb4_measured must go red on a copy of tasks/ without it
+  local t="$wb_t/tasks4" f; mkdir -p "$t"
+  for f in "$REPO"/tasks/*.md; do
+    CUT="$1" awk '{ while (i = index($0, ENVIRON["CUT"])) $0 = substr($0, 1, i - 1) substr($0, i + length(ENVIRON["CUT"])); print }' "$f" > "$t/${f##*/}"
+  done
+  ! grep -qF -- "$1" "$REPO"/tasks/*.md && { mut_not_applied "the sentence is not under tasks/"; return; }
+  [ "$(export WB_D4="$t"; wb_red wb4_measured)" = 1 ] || bad "wb4_measured stayed green with a sentence cut from tasks/ (config-lock-worktree/FR-006)"
+}
+mut_helper wb4_task_cut
+mut_run CHANGELOG.md "HEF-95 FR-005 the fix cut" wb3_doc_cut WB_D3 CHANGELOG.md "$WB4_L_FIX" wb4_docs
+mut_run CHANGELOG.md "HEF-95 FR-005 the missing upstream cut" wb3_doc_cut WB_D3 CHANGELOG.md "$WB4_L_PULL" wb4_docs
+mut_run tests/smoke-relaunch.sh "HEF-95 FR-006 the measured result cut" wb4_task_cut "$WB4_M_RESULT"
+mut_run tests/smoke-relaunch.sh "HEF-95 FR-006 the version measured cut" wb4_task_cut "$WB4_M_VERSION"
 
 rm -rf -- "${wb_t:?}"
