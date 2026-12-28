@@ -184,8 +184,8 @@ we_withheld() { # worker-env-allowlist/FR-007: 3 of smoke.sh's seams and W01..W4
   we_launch implement '{}' --dry-run; { [ "$WE_RC" = 0 ] && ! grep -qF 'not passed on' "$we_t/err"; } || we_bad "a dry run names no withheld variable (worker-env-allowlist/FR-007 worker-env-allowlist/FR-008) — rc $WE_RC: $(we_err)"
 }
 we_odd() { # worker-env-allowlist/FR-007: far from the bound of 40, so only its shape keeps the odd name out of the line
-  WE_ENV=(GOCACHE=g npm_config_cache=n OLDPWD=/ foo.bar=1 W01=1); we_launch implement '{}'
-  { [ "$WE_RC" = 0 ] && grep -qxF -- "session-launch implement HEF-1: not passed on from this shell: HEFESTO_PROC_MEMINFO HEFESTO_PROC_PRESSURE HEFESTO_RUN_DETACH W01 … and 1 more — list a name in orchestrate.worker_env to pass it" "$we_t/err"; } \
+  WE_ENV=(GOCACHE=g npm_config_cache=n OLDPWD=/ foo.bar=1 1ABC=1 W01=1); we_launch implement '{}'
+  { [ "$WE_RC" = 0 ] && grep -qxF -- "session-launch implement HEF-1: not passed on from this shell: HEFESTO_PROC_MEMINFO HEFESTO_PROC_PRESSURE HEFESTO_RUN_DETACH W01 … and 2 more — list a name in orchestrate.worker_env to pass it" "$we_t/err"; } \
     || we_bad "a name that is no shell identifier is counted, never printed (worker-env-allowlist/FR-007) — rc $WE_RC: $(we_err)"
 }
 we_last() { # worker-env-allowlist/FR-011: a refused claim prints its refusal alone; a run's cause stays first and the two lines last
@@ -246,6 +246,8 @@ mut_run hooks/session-launch-env.sh "FR-006 the names not set left out" we_kille
 mut_run hooks/session-launch-env.sh "FR-006 the launcher's own variables counted as set" we_killed session-launch-env.sh 's/^    if ! wenv_in "\$n" "\${WENV_SEEN\[@\]}"; then/    if [ -z "${!n+x}" ]; then/' we_named
 mut_run hooks/session-launch-env.sh "FR-007 the line not bounded" we_killed session-launch-env.sh 's/if \[ "\$shown" -lt 40 \] && /if /' we_withheld
 mut_run hooks/session-launch-env.sh "FR-007 an odd name printed" we_killed session-launch-env.sh '/-lt 40 \]/s/ && wenv_plain "\$n"//' we_odd
+mut_run hooks/session-launch-env.sh "FR-007 a name that starts with a digit printed" we_killed session-launch-env.sh "s/''|\[0-9\]\*|/''|/" we_odd
+mut_run hooks/session-launch-env.sh "FR-007 a name with a dot printed" we_killed session-launch-env.sh 's/|\*\[!A-Za-z0-9_\]\*) return 1/) return 1/' we_odd
 mut_run hooks/session-launch-env.sh "FR-007 the quiet names logged" we_killed session-launch-env.sh 's/^WENV_QUIET=(.*/WENV_QUIET=(NONE)/' we_withheld
 mut_run hooks/session-launch-env.sh "FR-007 the line in a dry run" we_killed session-launch-env.sh 's/\[ "\$DRY" = 1 \] || wenv_log_withheld/wenv_log_withheld/' we_withheld
 mut_run hooks/session-launch.sh "FR-011 the lines printed before the claim" we_killed session-launch.sh 's/^\(  \[ "\${#PRE.*unset HEFESTO_RUN_DETACHED; worker_env_plan\)/\1; worker_env_log/' we_last
