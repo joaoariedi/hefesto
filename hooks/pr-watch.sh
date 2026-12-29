@@ -369,12 +369,12 @@ cmd_resolve() {
   out=$(jq -c --argjson push "$push" '. + {push: $push}' <<<"$out") || die "pr-watch resolve: cannot add the push flag"
   if [ "$local_" = 1 ] && [ "$push" = true ]; then
     cur=$(current_branch)
-    [ "$cur" = "$head" ] || die "pr-watch resolve: the local checkout is on '${cur:-<detached>}', the PR head is '$head' — git switch $head"
+    [ "$cur" = "$head" ] || die "pr-watch resolve: the local checkout is on '${cur:-<detached>}', the PR head is '$head' — git switch $(printf '%q' "$head")"
     if have_git; then
       # No fetch: the transport may be closed to the sandbox. The API-supplied sha against local objects decides;
       # rc 1 = behind or diverged, rc 128 = sha absent locally — both mean the fix would land on a stale base.
       git merge-base --is-ancestor "$oid" HEAD 2>/dev/null; rc=$?
-      [ "$rc" -eq 0 ] || die "pr-watch resolve: the local checkout is behind the PR head $oid (merge-base rc=$rc) — git pull --ff-only origin $head"
+      [ "$rc" -eq 0 ] || die "pr-watch resolve: the local checkout is behind the PR head $oid (merge-base rc=$rc) — git pull --ff-only origin $(printf '%q' "$head")"
     else
       echo "pr-watch resolve: git unavailable — ancestry of $oid not verified" >&2
     fi

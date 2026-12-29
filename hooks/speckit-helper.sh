@@ -107,7 +107,7 @@ integration_base() {
   [ "$rc" -eq 0 ] || return 1          # invalid config JSON: malformed, never "unconfigured"
   i=$(bash "$led" branches | jq -r '.integration // empty') || return 1
   [ -n "$i" ] || return 1
-  newest_merge_base "origin/$i" "$i"
+  newest_merge_base "refs/remotes/origin/$i" "refs/heads/$i"   # in full, as in pr_base
   return 0
 }
 newest_merge_base() { # <ref>… → the newest merge base of HEAD with the refs that exist, or nothing
@@ -129,7 +129,7 @@ pr_base() {
   for b in main master; do
     # refs in full: a local branch may be named origin/main, and one at HEAD would hide the item's whole change (verify round 2)
     ib=$(newest_merge_base "refs/remotes/origin/$b" "refs/heads/$b"); [ -z "$ib" ] || { echo "$ib"; return; }
-    # no merge base (a shallow clone, an orphan branch): the name, so the caller's diff fails loudly, not HEAD~1 in silence
+    # no merge base (a shallow clone, an orphan branch): the name, as before HEF-95, never HEAD~1 in silence
     for ib in "refs/heads/$b" "refs/remotes/origin/$b"; do git rev-parse --verify -q "$ib" >/dev/null 2>&1 && { echo "$ib"; return; }; done
   done
   git rev-parse --verify -q 'HEAD~1' >/dev/null 2>&1 && { echo 'HEAD~1'; return; }

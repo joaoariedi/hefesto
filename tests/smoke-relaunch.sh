@@ -347,6 +347,21 @@ wb4_base() { # SC-003 config-lock-worktree/FR-003: no branches block, a branch w
   wb_new ""; wb4_by_hand refs/remotes/origin/main; wb4_files "SC-003 before the decoy" none; git -C "$WB_W" update-ref refs/heads/origin/main worktree-HEF-1
   how="$(wb4_helper pr-files)"; { grep -q 'item1$' <<<"$how" && grep -q 'item2$' <<<"$how"; } || wb_bad "SC-003: a local branch named origin/main must not hide the item's files — got: $(tr '\n' '|' <<<"$how")"
 }
+wb4_named() { # config-lock-worktree/FR-003: a board with a branches block, a local branch called origin/dev and a tag called dev at the item's tip
+  local WB_P=prepare o; wb_new "$WB_DEV"; wb4_by_hand refs/remotes/origin/dev; wb4_files "SC-003 dev" none
+  git -C "$WB_W" update-ref refs/heads/origin/dev worktree-HEF-1; git -C "$WB_W" update-ref refs/tags/dev worktree-HEF-1; o="$(wb4_helper pr-files)"
+  { grep -q 'item1$' <<<"$o" && grep -q 'item2$' <<<"$o"; } || wb_bad "SC-003: a local branch origin/dev or a tag dev must not hide the item's files — got: $(tr '\n' '|' <<<"$o")"
+}
+wb4_pull() { # config-lock-worktree/FR-005: the command pr-watch prints names the branch, and stays one command whatever the branch is called
+  local WB_P=prepare b='fix/a;touch${IFS}PWNED' h o; wb_new ""; h="$(wb_g "$WB_W" commit-tree -m ahead 'HEAD^{tree}')"
+  git -C "$WB_W" update-ref "refs/heads/$b" HEAD && git -C "$WB_W" symbolic-ref HEAD "refs/heads/$b" || wb_bad "FR-005 fixture: no branch '$b'"
+  # FakeGh: the one PR, whose head is a commit this checkout has not
+  jq -n --arg b "$b" --arg h "$h" '{number: 7, state: "OPEN", url: "https://github.com/acme/app/pull/7", headRefName: $b, baseRefName: "main", headRefOid: $h, isDraft: false, mergeStateStatus: "CLEAN", mergeable: "MERGEABLE"}' > "$WB_W/../pr.json"
+  printf '#!/bin/sh\ncat "%s"\n' "$WB_W/../pr.json" > "$WB_W/../gh"; chmod +x "$WB_W/../gh"
+  o="$(cd "$WB_W" && HEFESTO_GH_BIN="$WB_W/../gh" bash "${WB_MD:-$REPO/hooks}/pr-watch.sh" resolve 7 --local 2>&1)"
+  o="${o##* — }"; (cd "$WB_W" && git() { printf '%s\n' "$#" "$@"; } && eval "$o") > "$WB_W/../ran" 2>&1
+  [ "$(cat "$WB_W/../ran")" = "$(printf '%s\n' 4 pull --ff-only origin "$b")" ] && [ ! -e "$WB_W/PWNED" ] || wb_bad "FR-005: 'git pull --ff-only origin <branch>' as one command — printed: $o"
+}
 wb4_unrelated() { # config-lock-worktree/FR-003: a main with no merge base (a shallow clone) keeps the answer of before, never HEAD~1 in silence
   local WB_P=prepare o; wb_new ""; wb4_by_hand "$(wb_g "$WB_W" commit-tree -m root 'main^{tree}')"; wb4_items "no merge base"; o="$(wb4_helper pr-commits)"
   { grep -q ' item1$' <<<"$o" && grep -q ' item2$' <<<"$o"; } || wb_bad "no merge base with main: pr-commits must list the whole branch, not its last commit — got: $(tr '\n' '|' <<<"$o")"
@@ -394,7 +409,7 @@ wb4_unmoved_() { # SC-004 config-lock-worktree/FR-004: a leftover git could not 
 }
 
 x_fail=0
-for wb_c in wb4_locked wb4_config wb4_relative wb4_base wb4_unrelated wb4_reason wb4_reused wb4_hook wb4_unmoved; do "$wb_c"; done
+for wb_c in wb4_locked wb4_config wb4_relative wb4_base wb4_named wb4_pull wb4_unrelated wb4_reason wb4_reused wb4_hook wb4_unmoved; do "$wb_c"; done
 [ "$x_fail" -eq 0 ] && ok "beside an empty .git/config.lock an app item and --prepare get their worktree from the integration branch, .git/config and the lock untouched, no upstream; pr-files without one leaves out what main gained since; a failed git worktree add names a command that shows why, or what holds a leftover branch (config-lock-worktree/FR-001..FR-004)"
 
 # --- the mutants (SC-005) --------------------------------------------------------------------------------------------
@@ -420,6 +435,10 @@ mut_run hooks/launch-item.sh "HEF-95 FR-004 git's text relayed for a reused bran
 mut_run hooks/launch-item.sh "HEF-95 FR-004 an unmoved leftover gets the plain command" wb_killed launch-item.sh 's/^  if \[ -n "\$at" \] && .*/  if false; then/' wb4_unmoved
 mut_run hooks/launch-item.sh "HEF-95 FR-004 git's warning about a broken ref relayed" wb_killed launch-item.sh '/^wt_add_refuse() {/,/^}/s/ 2>\/dev\/null//g' wb4_reason
 mut_run hooks/session-launch.sh "HEF-95 FR-004 the repository's hooks run on the add" wb_killed session-launch.sh 's/^\(for kv in .*\) core.hooksPath=\/dev\/null /\1 /' wb4_hook
+mut_run hooks/speckit-helper.sh "HEF-95 FR-003 origin's integration branch by its short name" wb_killed speckit-helper.sh 's/newest_merge_base "refs\/remotes\/origin\/\$i"/newest_merge_base "origin\/$i"/' wb4_named
+mut_run hooks/speckit-helper.sh "HEF-95 FR-003 the integration branch by its short name" wb_killed speckit-helper.sh 's/"refs\/heads\/\$i"   #/"$i"   #/' wb4_named
+mut_run hooks/pr-watch.sh "HEF-95 FR-005 the pull names no branch" wb_killed pr-watch.sh 's/ --ff-only origin \$(printf .* "\$head")"/ --ff-only"/' wb4_pull
+mut_run hooks/pr-watch.sh "HEF-95 FR-005 the branch not quoted" wb_killed pr-watch.sh "s/ --ff-only origin \$(printf '%q' \"\$head\")/ --ff-only origin \$head/" wb4_pull
 mut_run hooks/speckit-helper.sh "HEF-95 FR-003 a main with no merge base passed over" wb_killed speckit-helper.sh '/^    for ib in "refs\/heads\/\$b" /d' wb4_unrelated
 mut_run hooks/speckit-helper.sh "HEF-95 FR-003 origin's main with no merge base passed over" wb_killed speckit-helper.sh 's/for ib in "refs\/heads\/\$b" "refs\/remotes\/origin\/\$b"/for ib in "refs\/heads\/$b"/' wb4_unrelated
 mut_run hooks/speckit-helper.sh "HEF-95 FR-003 origin's branch by its short name" wb_killed speckit-helper.sh 's/newest_merge_base "refs\/remotes\/origin\/\$b"/newest_merge_base "origin\/$b"/' wb4_base
