@@ -291,20 +291,16 @@ wt_add() {
   fi
 }
 # wt_add_refuse <fail-fn> <sentence> [start] → the sentence, and a command that shows git's reason. git's own text is not
-# relayed: a hook or a filter of the repository can write into it. Never -B: the command may be pasted later, when the
-# branch holds work.
+# relayed: a filter of the repository can write into it (its hooks do not run here: session-launch.sh pins core.hooksPath,
+# so a failing post-checkout never fails the add). Never -B: the command may be pasted later, when the branch holds work.
 wt_add_refuse() {
   local at why add; add=(git -C "$TOP" worktree add "$WT" "worktree-$ID")
   # ${3:-HEAD}: under set -u a missing start would abort here, before the claim is released
   at="$(git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" 2>/dev/null)" \
     || add=(git -C "$TOP" worktree add --no-track -b "worktree-$ID" "$WT" "${3:-HEAD}")
   why="this command shows why, or makes the worktree:$(printf ' %q' "${add[@]}")"
-  # git clears the folder of a failed add, but not when only the post-checkout hook failed, which it runs last: another add
-  # would say "already exists". A checkout of the same branch runs that hook again.
-  if [ -e "$WT" ]; then
-    why="git made the worktree, then failed, as when a post-checkout hook does; the next launch enters it as it is. This command shows why:$(printf ' %q' git -C "$WT" checkout "worktree-$ID")"
   # a leftover git did not move to the start: checking it out would begin the item on an old commit (HEF-87, HEF-88)
-  elif [ -n "$at" ] && [ -n "${3:-}" ] && [ "$at" != "$(git -C "$TOP" rev-parse -q --verify "$3^{commit}" 2>/dev/null)" ]; then
+  if [ -n "$at" ] && [ -n "${3:-}" ] && [ "$at" != "$(git -C "$TOP" rev-parse -q --verify "$3^{commit}" 2>/dev/null)" ]; then
     why="the leftover branch worktree-$ID could not be moved there: git still lists it at a folder ($(printf 'git -C %q' "$TOP") worktree list names it; worktree prune clears one that is gone), or its ref cannot be written, as beside a leftover worktree-$ID.lock under refs/heads; clear that and launch again"
   fi
   "$1" "session-launch $ROLE $ID: $2 ($why)"

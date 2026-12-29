@@ -352,16 +352,10 @@ wb4_reused_() { # SC-004 config-lock-worktree/FR-004: no branches block, the cal
   wb_undone "SC-004 reused $WB_P" "cannot add the worktree $WB_WT on worktree-HEF-1"; wb4_quiet "SC-004 reused"; wb4_printed "SC-004 reused" file "$WB_H"
 }
 wb4_hook() { wb_two wb4_hook_; }
-wb4_hook_() { # config-lock-worktree/FR-004: git makes the worktree, then its post-checkout hook fails: another `worktree add` would only say "already exists"
-  local t c o h WB_DIR="w w"; for t in dev main; do
-    if [ "$t" = dev ]; then wb_new "$WB_DEV"; else wb_new ""; fi
-    h="$WB_W/.git/hooks/post-checkout"; mkdir -p "${h%/*}"; printf '#!/bin/sh\necho PLANTED >&2\nexit 1\n' > "$h"; chmod +x "$h"
-    LC_ALL=C wb_go implement; wb_undone "a failed hook $t $WB_P" "cannot create the worktree $WB_WT from origin/$t"; wb4_quiet "a failed hook $t"
-    { ! wb_said PLANTED && ! wb_said 'worktree add'; } || wb_bad "a failed hook $t $WB_P: neither the hook's text nor a second worktree add: $(wb_short)"
-    c="$(sed -n 's/.*This command shows why: \(git .*\))$/\1/p' <<<"$WB_O")"
-    if o="$(bash -c "${c:-true}" 2>&1)" || ! grep -q PLANTED <<<"$o"; then wb_bad "a failed hook $t $WB_P: the printed command must fail with the hook's text: '$c' → $o"; fi
-    rm -f "$h"; wb_go implement; wb_made "the hook mended, $t" "$(wb_tip "$t")"
-  done
+wb4_hook_() { # config-lock-worktree/FR-004: a post-checkout hook that fails would fail the add with the worktree made, a cause no
+  # printed command could show; the launcher runs none, so the worktree is simply made
+  local h; wb_new "$WB_DEV"; h="$WB_W/.git/hooks/post-checkout"; mkdir -p "${h%/*}"; printf '#!/bin/sh\nexit 1\n' > "$h"; chmod +x "$h"
+  wb_go implement; wb_made "a failing post-checkout hook" "$(wb_tip dev)"
 }
 wb4_unmoved() { wb_two wb4_unmoved_; }
 wb4_unmoved_() { # SC-004 config-lock-worktree/FR-004: a leftover git could not move to dev: no command that would check out the old commit
@@ -396,10 +390,9 @@ mut_run hooks/launch-item.sh "HEF-95 FR-004 git's text relayed by -B" wb_killed 
 mut_run hooks/launch-item.sh "HEF-95 FR-004 git's text relayed by -b" wb_killed launch-item.sh 's/^\(.* -q --no-track -b .*\) >\/dev\/null 2>&1 /\1 /' wb4_reason
 mut_run hooks/launch-item.sh "HEF-95 FR-004 a reused branch's refusal names no command" wb_killed launch-item.sh 's/wt_add_refuse "\$1" "cannot add /"$1" "cannot add /' wb4_reused
 mut_run hooks/launch-item.sh "HEF-95 FR-004 git's text relayed for a reused branch" wb_killed launch-item.sh 's/^\(.* worktree add -q "\$WT" "worktree-\$ID"\) >\/dev\/null 2>&1 /\1 /' wb4_reused
-mut_run hooks/launch-item.sh "HEF-95 FR-004 an unmoved leftover gets the plain command" wb_killed launch-item.sh 's/^  elif \[ -n "\$at" \] && .*/  elif false; then/' wb4_unmoved
+mut_run hooks/launch-item.sh "HEF-95 FR-004 an unmoved leftover gets the plain command" wb_killed launch-item.sh 's/^  if \[ -n "\$at" \] && .*/  if false; then/' wb4_unmoved
 mut_run hooks/launch-item.sh "HEF-95 FR-004 git's warning about a broken ref relayed" wb_killed launch-item.sh '/^wt_add_refuse() {/,/^}/s/ 2>\/dev\/null//g' wb4_reason
-mut_run hooks/launch-item.sh "HEF-95 FR-004 a worktree the hook failed on added again" wb_killed launch-item.sh '/^wt_add_refuse() {/,/^}/s/^  if \[ -e "\$WT" \]; then$/  if false; then/' wb4_hook
-mut_run hooks/launch-item.sh "HEF-95 FR-004 the command for a failed hook not quoted" wb_killed launch-item.sh "s/printf ' %q' git -C \"\\\$WT\"/printf ' %s' git -C \"\$WT\"/" wb4_hook
+mut_run hooks/session-launch.sh "HEF-95 FR-004 the repository's hooks run on the add" wb_killed session-launch.sh 's/^\(for kv in .*\) core.hooksPath=\/dev\/null /\1 /' wb4_hook
 mut_run hooks/speckit-helper.sh "HEF-95 FR-003 a main with no merge base passed over" wb_killed speckit-helper.sh '/^    git rev-parse --verify -q "\$b" /d' wb4_unrelated
 mut_run hooks/speckit-helper.sh "HEF-95 FR-003 only the local branch asked" wb_killed speckit-helper.sh 's/newest_merge_base "origin\/\$b" "\$b"/newest_merge_base "$b"/' wb4_base
 mut_run hooks/speckit-helper.sh "HEF-95 FR-003 only origin's branch asked" wb_killed speckit-helper.sh 's/newest_merge_base "origin\/\$b" "\$b"/newest_merge_base "origin\/$b"/' wb4_base
