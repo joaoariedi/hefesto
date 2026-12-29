@@ -62,7 +62,7 @@ approval store, is allowed by setup, and is documented in `docs/hooks.md`.
 | FR-016 | `ledger.sh runs <id> --json` lists the entry's runs, oldest first, with `role`, `session_name`, `state` (`running` or `ended`), `exit`, `usd`, `started`, `at`, `summary`, `note`, `tag`, and `events`: the stream's path while the file exists, else null | P1 | US5 |
 | FR-017 | `run-follow.sh <id> --json` prints each narrated event as one JSON line `{event, text, …}`; `--run <tag>` selects a kept run; `--live` follows as today. Without `--json` the output is unchanged, but for the two exceptions of amendment A3 | P1 | US6 |
 | FR-018 | `ledger.sh lanes --json` prints a row per lane of the lane map: `name`, `role`, `running` (true, false, or null when unknown), `holds` (`{entry, stage, since, stale, lease}` or null), `lease` being `live`, `dead` or `none`, `stale` when the claim is older than `orchestrate.stale_claim_minutes` (default 60); a claim no single lane can own is in `unattributed` | P2 | US7 |
-| FR-019 | `ledger.sh branches --json [--repo <name>]` prints per repository its model and per environment `{name, ref, head, version, ahead}`, plus `fetched_at`; it runs no fetch | P2 | US8 |
+| FR-019 | `ledger.sh branches --json [--repo <name>]` prints per repository its model and per environment `{name, ref, head, version, ahead}`, plus `fetched_at`; it runs no fetch. `version` as amendment A4 says | P2 | US8 |
 | FR-020 | `ledger.sh watch --json` prints a `ready` line, then one line per change of an entry, action, run (start, end), lane (what it holds; whether its session runs is read with `lanes --json`) or board column, within five seconds, and a heartbeat every 30 seconds; it ends when its output closes | P2 | US9 |
 
 ## Success Criteria
@@ -78,3 +78,8 @@ approval store, is allowed by setup, and is documented in `docs/hooks.md`.
 The text form of `run-follow.sh` differs from release 11.2.0's in two cases, both kept because they are safer:
 - a C1 control character (U+0080 to U+009F) in a worker's text leaves as a blank, as the other control characters did already;
 - a line of the stream that is no JSON hides only itself; the narration used to stop there without a word.
+
+## Owner amendment A4 (2026-12-29, answered on a form; HEF-96)
+
+`version` is the newest released section of the branch's own `CHANGELOG.md`, and the nearest tag only where there is none. With the
+tag alone, a board that tags its final branch only showed its dev branch at a version of a year ago.

@@ -1522,3 +1522,15 @@ the lock.
 `claude -w` made the worktree with and without the lock, on both boards, left `.git/config` unchanged and set no upstream.
 The lock was still there afterwards. So a headless launch is not affected by it; only the worktrees `wt_add` makes needed the
 change.
+
+## HEF-96 — a branch's version is the one its CHANGELOG released last
+
+Owner decision 2026-12-29 (kind: bug; before the 11.3.0 release). `ledger.sh branches --json` (HEF-91, not released yet) gave each
+environment the nearest `v<number>` tag. On a board that tags its final branch only, that showed the dev branch at a release of long ago,
+and the overview of the UI is to show these versions.
+
+**Change:** the version is the newest `## [X.Y.Z]` section of the `CHANGELOG.md` on that branch, read from git, and the nearest tag
+where there is no such section.
+
+**Done when:** a dev branch whose CHANGELOG is ahead of its tags shows the CHANGELOG's version, a branch without one shows the tag, no
+program the repository's configuration names runs on the read, and `docs/hooks.md` says where the version comes from.

@@ -53,7 +53,8 @@ it is what caught the hand-bumped era:
   - `run-follow.sh <id> --json`: the narrated steps as JSON lines; `--run <tag>` takes an older kept run, in the text form too.
   - `lanes --json`: whether each lane's session runs, what it holds, since when, and the state of its lease. What cannot be
     known is null and says why. `orchestrate.stale_claim_minutes` (default 60) sets when a claim counts as old.
-  - `branches --json`: per environment its head, its version and the commits the final branch lacks.
+  - `branches --json`: per environment its head, its version (the newest release in the `CHANGELOG.md` of that branch, else the
+    nearest tag) and the commits the final branch lacks.
   - `watch --json`: one line per change of an entry, action, run, lane or board column, within five seconds.
 
   `metrics --json` gains `schema_version` and `as_of`. `run-follow.sh` now refuses an argument it does not know. Its text

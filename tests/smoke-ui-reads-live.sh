@@ -341,6 +341,18 @@ ul_branches() {
   ur_is "a tag with an odd name is named by its place, not repeated (ui-live-reads/FR-019)" "$UL_ENV"' env("dev").version == null and env("main").version == "v1.2.0" and [.problems[] | [.repo, .branch]] == [[".", "dev"]] and (tostring | contains("$(x)") | not)' "$o"
   ul_g "$ul_b" tag -d 'v3$(x)'
 }
+ul_versions() { # HEF-96: the version is what the branch's own CHANGELOG released last; the tag only without one
+  local o c="$ul_t/cl" UL_IN="$ul_t/cl"; ul_said() { { printf '# Changelog\n\n## Notes\n\n## [Unreleased]\n\n## [next] - soon\n'; printf '\n## [%s] - 2026-12-01\n' "$@"; } > "$c/CHANGELOG.md"; ul_g "$c" add CHANGELOG.md; ul_g "$c" commit -m log; }
+  git init -q -b main "$c"; mkdir -p "$c/.claude"; printf '{"source": "tasks-repo", "branches": {"integration": "dev", "environments": ["dev", "stg", "long", "main"]}}\n' > "$c/.claude/project-status.json"
+  ul_g "$c" commit --allow-empty -m one; ul_g "$c" tag v0.4.0; ul_g "$c" checkout -b stg; ul_said   # nothing released in it yet
+  ul_g "$c" checkout -b long main; ul_said "$(printf '%070d' 1).0.0"; ul_g "$c" checkout -b dev main; ul_said 1.3.0 1.2.0
+  # a textconv of the repository's configuration: `git show` would run it
+  printf 'CHANGELOG.md diff=x\n' > "$c/.git/info/attributes"; git -C "$c" config diff.x.textconv "touch '$c/PWNED'; cat"
+  o="$(ul_lg branches --json)"
+  ur_is "the newest release of the branch's CHANGELOG, else the nearest tag (ui-live-reads/FR-019)" "$UL_ENV"' env("dev").version == "v1.3.0" and env("stg").version == "v0.4.0" and env("main").version == "v0.4.0" and .problems == []' "$o"
+  ur_is "a version longer than any is not repeated (ui-live-reads/FR-019)" "$UL_ENV"' env("long").version == "v0.4.0"' "$o"
+  [ ! -e "$c/PWNED" ] || ur_red "no program of the repository's configuration runs on the read (ui-live-reads/FR-019)"
+}
 ul_no_fetch() { # the remote moves on, and the read does not see it; the plain form is what it was
   # the head is taken after this fetch: a second run finds the commit the first one pushed, and would be red on any hook
   local o UL_IN="$ul_b" h; ul_g "$ul_b" fetch origin; h="$(git -C "$ul_b" rev-parse origin/dev)"; TZ=UTC touch -t 202612050102.03 "$ul_b/.git/FETCH_HEAD"
@@ -376,13 +388,19 @@ ul_bad_repo() { # one repository's bad config is named and hides no other; asked
   printf '{"board": "../kb"}\n' > "$c"
 }
 ul_lg_err() { (cd "${UL_IN:-$ur_w}" && ul_env bash "$(ul_hooks)/ledger.sh" "$@"); }   # its stderr left for ur_no
-ul_branches; ul_no_fetch; ul_fetched; ul_ext; ul_bad_repo
+ul_branches; ul_versions; ul_no_fetch; ul_fetched; ul_ext; ul_bad_repo
 mut_run hooks/ledger-reads-live.sh "a worktree's fetch not counted (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/^  for f in "\$1\/FETCH_HEAD" .*; do$/  for f in "$1\/FETCH_HEAD"; do/' ul_fetched
 mut_run hooks/ledger-reads-live.sh "the last FETCH_HEAD listed taken for the newest (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/ \&\& \[ "\$t" -gt "\${last:-0}" \]//' ul_fetched
 mut_run hooks/ledger-reads-live.sh "a failed fetch counted (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/\[ -s "\$f" \] \&\& t=/t=/' ul_fetched
 mut_run hooks/ledger-reads-live.sh "one bad repository refuses them all (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/ || one=\$(lv_unread_repo "\$name" "\$list") || exit 1/ || die "ledger branches: repo $name could not be read"/' ul_bad_repo
 mut_run hooks/ledger-reads-live.sh "ahead counted the other way (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/rev-list --count "\$2\.\.\$head"/rev-list --count "$head..$2"/' ul_branches
 mut_run hooks/ledger-reads-live.sh "the local branch before the remote's (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/^  if h=\$(git rev-parse -q --verify "refs\/remotes/  if false \&\& h=$(git rev-parse -q --verify "refs\/remotes/' ul_branches
+mut_run hooks/ledger-reads-live.sh "the CHANGELOG not read (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/^    v=\$(lv_changelog_version .* || v=\$(git describe/    v=$(git describe/' ul_versions
+mut_run hooks/ledger-reads-live.sh "no tag where there is no CHANGELOG (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/^\(    v=\$(lv_changelog_version .*\) || v=\$(git describe .*/\1 || v=""/' ul_versions
+mut_run hooks/ledger-reads-live.sh "an empty answer of the CHANGELOG kept (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/^\(    v=\$(lv_changelog_version "\$head")\) \&\& \[ -n "\$v" \]/\1/' ul_versions
+mut_run hooks/ledger-reads-live.sh "a version of any length repeated (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/ \&\& \[ "\${#v}" -le 64 \]//' ul_versions
+mut_run hooks/ledger-reads-live.sh "the oldest release taken (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh "s/awk '!v \&\& match/awk 'match/" ul_versions
+mut_run hooks/ledger-reads-live.sh "the CHANGELOG through a textconv (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/git cat-file blob "\$1:/git show --textconv "$1:/' ul_versions
 mut_run hooks/ledger-reads-live.sh "an odd tag repeated (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/^    \[ -z "\$v" \] || \[\[ "\$v" =~ .*$/    :/' ul_branches
 mut_run hooks/ledger-reads-live.sh "a fetch added (ui-live-reads/FR-019)" ur_killed ledger-reads-live.sh 's/^  blk=\$(branches_block)/  git fetch -q origin; blk=$(branches_block)/' ul_no_fetch
 [ "$x_fail" -eq 0 ] && ok "branches --json: per environment its head, version and commits ahead of the final branch, the time of the last fetch, and no fetch; the plain form unchanged (ui-live-reads/FR-019)"

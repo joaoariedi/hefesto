@@ -126,11 +126,17 @@ lv_ref() { # $1 a branch → the ref to show and its commit: the remote's, where
   elif h=$(git rev-parse -q --verify "refs/heads/$1^{commit}" 2>/dev/null); then printf '%s\t%s\n' "$1" "$h"
   else return 1; fi
 }
+lv_changelog_version() { # $1 a commit → v<X.Y.Z>, the newest released section of its CHANGELOG.md (changelog-check.sh's headings), or nothing
+  # the blob's own bytes, never `git show`: that runs a textconv the repository's configuration names. awk reads to the end: one
+  # that stopped at the first match would end git with SIGPIPE
+  git cat-file blob "$1:CHANGELOG.md" 2>/dev/null | LC_ALL=C awk '!v && match($0, /^## \[[0-9]+\.[0-9]+\.[0-9]+\]/) { v = substr($0, 5, RLENGTH - 5) } END { if (v != "") print "v" v }'
+}
 lv_env_row() { # $1 a branch, $2 the final branch's commit or "" → its row; a value git cannot give is null, and named when odd
   local r ref="" head="" v="" ahead="" why=""
   if r=$(lv_ref "$1"); then
     ref="${r%%$'\t'*}"; head="${r#*$'\t'}"
-    v=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$head" 2>/dev/null) || v=""
+    # the CHANGELOG first: where only the final branch is tagged, the tag nearest to another one is of a release long ago (HEF-96)
+    v=$(lv_changelog_version "$head") && [ -n "$v" ] && [ "${#v}" -le 64 ] || v=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$head" 2>/dev/null) || v=""
     # a tag's name is anybody's text: only a plain one is repeated
     [ -z "$v" ] || [[ "$v" =~ ^v[0-9][A-Za-z0-9.+_-]{0,63}$ ]] || { v=""; why="the name of its nearest release tag is not a plain one"; }
     if [ -n "$2" ]; then ahead=$(git rev-list --count "$2..$head" 2>/dev/null) || { ahead=""; why="git could not count its commits"; }; fi
