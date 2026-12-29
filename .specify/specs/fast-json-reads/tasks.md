@@ -75,3 +75,7 @@ No task is `[P]`: they share `hooks/ledger-reads.sh`, `hooks/ledger-autonomy-cmd
   50 lines, complexity 10.
 - One self-review round only: fix the blockers it reproduces, each with its own check, and list its suggestions in the summary.
 - The machine is shared: quote a time only with the load average beside it, and take the best of three.
+- 2026-12-28, after the build: on a real board of 444 items `status-board.sh --json` still took 4.9 s, of which 2.1 s went to
+  `ascii_downcase` in `lines_in` (`hooks/board-steer.sh`). A case-insensitive test runs first now, and the exact check behind it still
+  decides: 3.0 s, the same answer, and no difference on 120,000 made-up cases. This is part of SC-001, not a change of scope.
+- For the verifier: the worktree is read-only in a verify session, so run the suite in a writable clone of HEAD, started early.
