@@ -165,9 +165,11 @@ the stream that cannot be read is skipped, and counted on stderr.
   one of them runs. Any other claim is in `unattributed`: it is never assigned by guess.
 
 **`ledger.sh branches --json`**: `repos`, each with `name` (`.` on an in-repo board), `integration`, `final`, `source`, `fetched_at` (the last
-`git fetch` in the main checkout or a worktree of it that did not fail there since, or null) and `environments`, `{name, ref, head, version, ahead}`. `ref` is `origin/<name>`, or the
-local branch when the remote has none. `version` is the newest released section (`## [X.Y.Z]`) of the `CHANGELOG.md` on that branch, as `vX.Y.Z`; without one, the nearest `v<number>` tag. `ahead` is the commits the final branch lacks. A branch that is nowhere has null values. It
-runs no fetch, so it is as old as `fetched_at`. `problems` names a value git could not give, `{repo, branch, why}`, and a
+`git fetch` in the main checkout or a worktree of it that did not fail there since, or null) `environments`, `{name, ref, head, version, ahead, items}`, and `items_unknown`. `ref` is `origin/<name>`, or the
+local branch when the remote has none. `version` is the newest released section (`## [X.Y.Z]`) of the `CHANGELOG.md` on that branch, as `vX.Y.Z`; without one, the nearest `v<number>` tag. `ahead` is the commits the final branch lacks. `items` lists the entries in phase `merged` whose merge is in that branch: the merge commit of every pull request the entry had, or the commit `ledger.sh deployed`
+recorded for that environment. An entry in the last environment's `items` is out, though nobody recorded its release; one in phase `released` is in no list. `items_unknown` names the merged entries that
+record no such commit, or one this clone does not hold: they are in no environment's `items`, which does not mean that they are not there. A branch that is nowhere has null values. It
+runs no fetch, so it is as old as `fetched_at`. `problems` names a value git could not give, `{repo, branch, why}`, an entry that cannot be read (its `id`, with `repo` and `branch` null), and a
 repository whose branch model or folder cannot be read (`branch` is null): the others stand. Such a repository refuses the read when it is the only one asked for.
 
 **`ledger.sh watch --json`**: a `ready` line, then a line per change within five seconds, and a `heartbeat` every 30 seconds. It ends by itself

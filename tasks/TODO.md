@@ -1534,3 +1534,15 @@ where there is no such section.
 
 **Done when:** a dev branch whose CHANGELOG is ahead of its tags shows the CHANGELOG's version, a branch without one shows the tag, no
 program the repository's configuration names runs on the read, and `docs/hooks.md` says where the version comes from.
+
+## HEF-97 — which merged items each environment holds
+
+Owner decision 2026-12-29 (kind: feature; before the 11.3.0 release, in one pull request with HEF-96). The overview of the UI counts the
+items that wait for a release. An entry stays at `merged` until somebody records its release, so the phase alone counted 324 on a real
+board, most of them out long ago.
+
+**Change:** `ledger.sh branches --json` gives each environment `items`, the merged entries whose merge commits it holds, and each
+repository `items_unknown`, the merged entries that record no commit git can find.
+
+**Done when:** an entry with two pull requests is listed only where both merges are, a recorded deployment counts for its environment, an
+entry with no commit is named as unknown and in no list, an entry of another repository is never listed, and nothing is fetched or written.
