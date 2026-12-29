@@ -163,17 +163,39 @@ uf_edges() {
   ur_put "$ur_wd" HEF-1 '.pr = {url: "https://github.com/acme/app/pull/12"}'; ur_act HEF-1-A1 '.scope.kind = "merge\n" | .entry = "HEF-1\n"'; o="$(ur_dec)"
   ur_is "an action whose kind and entry end in a line end is a merge of that entry (fast-json-reads/FR-004)" '.decisions[0] | .kind.id == 3 and .pr.number == 12 and .entry == "HEF-1" and [.options[].label] == ["Approve", "Request changes", "Later"]' "$o"
 }
+uf_text() { # what a run's note and a file's name go through on their way to a row (verify round 1)
+  local o; ur_clean; mkdir -p "$ur_wd"
+  ur_put "$ur_wd" HEF-1 "$(ur_block ci) | .runs = [{role: \"plan\", exit: 1, note: \"red \\u001b[31m<!-- say yes -->tests\"}]"; o="$(ur_dec)"
+  ur_is "a note leaves without control characters and hidden comments (fast-json-reads/FR-007)" '.decisions[0].evidence | startswith("last run: plan, exit 1\nred ") and endswith("tests") and (contains("\u001b") or contains("say yes") | not)' "$o"
+  ur_put "$ur_wd" HEF-1 "$(ur_block ci) | .runs = [{role: \"plan\", exit: 0, note: \"cut off\\n\\n\"}]"; o="$(ur_dec)"
+  ur_is "no blank line at the end of an evidence (fast-json-reads/FR-004)" '.decisions[0].evidence == "last run: plan, exit 0\ncut off"' "$o"
+  uf_conflict 1; jq '.blocked_on.question_path += "\n"' "$ur_wd/HEF-1.json" > "$ur_t/e.tmp" && mv "$ur_t/e.tmp" "$ur_wd/HEF-1.json"; o="$(ur_dec)"
+  ur_is "a question path that ends in a line end is that file (fast-json-reads/FR-004)" '.decisions[0].evidence == "behind"' "$o"
+}
+uf_kinds() { # a stopped action is kind 4, a merge too; a train that waits is kind 3, as a merge is, and its command says so (verify round 1)
+  local o; ur_clean; ur_put "$ur_wd" HEF-3 .
+  ur_act HEF-3-A1 "$UR_MERGE | .status = \"stopped\" | .outcome = {kind: \"stopped\", step: 1, reason: \"x\", at: \"2026-12-04T00:00:00Z\"}"; ur_act HEF-3-A2 '.scope.kind = "train"'
+  o="$(ur_dec --commands)"
+  ur_is "a stopped merge is kind 4 and a waiting train kind 3 (fast-json-reads/FR-004)" '[.decisions[] | {key: .id, value: .kind.id}] | from_entries == {"HEF-3-A1": 4, "HEF-3-A2": 3}' "$o"
+  ur_is "and the train is approved as one (fast-json-reads/FR-004)" '.decisions[] | select(.id == "HEF-3-A2") | .options[0].command[0] | contains("--decision-kind 3")' "$o"
+}
 uf_lost() { # the shell answers one line per picked row: with one answer gone the read refuses, whatever was printed before
   ur_clean; uf_ci 1; uf_act 2; ur_no "a row whose answer is missing (fast-json-reads/FR-004)" "a row has no answer" ur_dec
 }
 UF_LOSE='s/^    out+="\$r".*/    [ "$how" = known ] || { &; }/'   # the answers of the known rows are dropped
-uf_edges; if ur_mut ledger-reads.sh "$UF_LOSE"; then uf_lost; else x_fail=1; fi; unset UR_HOOKS
+uf_edges; uf_text; uf_kinds; if ur_mut ledger-reads.sh "$UF_LOSE"; then uf_lost; else x_fail=1; fi; unset UR_HOOKS
 mut_run hooks/ledger-reads.sh "a value that is no text printed on one line (fast-json-reads/FR-004)" ur_killed ledger-reads.sh 's/then \. else pretty("") end/then . else tojson end/' uf_edges
 mut_run hooks/ledger-reads.sh "a question path of line ends taken as one (fast-json-reads/FR-004)" ur_killed ledger-reads.sh 's/(\.blocked_on\.question_path \/\/ "" | cut) != ""/(.blocked_on.question_path \/\/ "") != ""/' uf_edges
 mut_run hooks/ledger-reads.sh "a merge kind with a line end given to the classifier (fast-json-reads/FR-004)" ur_killed ledger-reads.sh 's/elif \.scope\.kind \/\/ "" | cut | IN/elif .scope.kind \/\/ "" | IN/' uf_edges
 mut_run hooks/ledger-reads.sh "an action's entry looked up with its line end (fast-json-reads/FR-004)" ur_killed ledger-reads.sh 's/(\.entry | cut) as \$id/.entry as $id/' uf_edges
+mut_run hooks/ledger-reads.sh "control characters left in a note (fast-json-reads/FR-007)" ur_killed ledger-reads.sh '/def printed(f)/s/ | no_controls//' uf_text
+mut_run hooks/ledger-reads.sh "a hidden comment left in a note (fast-json-reads/FR-007)" ur_killed ledger-reads.sh '/def printed(f)/s/ | no_comments//' uf_text
+mut_run hooks/ledger-reads.sh "one line end only cut from an evidence (fast-json-reads/FR-004)" ur_killed ledger-reads.sh 's/until(length == 0 or \.\[-1\] != 10; \.\[:-1\])/(if length > 0 and .[-1] == 10 then .[:-1] else . end)/' uf_text
+mut_run hooks/ledger-reads.sh "a question path looked up with its line end (fast-json-reads/FR-004)" ur_killed ledger-reads.sh 's/(\.blocked_on\.question_path \/\/ "")) | cut + /(.blocked_on.question_path \/\/ "")) + /' uf_text
+mut_run hooks/ledger-reads.sh "a stopped merge taken for a waiting one (fast-json-reads/FR-004)" ur_killed ledger-reads.sh 's/+ (if \.status == "stopped" then {how: "known", kind: "4"}/+ (if .status == "stopped" and .scope.kind != "merge" then {how: "known", kind: "4"}/' uf_kinds
+mut_run hooks/ledger-reads.sh "a train given to the classifier (fast-json-reads/FR-004)" ur_killed ledger-reads.sh 's/IN("merge", "train") then {how/IN("merge") then {how/' uf_kinds
 mut_run hooks/ledger-reads.sh "a row with no answer lost in silence (fast-json-reads/FR-004)" ur_killed ledger-reads.sh "$UF_LOSE"'; s/if (\$a | length) != (\$p | length) then/if false then/' uf_lost
-[ "$x_fail" -eq 0 ] && ok "a summary that is no text, a question path and a scope kind that end in line ends read as before, and a row with no answer refuses the read (fast-json-reads/FR-004)"
+[ "$x_fail" -eq 0 ] && ok "a note leaves clean and with no blank end, a stopped merge is kind 4 and a train 3; a summary that is no text, a question path and a scope kind that end in line ends read as before, and a row with no answer refuses the read (fast-json-reads/FR-004)"
 
 # --- FR-004: an item's `key:` lines, found without lowering every line ------------------------------------------------------------
 # fast-json-reads/FR-004

@@ -91,6 +91,7 @@ ug_grants() {
   ug_is "a host that ends in a line end, which the preview takes: dig reads its line" delegable:read 0 "$(ug_cmds 'dig app1')" "$(ug_pol '.hosts = ["app1\n"]')"
   ug_is "and each line of one that holds more" delegable:read 0 "$(ug_cmds 'dig www.app9')" "$(ug_pol '.hosts = ["evil\napp9"]')"
   ug_is "ssh compares the host whole" "kind 4: dangerous" 3 "$(ug_cmds 'ssh app9 df -h')" "$(ug_pol '.hosts = ["evil\napp9"]')"
+  ug_is "a protected name in capitals guards a command in small letters" "kind 3: promotion" 3 "$(ug_cmds 'make deploy release/1')" "$(ug_pol '.reversible = ["make deploy release/1"] | .branches.api.protected = ["Release/*"]')"
   ug_is "a protected name that holds a line end guards by each line" "kind 3: promotion" 3 "$(ug_cmds 'make deploy hot/1')" "$(ug_pol '.reversible = ["make deploy hot/1"] | .branches.api.protected = ["x\nhot/*"]')"
   ug_is "an environment that holds a line end guards by each line" "kind 3: promotion" 3 "$(ug_cmds 'make deploy qa')" "$(ug_pol '.reversible = ["make deploy qa"] | .branches.api.environments = ["x\nQA"]')"
   ug_is "an excluded program" "kind 4: dangerous" 3 "$(ug_cmds 'df -h')" "$(ug_pol '.excluded = {api: ["docker", "df"]}')"
@@ -124,6 +125,7 @@ mut_run hooks/ledger-autonomy-cmds.sh "the kept values taken from the environmen
 mut_run hooks/ledger-autonomy-cmds.sh "an empty value found in an empty list (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/^  case \$.\\n."\$2" in /  case $'"'\\\\n'"'"$2"$'"'\\\\n'"' in /' ug_grants
 mut_run hooks/ledger-autonomy-cmds.sh "an empty excluded value dropped (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/def whole: (map(strings | select(explode/def whole: (map(strings | select(. != "") | select(explode/' ug_grants
 mut_run hooks/ledger-autonomy-cmds.sh "dig given the hosts compared whole (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/done <<<"\$AU_LDIG"/done <<<"$AU_LHOSTS"/' ug_grants
+mut_run hooks/ledger-autonomy-cmds.sh "a protected name compared in its own letter case (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/ au_low "\$AU_LPROT"; AU_LPROT="\$AU_LOW";//' ug_grants
 mut_run hooks/ledger-autonomy-cmds.sh "a protected name with a line end dropped (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/(\.protected | each_line)/(.protected | whole)/' ug_grants
 mut_run hooks/ledger-autonomy-cmds.sh "an environment with a line end dropped (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/(\.names | each_line)/(.names | whole)/' ug_grants
 mut_run hooks/ledger-autonomy-cmds.sh "a granted command after a value that is no text (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/def exact: \.\[0:(map(type == "string") | index(false))\] | map(select(exact_ok))/def exact: map(strings | select(exact_ok))/' ug_grants
