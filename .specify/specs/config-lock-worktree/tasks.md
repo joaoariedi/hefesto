@@ -27,7 +27,7 @@ mutant table in plan.md give each case its paths, boards, causes and mutants.
 
 ## Phase 4: Polish
 - [x] T011 [FR-001] [FR-002] [FR-003] [FR-004] [FR-005] [FR-006] Register every mutant of plan.md's table with `mut_run`: hooks through `wb_killed`; the CHANGELOG through `wb3_doc_cut` with the case as its fourth parameter (default `wb3_docs`); the board item through `wb4_task_cut`, declared with `mut_helper`, whose target is `tests/smoke-relaunch.sh` `tests/smoke-relaunch.sh`
-- [ ] T012 [US1] [US2] [US3] [US4] Run `bash tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not applied, 0 not run. `tests/smoke-forge.sh` is unedited and green (SC-006). Every changed file under `tests/smoke-*.sh` and `hooks/launch-item.sh` is within 500 code lines; each function added or changed, measured alone, is within 50 lines and complexity 10. Run `graphify update .` `tests/smoke.sh`
+- [x] T012 [US1] [US2] [US3] [US4] Run `bash tests/smoke.sh --changed origin/dev`: 0 failed, 0 survived, 0 not applied, 0 not run. `tests/smoke-forge.sh` is unedited and green (SC-006). Every changed file under `tests/smoke-*.sh` and `hooks/launch-item.sh` is within 500 code lines; each function added or changed, measured alone, is within 50 lines and complexity 10. Run `graphify update .` (NOT run: refused in the headless build session; the graph is still to be refreshed) `tests/smoke.sh`
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
