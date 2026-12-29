@@ -48,8 +48,21 @@ it is what caught the hand-bumped era:
 - **Labels and subjects in the board config (HEF-73; `docs/install.md`).** A `kinds` or `kinds_labels` value may be
   `{"kind", "label"}`, `subjects` groups items by rules, and an item may carry `subject:` and `size:` lines.
 
+### Changed
+
+- **A background worker no longer inherits your whole shell (HEF-69; `docs/install.md`, "Which variables of your shell a
+  background worker gets").** Every launched worker, and the `orchestrate.tests` command, now starts with an allowlist:
+  the system's variables, Claude Code's login and settings, proxies, git configuration and hefesto's own. `AWS_*` passes
+  only with a Bedrock-type login. **Behaviour change:** `GH_TOKEN`, `GITHUB_TOKEN`, `SSH_AUTH_SOCK` and toolchain
+  variables such as `JAVA_HOME` or `GOPATH` are withheld. If your only `gh` login is a variable, or a build needs one, add
+  its name to `orchestrate.worker_env` in the board config. The last lines of a launch's log name what was passed and
+  what was not, never a value.
+
 ### Fixed
 
+- **On macOS the launcher no longer announces its own stopped timer (HEF-69; `hooks/session-launch.sh`).** The old bash there
+  printed `Terminated: 15` before a failed run's cause, and the single-lane driver's `✖` line shows the first line of output. The
+  launcher's notes about a missing `systemd-run`, `setsid` or `/proc` still come first there.
 - **The two JSON reads for a UI: seven defects of HEF-73 (HEF-93; `docs/hooks.md`, "The read contract").**
   `ledger.sh decisions --json` judges the file it opened, never its name a second time, so a file or a worktree folder
   swapped for a link during the read is never followed. A recorded worktree counts only when `git worktree list` names it

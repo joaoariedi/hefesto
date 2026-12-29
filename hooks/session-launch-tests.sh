@@ -55,9 +55,9 @@ tests_run_step() { # FR-014, from the verifier's cwd under the run block's trap 
   # (the verifier starts); 1: FAIL or timeout, already recorded and transcribed (the launcher exits 0)
   local trc
   [ -n "$TESTS_CMD" ] || return 0
-  # the worker's environment (no git neutralisers, its own caches, the marker); -k 30: a suite that ignores the
-  # timeout's TERM is KILLed 30 s later, so it cannot hold a fresh lease forever
-  env "${WORKER_ENV[@]}" HEFESTO_WORKER=1 "$HERE/run-bounded.sh" -k 30 "$((TESTS_MIN * 60))" bash -c "$TESTS_CMD" > "$OUT.tests" 2>&1 &
+  # the worker's environment (the allowlist of session-launch-env.sh, no git neutralisers, its own caches, the marker);
+  # -k 30: a suite that ignores the timeout's TERM is KILLed 30 s later, so it cannot hold a fresh lease forever
+  worker_env_exec env "${WORKER_ENV[@]}" HEFESTO_WORKER=1 "$HERE/run-bounded.sh" -k 30 "$((TESTS_MIN * 60))" bash -c "$TESTS_CMD" > "$OUT.tests" 2>&1 &
   CHILD=$!; echo "$CHILD" > "$CHILDF"; wait "$CHILD"; trc=$?; CHILD=""
   if [ "$trc" -eq 0 ]; then
     "$LEDGER" verdict "$ID" --gate tests --verdict PASS --by "$NAME" --evidence "orchestrate.tests exited 0" >/dev/null || exit 1

@@ -522,6 +522,43 @@ For the short path — install, one lane or four, a new or a running project —
    (above, "The forge, for the workers") — pushes then go over HTTPS with the `gh` credential helper. Add any other
    host a build needs (a package registry) to the list yourself.
 
+   **Which variables of your shell a background worker gets.** Only the names below; the same list holds for the
+   `orchestrate.tests` command. Everything else in the shell that launched it is withheld, so a deploy token there does
+   not reach a session that reads untrusted text. `*` ends a prefix.
+
+   <!-- worker-env:begin -->
+   | For | Names |
+   |-----|-------|
+   | The system | `HOME` `PATH` `PWD` `USER` `LOGNAME` `SHELL` `TERM` `TZ` `LANG` `LANGUAGE` `LC_*` `TMPDIR` `TMP` `TEMP` |
+   | Stored logins (gh, the CLI) | `XDG_CONFIG_HOME` `XDG_DATA_HOME` `XDG_STATE_HOME` `XDG_RUNTIME_DIR` `DBUS_SESSION_BUS_ADDRESS` |
+   | The network | `HTTP_PROXY` `HTTPS_PROXY` `ALL_PROXY` `NO_PROXY` `http_proxy` `https_proxy` `all_proxy` `no_proxy` `NODE_EXTRA_CA_CERTS` `SSL_CERT_FILE` `SSL_CERT_DIR` |
+   | Claude Code's login and settings | `ANTHROPIC_*` `CLAUDE_CODE_*` `CLAUDE_CONFIG_DIR` `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` `CLAUDE_STREAM_IDLE_TIMEOUT_MS` `API_TIMEOUT_MS` `API_FORCE_IDLE_TIMEOUT` `BASH_DEFAULT_TIMEOUT_MS` `BASH_MAX_TIMEOUT_MS` `BASH_MAX_OUTPUT_LENGTH` `MAX_THINKING_TOKENS` `MAX_MCP_OUTPUT_TOKENS` `MAX_STRUCTURED_OUTPUT_RETRIES` `MCP_TIMEOUT` `MCP_TOOL_TIMEOUT` `MCP_CONNECT_TIMEOUT_MS` `MCP_CONNECTION_NONBLOCKING` `DISABLE_TELEMETRY` `DISABLE_ERROR_REPORTING` `DISABLE_AUTOUPDATER` `DISABLE_UPDATES` `DISABLE_AUTO_COMPACT` `DISABLE_COMPACT` `DISABLE_GROWTHBOOK` `DISABLE_INTERLEAVED_THINKING` `DISABLE_PROMPT_CACHING` `DISABLE_PROMPT_CACHING_FABLE` `DISABLE_PROMPT_CACHING_OPUS` `DISABLE_PROMPT_CACHING_SONNET` `DISABLE_PROMPT_CACHING_HAIKU` `ENABLE_PROMPT_CACHING_1H` `ENABLE_PROMPT_CACHING_1H_BEDROCK` `FORCE_PROMPT_CACHING_5M` `ENABLE_TOOL_SEARCH` `ENABLE_CLAUDEAI_MCP_SERVERS` `DO_NOT_TRACK` `USE_BUILTIN_RIPGREP` `SLASH_COMMAND_TOOL_CHAR_BUDGET` |
+   | git configuration | `GIT_CONFIG_COUNT` `GIT_CONFIG_KEY_*` `GIT_CONFIG_VALUE_*` |
+   | hefesto | `HEFESTO_WORKER` `HEFESTO_BOARD_TOP` `HEFESTO_TRUSTED_TOP` `HEFESTO_TRUSTED_BOARD` `HEFESTO_LANES` `HEFESTO_LANE_MAP` `HEFESTO_LANE_REPOS` `HEFESTO_LANE_CACHE` `HEFESTO_GH_BIN` |
+   <!-- worker-env:end -->
+
+   - **AWS.** `AWS_*` passes only when `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_MANTLE` or
+     `CLAUDE_CODE_USE_ANTHROPIC_AWS` is on (not empty, `0` or `false`), in the shell or in the `env` block of the
+     `settings.json` in Claude Code's config folder.
+   - **To pass one more variable**, list its name in the board config, `.claude/project-status.json`:
+     `"orchestrate": {"worker_env": ["GH_TOKEN", "JAVA_HOME"]}`. Names only: no value, no pattern. A list of another shape
+     refuses the launch. The launch log names what the list passed, marks a name that looks like a secret, and names what
+     it withheld.
+   - **You need to** when your only `gh` login is `GH_TOKEN` or `GITHUB_TOKEN` (a login stored by `gh auth login` keeps
+     working), when git needs `SSH_AUTH_SOCK`, when a build needs a toolchain variable (`JAVA_HOME`, `GOPATH`), and on
+     Vertex or Foundry, for the credentials that login reads outside the prefixes above.
+   - **Never passed, listed or not:** `HEFESTO_LAUNCHER`, `HEFESTO_RUN_DETACHED`, `HEFESTO_VERIFIED_IN`,
+     `HEFESTO_LEDGER_DIR`, and what describes the session that launched the worker: `CLAUDE_CODE_SESSION_ID`,
+     `CLAUDE_CODE_MESSAGING_TOKEN`, `CLAUDE_CODE_MESSAGING_SOCKET`, `CLAUDE_CODE_CHILD_SESSION`,
+     `CLAUDE_CODE_CHILD_NOTES_DIR`, `CLAUDE_CODE_SESSION_ATTENDED`, nor hefesto's
+     bypass switches `CLAUDE_SKIP_VERIFY_GATE` and `CLAUDE_ALLOW_DESTRUCTIVE`. Listing one, or `HEFESTO_WORKER`, refuses the launch.
+   - **What this does not cover.** A variable in the `env` block of a Claude Code settings file still reaches every
+     worker: its CLI reads that file itself. `GIT_CONFIG_VALUE_*` passes and can hold a credential (an
+     `http.extraHeader`). `XDG_CACHE_HOME`, `GOCACHE` and `npm_config_cache` are always the launcher's own, and a listed
+     name the launcher also uses for itself (`NAME`, `BRANCH`, `CONFIG`, `TOP`) carries the launcher's value, not yours. The
+     line a `--dry-run` prints does not show what is withheld: pasted into a terminal, it runs with that terminal's whole
+     environment. A worker can still read files your user can read, such as `~/.aws`.
+
    **What a worker reaches of the forge, and what fences it.** The lanes keep `api.github.com` in
    `sandbox.network.deniedDomains` (they run `gh` unsandboxed, under the permission rules), and **that deny reaches
    the workers too, by design** (owner's decision, 2026-11-14): a worker reaches the API only through `gh`, which runs
