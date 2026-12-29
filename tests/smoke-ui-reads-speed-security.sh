@@ -83,7 +83,10 @@ ug_grants() {
   o="$(ug_ask "${UR_HOOKS:-$REPO/hooks}" "$c" "$a" "$c" "$b" "$c" "$a" | cut -d: -f1 | tr '\n' '|')"
   [ "$o" = 'delegable|= 0|kind 4|= 3|delegable|= 0|' ] || ur_red "two grants asked in one shell, each by its own lists (fast-json-reads/FR-005) — got '$o'"
   ug_planted
-  ug_is "a program path that ends in / under an empty excluded" delegable:reversible 0 "$(ug_cmds '/usr/bin/')" "$(ug_pol '.reversible = ["/usr/bin/"]')"
+  # asked of the list itself: for the whole command `/usr/bin/`, bash 3.2 answers "ask" by the wrapper rule, as in 11.2.0
+  o="$(. "${UR_HOOKS:-$REPO/hooks}/ledger-autonomy.sh"; . "${UR_HOOKS:-$REPO/hooks}/ledger-autonomy-cmds.sh"
+    for c in '{}' '{"api": ["docker"]}' '{"api": ["docker", ""]}'; do au_in "" excluded "$(au_scope_policy "$(ug_pol ".excluded = $c")")"; printf '%s ' "$?"; done)"
+  [ "$o" = '1 1 0 ' ] || ur_red "an empty last part is excluded only by a list that holds an empty value (fast-json-reads/FR-005) — got '$o'"
   ug_is "the same path when excluded holds an empty value" "kind 4: dangerous" 3 "$(ug_cmds '/usr/bin/')" "$(ug_pol '.reversible = ["/usr/bin/"] | .excluded = {api: ["docker", ""]}')"
   ug_is "a host that ends in a line end, which the preview takes: dig reads its line" delegable:read 0 "$(ug_cmds 'dig app1')" "$(ug_pol '.hosts = ["app1\n"]')"
   ug_is "and each line of one that holds more" delegable:read 0 "$(ug_cmds 'dig www.app9')" "$(ug_pol '.hosts = ["evil\napp9"]')"
