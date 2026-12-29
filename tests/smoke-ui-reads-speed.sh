@@ -179,15 +179,64 @@ uf_kinds() { # a stopped action is kind 4, a merge too; a train that waits is ki
   ur_is "a stopped merge is kind 4 and a waiting train kind 3 (fast-json-reads/FR-004)" '[.decisions[] | {key: .id, value: .kind.id}] | from_entries == {"HEF-3-A1": 4, "HEF-3-A2": 3}' "$o"
   ur_is "and the train is approved as one (fast-json-reads/FR-004)" '.decisions[] | select(.id == "HEF-3-A2") | .options[0].command[0] | contains("--decision-kind 3")' "$o"
 }
+uf_says() { # $1 what, $2 the whole evidence of the only row
+  local o; o="$(ur_dec)"; [ "$(jq -r '[.decisions[].evidence] | join("|")' <<<"$o" 2>/dev/null)" = "$2" ] \
+    || ur_red "$1: the evidence is '$2' (fast-json-reads/FR-004) — got $(jq -c '[.decisions[].evidence]' <<<"$o" 2>/dev/null | head -c 400) $(head -c 200 "$ur_t/err")"
+}
+uf_sparse() { # a record that leaves a field out still gives its row, with the words that say so (verify round 2)
+  local k; ur_clean; mkdir -p "$ur_wd"
+  ur_put "$ur_wd" HEF-1 "$(ur_block human:merge) | .pr = {url: \"https://github.com/acme/app/pull/12\"} | del(.verdicts)"; uf_says "a merge with no verdict" "PR https://github.com/acme/app/pull/12"
+  for k in verdict ci budget stall; do ur_put "$ur_wd" HEF-1 "$(ur_block $k) | del(.runs, .verdicts)"; uf_says "a $k block with no run" "no run is recorded"; done
+  ur_put "$ur_wd" HEF-1 "$(ur_block ci) | .runs = [{}] | .verdicts = [{gate: \"review\", verdict: \"FAIL\"}, {gate: \"quality\", verdict: \"PASS\", evidence: \"fine\"}]"
+  uf_says "an empty run, and a FAIL that is not the last verdict" $'last run: unknown, exit unknown\nlatest FAIL: review — no evidence recorded'
+  ur_put "$ur_wd" HEF-1 .; ur_act HEF-1-A1 '.scope = {title: "t"}'; uf_says "an action with a title only" "for the lane ur-dep: t"
+  ur_act HEF-1-A1 '.scope = {title: "t"} | .status = "stopped" | .outcome = {kind: "stopped"}'; uf_says "a stop that says nothing" $'for the lane ur-dep: t\nstopped at step unknown: no reason recorded'
+}
+uf_hidden() { # a comment is named in each field that is shown, also one put together by a control character (verify round 2)
+  local f o n='(a line that holds an HTML comment: read it in the orchestrator session)'; ur_clean; ur_put "$ur_wd" HEF-1 .
+  for f in '.scope.steps = ["s <!-- x -->"]' '.scope.commands = ["c <!-- x -->"]' '.scope.stop_checks = ["k <!-- x -->"]' '.scope.not_covered = ["n <!-- x -->"]' \
+    '.scope.steps = ["s <\u0007!-- x -->"]' '.status = "stopped" | .outcome = {kind: "stopped", step: 1, reason: "r <!-- x -->"}'; do
+    ur_act HEF-1-A1 ".scope = {title: \"t\"} | $f"; o="$(ur_dec)"
+    jq -e --arg n "$n" '.decisions[0].evidence | contains($n)' <<<"$o" >/dev/null 2>&1 || ur_red "a comment is named, not dropped: $f (fast-json-reads/FR-007) — got $(jq -c '.decisions[0].evidence' <<<"$o")"
+  done
+}
+uf_own() { # an action's row is that of its own entry; what the classifier is given is the whole of what it judges (verify round 2)
+  local o; ur_clean; ur_put "$ur_wd" HEF-1 '.pr = {url: "https://github.com/acme/app/pull/12"}'; ur_put "$ur_wd" HEF-2 '.pr = {url: "https://github.com/acme/app/pull/13"}'
+  ur_act HEF-2-A1 '.scope.kind = "mer\u0000ge"'; ur_act HEF-9-A1 '.scope.kind = "train"'; o="$(ur_dec)"
+  ur_is "each action has its own entry's PR, one with no entry none, and a NUL hides no merge (fast-json-reads/FR-004)" \
+    '[.decisions[] | {key: .id, value: [.entry, .pr.number, .kind.id]}] | from_entries == {"HEF-2-A1": ["HEF-2", 13, 3], "HEF-9-A1": ["HEF-9", null, 3]}' "$o"
+  ur_clean; mkdir -p "$ur_wd"; ur_granted on; ur_put "$ur_wd" HEF-1 .; ur_act HEF-1-A1 .; ur_act HEF-1-A2 '.scope.irreversible = true'; o="$(ur_dec)"
+  ur_is "under a grant the same command is delegated, and asked when it is irreversible (fast-json-reads/FR-005)" '.delegated == 1 and [.decisions[] | [.id, .kind.id]] == [["HEF-1-A2", 4]]' "$o"
+  # the spec, or its review log, is a link: what stands behind it was not read, so nothing is delegated on the rest
+  uf_empty; ur_spec u7 $'# Spec\n\nNEEDS CLARIFICATION: which name? {kind: none}'; ur_put "$ur_wd" HEF-4 "$(ur_block human:clarify) | .spec_dir = \".specify/specs/u7\" | .phase = \"spec\""
+  ur_is "a question is delegated under it (fast-json-reads/FR-005)" '.delegated == 1 and .decisions == []' "$(ur_dec)"
+  ln -s "$ur_t/err" "$ur_w/.specify/specs/u7/plan-review.md"
+  ur_is "but not beside a review log that is a link (fast-json-reads/FR-005)" '.delegated == 0 and .decisions[0].kind.id == 4' "$(ur_dec)"
+  rm -rf "$ur_w/.specify/specs/u7"; ur_granted off
+  uf_empty; uf_review 5;ur_is "a plan at its review cap shows its questions (fast-json-reads/FR-004)" '.decisions[0] | .block == "human:plan-review" and (.evidence | contains("which name?") and contains("which store?")) and (.options | length) >= 2' "$(ur_dec)"
+}
 uf_lost() { # the shell answers one line per picked row: with one answer gone the read refuses, whatever was printed before
   ur_clean; uf_ci 1; uf_act 2; ur_no "a row whose answer is missing (fast-json-reads/FR-004)" "a row has no answer" ur_dec
 }
+uf_fails() { ur_clean; uf_ci 1; ur_no "a step of the read that fails refuses it, and never reads as no decision (fast-json-reads/FR-007)" "planted" ur_dec; }
+UF_PICK='/^dc_pick() {/,/^}/s/\$e\[0\] as \$entries/error("planted") | &/'   # the jq that picks the rows fails
+UF_HEAD='s/^  heads=\$(jq -r .\.\[\] | /&error("planted") | /'               # and the one that reads what each row lacks
 UF_LOSE='s/^    out+="\$r".*/    [ "$how" = known ] || { &; }/'   # the answers of the known rows are dropped
-uf_edges; uf_text; uf_kinds; if ur_mut ledger-reads.sh "$UF_LOSE"; then uf_lost; else x_fail=1; fi; unset UR_HOOKS
+uf_edges; uf_text; uf_kinds; uf_sparse; uf_hidden; uf_own; if ur_mut ledger-reads.sh "$UF_LOSE"; then uf_lost; else x_fail=1; fi; unset UR_HOOKS
+for uf_f in "$UF_PICK" "$UF_HEAD"; do if ur_mut ledger-reads.sh "$uf_f"; then uf_fails; else x_fail=1; fi; unset UR_HOOKS; done
 mut_run hooks/ledger-reads.sh "a value that is no text printed on one line (fast-json-reads/FR-004)" ur_killed ledger-reads.sh 's/then \. else pretty("") end/then . else tojson end/' uf_edges
 mut_run hooks/ledger-reads.sh "a question path of line ends taken as one (fast-json-reads/FR-004)" ur_killed ledger-reads.sh 's/(\.blocked_on\.question_path \/\/ "" | cut) != ""/(.blocked_on.question_path \/\/ "") != ""/' uf_edges
 mut_run hooks/ledger-reads.sh "a merge kind with a line end given to the classifier (fast-json-reads/FR-004)" ur_killed ledger-reads.sh 's/elif \.scope\.kind \/\/ "" | cut | IN/elif .scope.kind \/\/ "" | IN/' uf_edges
 mut_run hooks/ledger-reads.sh "an action's entry looked up with its line end (fast-json-reads/FR-004)" ur_killed ledger-reads.sh 's/(\.entry | cut) as \$id/.entry as $id/' uf_edges
+mut_run hooks/ledger-reads.sh "an irreversible action given as any other (fast-json-reads/FR-005)" ur_killed ledger-reads.sh 's/{commands, kind, irreversible}/{commands, kind}/' uf_own
+mut_run hooks/ledger-reads.sh "another entry's PR on an action (fast-json-reads/FR-004)" ur_killed ledger-reads.sh 's/\[\$entries\[\] | select(\.id == \$id)\]\[0\]/$entries[0]/' uf_own
+mut_run hooks/ledger-reads.sh "a review log that is a link passed over (fast-json-reads/FR-005)" ur_killed ledger-reads.sh 's/ "\$3\/spec" plan-review\.md || return 1$/ "$3\/spec" plan-review.md/' uf_own
+mut_run hooks/ledger-reads.sh "a comment put together by a control character (fast-json-reads/FR-007)" ur_killed ledger-reads.sh 's/^  def shown: no_controls | /  def shown: /' uf_hidden
+mut_run hooks/ledger-reads.sh "a comment in a stop reason dropped (fast-json-reads/FR-007)" ur_killed ledger-reads.sh 's/no reason recorded" | shown)/no reason recorded")/' uf_hidden
+mut_run hooks/ledger-reads.sh "a record with no verdicts refused (fast-json-reads/FR-004)" ur_killed ledger-reads.sh 's/((\.verdicts \/\/ \[\]) | group_by/(.verdicts | group_by/' uf_sparse
+mut_run hooks/ledger-reads.sh "the last verdict taken for the last FAIL (fast-json-reads/FR-004)" ur_killed ledger-reads.sh 's/ | select(\.verdict == "FAIL")\]\[-1\]/][-1]/' uf_sparse
+mut_run hooks/ledger-reads.sh "a budget block refused (fast-json-reads/FR-004)" ur_killed ledger-reads.sh 's/IN("verdict", "ci", "budget", "stall")/IN("verdict", "ci", "stall")/' uf_sparse
+mut_run hooks/ledger-reads.sh "rows that could not be picked read as none (fast-json-reads/FR-007)" ur_killed ledger-reads.sh "$UF_PICK"'; s/^\(  picks=\$(dc_pick .*\) || exit 1$/\1/' uf_fails
 mut_run hooks/ledger-reads.sh "control characters left in a note (fast-json-reads/FR-007)" ur_killed ledger-reads.sh '/def printed(f)/s/ | no_controls//' uf_text
 mut_run hooks/ledger-reads.sh "a hidden comment left in a note (fast-json-reads/FR-007)" ur_killed ledger-reads.sh '/def printed(f)/s/ | no_comments//' uf_text
 mut_run hooks/ledger-reads.sh "one line end only cut from an evidence (fast-json-reads/FR-004)" ur_killed ledger-reads.sh 's/until(length == 0 or \.\[-1\] != 10; \.\[:-1\])/(if length > 0 and .[-1] == 10 then .[:-1] else . end)/' uf_text

@@ -79,3 +79,16 @@ No task is `[P]`: they share `hooks/ledger-reads.sh`, `hooks/ledger-autonomy-cmd
   `ascii_downcase` in `lines_in` (`hooks/board-steer.sh`). A case-insensitive test runs first now, and the exact check behind it still
   decides: 3.0 s, the same answer, and no difference on 120,000 made-up cases. This is part of SC-001, not a change of scope.
 - For the verifier: the worktree is read-only in a verify session, so run the suite in a writable clone of HEAD, started early.
+
+## Orchestrator note for the verifier (2026-12-29)
+
+- Rounds 1 and 2 found rules that could be removed with every check green. After round 2 each guard, filter, listed value and
+  projected field of the changed code was removed by script, one at a time: 113 in `ledger-autonomy-cmds.sh`, 86 in
+  `ledger-reads.sh`. The gaps have a case now (`ug_guards`, `ug_pushed`, `uf_text`, `uf_kinds`, `uf_sparse`, `uf_hidden`, `uf_own`,
+  `uf_fails`). What can still be removed unnoticed changes no answer: a second layer behind another guard (`au_lists … || return 1`
+  after the classifier has read the lists, `exact_ok` behind the charset), order or speed (`unique`, the kept-list shortcuts, `kinds_add`
+  empty), or a default jq gives by itself (`.runs // []`).
+- The new cases give the same answers on the hooks from before this item (7add746), and the classifier's on 11.2.0.
+- The worktree is read-only in a verify session: run the suite in a writable clone of HEAD, started early.
+- `code-review-check` reads its report from stdin; the destructive-command hook refuses a heredoc that quotes a push. Write the report
+  to a file in the scratch folder with the Write tool and pass it with `< file`.
