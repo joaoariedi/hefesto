@@ -272,11 +272,12 @@ launch_undo() {
 # With no block: the integration branch as this checkout last saw it, or HEAD, as interactive lanes have had since 9.0.
 # --no-track wherever a branch is made: git would record its upstream in .git/config, and fails, with the branch made and no
 # worktree, beside the empty .git/config.lock Claude Code's sandbox leaves behind (HEF-95). Also for HEAD: with
-# branch.autoSetupMerge=always git records one there too. The lock is never touched: a live git may hold it.
+# branch.autoSetupMerge=always git records one there too. worktree.useRelativePaths off on every call: with it on, git writes
+# extensions.relativeWorktrees there (verify round 1). The lock is never touched: a live git may hold it.
 wt_add() {
   if [ -n "$PR_BASE_RULE" ]; then
     BASE="origin/$INTEG"
-    git -C "$TOP" worktree add -q --no-track -B "worktree-$ID" "$WT" "refs/remotes/$BASE" >/dev/null 2>&1 \
+    git -C "$TOP" -c worktree.useRelativePaths=false worktree add -q --no-track -B "worktree-$ID" "$WT" "refs/remotes/$BASE" >/dev/null 2>&1 \
       || wt_add_refuse "$1" "cannot create the worktree $WT from $BASE" "refs/remotes/$BASE"
     return 0
   fi
@@ -284,9 +285,9 @@ wt_add() {
   BASE="origin/$INTEG"; git -C "$TOP" rev-parse -q --verify "$BASE^{commit}" >/dev/null 2>&1 || BASE=HEAD
   if git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" >/dev/null 2>&1; then
     # no start passed: with no block a leftover is reused where it is
-    git -C "$TOP" worktree add -q "$WT" "worktree-$ID" >/dev/null 2>&1 || wt_add_refuse "$1" "cannot add the worktree $WT on worktree-$ID"
+    git -C "$TOP" -c worktree.useRelativePaths=false worktree add -q "$WT" "worktree-$ID" >/dev/null 2>&1 || wt_add_refuse "$1" "cannot add the worktree $WT on worktree-$ID"
   else
-    git -C "$TOP" worktree add -q --no-track -b "worktree-$ID" "$WT" "$BASE" >/dev/null 2>&1 \
+    git -C "$TOP" -c worktree.useRelativePaths=false worktree add -q --no-track -b "worktree-$ID" "$WT" "$BASE" >/dev/null 2>&1 \
       || wt_add_refuse "$1" "cannot create the worktree $WT from $BASE" "$BASE"
   fi
 }

@@ -309,6 +309,16 @@ wb4_config_() { # SC-002 config-lock-worktree/FR-002: git told to record an upst
   wb_new "$WB_DEV"; git -C "$WB_W" config branch.autoSetupMerge always; wb4_snap lock; wb_go implement
   wb_made "SC-002 always" "$(wb_tip dev)"; wb4_same "SC-002 always" lock
 }
+wb4_relative() { wb_two wb4_relative_; }
+wb4_relative_() { # SC-002 config-lock-worktree/FR-001 config-lock-worktree/FR-002: git told to link worktrees by relative paths, which it records
+  # in .git/config too (git 2.48 on): each of the three calls, the last on a leftover branch
+  local b t; for b in "$WB_DEV" "" leftover; do
+    t=main; [ "$b" != "$WB_DEV" ] || t=dev
+    wb_new "${b#leftover}"; [ "$b" != leftover ] || git -C "$WB_W" branch -q --no-track worktree-HEF-1 origin/main
+    git -C "$WB_W" config worktree.useRelativePaths true; wb4_snap lock; wb_go implement
+    wb_made "SC-002 relative paths [${b:-no block}]" "$(wb_tip "$t")"; wb4_same "SC-002 relative paths [${b:-no block}]" lock
+  done
+}
 wb4_by_hand() { git -C "$WB_W" worktree add -q --no-track -b worktree-HEF-1 "$WB_WT" "$1" 2>/dev/null || wb_bad "by-hand fixture: no worktree from $1"; }   # as `claude -w` makes it: no upstream
 wb4_items() { local f; for f in item1 item2; do { echo x > "$WB_WT/$f" && wb_g "$WB_WT" add "$f" && wb_g "$WB_WT" commit -q -m "$f"; } || wb_bad "$1: the item's $f could not be committed"; done; }
 wb4_helper() { (cd "$WB_WT" && bash "${WB_MD:-$REPO/hooks}/speckit-helper.sh" "$1" 2>&1); }
@@ -375,11 +385,14 @@ wb4_unmoved_() { # SC-004 config-lock-worktree/FR-004: a leftover git could not 
 }
 
 x_fail=0
-for wb_c in wb4_locked wb4_config wb4_base wb4_unrelated wb4_reason wb4_reused wb4_hook wb4_unmoved; do "$wb_c"; done
+for wb_c in wb4_locked wb4_config wb4_relative wb4_base wb4_unrelated wb4_reason wb4_reused wb4_hook wb4_unmoved; do "$wb_c"; done
 [ "$x_fail" -eq 0 ] && ok "beside an empty .git/config.lock an app item and --prepare get their worktree from the integration branch, .git/config and the lock untouched, no upstream; pr-files without one leaves out what main gained since; a failed git worktree add names a command that shows why, or what holds a leftover branch (config-lock-worktree/FR-001..FR-004)"
 
 # --- the mutants (SC-005) --------------------------------------------------------------------------------------------
 mut_run hooks/launch-item.sh "HEF-95 FR-001 -B records an upstream" wb_killed launch-item.sh 's/ worktree add -q --no-track -B / worktree add -q -B /' wb4_locked
+mut_run hooks/launch-item.sh "HEF-95 FR-001 -B links by relative paths" wb_killed launch-item.sh 's/ -c worktree.useRelativePaths=false\( worktree add -q --no-track -B \)/\1/' wb4_relative
+mut_run hooks/launch-item.sh "HEF-95 FR-001 -b links by relative paths" wb_killed launch-item.sh 's/ -c worktree.useRelativePaths=false\( worktree add -q --no-track -b \)/\1/' wb4_relative
+mut_run hooks/launch-item.sh "HEF-95 FR-001 a leftover linked by relative paths" wb_killed launch-item.sh 's/ -c worktree.useRelativePaths=false\( worktree add -q "\$WT" \)/\1/' wb4_relative
 mut_run hooks/launch-item.sh "HEF-95 FR-002 -b records an upstream" wb_killed launch-item.sh 's/ worktree add -q --no-track -b / worktree add -q -b /' wb4_config
 mut_run hooks/launch-item.sh "HEF-95 FR-004 the command not printed" wb_killed launch-item.sh 's/^  why="this command shows why.*/  why="git refused"/' wb4_reason
 mut_run hooks/launch-item.sh "HEF-95 FR-004 the command always makes the branch" wb_killed launch-item.sh 's/^    || add=(/    ; add=(/' wb4_reason
