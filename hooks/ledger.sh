@@ -27,8 +27,7 @@ die() { echo "$*" >&2; exit 1; }
 usage() {
   cat >&2 <<'EOF'
 usage: ledger.sh <subcommand> …
-  dir                                                   print the ledger directory
-  board                                                 the resolved board as JSON: mode (in-repo|external), board_top, config, ledger_dir, repos, repo
+  dir | board                                           print the ledger directory; the resolved board as JSON: mode (in-repo|external), board_top, config, ledger_dir, repos, repo
   init <id> --kind <tasks-repo|github-project> --ref <ref> [--url <u>] [--body-file <f>] [--item-kind feature|incident|vulnerability] [--repo <name>] [--intake-file <f>] [--steer-file <f>]   (--repo: required on an external board; --intake-file: born blocked human:intake; --steer-file: born with its priority, board_pos, lane_affinity)
   claim <id> --session <name> --role <role> [--pid <launcher pid>]   exclusive; implement attempts > 2, plan or verify attempts > 3 → stall (a person's clear starts the count again); releases claims whose lease (<id>.lease, renewed by the launcher) is over 5 min old
   advance <id> <phase>                                  forward-only along the phase enum
@@ -36,12 +35,13 @@ usage: ledger.sh <subcommand> …
   block <id> --kind <kind> [--question <path>] [--cause push-refused|host-denied|credential-helper-missing [--host <h>]]   (--cause/--host: stall only; the reason is rendered from the plugin's fix table)
   unblock <id> [--reviewed-by-human --by <name>] [--merge-sha <sha> <decider>]   human:* kinds need artifact evidence (intake and plan-approval: a person's name; merge: the branch, or the PR's merge commit once the branch is deleted)
     <decider> (HEF-61) is exactly one of: --reviewed-by-human --by <name> [--decision-kind <1-4|name>] (the person, a dialog) or --by orchestrator (delegated: classified, under the autonomy grant)
-  run <id> --role <role> --exit <n> --usd <x> [--session-id <s>]   records the run, releases owner
+  run <id> --role <role> --exit <n> --usd <x> [--session-id <s>] [--tag <t>] [--summary-stdin]   records the run, releases owner
   record <id> [--worktree w] [--branch b] [--route r] [--pr url] [--spec-dir d] [--body-file f] [--item-kind k [--reviewed-by-human --by <name>]] [--rfc <decider>] [--body-from-board] [--spec-root <app|.>]   (--spec-root: the owning app, or . for the top, until spec_dir is recorded; --body-file / --body-from-board re-hash the item, person-only; --rfc pins its RFC; one person form signs --rfc --item-kind)
   record <id> --repo <name> --reviewed-by-human --by <name> [--decision-kind k]   external board: re-file the entry under another board repo, alone and person-only; clears its verified head and withdraws its open merge actions
   register <id> --ref <column>#<id> | register --board   route, detect the kind and init in one call; an existing entry's steering (priority, position, owner lane) follows the board, nothing else; --board: the todo/doing/backlog columns in one call (exit 4 = one or more refused)
   prioritize <id> [--first] --reviewed-by-human --by <name> [--decision-kind 2]   the person pins the id into the next-up list (end, or front with --first)
   decisions --json [--commands]                         every decision waiting on the person, one row each, safe to show in a browser; --commands adds each option's command lines (the orchestrator, or a terminal; never a worker or a stage lane)
+  runs <id> --json | watch --json                       what each run of an entry left; or one line per change, until the reader stops
   questions <id>                                        the planner's or builder's open questions (a human:* block but human:merge), delimited as data
   answer <id> <decider> [--file f]                       the answers (stdin or --file) → copied, hashed; clears clarify / plan-review
   revise <id> <decider> [--notes-file f]                 a plan waiting on approval goes back to the planner with the notes
@@ -52,7 +52,7 @@ usage: ledger.sh <subcommand> …
   op new --title <t> | op close <OP-n> --outcome-file f <decider> | op drop <OP-n> --reason-file f <decider>   an op entry, which holds approved actions only
   direct <id> --to <lane> [--file f] | directives [--to <lane>] [--open] | directive <id> <n> (--done | --refused-file f)   the orchestrator's directive to a lane (stdin or --file)
   note <id> [--file f]                                  the claiming lane's progress note (stdin or --file), read back at its next start
-  park --all | release <id> --reviewed-by-human --by <name> | lanes [--modes]   before an upgrade, the claims that need a fresh note; a person frees an interactive claim; the lane map
+  park --all | release <id> --reviewed-by-human --by <name> | lanes [--modes | --json]   before an upgrade, the claims that need a fresh note; a person frees an interactive claim; the lane map (--json: what each lane does now)
   show <id> | list [--phase p] [--blocked] [--active] [--today] | list --undecided-app | next [--stage plan|build|deploy] [--skip <id>[,<id>…]] [--lane <name>] [--all]   (next: exit 3 = nothing to dispatch, 1 = an error; --lane: a build lane's own items; --all: the whole order)
   reap                                                  release every launched claim whose lease ran out: reaped <id> per release; exit 1 when a release write failed
   spec-roots <id>                                       the apps declared by the entry repository, and its spec_root (the app form)
@@ -65,7 +65,7 @@ usage: ledger.sh <subcommand> …
   handoff <id> --pr <url> [--branch <b>]                a hand-run item into the release queue (run, record, pr, human:merge)
   publish <id>                                          mirror the entry's state to the board (opt-in: orchestrate.publish; external board: + publish_commit commits it)
   escalate [--record <id>]                              old human:* blocks as one-line pointers (opt-in: orchestrate.escalate_after_hours)
-  branches [--configured] [--repo <name>]              the resolved branch model as JSON with .source (repo file | board | default; defaults = trunk on main)
+  branches [--configured | --json] [--repo <name>]     the resolved branch model as JSON with .source (repo file | board | default; defaults = trunk on main); --json: what each environment holds
   where <id>                                            per environment: does it contain the entry's branch (local, then origin/)
   merge-by [--explain] [--entry <id>]                   orchestrate.merge_by resolved: person | lane | auto (auto only with a matching grant; --entry: and only when it pins the entry's repo)
   merge-auto preview | merge-auto grant --sha <s> --reviewed-by-human --by <name> | merge-auto revoke --reviewed-by-human --by <name> | merge-auto show   the standing auto-merge grant a person gives
@@ -150,6 +150,10 @@ else die "ledger: EVAL_GH_BIN=$EVAL_GH_BIN is set but $HERE/lane-lib.sh is missi
 # the pending decisions as JSON (ui-read-contract, HEF-73). A copy run without it beside (the mutation fixtures) works on.
 # shellcheck source=hooks/ledger-reads.sh
 [ ! -f "$HERE/ledger-reads.sh" ] || . "$HERE/ledger-reads.sh"
+# what goes on now: runs, lanes --json, branches --json, watch (ui-live-reads, HEF-91); may be absent, as above
+# shellcheck source=hooks/ledger-reads-live.sh
+[ ! -f "$HERE/ledger-reads-live.sh" ] || . "$HERE/ledger-reads-live.sh"
+live_part() { declare -F "$1" >/dev/null || die "ledger $SUB: $HERE/ledger-reads-live.sh not found — the plugin install is incomplete (reinstall it)"; }
 cfgp() { # jq over the project config; empty output when there is no config (callers decide what absent means)
   local c; c=$(project_config) || return 0
   jq -r "$@" "$c" 2>/dev/null
@@ -467,7 +471,7 @@ caller_gate "$@"
 launcher_gate "$@"
 DIR=$(ledger_dir) || exit 1
 ledger_settle "$DIR" "$(jq -r '.git_common // empty' <<<"$BCTX")" || exit 1
-case "$SUB" in dir|show|where|list|decisions|next|metrics|questions|lanes|actions|directives|park|merge-by|-h|--help) ;; *) ledger_mkdir ;; esac
+case "$SUB" in dir|show|where|list|decisions|runs|watch|next|metrics|questions|lanes|actions|directives|park|merge-by|-h|--help) ;; *) ledger_mkdir ;; esac
 
 case "$SUB" in
   dir) echo "$DIR" ;;
@@ -753,23 +757,30 @@ case "$SUB" in
     fi ;;
 
   run)
-    ID="${1:-}"; [ -n "$ID" ] || usage; shift; ROLE=""; RC=""; USD=""; SID=""; RPID=""; RNOTE=""
+    ID="${1:-}"; [ -n "$ID" ] || usage; shift; ROLE=""; RC=""; USD=""; SID=""; RPID=""; RNOTE=""; RTAG=""; RSUM=null
     while [ $# -gt 0 ]; do case "$1" in
       --role) ROLE="${2:-}"; shift ;; --exit) RC="${2:-}"; shift ;; --usd) USD="${2:-}"; shift ;; --session-id) SID="${2:-}"; shift ;;
       --pid) RPID="${2:-}"; shift ;; --note) RNOTE="${2:-}"; shift ;;
+      --tag) RTAG="${2:-}"; shift ;; --summary-stdin) RSUM=$(run_summary_json) ;;   # ui-live-reads FR-015; ledger-notes.sh
       *) usage ;; esac; shift; done
     [ -n "$ROLE" ] && [ -n "$RC" ] && [ -n "$USD" ] || die "ledger run $ID: --role, --exit and --usd are required"
     # only the launcher records a run: a worker that read a pid from `show` must not release a claim with it
     [ -z "${HEFESTO_WORKER:-}" ] || [ "$HEFESTO_WORKER" = 0 ] || die "ledger run $ID: never from inside a launched worker — the launcher records the run from the worker's structured output"
+    # it names a file of the runs folder, so it is a tag as session-launch.sh writes them, never a path
+    [ -z "$RTAG" ] || [[ "$RTAG" =~ ^[A-Za-z0-9]+(\.[A-Za-z0-9]+)*$ ]] || die "ledger run $ID: --tag must be a run tag like implement.20260101T000000Z.123 (got '$(steer_safe "$RTAG")')"
     E=$(entry "$ID") || exit 1
     [[ "$RC" =~ ^-?[0-9]+$ ]] && [[ "$USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "ledger run $ID: --exit must be an integer and --usd a non-negative number (got '$RC', '$USD')"
-    jq --arg r "$ROLE" --argjson rc "$RC" --argjson usd "$USD" --arg sid "$SID" --arg p "$RPID" --arg note "$RNOTE" \
-      '.runs += [{role: $r, session_name: (.owner.session_name // null), session_id: (if $sid == "" then null else $sid end), exit: $rc, usd: $usd, at: (now | todate)}
+    jq --arg r "$ROLE" --argjson rc "$RC" --argjson usd "$USD" --arg sid "$SID" --arg p "$RPID" --arg note "$RNOTE" --arg tag "$RTAG" --argjson sum "${RSUM:-null}" \
+      '((.owner.pid // null) == null or ((.owner.pid | tostring) == $p)) as $mine
+       | .runs += [{role: $r, session_name: (.owner.session_name // null), session_id: (if $sid == "" then null else $sid end), exit: $rc, usd: $usd, at: (now | todate),
+                    # a claim released during the run took its start along: the tag has the time of the launch
+                    started: ((if $mine then .owner.started else null end) // ($tag | capture("\\.(?<y>[0-9]{4})(?<m>[0-9]{2})(?<d>[0-9]{2})T(?<h>[0-9]{2})(?<i>[0-9]{2})(?<s>[0-9]{2})Z\\.") | "\(.y)-\(.m)-\(.d)T\(.h):\(.i):\(.s)Z") // null),
+                    tag: (if $tag == "" then null else $tag end), summary: $sum}
                   + (if $note != "" then {note: $note} else {} end)]
        | .budget.usd_spent += $usd
        # a claim made by a launcher (it has a pid) is released only by that launcher (--pid) — never by a worker or a
        # later run without one; a claim made without a pid, by hand, releases as before (review 2026-10-22)
-       | (if (.owner.pid // null) == null or ((.owner.pid | tostring) == $p) then .owner = null else . end)' <<<"$E" | write_entry "$ID" || exit 1
+       | (if $mine then .owner = null else . end)' <<<"$E" | write_entry "$ID" || exit 1
     [ "$(jq -r '.owner == null' "$DIR/$ID.json")" = true ] && rm -f "$DIR/$ID.lease"
     echo "$ID run recorded ($ROLE exit $RC, $USD USD); owner released" ;;
 
@@ -876,6 +887,8 @@ case "$SUB" in
     E=$(entry "$ID") || exit 1; release_item ;;
   lanes) lanes_print "$@" ;;
   decisions) declare -F decisions_cmd >/dev/null || die "ledger decisions: $HERE/ledger-reads.sh not found — the plugin install is incomplete (reinstall it)"; decisions_cmd "$@" ;;   # read-only; HEF-73
+  runs) live_part runs_cmd; runs_cmd "$@" ;;       # read-only; HEF-91
+  watch) live_part watch_cmd; watch_cmd "$@" ;;    # read-only; HEF-91
   prioritize) prioritize_cmd "$@" ;;   # next-priority FR-008/FR-009 — person-only; ledger-priority.sh
   register)
     if [ "${1:-}" = --board ]; then [ $# -eq 1 ] || usage; register_board; exit $?; fi   # FR-016; ledger-priority.sh
@@ -883,7 +896,7 @@ case "$SUB" in
     while [ $# -gt 0 ]; do case "$1" in --ref) REF="${2:-}"; shift ;; *) usage ;; esac; shift; done
     valid_id "$ID" || exit 1
     register_item "$ID" "$REF" ;;
-  show) ID="${1:-}"; [ -n "$ID" ] || usage; E=$(entry "$ID") || exit 1
+  show) ID="${1:-}"; [ -n "$ID" ] || usage; E=$(entry "$ID") && E=$(jq "$JQ_NO_SUMMARY" <<<"$E") || exit 1
     set -- "$DIR"/actions/"$ID"-A*.json
     if [ -f "$1" ]; then jq -s --argjson e "$E" '$e + {actions: [sort_by(.at)[] | {aid, status, to, sha256, title: .scope.title, approved_by, at, outcome}]}' "$@"; else printf '%s\n' "$E"; fi ;;
   where)   # branch-model FR-006 — computed from git, never stored
@@ -1039,7 +1052,7 @@ case "$SUB" in
     [ "${#FILES[@]}" -gt 0 ] || { echo '[]'; exit 0; }              # an empty ledger is an answer; an unreadable one is not
     jq -s --arg ph "$PH" --argjson b "$BLOCKED" --argjson a "$ACTIVE" --argjson t "$TODAY" --arg d "$D" "$JQ_LIVE_OWNER
       map(select((\$ph == \"\" or .phase == \$ph) and (\$b == 0 or .blocked_on != null) and (\$a == 0 or .owner != null)
-                 and (\$t == 0 or (.updated | startswith(\$d))))) | $ID_SORT | $JQ_OPS_APART | $JQ_LIST_STALE" "${FILES[@]}" \
+                 and (\$t == 0 or (.updated | startswith(\$d))))) | $ID_SORT | $JQ_OPS_APART | $JQ_LIST_STALE | map($JQ_NO_SUMMARY)" "${FILES[@]}" \
       || die "ledger list: an entry in $DIR is not valid JSON — repair or remove it (jq . $DIR/*.json names it)" ;;
 
   next)
@@ -1090,7 +1103,7 @@ case "$SUB" in
     [ "${#FILES[@]}" -gt 0 ] || die "ledger metrics: no entries in $DIR"
     M=$(metrics_compute "$SINCE" "${FILES[@]}") || die "ledger metrics: an entry in $DIR is not valid JSON — repair or remove it (jq . $DIR/*.json names it)"
     [ "$(jq '.entries + .ops.open + .ops.done + .ops.dropped' <<<"$M")" -gt 0 ] || die "ledger metrics: no entries${SINCE:+ created since $SINCE} in $DIR"   # an ops-only ledger shows its ops
-    if [ "$JSON" = 1 ]; then echo "$M"; else metrics_render "$SINCE" <<<"$M"; fi ;;
+    if [ "$JSON" = 1 ]; then jq '{schema_version: 1, as_of: (now | todate)} + .' <<<"$M"; else metrics_render "$SINCE" <<<"$M"; fi ;;
 
   *) echo "ledger: unknown subcommand '$SUB'" >&2; usage ;;
 esac

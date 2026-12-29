@@ -6571,7 +6571,7 @@ l3l run LT-9 --role plan --exit 0 --usd 0 >/dev/null 2>&1; l3j LT-9 ".owner.pid 
 (cd "$l3_t" && HEFESTO_WORKER=1 launcher bash "$LG" run LT-9 --role plan --exit 0 --usd 0 --pid $$) >/dev/null 2>&1 && { bad "run must be refused inside a launched worker, even with the right pid"; l3_fail=1; }
 l3j LT-9 ".owner.pid == $$" || { bad "a worker's run must leave the claim"; l3_fail=1; }
 if mut_begin hooks/ledger.sh "run releases any claim"; then
-  l3_mut ledger.sh 's/ or ((.owner.pid | tostring) == $p) then/ or true then/'
+  l3_mut ledger.sh 's/ or ((.owner.pid | tostring) == $p)) as $mine/ or true) as $mine/'
   L3_LG="$l3_md/ledger.sh"; l3l run LT-9 --role plan --exit 0 --usd 0 --pid 1 >/dev/null 2>&1; l3j LT-9 '.owner == null' || bad "mutation survived: run releases any claim, yet the other launcher's claim stayed"; l3_restore ledger.sh; L3_LG=""
   mut_end; fi
 l3set LT-9 '.owner = null'; l3l claim LT-9 --session s --role plan >/dev/null 2>&1
@@ -7793,7 +7793,8 @@ else printf '  \033[33mWARN\033[0m SC-018: the three driver parts took %s s, ove
 . "$REPO/tests/smoke-relaunch.sh"                  # part 26b: a relaunch keeps the item's own work, then part 26's fixture removed (HEF-92 relaunch-own-work)
 . "$REPO/tests/smoke-ui-reads.sh"                  # part 27: the board and the pending decisions as JSON (HEF-73 ui-read-contract)
 . "$REPO/tests/smoke-ui-reads-fixes.sh"            # part 27f: headings a comment may hide, a board that changes during the read (HEF-93 ui-reads-fixes)
-. "$REPO/tests/smoke-ui-reads-security.sh"         # part 27s: planted files, the browser filter, --commands' callers, no write (HEF-73 ui-read-contract)
+. "$REPO/tests/smoke-ui-reads-live.sh"             # part 27l: runs, run-follow --json, lanes, branches and watch as JSON (HEF-91 ui-live-reads)
+. "$REPO/tests/smoke-ui-reads-security.sh"         # part 27s: planted files, the browser filter, --commands' callers, no write (HEF-73 ui-read-contract, HEF-91)
 . "$REPO/tests/smoke-worker-env-security.sh"       # part 28s: the variables a worker and the suite before a verifier get (HEF-69 worker-env-allowlist)
 # suite-tiers (HEF-85) FR-016, FR-017: one command per actor, written where each actor reads it, and the tiers
 # documented where a contributor looks. Each text is asserted by td_lacks; each assertion has a deletion mutant.

@@ -449,7 +449,7 @@ if [ "$MODE" = finish ]; then
   RC=0; NAME="$LANE"; [ "$ROLE" = verify ] && NAME="$LANE:code-reviewer"   # FR-018: the lane's fresh-context reviewers
   case "$ROLE" in verify|deploy) WT="$WORKTREE" ;; esac
   # HEF-27 FR-010: claim/run carry the launcher marker per call, never exported — the claude worker would inherit it
-  [ "$FWD" = 1 ] || { HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 0 --usd 0 --session-id in-lane --note in-lane >/dev/null || exit 1
+  [ "$FWD" = 1 ] || { record_run - --exit 0 --usd 0 --session-id in-lane --note in-lane <<<"$SO" >/dev/null || exit 1   # $SO, never the file again: the lane can write it
     transcribe; }
   rm -f "$PF" "$LDF/$ID.prompt.md"
   # #160: one line the lane quotes before it tells the person where a decision waits — read back from the ledger
@@ -627,7 +627,7 @@ if [ "$MODE" = prepare ]; then
   # HEF-27 FR-010: the launcher marker per call, never exported (the claude worker would inherit it)
   HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$LANE" --role "$ROLE" --mode interactive >/dev/null || { rm -f "${RFC_PIN:-}"; exit 1; }
   # the RFC pin, recorded after the claim here too (HEF-25 verify: the prepare path had lost it)
-  undo() { HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 1 --usd 0 --session-id in-lane --note "prepare failed" >/dev/null 2>&1; die "$1"; }; rfc_pin_record || undo "session-launch $ROLE $ID --prepare: cannot record the RFC pin"
+  undo() { record_run "" --exit 1 --usd 0 --session-id in-lane --note "prepare failed" >/dev/null 2>&1; die "$1"; }; rfc_pin_record || undo "session-launch $ROLE $ID --prepare: cannot record the RFC pin"
   [ -z "$APP_NEW" ] || "$LEDGER" record "$ID" --spec-root "$APP_NEW" >/dev/null || undo "session-launch $ROLE $ID --prepare: cannot record the app"
   case "$ROLE:$PHASE" in
     implement:queued|implement:tasks) "$LEDGER" advance "$ID" implement >/dev/null || undo "session-launch implement $ID --prepare: advance failed" ;;
@@ -761,8 +761,8 @@ LEASE="$("$LEDGER" dir)/$ID.lease"; touch "$LEASE" 2>/dev/null || true; CHILD=""
 # HEF-69 FR-011: worker_env_log here, so its lines print on every exit after this trap is set and come last: lane-driver.sh
 # reports a failure by the first line of this stderr. No `exit` in the trap: it would replace the run's code.
 # disown: macOS's bash 3.2 announces a killed job ("Terminated: 15 …") on stderr, and that was the first line the driver read.
-HB=$!; disown; trap 'rm -f "$CHILDF" "$OUT.tests"; worker_env_log' EXIT   # after the fork: the per-run files go on every exit path but a SIGKILL
-trap '[ -z "$CHILD" ] || { kill "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; }; kill "$HB" 2>/dev/null; HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 143 --usd 0 --pid "$$" >/dev/null 2>&1; exit 143' TERM INT HUP
+HB=$!; disown; trap 'rm -f "$CHILDF" "$OUT.tests" "$OUT.sum"; worker_env_log' EXIT   # after the fork: the per-run files go on every exit path but a SIGKILL
+trap '[ -z "$CHILD" ] || { kill "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; }; kill "$HB" 2>/dev/null; record_run "" --exit 143 --usd 0 --pid "$$" >/dev/null 2>&1; exit 143' TERM INT HUP
 [ "$ROLE" != verify ] || tests_run_step || { "$LEDGER" show "$ID"; exit 0; }   # tier 1 (FR-014): a FAIL is already recorded and transcribed
 worker_env_exec "${CMD[@]}" > "$EVENTS" 2>"$OUT.err" & CHILD=$!; echo "$CHILD" > "$CHILDF"
 wait "$CHILD"; RC=$?; CHILD=""
@@ -775,7 +775,7 @@ jq -c 'select(type == "object" and .type? == "result")' "$EVENTS" 2>/dev/null | 
 [ -s "$OUT" ] || { [ "$(jq -s 'length' "$EVENTS" 2>/dev/null)" = 1 ] && cp "$EVENTS" "$OUT"; } || : > "$OUT"
 USD="$(jq -r '.total_cost_usd // 0' "$OUT" 2>/dev/null | head -1)"; SID="$(jq -r '.session_id // ""' "$OUT" 2>/dev/null | head -1)"
 [[ "$USD" =~ ^[0-9]+(\.[0-9]+)?([eE]-?[0-9]+)?$ ]] || USD=0
-HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit "$RC" --usd "${USD:-0}" --session-id "$SID" --pid "$$" >/dev/null || exit 1   # marked per call (FR-010)
+record_run "$OUT" --exit "$RC" --usd "${USD:-0}" --session-id "$SID" --pid "$$" >/dev/null || exit 1   # marked per call (FR-010)
 # FR-011: a session that hit --max-budget-usd is a `budget` block for a person to split or raise the
 # cap, not a retry (three retries would spend 3× the cap on one item — review 2026-09-27).
 if jq -e '(.subtype // "") | test("budget")' "$OUT" >/dev/null 2>&1; then

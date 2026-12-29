@@ -763,6 +763,9 @@ For the short path — install, one lane or four, a new or a running project —
       `-`, each used once. `rank` is a whole number from 1, and a sub without one takes its parent's.
     - **Body lines of an item**: `subject: <id>` or `subject: <id>/<sub>` places it by hand, before any rule;
       `size: S|M|L|XL` gives its size.
+    - **Old claims** (optional, HEF-91): `orchestrate.stale_claim_minutes`, a whole number of minutes (default 60), is the
+      age at which `ledger.sh lanes --json` marks what a lane holds as `stale`. It releases nothing. Run `hefesto-setup.sh`
+      again after the upgrade, so that `ledger.sh runs` and `ledger.sh watch` need no dialog.
 11. **Providers: other vendors as arena readers and as a second opinion** (optional, HEF-13). Declare
     the model access you already have in `.claude/project-status.json`:
 

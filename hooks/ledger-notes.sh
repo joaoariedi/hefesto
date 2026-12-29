@@ -83,7 +83,7 @@ park_all() {
 release_item() { # globals: ID E REVIEWED RBY
   person_gate "interactive claim" release
   [ "$(jq -r '.owner.mode // empty' <<<"$E")" = interactive ] || die "ledger release $ID: only an interactive lane's claim is released by hand — a background run's claim frees itself when its lease runs out"
-  jq --arg by "$RBY" '.runs += [{role: .owner.role, session_name: .owner.session_name, exit: 125, usd: 0, note: "released by \($by)", at: (now | todate)}] | .owner = null' <<<"$E" | write_entry "$ID" || exit 1
+  jq --arg by "$RBY" '.runs += [{role: .owner.role, session_name: .owner.session_name, exit: 125, usd: 0, note: "released by \($by)", started: (.owner.started // null), at: (now | todate)}] | .owner = null' <<<"$E" | write_entry "$ID" || exit 1
   echo "$ID released by $RBY"
 }
 
@@ -100,8 +100,18 @@ lane_modes() {
     else error("orchestrate.lane_mode must be a string or {plan, build, deploy}") end' "$c" 2>&1 \
     || die "ledger lanes: the lane_mode in $c is not valid — \"worker\", \"interactive\" or {plan, build, deploy} of those"
 }
+# What a run left, for its row (ui-live-reads FR-015): here and not in ledger-reads-live.sh, so a run is recorded whatever
+# parts are missing. Kept: line breaks. A tab reads as a space, the other control characters go.
+run_summary_json() { # stdin the summary → a JSON string of at most 2,000 characters, or null for none
+  head -c 16384 | jq -Rsc 'explode | map(if . == 9 then 32 else . end | select(. == 10 or (. >= 32 and (. < 127 or . > 159)))) | implode
+    | .[0:2000] | if test("[^[:space:]]") then . else null end' 2>/dev/null || echo null
+}
 lanes_print() {
   if [ "${1:-}" = --modes ]; then lane_modes; return; fi
+  if [ "${1:-}" = --json ]; then   # what each lane does now (ui-live-reads FR-018)
+    [ $# -eq 1 ] || usage
+    live_part lanes_json; lanes_json; return
+  fi
   if [ -n "${HEFESTO_LANE_MAP:-}" ]; then jq -e . <<<"$HEFESTO_LANE_MAP" || die "ledger lanes: HEFESTO_LANE_MAP in the settings is not JSON — run hefesto-setup.sh --lanes again"; return; fi
   local c; c=$(jq -r '.config // empty' <<<"$BCTX"); [ -n "$c" ] || c="$PWD/.claude/project-status.json"
   resolve_lane_map "$c" "$(jq -r .board_top <<<"$BCTX")" | jq . || die "ledger lanes: the lane names in $c are not valid"
