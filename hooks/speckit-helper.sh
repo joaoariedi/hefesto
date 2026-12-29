@@ -99,31 +99,38 @@ missing_artifact() {  # $1 = artifact filename, e.g. spec.md
 # which the callers propagate (diffing the whole train silently is the failure this exists to stop);
 # an integration ref that resolves nowhere → nothing (fall through to today's chain).
 integration_base() {
-  local led i r
+  local led i rc
   led="$(dirname "${BASH_SOURCE[0]}")/ledger.sh"
   [ -f "$led" ] || return 0             # a lone copy (a mutation-test fixture) has no model: today's chain
-  local rc mb best=""
   bash "$led" branches --configured 2>/dev/null; rc=$?
   [ "$rc" -eq 1 ] && return 0          # no branches block: today's chain
   [ "$rc" -eq 0 ] || return 1          # invalid config JSON: malformed, never "unconfigured"
   i=$(bash "$led" branches | jq -r '.integration // empty') || return 1
   [ -n "$i" ] || return 1
+  newest_merge_base "refs/remotes/origin/$i" "refs/heads/$i"   # in full, as in pr_base
+  return 0
+}
+newest_merge_base() { # <ref>… → the newest merge base of HEAD with the refs that exist, or nothing
   # The NEWER of the two merge-bases: a stale local `dev` behind origin/dev would otherwise pull dev's
   # own commits into the item's diff (plan review round 3, reproduced) — a merge-base is not an
   # ancestry check, where either ref would do.
-  for r in "origin/$i" "$i"; do
+  local r mb best=""
+  for r in "$@"; do
     git rev-parse --verify -q "$r^{commit}" >/dev/null 2>&1 || continue
     mb=$(git merge-base HEAD "$r" 2>/dev/null) || continue
     if [ -z "$best" ] || git merge-base --is-ancestor "$best" "$mb" 2>/dev/null; then best="$mb"; fi
   done
-  [ -n "$best" ] && echo "$best"
-  return 0
+  [ -z "$best" ] || echo "$best"
 }
 pr_base() {
-  local ib; ib=$(integration_base) || return 1; [ -n "$ib" ] && { echo "$ib"; return; }
+  local ib b; ib=$(integration_base) || return 1; [ -n "$ib" ] && { echo "$ib"; return; }
   git rev-parse --verify -q '@{u}' >/dev/null 2>&1 && { git rev-parse --abbrev-ref '@{u}'; return; }
+  # an item's branch has no upstream (HEF-95), so the local main alone, often behind origin's, is not enough here either
   for b in main master; do
-    git rev-parse --verify -q "$b" >/dev/null 2>&1 && { echo "$b"; return; }
+    # refs in full: a local branch may be named origin/main, and one at HEAD would hide the item's whole change (verify round 2)
+    ib=$(newest_merge_base "refs/remotes/origin/$b" "refs/heads/$b"); [ -z "$ib" ] || { echo "$ib"; return; }
+    # no merge base (a shallow clone, an orphan branch): the name, as before HEF-95, never HEAD~1 in silence
+    for ib in "refs/heads/$b" "refs/remotes/origin/$b"; do git rev-parse --verify -q "$ib" >/dev/null 2>&1 && { echo "$ib"; return; }; done
   done
   git rev-parse --verify -q 'HEAD~1' >/dev/null 2>&1 && { echo 'HEAD~1'; return; }
   echo ""   # root commit: the caller diffs against the commit itself

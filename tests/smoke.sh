@@ -3125,9 +3125,9 @@ pw_view OPEN feature/x main "$pw_head" false CLEAN
 pw_out="$(pw resolve 7 --local 2>&1)"; pw_rc=$?; { [ "$pw_rc" -ne 0 ] && grep -qF "local checkout is on 'main'" <<<"$pw_out"; } || { bad "pr-watch resolve --local must refuse a checkout on another branch (rc=$pw_rc): $pw_out"; pw_fail=1; }
 ( cd "$pw_repo" && git checkout -q feature/x )
 pw_view OPEN feature/x main "$pw_other" false CLEAN      # present locally, not an ancestor (rc 1)
-pw_out="$(pw resolve 7 --local 2>&1)"; pw_rc=$?; { [ "$pw_rc" -ne 0 ] && grep -qF 'git pull --ff-only' <<<"$pw_out"; } || { bad "pr-watch resolve --local must refuse a head sha that is not an ancestor of HEAD (rc=$pw_rc): $pw_out"; pw_fail=1; }
+pw_out="$(pw resolve 7 --local 2>&1)"; pw_rc=$?; { [ "$pw_rc" -ne 0 ] && grep -qE 'git pull --ff-only origin feature/x$' <<<"$pw_out"; } || { bad "pr-watch resolve --local must refuse a head sha that is not an ancestor of HEAD (rc=$pw_rc): $pw_out"; pw_fail=1; }
 pw_view OPEN feature/x main "0000000000000000000000000000000000000000" false CLEAN   # absent locally (rc 128)
-pw_out="$(pw resolve 7 --local 2>&1)"; pw_rc=$?; { [ "$pw_rc" -ne 0 ] && grep -qF 'git pull --ff-only' <<<"$pw_out"; } || { bad "pr-watch resolve --local must refuse a head sha absent from the local store (rc=$pw_rc): $pw_out"; pw_fail=1; }
+pw_out="$(pw resolve 7 --local 2>&1)"; pw_rc=$?; { [ "$pw_rc" -ne 0 ] && grep -qE 'git pull --ff-only origin feature/x$' <<<"$pw_out"; } || { bad "pr-watch resolve --local must refuse a head sha absent from the local store (rc=$pw_rc): $pw_out"; pw_fail=1; }
 mv "$pw_fx/view.json" "$pw_fx/view.none"
 pw_out="$(pw resolve 2>&1)"; pw_rc=$?; { [ "$pw_rc" -ne 0 ] && grep -qF '/hefesto:hef.pr' <<<"$pw_out"; } || { bad "pr-watch resolve with no PR must name /hefesto:hef.pr (rc=$pw_rc): $pw_out"; pw_fail=1; }
 mv "$pw_fx/view.none" "$pw_fx/view.json"; pw_view OPEN feature/x main "$pw_head" false CLEAN
@@ -4606,7 +4606,7 @@ if mut_begin hooks/speckit-helper.sh "pr_base integration base removed"; then
   mut_end; fi
 bmg checkout -q HEF-S >/dev/null 2>&1; bmg branch -f dev HEF-1 >/dev/null 2>&1
 if mut_begin hooks/speckit-helper.sh "newest merge-base replaced by local-first"; then
-  bmm speckit-helper.sh 's/if \[ -z "\$best" \] || git merge-base --is-ancestor "\$best" "\$mb" 2>\/dev\/null; then/if [ -z "$best" ]; then/; s/for r in "origin\/\$i" "\$i"; do/for r in "$i" "origin\/$i"; do/'
+  bmm speckit-helper.sh 's/if \[ -z "\$best" \] || git merge-base --is-ancestor "\$best" "\$mb" 2>\/dev\/null; then/if [ -z "$best" ]; then/; s/newest_merge_base "refs\/remotes\/origin\/\$i" "refs\/heads\/\$i"/newest_merge_base "refs\/heads\/$i" "refs\/remotes\/origin\/$i"/'
   grep -q 'd2.txt' <<<"$(bmh)" || bad "mutation survived: newest merge-base replaced by local-first, stale dev still excluded"
   mut_end; fi
 bmc ''
