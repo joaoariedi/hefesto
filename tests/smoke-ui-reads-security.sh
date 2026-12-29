@@ -367,4 +367,19 @@ mut_run hooks/hefesto-setup.sh "setup allows no board read (ui-read-contract/FR-
 mut_run hooks/hefesto-setup.sh "setup allows --json with a writing mode after it (ui-read-contract/FR-022)" ur_killed hefesto-setup.sh 's/status-board.sh --json)"/status-board.sh --json:*)"/' us_setup
 [ "$x_fail" -eq 0 ] && ok "each read prints schema_version and as_of, changes no file of the ledger or the store and creates neither; setup allows them (ui-read-contract/FR-001, FR-021, FR-022)"
 
+# --- fast-json-reads FR-004, SC-003: the old and the new reads print the same ------------------------------------------------------------
+# fast-json-reads/FR-004
+head_ "ui-reads: with UR_OLD_HOOKS, every read of these parts prints what the old hooks print (fast-json-reads FR-004, SC-003)"
+uf_old() { # the comparisons ur_compare noted: counted for each part, red on a difference and on a part that compared nothing
+  local p s k
+  [ -n "${UR_OLD_HOOKS:-}" ] || { ok "no old hooks given (UR_OLD_HOOKS): the comparison was skipped"; return 0; }
+  for p in smoke-ui-reads.sh smoke-ui-reads-fixes.sh smoke-ui-reads-speed.sh smoke-ui-reads-security.sh; do
+    s="$(grep -cxF "$p same" "$ur_t/compared")"; k="$(grep -cxF "$p skipped" "$ur_t/compared")"
+    if [ "$s" -gt 0 ]; then ok "$p: $s reads equal, $k skipped (a fake was on PATH) (fast-json-reads/FR-004)"
+    else bad "$p: no read was compared with the old hooks (fast-json-reads/FR-004)"; fi
+  done
+  while IFS= read -r p; do bad "the old and the new hooks print another answer: $p (fast-json-reads/FR-004)"; done < <(grep -F ' differ ' "$ur_t/compared" | sort -u)
+}
+uf_old
+
 rm -rf -- "${ur_t:?}" "${ur_wd:?}" "${ur_kd:?}" "${ur_st:?}"

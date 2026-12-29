@@ -36,8 +36,34 @@ ur_repo "$ur_kb" '{"source": "tasks-repo", "root": "tasks", "repos": {"app": "..
 ur_wd="$(sld "$ur_w")"; ur_kd="$(sld "$ur_kb")"; ur_st="$HOME/.cache/hefesto/approvals/$(basename "$ur_wd")"
 ur_col() { printf '# %s\n%s' "$2" "$3" > "$1/tasks/$2.md"; }   # $1 repository, $2 TODO|DOING|…, $3 the items
 ur_env() { env -u CLAUDE_CODE_SESSION_ID -u HEFESTO_LAUNCHER -u HEFESTO_WORKER -u HEFESTO_LANES -u HEFESTO_LANE_MAP -u HEFESTO_LANE_REPOS "$@"; }
-ur_sb() { local d="$1"; shift; (cd "$d" && ur_env bash "${UR_HOOKS:-$REPO/hooks}/status-board.sh" "$@"); }
-ur_lg() { (cd "$ur_w" && ur_env bash "${UR_HOOKS:-$REPO/hooks}/ledger.sh" "$@"); }
+# fast-json-reads/FR-004 (HEF-94): with UR_OLD_HOOKS, a copy of hooks/ from before a change, each call of ur_dec and of
+# `ur_sb --json` on unmutated hooks is made with both, and the two answers are compared. Both functions run inside $(…), where
+# a `bad` is lost, so the result is a line of $ur_t/compared; uf_old (smoke-ui-reads-security.sh) judges them at the end
+UR_PATH0="$PATH"
+ur_run() { local s="$1" d="$2"; shift 2; (cd "$d" && ur_env bash "$s" "$@"); }   # $1 a script, $2 the folder to stand in, then its arguments
+ur_read() { # $1 ledger.sh|status-board.sh, $2 the folder, then the arguments → that read, compared with the old one when there is one
+  local s="$1" d="$2" o rc=0; shift 2
+  if [ -z "${UR_OLD_HOOKS:-}" ] || [ -n "${UR_HOOKS:-}" ]; then ur_run "${UR_HOOKS:-$REPO/hooks}/$s" "$d" "$@"; return; fi
+  o="$(ur_run "$REPO/hooks/$s" "$d" "$@")" || rc=$?
+  [ -z "$o" ] || printf '%s\n' "$o"
+  ur_compare "$s" "$d" "$o" "$rc" "$@"; return "$rc"
+}
+ur_same_form() { # $1 a read's output, $2 its hooks folder → the same without as_of and without that folder's path
+  local t="$1"; [ -z "$t" ] || t="$(jq -c 'del(.as_of)' <<<"$t" 2>&1)"; printf '%s' "${t//"$2"/HOOKS}"
+}
+ur_compare() { # $1 the script, $2 the folder, $3 the new output, $4 its exit code, then the arguments → one line of $ur_t/compared
+  local s="$1" d="$2" n="$3" rc="$4" o orc=0 f part="" out="${UR_COMPARED:-$ur_t/compared}"; shift 4
+  for f in "${BASH_SOURCE[@]}"; do case "$f" in */tests/smoke-ui-reads*.sh) part="${f##*/}" ;; esac; done   # the outermost one: the calling check's
+  [ "$PATH" = "$UR_PATH0" ] || { echo "$part skipped" >> "$out"; return 0; }   # a fake is on PATH: the call itself changed the files
+  o="$(ur_run "$UR_OLD_HOOKS/$s" "$d" "$@" 2>/dev/null)" || orc=$?
+  if [ "$rc" = "$orc" ] && [ "$(ur_same_form "$n" "$REPO/hooks")" = "$(ur_same_form "$o" "$UR_OLD_HOOKS")" ]; then echo "$part same" >> "$out"
+  else echo "$part differ $s $* (exit $orc before, $rc now)" >> "$out"; fi
+}
+ur_sb() { # $1 the folder, then status-board.sh's arguments
+  local d="$1"; shift
+  case " $* " in *" --json "*) ur_read status-board.sh "$d" "$@" ;; *) ur_run "${UR_HOOKS:-$REPO/hooks}/status-board.sh" "$d" "$@" ;; esac
+}
+ur_lg() { ur_run "${UR_HOOKS:-$REPO/hooks}/ledger.sh" "$ur_w" "$@"; }
 ur_red() { bad "$1"; x_fail=1; }
 ur_put() { # $1 ledger folder, $2 id, $3 jq filter → an entry written as a file
   mkdir -p "$1"
@@ -254,7 +280,7 @@ UR_MERGE='.scope.kind = "merge" | .scope.title = "Merge acme/app#12" | .scope.pr
 ur_spec() { # $1 id, $2 the text of its spec.md → a spec folder in the project; spec_dir is relative to the top
   mkdir -p "$ur_w/.specify/specs/$1"; printf '%s\n' "$2" > "$ur_w/.specify/specs/$1/spec.md"
 }
-ur_dec() { ur_lg decisions --json "$@" 2>"$ur_t/err"; }
+ur_dec() { ur_read ledger.sh "$ur_w" decisions --json "$@" 2>"$ur_t/err"; }
 ur_dec_fx() {
   ur_clean
   ur_spec s1 $'# Spec\n\n## Overview\nA plan to export orders.\n<!-- hidden from the reader -->\n\n## Later\nnot this'
@@ -359,7 +385,7 @@ mut_run hooks/ledger-reads.sh "an odd record dropped without a word (ui-read-con
 mut_run hooks/board-json.sh "a ledger problem not named on the board (ui-read-contract/FR-009)" ur_killed board-json.sh 's/ + (\$c.ledger.problems \/\/ \[\])//' ur_odd
 mut_run hooks/ledger.sh "an entry with no text id refuses the whole list (ui-read-contract/FR-009)" ur_killed ledger.sh "s/^ID_SORT='sort_by(.id | tostring | /ID_SORT='sort_by(.id | /" ur_odd
 mut_run hooks/ledger-reads.sh "the lane merge's command without its signature (SC-003)" ur_killed ledger-reads.sh 's/ --reviewed-by-human --by <name> --decision-kind 3 --irreversible-confirmed//' ur_merge
-mut_run hooks/ledger-reads.sh "a joined draft's own commands not shown (ui-read-contract/FR-011)" ur_killed ledger-reads.sh 's/ \[ "\$draft" = null \] || dc_action_text "\$draft" | dc_plain;//' ur_merge
+mut_run hooks/ledger-reads.sh "a joined draft's own commands not shown (ui-read-contract/FR-011)" ur_killed ledger-reads.sh 's/ + (if \$d == null then "" else \$d | printed(action_lines) end)//' ur_merge
 mut_run hooks/ledger-reads.sh "an approved merge asked again (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/ | select(merge_decided(\$open) | not)//' ur_merge
 mut_run hooks/ledger-reads.sh "a draft for another PR number joined (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/ and (.scope.pr == null or .scope.pr == \$k.n)//' ur_merge
 mut_run hooks/ledger-reads.sh "a draft for another repository joined (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/^    and (\$h == {} or any(\$h | keys\[\]; ascii_downcase == \$k.ref)));/    );/' ur_merge
@@ -368,9 +394,9 @@ mut_run hooks/ledger-reads.sh "delegated rows shown (ui-read-contract/FR-010)" u
 mut_run hooks/ledger-reads.sh "delegated without a matching grant (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/( au_grant_match decisions ) >\/dev\/null 2>&1 && DC_GRANT=1/DC_GRANT=1/' ur_delegated
 mut_run hooks/ledger-reads.sh "a merge action as a second row (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/(.aid as \$x | \$joined | index(\[\$x\]) == null)/true/' ur_merge
 mut_run hooks/ledger-reads.sh "an infrastructure stall as a row (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/ | select((.blocked_on.kind == "stall" and (.blocked_on.cause \/\/ "") != "") | not)//' ur_rows
-mut_run hooks/ledger-reads.sh "the verify cap given the plain verdict's options (ui-read-contract/FR-011)" ur_killed ledger-reads.sh 's/block 2 verdict-cap/block 2 retry/' ur_kinds
+mut_run hooks/ledger-reads.sh "the verify cap given the plain verdict's options (ui-read-contract/FR-011)" ur_killed ledger-reads.sh 's/filed("text"; "verdict-cap"; "2")/filed("text"; "retry"; "2")/' ur_kinds
 mut_run hooks/ledger-reads.sh "an untagged question not counted as 4 (ui-read-contract/FR-011)" ur_killed ledger-reads.sh 's/t = (\$2 == "unclassified") ? 4 : \$2/t = $2/' ur_kinds
-mut_run hooks/ledger-reads.sh "a broken file skipped (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/^  if out=\$(jq -nc .*/  if out=$({ for f in "$@"; do jq -c "{file: input_filename, rec: .}" "$f" 2>\/dev\/null; done; :; } | jq -sc .) \\/; s/length == \$n and (map(.file) | unique | length) == \$n and //' ur_broken
+mut_run hooks/ledger-reads.sh "a broken file skipped (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/^  if out=\$(jq -nc /  if out=$({ for f in "$@"; do jq -c . "$f" 2>\/dev\/null; done; :; } | jq -nc /; s/^\(        else error("not one object per file") end.\) "\$@" /\1 /; s/length == \$n and (map(.file) | unique | length) == \$n and //' ur_broken
 mut_run hooks/ledger-reads.sh "an empty file not noticed (ui-read-contract/FR-010)" ur_killed ledger-reads.sh "s/length == \$n and (map(.file) | unique | length) == \$n and all/all/" ur_broken
 [ "$x_fail" -eq 0 ] && ok "decisions --json: a row per block and pending or stopped action, a merge and its draft one row, delegated ones counted under a matching grant, kinds, variants and evidence by source; a broken file refuses (ui-read-contract/FR-010, FR-011)"
 
