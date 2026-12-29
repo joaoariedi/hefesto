@@ -154,7 +154,9 @@ without a result. `--run <tag>` takes a run that `runs` lists. A replay has no t
 `as_of` is the time of the stream's file. With no run to show, or a stream that is gone, the exit code is non-zero. A line of
 the stream that cannot be read is skipped, and counted on stderr.
 
-**`ledger.sh lanes --json`**: `sessions`, `{read, why}`; `lanes`; `unattributed`; and `problems`, as in `decisions`. A lane has
+**`ledger.sh lanes --json`**: `configured`; `sessions`, `{read, why}`; `lanes`; `unattributed`; and `problems`, as in `decisions`. `configured`
+is true when the project names its lanes (`orchestrate.lanes`, `lane_prefix` or `pane_sessions`). When it is false, as in a project of a single lane, `lanes` holds a
+default name only while a session of that name runs or holds something, and the background runs are in `unattributed`. A lane has
 `name`, `role`, `running`, `holds` and `holds_more`. `running` is null for every lane when the list of sessions could not be read, as in a sandbox:
 `sessions.why` says why. A claim is `{entry, stage, since, stale, lease}`:
 

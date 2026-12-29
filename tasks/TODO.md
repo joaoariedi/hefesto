@@ -1546,3 +1546,24 @@ repository `items_unknown`, the merged entries that record no commit git can fin
 
 **Done when:** an entry with two pull requests is listed only where both merges are, a recorded deployment counts for its environment, an
 entry with no commit is named as unknown and in no list, an entry of another repository is never listed, and nothing is fetched or written.
+
+## HEF-98 — the lanes read lists the lanes that exist
+
+Owner decision 2026-12-29 (kind: bug; before the 11.3.0 release, in one pull request with HEF-96). The UI is to follow projects of one lane as
+well as of many. For a project that names no lanes, `ledger.sh lanes --json` listed hefesto's 13 default names, all as not running.
+
+**Change:** the read says whether the project names its lanes (`configured`). Without that, a default name is listed only while a session of that
+name runs or holds something; a background run stays in `unattributed`.
+
+**Done when:** a single-lane project with nothing going on gives no lane, one with a build going on gives that run, a session under a default name is
+listed, and a project that names its lanes gets every one of them, running or not.
+
+## HEF-99 — a subject rule can go by the item's id
+
+Owner decision 2026-12-29 (kind: feature; before the 11.3.0 release, in one pull request with HEF-96). On a real board 304 of 456 items have no
+category, and the ids name the subject. The rules of the `subjects` block could not read them.
+
+**Change:** `match.id` takes a list of patterns for the whole id, in which `*` is any text.
+
+**Done when:** `PERF-*` places `PERF-7` and not `HK-PERF-7` or `XPERF-7`, a pattern and another key must both hold, a pattern with any other sign is refused
+with the place of the mistake, and `docs/install.md` shows one.

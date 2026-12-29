@@ -89,3 +89,8 @@ tag alone, a board that tags its final branch only showed its dev branch at a ve
 Each environment lists the merged entries whose merge it holds (`items`), and each repository the ones nothing can place
 (`items_unknown`). The phase alone cannot say it: on a real board 324 entries stand at `merged`, and most of them reached the final
 branch long ago. An entry that records no merge commit is named as unknown, never counted as waiting for a release.
+
+## Owner amendment A6 (2026-12-29, answered on a form; HEF-98)
+
+The page follows projects of many lanes and of one. `ledger.sh lanes --json` says whether the project names its lanes (`configured`), and
+without that lists a default name only while a session of that name runs or holds something. It used to list 13 lanes nobody had set up.

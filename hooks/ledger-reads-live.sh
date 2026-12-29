@@ -101,19 +101,25 @@ LV_LANES_JQ='def claim: .owner as $o | {entry: .id, stage: $o.role, since: ($o.s
     stale: (if $o.started == null then null else (now - ($o.started | fromdate)) > ($minutes * 60) end), lease: ($leases[.id] // "none")};
   $claims[0] as $c | $sessions.names as $live | [$c.sound[] | select(.owner != null) | {lane: (.owner | lane_of($map; $live)), claim: claim}]
   | sort_by([.claim.since, .claim.entry]) as $held
-  | {schema_version: 1, as_of: (now | todate), sessions: ($sessions | {read, why}),
+  | {schema_version: 1, as_of: (now | todate), configured: $own, sessions: ($sessions | {read, why}),
      lanes: [$map | to_entries[] | .key as $n | [$held[] | select(.lane == $n) | .claim] as $h
-       | {name: $n, role: .value, running: (if $live == null then null else ($live | index([$n])) != null end), holds: ($h[0] // null), holds_more: $h[1:]}],
+       | {name: $n, role: .value, running: (if $live == null then null else ($live | index([$n])) != null end), holds: ($h[0] // null), holds_more: $h[1:]}
+       # nobody named these lanes: a default name is a lane only while a session of that name runs or holds something
+       | select($own or .running == true or .holds != null)],
      unattributed: [$held[] | select(.lane == null) | .claim], problems: $c.faults}'
+lv_lanes_set_up() { # → true when this project names its lanes, or was set up for several; else false: the map then holds hefesto's default names
+  local c; c=$(project_config 2>/dev/null) || c=""
+  if [ "${HEFESTO_LANES:-}" = 1 ] || jq -e '.orchestrate | has("lanes") or has("lane_prefix") or has("pane_sessions")' "$c" >/dev/null 2>&1; then echo true; else echo false; fi
+}
 lanes_json() { # `ledger.sh lanes --json`: each lane of the map, whether its session runs, and what it holds
-  local map minutes claims leases sessions ef
+  local map minutes claims leases sessions ef own
   declare -F dc_load >/dev/null || die "ledger lanes --json: $HERE/ledger-reads.sh not found — the plugin install is incomplete (reinstall it)"
-  minutes=$(lv_stale_minutes) || exit 1; map=$(steer_lane_map) || exit 1
+  minutes=$(lv_stale_minutes) || exit 1; map=$(steer_lane_map) || exit 1; own=$(lv_lanes_set_up)
   shopt -s nullglob; ef=("$DIR"/*.json); shopt -u nullglob
   claims=$(dc_load claim ${ef[@]+"${ef[@]}"}) || exit 1
   leases=$(jq -r '.sound[] | select(.owner.pid != null) | .id' <<<"$claims" | lv_leases) && [ -n "$leases" ] || die "ledger lanes: the leases could not be read"
   sessions=$(lv_sessions) && [ -n "$sessions" ] || exit 1
-  jq -nc --slurpfile claims <(printf '%s' "$claims") --argjson leases "$leases" --argjson sessions "$sessions" --argjson map "$map" --argjson minutes "$minutes" \
+  jq -nc --slurpfile claims <(printf '%s' "$claims") --argjson leases "$leases" --argjson sessions "$sessions" --argjson map "$map" --argjson minutes "$minutes" --argjson own "$own" \
     "$LV_LANE_JQ$LV_LANES_JQ" || die "ledger lanes: the lanes could not be assembled"
 }
 

@@ -51,7 +51,7 @@ it is what caught the hand-bumped era:
     2,000 characters), its start and its tag on the run's row, so a summary outlives the event stream, which is kept for the
     last five runs.
   - `run-follow.sh <id> --json`: the narrated steps as JSON lines; `--run <tag>` takes an older kept run, in the text form too.
-  - `lanes --json`: whether each lane's session runs, what it holds, since when, and the state of its lease. What cannot be
+  - `lanes --json`: whether the project names its lanes, whether each lane's session runs, what it holds, since when, and the state of its lease. What cannot be
     known is null and says why. `orchestrate.stale_claim_minutes` (default 60) sets when a claim counts as old.
   - `branches --json`: per environment its head, its version (the newest release in the `CHANGELOG.md` of that branch, else the
     nearest tag), the commits the final branch lacks, and the merged items it holds.
@@ -61,7 +61,8 @@ it is what caught the hand-bumped era:
   form is as before in all but two cases: hidden C1 control characters are blanked too, and a damaged line of the stream hides
   only itself, where the narration used to stop.
 - **Labels and subjects in the board config (HEF-73; `docs/install.md`).** A `kinds` or `kinds_labels` value may be
-  `{"kind", "label"}`, `subjects` groups items by rules, and an item may carry `subject:` and `size:` lines.
+  `{"kind", "label"}`, `subjects` groups items by rules (category, kind, repository, app, or a pattern of the id such as
+  `PERF-*`), and an item may carry `subject:` and `size:` lines.
 
 ### Changed
 

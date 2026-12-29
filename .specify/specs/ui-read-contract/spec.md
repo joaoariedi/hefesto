@@ -153,4 +153,5 @@ _None._
   lanes, branches, watch; the requirements 015 to 020) move to HEF-91 with the plan already approved here.
 - **A3, HEF-90 lands first.** One lookup then says which heading an id owns, so this item uses it and needs no rule of its
   own for a heading that mentions another id.
-
+- **A4, a subject by the id (2026-12-29, answered on a form; HEF-99).** `subjects[].match` also takes `id`, a list of patterns for the
+  whole id in which `*` is any text. On a real board most items carry no category, and their ids name the subject (`PERF-…`, `SEC-…`).
