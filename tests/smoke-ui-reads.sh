@@ -354,7 +354,7 @@ ur_odd() { # a record that is JSON but holds a wrong value: named in both reads,
   ur_put "$ur_wd" HEF-0 '.pr = "x" | .runs = "x"'; o="$(ur_dec)"; ur_is "an entry that waits on nothing is judged by its id only (ui-read-contract/FR-010)" '.problems == []' "$o"
 }
 ur_rows; ur_merge; ur_kinds; ur_delegated; ur_broken; ur_odd
-mut_run hooks/ledger-reads.sh "an odd record read as sound (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/if \$what == "entry" then entry_fault else action_fault end/null/' ur_odd
+mut_run hooks/ledger-reads.sh "an odd record read as sound (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/if \$what == "entry" then entry_fault elif \$what == "claim" then claim_fault else action_fault end/null/' ur_odd
 mut_run hooks/ledger-reads.sh "an odd record dropped without a word (ui-read-contract/FR-010)" ur_killed ledger-reads.sh 's/problems: \$faults\[0\]}/problems: []}/' ur_odd
 mut_run hooks/board-json.sh "a ledger problem not named on the board (ui-read-contract/FR-009)" ur_killed board-json.sh 's/ + (\$c.ledger.problems \/\/ \[\])//' ur_odd
 mut_run hooks/ledger.sh "an entry with no text id refuses the whole list (ui-read-contract/FR-009)" ur_killed ledger.sh "s/^ID_SORT='sort_by(.id | tostring | /ID_SORT='sort_by(.id | /" ur_odd

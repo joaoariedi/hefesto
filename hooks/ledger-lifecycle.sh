@@ -17,6 +17,10 @@ JQ_LIVE_OWNER="def live_owner: .owner != null and ((.phase // \"\") as \$p | $DO
 # list --active: each owner gains a computed `.owner.stale` (shown, never written). Needs JQ_LIVE_OWNER and list's $a.
 # shellcheck disable=SC2034,SC2016  # used by ledger.sh; a jq program, single-quoted on purpose
 JQ_LIST_STALE='if $a == 1 then map(if .owner != null then .owner.stale = (live_owner | not) else . end) else . end'
+# show and list: an entry without its runs' summaries. Every launch ends with `show`, so a lane would read a worker's own
+# words, a command in them too, as the launcher's output (forge-setup SC-004; HEF-91). `runs <id> --json` is their reader
+# shellcheck disable=SC2034,SC2016
+JQ_NO_SUMMARY='del(.runs | arrays | .[] | objects | .summary)'
 
 is_done_phase() { jq -e --arg p "$1" "$DONE_PHASES | any(. == \$p)" <<<'null' >/dev/null; }   # is_done_phase <phase>
 

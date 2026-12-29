@@ -172,17 +172,26 @@ branches_block() { # → a branch-model line; rc 0 declared (repo file or board)
   fi
   printf 'default%s<no branches block>%snull\n' "$BR_SEP" "$BR_SEP"; return 1
 }
-branches_cli() { # `ledger.sh branches [--configured] [--repo <name>]` — answered before ledger_dir: ledger-free
-  # --configured: 0 declared (repo file or board), 1 none, 2 invalid (the file, the block) or an unresolvable board.
-  local conf=0 name="" p blk rc out
+branches_args() { # branches_cli's arguments → its own conf, json and name, or 2 and why
   while [ $# -gt 0 ]; do case "$1" in
-    --configured) conf=1 ;;
+    --configured) conf=1 ;; --json) json=1 ;;
     --repo) name="${2:-}"; [ -n "$name" ] || { echo "ledger branches: --repo needs a repo name" >&2; return 2; }; shift ;;
-    *) echo "usage: ledger.sh branches [--configured] [--repo <name>]" >&2; return 2 ;;
+    *) echo "usage: ledger.sh branches [--configured | --json] [--repo <name>]" >&2; return 2 ;;
   esac; shift; done
+  [ "$conf$json" != 11 ] || { echo "ledger branches: --configured and --json are two answers — pass one" >&2; return 2; }
+}
+branches_cli() { # `ledger.sh branches [--configured | --json] [--repo <name>]` — answered before ledger_dir: ledger-free
+  # --configured: 0 declared (repo file or board), 1 none, 2 invalid (the file, the block) or an unresolvable board.
+  local conf=0 json=0 name=""
+  branches_args "$@" || return 2
   BCTX=$(board_ctx) || return 2   # cannot resolve the board: rc 2 (loud), never rc 1 = "unconfigured" (NR-005)
+  [ -z "$name" ] || is_external || { echo "ledger branches --repo $name: this board is in-repo — --repo names a repo an external board feeds" >&2; return 2; }
+  if [ "$json" = 1 ]; then live_part branches_json; branches_json "$name"; return; fi   # ui-live-reads FR-019
+  branches_plain
+}
+branches_plain() { # branches_cli's conf and name → the resolved model, or --configured's exit code
+  local p blk rc out
   if [ -n "$name" ]; then
-    is_external || { echo "ledger branches --repo $name: this board is in-repo — --repo names a repo an external board feeds" >&2; return 2; }
     p=$(jq -r --arg n "$name" '.repos[$n] // empty' <<<"$BCTX")
     if [ -z "$p" ]; then blk="default${BR_SEP}<no branches block>${BR_SEP}null"; rc=1   # missing from the map: says default
     else cd "$p" || { echo "ledger branches: cannot enter repos.$name ($p)" >&2; return 2; }; fi

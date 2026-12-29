@@ -167,7 +167,7 @@ LEDGER_SIGN_FLAG=("unblock --reviewed-by-human" "record --body-file" "record --b
 LEDGER_LAUNCHER=(claim run automerge rework)
 # the delegable verbs' person's form: `<sub> * --reviewed-by-human*` (sign_asks splits on the last space: "op close")
 for _s in "${LEDGER_DELEGABLE[@]}"; do LEDGER_SIGN_FLAG+=("$_s --reviewed-by-human"); done; unset _s
-LEDGER_ALLOW=(board list next show decisions metrics register publish escalate questions request actions action "op new" direct
+LEDGER_ALLOW=(board list next show decisions runs watch metrics register publish escalate questions request actions action "op new" direct
   directives directive note lanes deployed record advance handoff block release unblock verdict init where branches spec-roots
   merge-by    # read-only (HEF-30)
   reap        # releases dead launchers' claims only, refused inside a worker (single-lane-driver FR-003)

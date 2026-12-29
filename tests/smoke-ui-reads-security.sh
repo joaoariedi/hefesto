@@ -5,11 +5,11 @@
 # read (FR-012), what the browser's form may hold (FR-013, owner amendment A1), who may read the commands (FR-014), an
 # untrusted GitHub issue (FR-004), and that no read writes (FR-021). Each rule has its mutant.
 #
-# SOURCED by tests/smoke.sh after tests/smoke-ui-reads.sh, whose fixture and helpers it uses and removes, and after
-# tests/smoke-ui-reads-fixes.sh, which needs that fixture too.
+# SOURCED by tests/smoke.sh after tests/smoke-ui-reads.sh, whose fixture and helpers it uses and removes, after
+# tests/smoke-ui-reads-fixes.sh, which needs that fixture too, and after tests/smoke-ui-reads-live.sh, whose ul_ helpers it uses.
 
-if ! declare -F ur_lg ur_sb ur_put ur_act ur_killed ur_is ur_no head_ ok bad >/dev/null || [ -z "${ur_t:-}" ]; then
-  if declare -F bad >/dev/null; then bad "tests/smoke-ui-reads-security.sh: source it after tests/smoke-ui-reads.sh (needs its ur_ fixture)"
+if ! declare -F ur_lg ur_sb ur_put ur_act ur_killed ur_is ur_no ul_env ul_rf_err head_ ok bad >/dev/null || [ -z "${ur_t:-}" ]; then
+  if declare -F bad >/dev/null; then bad "tests/smoke-ui-reads-security.sh: source it after tests/smoke-ui-reads.sh and tests/smoke-ui-reads-live.sh (needs their fixtures)"
   else echo "tests/smoke-ui-reads-security.sh: source it from tests/smoke.sh" >&2; fi
   # shellcheck disable=SC2317  # reached when the file is executed instead of sourced
   return 0 2>/dev/null || exit 1
@@ -269,11 +269,51 @@ mut_run hooks/ledger-reads.sh "--commands open to a stage lane (ui-read-contract
 rm -f "$HOME"/.cache/hefesto/sessions/sid-ur-*.json
 [ "$x_fail" -eq 0 ] && ok "--commands: refused with an empty stdout from a worker and the plan, build and deploy lanes; the orchestrator lane and a terminal read it (ui-read-contract/FR-014)"
 
+# --- ui-live-reads FR-016, FR-017: a run's stream is a plain file of the runs folder ----------------------------------------------
+# ui-live-reads/FR-016 ui-live-reads/FR-017
+head_ "ui live reads security: a run's stream is a plain file in the runs folder, whatever a tag or a pointer says (ui-live-reads FR-016, FR-017)"
+x_fail=0
+us_outside() { # a stream beside the runs folder, and every way to name it
+  local l='{"type":"system","subtype":"init","model":"TOP-SECRET"}'; ur_clean; rm -rf "${ul_rd:?}" "${ul_rd:?}.out"; mkdir -p "$ul_rd/HEF-1.x" "$ul_rd.out"; ur_put "$ur_wd" HEF-1 .
+  printf '%s\n' "$l" > "$ul_rd.out/HEF-1.plan.a.1.events.jsonl"; printf '%s\n' "$l" > "$ul_rd/HEF-2.plan.a.1.events.jsonl"
+}
+us_tags() {
+  local t; us_outside
+  for t in "x/../../$(basename "$ul_rd").out/HEF-1.plan.a.1" 'plan..1' '../a' '.plan' '' $'plan\n1'; do
+    ur_no "--run with the tag '$t' (ui-live-reads/FR-017)" "--run takes a run tag" ul_rf_err HEF-1 --json --run "$t"
+  done
+}
+us_pointer() { # the pointer file names another path, another item's stream, or a link
+  local f o; us_outside; ln -s "$ul_rd.out/HEF-1.plan.a.1.events.jsonl" "$ul_rd/HEF-1.plan.l.1.events.jsonl"
+  for f in "HEF-1.x/../../$(basename "$ul_rd").out/HEF-1.plan.a.1.events.jsonl" "$ul_rd.out/HEF-1.plan.a.1.events.jsonl" HEF-2.plan.a.1.events.jsonl HEF-1.plan.l.1.events.jsonl; do
+    jq -n --arg f "$f" '{file: $f, started: "2026-12-05T00:00:00Z", role: "plan"}' > "$ul_rd/HEF-1.current"
+    ur_no "a pointer to $f (ui-live-reads/FR-017)" "no run is recorded for HEF-1" ul_rf_err HEF-1 --json
+    o="$(ul_rf HEF-1)"; [ "$o" = "· no run recorded for HEF-1 yet" ] || ur_red "nor in the text form: $f (ui-live-reads/FR-017) — '$o'"
+  done
+  ur_no "--run naming a link (ui-live-reads/FR-017)" "no stream is kept for the run 'plan.l.1'" ul_rf_err HEF-1 --json --run plan.l.1
+}
+us_row_tag() { # a row's tag that is a path, and one whose stream is a link, get no path
+  local o; us_outside; ln -s "$ul_rd.out/HEF-1.plan.a.1.events.jsonl" "$ul_rd/HEF-1.plan.l.1.events.jsonl"
+  ur_put "$ur_wd" HEF-1 ".runs = [{role: \"plan\", exit: 0, usd: 0, tag: \"x/../../$(basename "$ul_rd").out/HEF-1.plan.a.1\"}, {role: \"plan\", exit: 0, usd: 0, tag: \"plan.l.1\"}]"
+  o="$(ul_lg runs HEF-1 --json)"; ur_is "runs lists both rows with no path (ui-live-reads/FR-016)" '[.runs[].events] == [null, null]' "$o"
+}
+us_tags; us_pointer; us_row_tag
+mut_run hooks/run-follow.sh "any text taken as a tag (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/^\(  --run) TAG="\${2:-}"; \)\[\[ .* \]\] || die/\1true || die/' us_tags
+mut_run hooks/run-follow.sh "a pointer with a slash followed (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/^  case "\$1" in \*\/\*) return 1 ;; /  case "$1" in /' us_pointer
+mut_run hooks/run-follow.sh "another item's stream narrated (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/"\$ID"\.\*\.events\.jsonl) ;; \*) return 1 ;; esac/*) ;; esac/' us_pointer
+mut_run hooks/run-follow.sh "a linked stream followed (ui-live-reads/FR-017)" ur_killed run-follow.sh 's/ && \[ ! -L "\$RD\/\$1" \]//' us_pointer
+mut_run hooks/ledger-reads-live.sh "a linked stream listed (ui-live-reads/FR-016)" ur_killed ledger-reads-live.sh 's/ || \[ -L "\$f" \] || printf/ || printf/' us_row_tag
+rm -rf -- "${ul_rd:?}" "${ul_rd:?}.out"
+[ "$x_fail" -eq 0 ] && ok "a tag with a slash or .., a pointer out of the runs folder, another item's stream and a link are never read nor listed (ui-live-reads/FR-016, FR-017)"
+
 # --- FR-001, FR-021: every read of the contract, versioned, dated, and writing nothing --------------------------------------------------------
 # ui-read-contract/FR-001 ui-read-contract/FR-021 ui-read-contract/FR-022
+# ui-live-reads/FR-001 ui-live-reads/FR-021 ui-live-reads/FR-022 (its spec holds its reads to the same shared rules)
 head_ "ui-reads security: every read is versioned and dated, and writes nothing (ui-read-contract FR-001, FR-021, FR-022, SC-006)"
 x_fail=0
-US_READS=("sb --json" "lg decisions --json" "lg decisions --json --commands")   # one row per read of the contract
+# one row per read of the contract; ui-live-reads (HEF-91) added those from `lanes` on. `st` rows are streams
+US_READS=("sb --json" "lg decisions --json" "lg decisions --json --commands" "lg lanes --json" "lg branches --json" "lg metrics --json" "lg runs HEF-5 --json"
+  "st watch" "st follow")
 us_sum() { # → one hash over the names, bytes and link targets of the ledger folder and the approval store; "absent" for a missing one
   local d; for d in "$ur_wd" "$ur_st"; do
     if [ -d "$d" ]; then (cd "$d" && find . | LC_ALL=C sort | while IFS= read -r f; do printf '%s %s\n' "$f" "$([ ! -f "$f" ] || cksum < "$f")"; done); else echo "absent $d"; fi
@@ -281,7 +321,12 @@ us_sum() { # → one hash over the names, bytes and link targets of the ledger f
 }
 us_call() { # $1 a row of US_READS
   # shellcheck disable=SC2086  # the row is a command line on purpose
-  case "$1" in "sb "*) ur_sb "$ur_w" ${1#sb } ;; *) ur_lg ${1#lg } ;; esac
+  case "$1" in "sb "*) ur_sb "$ur_w" ${1#sb } ;; "st watch") us_watch | us_lines ;; "st follow") us_follow | us_lines ;; "lg "*) (cd "$ur_w" && ul_env bash "$(ul_hooks)/ledger.sh" ${1#lg }) ;; esac
+}
+us_watch() { (cd "$ur_w" && ul_env env HEFESTO_WATCH_TICK=1 HEFESTO_WATCH_BEAT=1 bash "$(ul_hooks)/ledger.sh" watch --json) | head -n 2; }   # ready and a heartbeat
+us_follow() { ul_stream HEF-5.plan.a.1 '{"type":"system","subtype":"init"}'; (cd "$ur_w" && ul_env bash "$(ul_hooks)/run-follow.sh" HEF-5 --json --run plan.a.1); }
+us_lines() { # stdin a stream → one object holding what every line of it has, null where one has not
+  jq -sc 'if . == [] then empty else {schema_version: (if all(.[]; .schema_version == 1) then 1 else null end), as_of: (if all(.[]; .as_of | type == "string") then .[-1].as_of else "" end)} end'
 }
 us_table() {
   local r o s; ur_board
@@ -289,23 +334,37 @@ us_table() {
     ur_dec_fx; mkdir -p "$ur_st"; printf '{}\n' > "$ur_st/x.json"; s="$(us_sum)"; o="$(us_call "$r" 2>"$ur_t/err")"
     ur_is "$r: schema_version 1 and as_of (ui-read-contract/FR-001)" '.schema_version == 1 and (.as_of | test("^20[0-9-]+T[0-9:]+Z$"))' "$o"
     [ "$s" = "$(us_sum)" ] || ur_red "$r: the ledger folder and the approval store are byte-identical after it (ui-read-contract/FR-021)"
-    ur_clean; o="$(us_call "$r" 2>"$ur_t/err")"; ur_is "$r: with no ledger folder it answers (ui-read-contract/FR-021)" '.schema_version == 1' "$o"
+    ur_clean
+    case "$r" in
+      # these two need an entry: without one they refuse, and make no folder either
+      "lg metrics "*|"lg runs "*) ur_no "$r: with no entry (ui-read-contract/FR-021)" "no entr" us_call "$r" ;;
+      *) o="$(us_call "$r" 2>"$ur_t/err")"; ur_is "$r: with no ledger folder it answers (ui-read-contract/FR-021)" '.schema_version == 1' "$o" ;;
+    esac
     [ ! -e "$ur_wd" ] && [ ! -e "$ur_st" ] || ur_red "$r: an absent ledger folder stays absent (ui-read-contract/FR-021)"
   done
 }
-us_setup() { # setup allows the two reads and nothing broader; never the board's writing mode
-  local su="${UR_HOOKS:-$REPO/hooks}/hefesto-setup.sh" l
+us_setup() { # setup allows the reads and nothing broader; never the board's writing mode
+  local su="${UR_HOOKS:-$REPO/hooks}/hefesto-setup.sh" l r
   # the exact command, no :* — the last mode option wins, so `--json --mark <id> <m>` would write the board with no dialog
   grep -qF '"Bash($h/status-board.sh --json)"' "$su" || ur_red "setup allows status-board.sh --json, and nothing after it (ui-read-contract/FR-022)"
-  l="$(sed -n '/^LEDGER_ALLOW=(/,/)/p' "$su")"; grep -qE '(^|[[:space:](])decisions([[:space:])]|$)' <<<"$l" || ur_red "setup allows ledger.sh decisions (ui-read-contract/FR-022)"
+  l="$(sed -n '/^LEDGER_ALLOW=(/,/)/p' "$su")"
+  for r in decisions runs watch lanes branches metrics; do grep -qE "(^|[[:space:](])$r([[:space:])]|\$)" <<<"$l" || ur_red "setup allows ledger.sh $r (ui-read-contract/FR-022)"; done
 }
 us_table; us_setup
 mut_run hooks/ledger.sh "decisions left out of the no-mkdir list (ui-read-contract/FR-021)" ur_killed ledger.sh 's/^case "\$SUB" in dir|show|where|list|decisions|/case "$SUB" in dir|show|where|list|/' us_table
+mut_run hooks/ledger.sh "runs and watch left out of the no-mkdir list (ui-read-contract/FR-021)" ur_killed ledger.sh 's/^\(case "\$SUB" in dir|show|where|list|decisions|\)runs|watch|/\1/' us_table
+mut_run hooks/ledger.sh "metrics without its version (ui-read-contract/FR-001)" ur_killed ledger.sh "s/then jq '{schema_version: 1, as_of: (now | todate)} + \.' /then jq . /" us_table
+mut_run hooks/ledger-reads-live.sh "lanes without as_of (ui-read-contract/FR-001)" ur_killed ledger-reads-live.sh 's/{schema_version: 1, as_of: (now | todate), sessions:/{schema_version: 1, sessions:/' us_table
+mut_run hooks/ledger-reads-live.sh "branches without schema_version (ui-read-contract/FR-001)" ur_killed ledger-reads-live.sh 's/{schema_version: 1, as_of: (now | todate), repos:/{as_of: (now | todate), repos:/' us_table
+mut_run hooks/ledger-reads-live.sh "runs without as_of (ui-read-contract/FR-001)" ur_killed ledger-reads-live.sh 's/{schema_version: 1, as_of: (now | todate), id: \$id/{schema_version: 1, id: $id/' us_table
+mut_run hooks/ledger-reads-live.sh "a watch line without schema_version (ui-read-contract/FR-001)" ur_killed ledger-reads-live.sh 's/{schema_version: 1, as_of: (now | todate), event: \$e}/{as_of: (now | todate), event: $e}/' us_table
+mut_run hooks/run-follow.sh "a followed step without schema_version (ui-read-contract/FR-001)" ur_killed run-follow.sh 's/then {schema_version: 1, as_of: (if/then {as_of: (if/' us_table
+mut_run hooks/hefesto-setup.sh "setup allows no runs read (ui-read-contract/FR-022)" ur_killed hefesto-setup.sh 's/ decisions runs watch / decisions watch /' us_setup
 mut_run hooks/ledger-reads.sh "decisions without schema_version (ui-read-contract/FR-001)" ur_killed ledger-reads.sh 's/{schema_version: 1, as_of: (now | todate), decisions:/{as_of: (now | todate), decisions:/' us_table
 mut_run hooks/board-json.sh "the board without as_of (ui-read-contract/FR-001)" ur_killed board-json.sh 's/{schema_version: 1, as_of: (now | todate), source:/{schema_version: 1, source:/' us_table
 mut_run hooks/ledger-reads.sh "a read that leaves a file in the ledger (ui-read-contract/FR-021)" ur_killed ledger-reads.sh 's/^  DC_GRANT=0; (/  : > "$DIR\/x.tmp"; DC_GRANT=0; (/' us_table
 mut_run hooks/hefesto-setup.sh "setup allows no board read (ui-read-contract/FR-022)" ur_killed hefesto-setup.sh 's/ "Bash(\$h\/status-board.sh --json)"//' us_setup
 mut_run hooks/hefesto-setup.sh "setup allows --json with a writing mode after it (ui-read-contract/FR-022)" ur_killed hefesto-setup.sh 's/status-board.sh --json)"/status-board.sh --json:*)"/' us_setup
-[ "$x_fail" -eq 0 ] && ok "each read prints schema_version and as_of, changes no file of the ledger or the store and creates neither; setup allows both (ui-read-contract/FR-001, FR-021, FR-022)"
+[ "$x_fail" -eq 0 ] && ok "each read prints schema_version and as_of, changes no file of the ledger or the store and creates neither; setup allows them (ui-read-contract/FR-001, FR-021, FR-022)"
 
 rm -rf -- "${ur_t:?}" "${ur_wd:?}" "${ur_kd:?}" "${ur_st:?}"
