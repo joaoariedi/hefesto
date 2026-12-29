@@ -38,7 +38,9 @@ STEER_JQ='def newlines: [split("\n")[1:][] | "\n"] | add // "";
   # the end is trimmed by hand, never by a pattern: `.*?[ \t]*$` tries every blank of a line again from each place, so one
   # line with 5,000 blanks hit the regex engine own limit and refused the whole board (rework 1 of HEF-73, F5)
   def trim_end: explode | until(length == 0 or (.[-1] | IN(32, 9, 11, 12) | not); .[:-1]) | implode;
-  def lines_in($k): gsub("\r"; "") | split("\n")[] | select(ascii_downcase | contains($k + ":"))
+  # test first, on the whole text and on each line: ascii_downcase costs most of the read of a large board, and few texts have the
+  # key. It lets through more than the exact check behind it (Unicode folding), never less (HEF-94)
+  def lines_in($k): gsub("\r"; "") | select(test($k + ":"; "i")) | split("\n")[] | select(test($k + ":"; "i")) | select(ascii_downcase | contains($k + ":"))
     | (match("^[ \t\u000b\f]*([-*][ \t\u000b\f]+)?" + $k + ":[ \t\u000b\f]*"; "i").length) as $n | .[$n:] | trim_end | select(. != "");
   def lines_of($k): visible | lines_in($k);
   def values_of($k): [lines_of($k) | ascii_downcase] | unique;

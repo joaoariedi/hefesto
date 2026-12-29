@@ -116,7 +116,7 @@ au_bctl 'make deploy origin/master'; mut_run hooks/ledger-autonomy-cmds.sh "au_b
   au_bmut "$AU_PLOOP; $AU_PMAIN" 'make deploy origin/master' "the protected globs and the main/master names removed, yet origin/master was still kind 3 (FR-005)"
 au_bctl 'git push origin main'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: globs and main/master removed (main)" \
   au_bmut "$AU_PLOOP; $AU_PMAIN" 'git push origin main' "the protected globs and the main/master names removed, yet git push origin main was still kind 3 (FR-005)"
-AU_PHEAD='/^au_token_guarded()/,/^}/s/^  case "\$(au_lower "\${1#+}")" in head|@) return 0 ;; esac/  :/'
+AU_PHEAD='/^au_token_guarded()/,/^}/s/^  case "\${1#+}" in head|@) return 0 ;; esac/  :/'
 au_bctl 'git push origin HEAD'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: HEAD unguarded (git push HEAD)" \
   au_bmut "$AU_PHEAD" 'git push origin HEAD' "HEAD no longer guarded, yet git push origin HEAD was still kind 3 (FR-005)"
 au_bctl 'make deploy HEAD'; mut_run hooks/ledger-autonomy-cmds.sh "au_bmut: HEAD unguarded (make deploy HEAD)" \

@@ -7795,6 +7795,8 @@ else printf '  \033[33mWARN\033[0m SC-018: the three driver parts took %s s, ove
 . "$REPO/tests/smoke-ui-reads-fixes.sh"            # part 27f: headings a comment may hide, a board that changes during the read (HEF-93 ui-reads-fixes)
 . "$REPO/tests/smoke-ui-reads-live.sh"             # part 27l: runs, run-follow --json, lanes, branches and watch as JSON (HEF-91 ui-live-reads)
 . "$REPO/tests/smoke-ui-reads-items.sh"            # part 27m: the merged items each environment holds (HEF-97 ui-live-reads)
+. "$REPO/tests/smoke-ui-reads-speed.sh"            # part 27p: what the two reads start and take on a large board (HEF-94 fast-json-reads)
+. "$REPO/tests/smoke-ui-reads-speed-security.sh"   # part 27ps: who decides stays the same with the grant's lists kept in the shell (HEF-94)
 . "$REPO/tests/smoke-ui-reads-security.sh"         # part 27s: planted files, the browser filter, --commands' callers, no write (HEF-73 ui-read-contract, HEF-91)
 . "$REPO/tests/smoke-worker-env-security.sh"       # part 28s: the variables a worker and the suite before a verifier get (HEF-69 worker-env-allowlist)
 # suite-tiers (HEF-85) FR-016, FR-017: one command per actor, written where each actor reads it, and the tiers
