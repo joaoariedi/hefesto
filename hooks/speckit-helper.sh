@@ -127,9 +127,10 @@ pr_base() {
   git rev-parse --verify -q '@{u}' >/dev/null 2>&1 && { git rev-parse --abbrev-ref '@{u}'; return; }
   # an item's branch has no upstream (HEF-95), so the local main alone, often behind origin's, is not enough here either
   for b in main master; do
-    ib=$(newest_merge_base "origin/$b" "$b"); [ -z "$ib" ] || { echo "$ib"; return; }
+    # refs in full: a local branch may be named origin/main, and one at HEAD would hide the item's whole change (verify round 2)
+    ib=$(newest_merge_base "refs/remotes/origin/$b" "refs/heads/$b"); [ -z "$ib" ] || { echo "$ib"; return; }
     # no merge base (a shallow clone, an orphan branch): the name, so the caller's diff fails loudly, not HEAD~1 in silence
-    git rev-parse --verify -q "$b" >/dev/null 2>&1 && { echo "$b"; return; }
+    for ib in "refs/heads/$b" "refs/remotes/origin/$b"; do git rev-parse --verify -q "$ib" >/dev/null 2>&1 && { echo "$ib"; return; }; done
   done
   git rev-parse --verify -q 'HEAD~1' >/dev/null 2>&1 && { echo 'HEAD~1'; return; }
   echo ""   # root commit: the caller diffs against the commit itself

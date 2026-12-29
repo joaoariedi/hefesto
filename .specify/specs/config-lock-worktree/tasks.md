@@ -41,3 +41,13 @@ No task is marked `[P]`: nearly all of them share `tests/smoke-relaunch.sh` or `
   not affect it.
 - SC-007 and FR-006 of the spec name `tasks/TODO.md`; the item may move to another file of `tasks/`, and `wb4_measured`
   follows it.
+
+## Orchestrator note for the verifier (2026-12-29)
+
+- Round 2's four blockers: the printed commands carry `worktree.useRelativePaths=false` like the launcher's own calls and are run
+  beside the lock; `pr_base` and `wt_add` name every ref in full, checked beside a local branch called `origin/main`; the start of a
+  refused add has its own cases and mutants. `pr-watch.sh resolve` now prints `git pull --ff-only origin <branch>`, since a bare pull
+  names no branch there (FR-005).
+- The worktree is read-only in a verify session: run the suite in a writable clone of HEAD, started early.
+- `code-review-check` reads its report from stdin; the destructive-command hook refuses a heredoc that quotes a push or a recursive
+  delete. Write the report to a file in the scratch folder with the Write tool and pass it with `< file`.

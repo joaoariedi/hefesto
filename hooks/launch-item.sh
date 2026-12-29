@@ -294,23 +294,24 @@ wt_add() {
     return 0
   fi
   git -C "$TOP" "${GIT_FETCH_SAFE[@]}" -q origin 2>/dev/null || true
-  BASE="origin/$INTEG"; git -C "$TOP" rev-parse -q --verify "$BASE^{commit}" >/dev/null 2>&1 || BASE=HEAD
+  local start; BASE="origin/$INTEG"; start="refs/remotes/$BASE"
+  git -C "$TOP" rev-parse -q --verify "$start^{commit}" >/dev/null 2>&1 || { BASE=HEAD; start=HEAD; }
   if git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" >/dev/null 2>&1; then
     # no start passed: with no block a leftover is reused where it is
     git -C "$TOP" -c worktree.useRelativePaths=false worktree add -q "$WT" "worktree-$ID" >/dev/null 2>&1 || wt_add_refuse "$1" "cannot add the worktree $WT on worktree-$ID"
   else
-    git -C "$TOP" -c worktree.useRelativePaths=false worktree add -q --no-track -b "worktree-$ID" "$WT" "$BASE" >/dev/null 2>&1 \
-      || wt_add_refuse "$1" "cannot create the worktree $WT from $BASE" "$BASE"
+    git -C "$TOP" -c worktree.useRelativePaths=false worktree add -q --no-track -b "worktree-$ID" "$WT" "$start" >/dev/null 2>&1 \
+      || wt_add_refuse "$1" "cannot create the worktree $WT from $BASE" "$start"
   fi
 }
 # wt_add_refuse <fail-fn> <sentence> [start] → the sentence, and a command that shows git's reason. git's own text is not
 # relayed: a filter of the repository can write into it (its hooks do not run here: session-launch.sh pins core.hooksPath,
 # so a failing post-checkout never fails the add). Never -B: the command may be pasted later, when the branch holds work.
 wt_add_refuse() {
-  local at why add; add=(git -C "$TOP" worktree add "$WT" "worktree-$ID")
+  local at why add; add=(git -C "$TOP" -c worktree.useRelativePaths=false worktree add "$WT" "worktree-$ID")
   # ${3:-HEAD}: under set -u a missing start would abort here, before the claim is released
   at="$(git -C "$TOP" rev-parse -q --verify "refs/heads/worktree-$ID" 2>/dev/null)" \
-    || add=(git -C "$TOP" worktree add --no-track -b "worktree-$ID" "$WT" "${3:-HEAD}")
+    || add=(git -C "$TOP" -c worktree.useRelativePaths=false worktree add --no-track -b "worktree-$ID" "$WT" "${3:-HEAD}")
   why="this command shows why, or makes the worktree:$(printf ' %q' "${add[@]}")"
   # a leftover git did not move to the start: checking it out would begin the item on an old commit (HEF-87, HEF-88)
   if [ -n "$at" ] && [ -n "${3:-}" ] && [ "$at" != "$(git -C "$TOP" rev-parse -q --verify "$3^{commit}" 2>/dev/null)" ]; then

@@ -374,7 +374,7 @@ cmd_resolve() {
       # No fetch: the transport may be closed to the sandbox. The API-supplied sha against local objects decides;
       # rc 1 = behind or diverged, rc 128 = sha absent locally — both mean the fix would land on a stale base.
       git merge-base --is-ancestor "$oid" HEAD 2>/dev/null; rc=$?
-      [ "$rc" -eq 0 ] || die "pr-watch resolve: the local checkout is behind the PR head $oid (merge-base rc=$rc) — git pull --ff-only"
+      [ "$rc" -eq 0 ] || die "pr-watch resolve: the local checkout is behind the PR head $oid (merge-base rc=$rc) — git pull --ff-only origin $head"
     else
       echo "pr-watch resolve: git unavailable — ancestry of $oid not verified" >&2
     fi

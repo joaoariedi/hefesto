@@ -290,7 +290,10 @@ wb4_printed() { # <label> <cause> <sha> → the printed command fails with git's
   wb4_mend "$2"
   bash -c "$c" >/dev/null 2>&1 || wb_bad "$1 $WB_P: once the cause is gone the printed command must work: '$c'"
   { [ "$(git -C "$WB_WT" rev-parse HEAD 2>/dev/null)" = "$3" ] && [ "$(git -C "$WB_WT" branch --show-current 2>/dev/null)" = worktree-HEF-1 ]; } || wb_bad "$1 $WB_P: the printed command must make the worktree on worktree-HEF-1 at $3"
-  wb4_untracked "$1"
+  wb4_same "$1, as printed" lock
+}
+wb4_decoys() { # <branch>: a local branch named origin/<branch>, and a HEAD that is not its tip: a start given short, or left out, is another commit
+  { wb_g "$WB_W" commit -q --allow-empty -m ahead && git -C "$WB_W" update-ref "refs/heads/origin/$1" "$(wb_g "$WB_W" commit-tree -m decoy 'HEAD^{tree}')"; } || wb_bad "decoy fixture $WB_P"
 }
 
 wb4_locked() { wb_two wb4_locked_; }
@@ -340,10 +343,15 @@ wb4_base() { # SC-003 config-lock-worktree/FR-003: no branches block, a branch w
   # the local main is ahead of origin/main, and the branch was cut from it
   wb_new ""; { echo x > "$WB_W/lead" && wb_g "$WB_W" add lead && wb_g "$WB_W" commit -q -m lead; } || wb_bad "SC-003 fixture: no local commit"
   wb4_by_hand main; wb4_files "SC-003 main ahead" lead
+  # a local branch named origin/main, at the item's own tip
+  wb_new ""; wb4_by_hand refs/remotes/origin/main; wb4_files "SC-003 before the decoy" none; git -C "$WB_W" update-ref refs/heads/origin/main worktree-HEF-1
+  how="$(wb4_helper pr-files)"; { grep -q 'item1$' <<<"$how" && grep -q 'item2$' <<<"$how"; } || wb_bad "SC-003: a local branch named origin/main must not hide the item's files — got: $(tr '\n' '|' <<<"$how")"
 }
 wb4_unrelated() { # config-lock-worktree/FR-003: a main with no merge base (a shallow clone) keeps the answer of before, never HEAD~1 in silence
   local WB_P=prepare o; wb_new ""; wb4_by_hand "$(wb_g "$WB_W" commit-tree -m root 'main^{tree}')"; wb4_items "no merge base"; o="$(wb4_helper pr-commits)"
   { grep -q ' item1$' <<<"$o" && grep -q ' item2$' <<<"$o"; } || wb_bad "no merge base with main: pr-commits must list the whole branch, not its last commit — got: $(tr '\n' '|' <<<"$o")"
+  git -C "$WB_W" update-ref -d refs/heads/main; o="$(wb4_helper pr-commits)"   # and with origin's main only
+  { grep -q ' item1$' <<<"$o" && grep -q ' item2$' <<<"$o"; } || wb_bad "no merge base with origin/main: pr-commits must list the whole branch — got: $(tr '\n' '|' <<<"$o")"
 }
 wb4_reason() { wb_two wb4_reason_; }
 wb4_reason_() { # SC-004 config-lock-worktree/FR-004: the branch made and no folder (file), then no branch either (ref, broken); a path with a space
@@ -351,14 +359,15 @@ wb4_reason_() { # SC-004 config-lock-worktree/FR-004: the branch made and no fol
     [ "$WB_DIR" = w ] || [ "$t" = dev ] || continue   # the space asked once per form of the command
     [ "$cause" != broken ] || [ "$t" = main ] || continue   # on a configured board the check before the claim warns about the ref itself
     if [ "$t" = dev ]; then wb_new "$WB_DEV"; else wb_new ""; fi
-    wb4_break "$cause"; LC_ALL=C wb_go implement
+    # the lock and relative links too: what is printed must do as the launcher does (verify round 2)
+    wb4_decoys "$t"; git -C "$WB_W" config worktree.useRelativePaths true; wb4_snap lock; wb4_break "$cause"; LC_ALL=C wb_go implement
     wb_undone "SC-004 $t $cause $WB_P" "cannot create the worktree $WB_WT from origin/$t"; wb4_quiet "SC-004 $t $cause"
     wb4_printed "SC-004 $t $cause [$WB_DIR]" "$cause" "$(wb_tip "$t")"
   done; done; done
 }
 wb4_reused() { wb_two wb4_reused_; }
 wb4_reused_() { # SC-004 config-lock-worktree/FR-004: no branches block, the call that checks out a leftover branch where it is
-  wb_new ""; wb4_own_commit; wb4_break file; LC_ALL=C wb_go implement
+  wb_new ""; wb4_own_commit; git -C "$WB_W" config worktree.useRelativePaths true; wb4_snap lock; wb4_break file; LC_ALL=C wb_go implement
   wb_undone "SC-004 reused $WB_P" "cannot add the worktree $WB_WT on worktree-HEF-1"; wb4_quiet "SC-004 reused"; wb4_printed "SC-004 reused" file "$WB_H"
 }
 wb4_hook() { wb_two wb4_hook_; }
@@ -399,6 +408,11 @@ mut_run hooks/launch-item.sh "HEF-95 FR-004 the command always makes the branch"
 mut_run hooks/launch-item.sh "HEF-95 FR-004 the command never makes the branch" wb_killed launch-item.sh 's/^    || add=(.*/    || :/' wb4_reason
 mut_run hooks/launch-item.sh "HEF-95 FR-004 the command not quoted" wb_killed launch-item.sh "s/printf ' %q' \"\\\${add/printf ' %s' \"\${add/" wb4_reason
 mut_run hooks/launch-item.sh "HEF-95 FR-004 the printed command records an upstream" wb_killed launch-item.sh 's/^\(    || add=(.*\) --no-track /\1 /' wb4_reason
+mut_run hooks/launch-item.sh "HEF-95 FR-004 the printed command links by relative paths" wb_killed launch-item.sh 's/^\(    || add=(git -C "\$TOP"\) -c worktree.useRelativePaths=false /\1 /' wb4_reason
+mut_run hooks/launch-item.sh "HEF-95 FR-004 the plain printed command links by relative paths" wb_killed launch-item.sh 's/^\(  local at why add; add=(git -C "\$TOP"\) -c worktree.useRelativePaths=false /\1 /' wb4_reused
+mut_run hooks/launch-item.sh "HEF-95 FR-004 the start left out of the refusal" wb_killed launch-item.sh 's/\(wt_add_refuse .*from \$BASE"\) "\$start"$/\1/' wb4_reason
+mut_run hooks/launch-item.sh "HEF-95 FR-004 the start refused by its short name" wb_killed launch-item.sh 's/\(wt_add_refuse .*from \$BASE"\) "refs\/remotes\/\$BASE"$/\1 "$BASE"/' wb4_reason
+mut_run hooks/launch-item.sh "HEF-95 FR-001 a worktree cut from the short name" wb_killed launch-item.sh 's/start="refs\/remotes\/\$BASE"/start="$BASE"/' wb4_reason
 mut_run hooks/launch-item.sh "HEF-95 FR-004 git's text relayed by -B" wb_killed launch-item.sh 's/^\(.* -q --no-track -B .*\) >\/dev\/null 2>&1 /\1 /' wb4_reason
 mut_run hooks/launch-item.sh "HEF-95 FR-004 git's text relayed by -b" wb_killed launch-item.sh 's/^\(.* -q --no-track -b .*\) >\/dev\/null 2>&1 /\1 /' wb4_reason
 mut_run hooks/launch-item.sh "HEF-95 FR-004 a reused branch's refusal names no command" wb_killed launch-item.sh 's/wt_add_refuse "\$1" "cannot add /"$1" "cannot add /' wb4_reused
@@ -406,9 +420,11 @@ mut_run hooks/launch-item.sh "HEF-95 FR-004 git's text relayed for a reused bran
 mut_run hooks/launch-item.sh "HEF-95 FR-004 an unmoved leftover gets the plain command" wb_killed launch-item.sh 's/^  if \[ -n "\$at" \] && .*/  if false; then/' wb4_unmoved
 mut_run hooks/launch-item.sh "HEF-95 FR-004 git's warning about a broken ref relayed" wb_killed launch-item.sh '/^wt_add_refuse() {/,/^}/s/ 2>\/dev\/null//g' wb4_reason
 mut_run hooks/session-launch.sh "HEF-95 FR-004 the repository's hooks run on the add" wb_killed session-launch.sh 's/^\(for kv in .*\) core.hooksPath=\/dev\/null /\1 /' wb4_hook
-mut_run hooks/speckit-helper.sh "HEF-95 FR-003 a main with no merge base passed over" wb_killed speckit-helper.sh '/^    git rev-parse --verify -q "\$b" /d' wb4_unrelated
-mut_run hooks/speckit-helper.sh "HEF-95 FR-003 only the local branch asked" wb_killed speckit-helper.sh 's/newest_merge_base "origin\/\$b" "\$b"/newest_merge_base "$b"/' wb4_base
-mut_run hooks/speckit-helper.sh "HEF-95 FR-003 only origin's branch asked" wb_killed speckit-helper.sh 's/newest_merge_base "origin\/\$b" "\$b"/newest_merge_base "origin\/$b"/' wb4_base
+mut_run hooks/speckit-helper.sh "HEF-95 FR-003 a main with no merge base passed over" wb_killed speckit-helper.sh '/^    for ib in "refs\/heads\/\$b" /d' wb4_unrelated
+mut_run hooks/speckit-helper.sh "HEF-95 FR-003 origin's main with no merge base passed over" wb_killed speckit-helper.sh 's/for ib in "refs\/heads\/\$b" "refs\/remotes\/origin\/\$b"/for ib in "refs\/heads\/$b"/' wb4_unrelated
+mut_run hooks/speckit-helper.sh "HEF-95 FR-003 origin's branch by its short name" wb_killed speckit-helper.sh 's/newest_merge_base "refs\/remotes\/origin\/\$b"/newest_merge_base "origin\/$b"/' wb4_base
+mut_run hooks/speckit-helper.sh "HEF-95 FR-003 only the local branch asked" wb_killed speckit-helper.sh 's/newest_merge_base "refs\/remotes\/origin\/\$b" /newest_merge_base /' wb4_base
+mut_run hooks/speckit-helper.sh "HEF-95 FR-003 only origin's branch asked" wb_killed speckit-helper.sh 's/\(newest_merge_base "refs\/remotes\/origin\/\$b"\) "refs\/heads\/\$b"/\1/' wb4_base
 mut_run hooks/speckit-helper.sh "HEF-95 FR-003 master left out" wb_killed speckit-helper.sh 's/^  for b in main master; do$/  for b in main; do/' wb4_base
 
 # its own section: a missing sentence must not keep the mutants above from running
