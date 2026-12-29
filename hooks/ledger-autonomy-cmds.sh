@@ -455,7 +455,8 @@ AU_SCOPE_JQ='def cut: explode | map(select(. != 0)) | implode | sub("\n+\\z"; ""
     ([$c[] | split("\n") | if . == [] then 1 else length end] | add // 0), $c[], "end"'
 au_classify_action() { # $1 action JSON, $2 the grant → one line; rc 0 delegable, 3 a kind, 1 an internal error (Sketch 2)
   local f kind irr n cmds r
-  f=$(jq -r "$AU_SCOPE_JQ" <<<"$1") || return 1
+  # one object, whole: of two the first alone would be judged, and the other approved with it (verify round 3)
+  f=$(jq -rs 'if length == 1 then .[0] else error("not one action") end | '"$AU_SCOPE_JQ" <<<"$1") || return 1
   { IFS= read -r kind; IFS= read -r irr; IFS= read -r n; } <<<"$f"; cmds="${f#*$'\n'*$'\n'*$'\n'}"
   au_grant_policy "$2" && au_lists "$AU_GPOL" || return 1
   # 1. added kinds first (FR-015): the person asked for these to be asked, whatever class they would otherwise have

@@ -56,9 +56,11 @@ ug_scopes() {
   ug_is "a guarded branch in a later command" "kind 3: promotion — 'make deploy dev' names" 3 "$(ug_cmds 'df -h' 'make deploy dev')" "$(ug_pol '.reversible += ["make deploy dev"]')"
   ug_is "a push outside the grammar as the last command" "kind 3: promotion — 'git push origin :' is a git push" 3 "$(ug_cmds "${long[@]}" 'git push origin :')" "$(ug_pol '.reversible += ["git push origin :"]')"
   ug_is "the most consequential class of a scope" delegable:reversible 0 "$(ug_cmds 'df -h' 'make read-logs' 'make test')" "$g"
+  ug_is "two actions in one text" "" 1 "$(ug_cmds 'df -h'; ug_cmds 'make deploy dev')" "$g"; ug_is "no action at all" "" 1 "" "$g"
   ug_is "an action that is no JSON" "" 1 '{"scope": ' "$g"; ug_is "a grant that is no JSON" "" 1 "$(ug_cmds 'df -h')" '{"hosts": '; ug_is "no grant" "" 1 "$(ug_cmds 'df -h')" ""
 }
 ug_scopes
+mut_run hooks/ledger-autonomy-cmds.sh "only the first of two actions judged (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/if length == 1 then \.\[0\] else error("not one action") end/.[0]/' ug_scopes
 mut_run hooks/ledger-autonomy-cmds.sh "only the first command looked at for a promotion (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/^  au_promotion "\$n" /  au_promotion 1 /' ug_scopes
 mut_run hooks/ledger-autonomy-cmds.sh "an empty command not counted (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/ | if \. == \[\] then 1 else length end\]/ | length]/' ug_scopes
 mut_run hooks/ledger-autonomy-cmds.sh "a command that is a number passed over (fast-json-reads/FR-005)" ur_killed ledger-autonomy-cmds.sh 's/else \.cmd end | strings\] as \$c$/else .cmd? end | strings] as $c/' ug_scopes

@@ -94,6 +94,12 @@ uf_commands() { # one more plain command of a scope starts at most one program
     ur_is "a scope of $n commands is walked to its last one" '.delegated == 0 and .decisions[0].kind.id == 4' "$(ur_dec)"
   done
   [ $((UF_N - a)) -le 27 ] || ur_red "27 more plain commands start $((UF_N - a)) programs, more than one each (fast-json-reads/FR-003)"
+  # and each of the nine by itself: in a mix the cheap ones would pay for one that reads the grant again (verify round 3)
+  uf_act 1 '.scope.commands = [{cmd: "make other"}]'; uf_count 1; a=$UF_N
+  for n in 0 1 2 3 4 5 6 7 8; do
+    uf_act 1 ".scope.commands = [($UF_PLAIN as \$p | range(12) | {cmd: \$p[$n]}), {cmd: \"make other\"}]"; uf_count 1
+    [ $((UF_N - a)) -le 15 ] || ur_red "12 times the plain command $n starts $((UF_N - a)) programs, more than one each and three at first (fast-json-reads/FR-003)"
+  done
   mv "$ur_t/cfg.bak" "$cfg"
 }
 uf_policy() { # $1 orchestrate.autonomy → that policy in the fixture's config, granted; "" → the config as it was
@@ -115,6 +121,7 @@ mut_run hooks/ledger-autonomy-cmds.sh "a process for each resource name (fast-js
 mut_run hooks/ledger-reads.sh "a program for each row the ledger answers (fast-json-reads/FR-002)" ur_killed ledger-reads.sh 's/^    r=.{}.; \[ "\$how" = known \] ||/    r=$(jq -nc "{}"); [ "$how" = known ] ||/' uf_rows
 mut_run hooks/ledger-reads.sh "the grant's lists read again for each action (fast-json-reads/FR-002)" ur_killed ledger-reads.sh 's/^  g=\$(store_get autonomy) || g="";.*/  :/' uf_preload
 mut_run hooks/ledger-autonomy-cmds.sh "the grant's lists read again for each question about them (fast-json-reads/FR-003)" ur_killed ledger-autonomy-cmds.sh 's/AU_LPROT="\$AU_LOW"; AU_LK="\$1"$/AU_LPROT="$AU_LOW"/' uf_commands
+mut_run hooks/ledger-autonomy-cmds.sh "the grant's lists read again for each dig (fast-json-reads/FR-003)" ur_killed ledger-autonomy-cmds.sh 's/^  \[ -n "\$n" \] \&\& au_lists "\$p" || return 1$/  AU_LK=""; &/' uf_commands
 mut_run hooks/ledger-autonomy-cmds.sh "a process for each letter case (fast-json-reads/FR-003)" ur_killed ledger-autonomy-cmds.sh 's/^  case "\$1" in \*\[!abcdefghijklmnopqrstuvwxyz0123456789.*/  AU_LOW=$(au_lower "$1")/' uf_commands
 mut_run hooks/ledger-autonomy-cmds.sh "a jq for each value looked up (fast-json-reads/FR-003)" ur_killed ledger-autonomy-cmds.sh 's/^  case "\$2" in hosts) au_listed .*/  jq -e --arg v "$1" --arg k "$2" "any(.[\\$k][]; . == \\$v)" <<<"$3" >\/dev\/null/' uf_commands
 [ "$x_fail" -eq 0 ] && ok "an action starts at most 8 programs ($UF_ACT here), a block with its evidence in the ledger none, one in a file 45, a question 150, one more plain command one, and idle entries none (fast-json-reads/FR-002, FR-003)"

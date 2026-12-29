@@ -65,7 +65,7 @@ DC_OPTIONS='{
 # What a record must hold for its row to be built: `entry_fault` and `action_fault` answer null, or why not, in fixed words.
 # A record that is one JSON object with a wrong value inside (a `scope` that is a string) neither hides nor refuses the
 # others (rework 1 of HEF-73, F1: one such action dropped other decisions at exit 0): it is no row, and `problems` names it.
-# An entry that waits on nothing is judged by its id only. The kinds are dc_block_row's, the statuses ledger-actions.sh's.
+# An entry that waits on nothing is judged by its id only. The kinds are DC_PICK_JQ's, the statuses ledger-actions.sh's.
 DC_FAULT_JQ='def texts: all(type | IN("string", "null"));
   def list_of(f): . == null or (type == "array" and all(f));
   def entry_fault: if (.id | type != "string" or (test("^[A-Za-z][A-Za-z0-9_-]*\\z") | not)) then "its id is not a name like HEF-12"
