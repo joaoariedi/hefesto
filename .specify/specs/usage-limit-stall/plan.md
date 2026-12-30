@@ -13,7 +13,14 @@ See `research.md`. What shapes the plan:
 - The fix table and its closed list of causes exist (HEF-22). The limit is one more cause, set by the launcher from the
   result event. No worker can set it: the outcomes' `infra_cause` enum does not change, and `ledger.sh block` takes this
   cause only with the launcher's marker, because a worker may call `block` for the other kinds.
-- The form of the reset time was not confirmed on a real event. An unknown form costs only the time, never the stall.
+- The form of the reset time is confirmed on real events (the orchestrator, 2026-12-30: the 429 results of older runs; the expression below
+  was run on them in bash 5.3 and 3.2). Use these texts, word for word, in the tests:
+  - `You've hit your 5-hour limit · resets 10:30pm (UTC)` → `10:30pm (UTC)`; also `10pm (UTC)`, and `You've hit your session limit · resets …`
+  - `You've hit your monthly spend limit · raise it at clau.de/usage-credits · your Fable limit resets Dec 28, 9am (UTC). Switch to another
+    model to continue.` → `Dec 28, 9am (UTC)`
+  - `You're out of usage credits. Switch to another model, or manage usage credits at https://claude.ai/settings/usage?…, to continue.` →
+    no time: the reason says that the message names none
+  An unknown form costs only the time, never the stall.
 
 ## Affected Files
 
