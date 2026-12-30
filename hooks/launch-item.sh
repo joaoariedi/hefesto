@@ -277,6 +277,48 @@ launch_undo() {
   die "$1"
 }
 
+# limit_stop → returns when the run's result is no usage-limit stop (HEF-70 FR-001), else records the run, whose attempt does
+# not count, blocks the entry on a stall that names the tier and the reset time, and exits 1. Two signs, either alone is
+# enough: the documented HTTP status, and the error name seen on real events. An outcome beside them is transcribed as ever.
+# Reads OUT, RC, USD, SID and TIER; the order, run then block, is the spend cap's.
+limit_stop() {
+  [ -s "$OUT" ] && jq -e 'type == "object" and (.structured_output == null) and (.api_error_status == 429
+    or (.api_error | IN("usage_limit_reached", "rate_limit", "rate_limit_error")))' "$OUT" >/dev/null 2>&1 || return 0
+  local resets b
+  resets="$(forge_limit_resets "$(jq -r '[.result, .message] | map(strings) | join("\n")' "$OUT")")" || resets=""
+  record_run "$OUT" --exit "$RC" --usd "$USD" --session-id "$SID" --pid "$$" --tier "$TIER" --limit --note "usage limit: $TIER" >/dev/null || exit 1
+  # its answer is not read: block keeps a block that is there, or refuses, so what stands on the entry says what happened
+  HEFESTO_LAUNCHER=1 "$LEDGER" block "$ID" --kind stall --cause usage-limit --tier "$TIER" --role "$ROLE" ${resets:+--resets "$resets"} >/dev/null 2>&1
+  b="$("$LEDGER" show "$ID" | jq -c '.blocked_on // {}')" || exit 1
+  [ "$(jq -r '.cause // empty' <<<"$b")" != usage-limit ] || die "session-launch $ROLE $ID: $(jq -r .reason <<<"$b")"
+  die "session-launch $ROLE $ID: a usage limit stopped the run on the $TIER tier — not recorded as a stall: the entry $(jq -r 'if .kind then "stays blocked on \(.kind)" else "could not be blocked" end' <<<"$b")"
+}
+
+# reviewer_fallback → from an outcome or a result on stdin, the tier the worker says its reviewer fell back to, or nothing:
+# an odd value must not stop the run's record, which frees the claim (HEF-70 FR-009)
+reviewer_fallback() {
+  jq -r '(.structured_output // .).reviewer_tier | select(IN("haiku", "sonnet", "opus", "fable"))' 2>/dev/null || true
+}
+# launch_note <event stream> → "launch failed" when no session ever started, else nothing. Such a launch built nothing, so its
+# tier is not the builder's (HEF-70 FR-011). Asked of a session's id, not of an empty stream: a claude that cannot start
+# may print why, as plain text or as an object of its own (verify round 1)
+launch_note() {
+  jq -nRe 'first(inputs | fromjson? | objects | .session_id | strings | select(. != ""))' "$1" >/dev/null 2>&1 || echo "launch failed"
+}
+# verdict_tier <gate> → the tier that made this verdict, or nothing when no model did or it is not known (HEF-70 FR-010).
+# verify and review are the code-reviewer agent's: its reported fallback, else its own pin. The other gates are the
+# session's, whose tier a lane's --finish does not know.
+verdict_tier() {
+  local t=""
+  case "$1" in
+    tests) ;;
+    verify|review) t="$(reviewer_fallback <<<"$SO")"
+      [ -n "$t" ] || t="$(sed -n '2,10s/^model: *//p' "$HERE/../agents/code-reviewer.md" 2>/dev/null | head -1)" ;;
+    *) [ "$MODE" = finish ] || t="$TIER" ;;
+  esac
+  ! forge_tier_ok "$t" || printf '%s' "$t"
+}
+
 # wt_add <fail-fn> → the item's worktree on worktree-$ID, for an app item and for --prepare. On a board with a `branches`
 # block it starts from origin/$INTEG only: wt_point_base has just fetched it, and has refused a leftover worktree-$ID
 # branch with work of its own or of this item, so -B loses nothing (HEF-88, HEF-92). The ref in full: a local branch may be

@@ -8,19 +8,61 @@
 #   forge_host <url>                     the host of a remote URL; 1 = none
 #   forge_ssh_prefix <url>               "host<TAB>pushInsteadOf prefix"; 1 = not SSH, 2 = SSH it cannot rewrite (D5)
 #   forge_stale_lock <git common dir>    the config.lock path when zero bytes and older than 60 s; 1 = none (D7)
-#   forge_infra_fix <cause> <hooks dir> <board config> <validated host or "">   the one fix line; 1 = unknown cause
+#   forge_infra_fix <cause> <hooks dir> <board config> <validated host or ""> [<tier> <role> <checked reset time or "">]
+#                                        the one fix line; 1 = unknown cause, or usage-limit without its tier or role
 #   forge_infra_stall <ledger.sh> <id> <outcome JSON>   an infrastructure outcome → blocked stall, prints the fix
+#   forge_tier_ok <word>                 0 when one of the four model tiers (usage-limit-stall, HEF-70)
+#   forge_limit_resets <message>         the reset time a usage limit's message names; 1 = none it can read
+#   forge_limit_reset_ok <text>          0 when the whole text is a reset time
+#   forge_limit_args_ok <cause> <tier> <role> <resets>   ledger.sh block's arguments; 1 = refused, the reason on stdout
 #
 # Every function that cannot answer returns non-zero with no output (constitution 5): a caller never mistakes
 # "no answer" for an empty answer.
 
-# The causes a worker may report (FR-011): a closed enum, so no worker text ever becomes the fix line (D6).
+# The causes of an infrastructure stall (FR-011): a closed enum, so no worker text ever becomes the fix line (D6). A worker
+# may report the first three; usage-limit is the launcher's alone (HEF-70), and no outcome schema lists it.
 # shellcheck disable=SC2034  # read by the scripts that source this file (session-launch.sh, ledger.sh)
-FORGE_CAUSES="push-refused host-denied credential-helper-missing"
+FORGE_CAUSES="push-refused host-denied credential-helper-missing usage-limit"
+# When a worker sets reviewer_tier (HEF-70 FR-009): joined to the rule below, so every prompt that carries that one has it;
+# the verify prompt, which does not, takes this one by name.
+REVIEWER_TIER_RULE='If a usage limit kept the code-reviewer agent from running on its own tier and you ran it on another one, set reviewer_tier to the tier it ran on (haiku, sonnet, opus or fable); otherwise leave it null. '
 # The worker prompt's sentence on when to set infra_cause (FR-011) — here, beside the table it feeds, because the
 # launcher is at the 500-code-line limit.
 # shellcheck disable=SC2034  # read by session-launch.sh, which sources this file
-FORGE_INFRA_RULE='If the run stopped on infrastructure rather than on the work, also set infra_cause: "push-refused" when git push was refused (an SSH remote, or the sandbox), "host-denied" when the sandbox denied a host the build needs (its hostname in infra_host), "credential-helper-missing" when an HTTPS push had no credential helper; otherwise leave infra_cause null. The fix the person sees comes from a fixed table, never from your summary. '
+FORGE_INFRA_RULE='If the run stopped on infrastructure rather than on the work, also set infra_cause: "push-refused" when git push was refused (an SSH remote, or the sandbox), "host-denied" when the sandbox denied a host the build needs (its hostname in infra_host), "credential-helper-missing" when an HTTPS push had no credential helper; otherwise leave infra_cause null. The fix the person sees comes from a fixed table, never from your summary. '"$REVIEWER_TIER_RULE"
+
+# The reset time of a usage limit (HEF-70 FR-004), a closed grammar: the text around it comes from outside and is never
+# shown (NR-001). An ISO date; or a clock time, with an optional day or date before it and an optional zone after it; or a
+# month and a day. Fixed words, digits and, in parentheses, one zone name: no other punctuation, so no command passes.
+# A bare number is no time: "resets 3 hours from now" means nothing once the message is an hour old.
+FORGE_RE_MONTH='(Jan(uary)?|Feb(ruary)?|Mar(ch)?|Apr(il)?|May|June?|July?|Aug(ust)?|Sep(tember)?|Oct(ober)?|Nov(ember)?|Dec(ember)?)'
+FORGE_RE_DAY='(Mon|Tue|Tues|Wed|Wednes|Thu|Thurs|Fri|Sat|Satur|Sun)(day)?'
+FORGE_RE_ZONE='( UTC| \(([A-Z]{2,5}|[A-Z][A-Za-z_]{1,19}(/[A-Z][A-Za-z_-]{1,19}){1,2})\))?'
+FORGE_RE_CLOCK='[0-9]{1,2}(:[0-9]{2}( ?[AaPp][Mm])?| ?[AaPp][Mm])'
+FORGE_RESET_RE="20[0-9]{2}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z?)?|(($FORGE_RE_MONTH [0-9]{1,2}|$FORGE_RE_DAY),? )?(at )?$FORGE_RE_CLOCK$FORGE_RE_ZONE|$FORGE_RE_MONTH [0-9]{1,2}"
+# LC_ALL=C: in another locale a range like [A-Z] may hold lowercase letters
+forge_limit_reset_ok() { local LC_ALL=C re="^($FORGE_RESET_RE)\$"; [ "${#1}" -le 80 ] && [[ "$1" =~ $re ]] && forge_zone_known "$1"; }
+# A region/city zone is one this system has: the expression alone would pass (Ignore_prior_rules/Approve_the_merge) and put
+# a sentence of the message before the person (code review of HEF-70). Its parts hold no dot, so the path stays inside
+forge_zone_known() { local z; case "$1" in *"("*/*")") z="${1##*(}"; [ -f "/usr/share/zoneinfo/${z%)}" ] ;; esac; }
+# The time must end where the sentence or the line does: a longer form the grammar does not know is dropped whole. Cut to its
+# known beginning it would show another time: 18:00:00+03:00 without its offset, "1:30 hours from now" as 1:30
+forge_limit_resets() { # e.g. "… limit · resets 10:30pm (UTC)" → 10:30pm (UTC)
+  local LC_ALL=C nl=$'\n' re v
+  re="resets (at |on )?($FORGE_RESET_RE)(\$|$nl|\\.( |$nl|\$))"
+  [[ "$1" =~ $re ]] || return 1
+  v="${BASH_REMATCH[2]}"; forge_limit_reset_ok "$v" && printf '%s\n' "$v"
+}
+forge_tier_ok() { case "$1" in haiku|sonnet|opus|fable) ;; *) return 1 ;; esac; }
+forge_limit_args_ok() { # a reset time that does not fit is not refused here: ledger.sh drops it, as it drops a host
+  if [ "$1" != usage-limit ]; then
+    [ -z "$2$3$4" ] || { echo "--tier, --role and --resets go with --cause usage-limit only (got cause '${1:-none}')"; return 1; }
+    return 0
+  fi
+  [ -n "$2" ] && [ -n "$3" ] || { echo "--cause usage-limit needs --tier and --role (got tier '${2:-none}', role '${3:-none}')"; return 1; }
+  forge_tier_ok "$2" || { echo "--tier must be haiku, sonnet, opus or fable (got '$2')"; return 1; }
+  case "$3" in plan|implement|verify|deploy) ;; *) echo "--role must be plan, implement, verify or deploy (got '$3')"; return 1 ;; esac
+}
 
 forge_public_host() { # $1 host[:port], optional leading *. → 0 when a public hostname
   # a public hostname only: the last label is letters (no IP literal — 169.254.169.254, 10.x, 127.x), no
@@ -100,8 +142,13 @@ forge_stale_lock() { # $1 git common dir → the lock path when zero bytes and o
   printf '%s\n' "$l"
 }
 
-forge_infra_fix() { # $1 cause, $2 hooks dir, $3 board config, $4 validated host or "" → one line (D6, P6)
+forge_infra_fix() { # $1 cause, $2 hooks dir, $3 board config, $4 validated host or "" → one line (D6, P6); usage-limit: $5 tier, $6 role, $7 checked reset time or ""
+  local when="the message names no reset time"
   case "$1" in
+    # which limit it was is not known here, so the line does not say that another tier helps in every case (HEF-70)
+    usage-limit) [ -n "${5:-}" ] && [ -n "${6:-}" ] || return 1
+                 [ -z "${7:-}" ] || when="it resets $7"
+                 echo "a usage limit stopped the run on the $5 tier ($when) — wait for the reset, or, when the limit is that tier's own, set orchestrate.tiers.$6 to another tier in $3" ;;
     push-refused) echo "run in a terminal: bash $2/hefesto-setup.sh (it sets the HTTPS push rewrite and the forge hosts)" ;;
     credential-helper-missing) echo "run in a terminal: gh auth setup-git" ;;
     # the host is the worker's claim, never a bare instruction to allow it (P6)

@@ -31,11 +31,12 @@ usage: ledger.sh <subcommand> …
   init <id> --kind <tasks-repo|github-project> --ref <ref> [--url <u>] [--body-file <f>] [--item-kind feature|incident|vulnerability] [--repo <name>] [--intake-file <f>] [--steer-file <f>]   (--repo: required on an external board; --intake-file: born blocked human:intake; --steer-file: born with its priority, board_pos, lane_affinity)
   claim <id> --session <name> --role <role> [--pid <launcher pid>]   exclusive; implement attempts > 2, plan or verify attempts > 3 → stall (a person's clear starts the count again); releases claims whose lease (<id>.lease, renewed by the launcher) is over 5 min old
   advance <id> <phase>                                  forward-only along the phase enum
-  verdict <id> --gate <g> --verdict <PASS|FAIL|SKIPPED> --by <session> [--evidence <text>]
+  verdict <id> --gate <g> --verdict <PASS|FAIL|SKIPPED> --by <session> [--evidence <text>] [--tier <haiku|sonnet|opus|fable>]   (--tier: the model tier that made it)
   block <id> --kind <kind> [--question <path>] [--cause push-refused|host-denied|credential-helper-missing [--host <h>]]   (--cause/--host: stall only; the reason is rendered from the plugin's fix table)
+  block <id> --kind stall --cause usage-limit --tier <t> --role <r> [--resets <time>]   the launcher's own: a usage limit stopped the run; a block that is there stays
   unblock <id> [--reviewed-by-human --by <name>] [--merge-sha <sha> <decider>]   human:* kinds need artifact evidence (intake and plan-approval: a person's name; merge: the branch, or the PR's merge commit once the branch is deleted)
     <decider> (HEF-61) is exactly one of: --reviewed-by-human --by <name> [--decision-kind <1-4|name>] (the person, a dialog) or --by orchestrator (delegated: classified, under the autonomy grant)
-  run <id> --role <role> --exit <n> --usd <x> [--session-id <s>] [--tag <t>] [--summary-stdin]   records the run, releases owner
+  run <id> --role <role> --exit <n> --usd <x> [--session-id <s>] [--tag <t>] [--summary-stdin] [--tier <t>] [--reviewer-tier <t>] [--limit]   records the run, releases owner (--limit: a usage limit stopped it, its attempt does not count)
   record <id> [--worktree w] [--branch b] [--route r] [--pr url] [--spec-dir d] [--body-file f] [--item-kind k [--reviewed-by-human --by <name>]] [--rfc <decider>] [--body-from-board] [--spec-root <app|.>]   (--spec-root: the owning app, or . for the top, until spec_dir is recorded; --body-file / --body-from-board re-hash the item, person-only; --rfc pins its RFC; one person form signs --rfc --item-kind)
   record <id> --repo <name> --reviewed-by-human --by <name> [--decision-kind k]   external board: re-file the entry under another board repo, alone and person-only; clears its verified head and withdraws its open merge actions
   register <id> --ref <column>#<id> | register --board   route, detect the kind and init in one call; an existing entry's steering (priority, position, owner lane) follows the board, nothing else; --board: the todo/doing/backlog columns in one call (exit 4 = one or more refused)
@@ -632,13 +633,15 @@ case "$SUB" in
     jq --arg p "$TO" '.phase = $p' <<<"$E" | owner_release_on "$TO" | write_entry "$ID" || exit 1; lease_drop_unowned "$ID"; echo "$ID $CUR → $TO" ;;
 
   verdict)
-    ID="${1:-}"; [ -n "$ID" ] || usage; shift; GATE=""; V=""; BY=""; EV=""
+    ID="${1:-}"; [ -n "$ID" ] || usage; shift; GATE=""; V=""; BY=""; EV=""; VTIER=""
     while [ $# -gt 0 ]; do case "$1" in
+      --tier) VTIER="${2:-}"; shift ;;   # HEF-70 FR-010
       --gate) GATE="${2:-}"; shift ;; --verdict) V="${2:-}"; shift ;; --by) BY="${2:-}"; shift ;; --evidence) EV="${2:-}"; shift ;;
       *) usage ;; esac; shift; done
     in_list "$GATE" "$GATES" || die "ledger verdict $ID: --gate must be one of: $GATES (got '${GATE:-<none>}')"
     in_list "$V" "PASS FAIL SKIPPED" || die "ledger verdict $ID: --verdict must be PASS, FAIL or SKIPPED (got '${V:-<none>}')"
     [ -n "$BY" ] || die "ledger verdict $ID: --by <session> is required"
+    [ -z "$VTIER" ] || forge_tier_ok "$VTIER" || die "ledger verdict $ID: --tier must be haiku, sonnet, opus or fable (got '$VTIER')"
     E=$(entry "$ID") || exit 1
     if [ "$GATE" = review ]; then
       # Reviewer ≠ author, structurally: the current owner AND every session that ran the implement
@@ -648,19 +651,27 @@ case "$SUB" in
     fi
     # HEF-30 (code review 2026-11-13): a non-PASS verdict drops the verified head, so a later PASS any session writes
     # over it never re-arms automerge — only the launcher's next all-PASS verify run records a head again
-    jq --arg g "$GATE" --arg v "$V" --arg b "$BY" --arg e "$EV" \
-      '.verdicts += [{gate: $g, verdict: $v, by: $b, at: (now | todate), evidence: (if $e == "" then null else $e end)}] | if $v == "PASS" then . else '"$(am_vh_clear_jq)"' end' <<<"$E" | write_entry "$ID" || exit 1
+    jq --arg g "$GATE" --arg v "$V" --arg b "$BY" --arg e "$EV" --arg t "$VTIER" \
+      '.verdicts += [{gate: $g, verdict: $v, by: $b, at: (now | todate), evidence: (if $e == "" then null else $e end)} + (if $t == "" then {} else {tier: $t} end)] | if $v == "PASS" then . else '"$(am_vh_clear_jq)"' end' <<<"$E" | write_entry "$ID" || exit 1
     echo "$ID $GATE $V by $BY" ;;
 
   block)
-    ID="${1:-}"; [ -n "$ID" ] || usage; shift; KIND=""; Q=""; CAUSE=""; HOST=""
+    ID="${1:-}"; [ -n "$ID" ] || usage; shift; KIND=""; Q=""; CAUSE=""; HOST=""; BTIER=""; BROLE=""; RESETS=""
     while [ $# -gt 0 ]; do case "$1" in --kind) KIND="${2:-}"; shift ;; --question) Q="${2:-}"; shift ;;
-      --cause) CAUSE="${2:-}"; shift ;; --host) HOST="${2:-}"; shift ;; *) usage ;; esac; shift; done
+      --cause) CAUSE="${2:-}"; shift ;; --host) HOST="${2:-}"; shift ;;
+      --tier) BTIER="${2:-}"; shift ;; --role) BROLE="${2:-}"; shift ;; --resets) RESETS="${2:-}"; shift ;; *) usage ;; esac; shift; done
     in_list "$KIND" "$KINDS" || die "ledger block $ID: --kind must be one of: $KINDS (got '${KIND:-<none>}')"
     # forge-setup FR-013/FR-014: an infrastructure stall carries a cause from a closed enum and a reason this ledger
     # renders from forge-lib.sh's own table — no caller passes free text, so no worker summary becomes a command (D6)
     [ -z "$CAUSE$HOST" ] || [ "$KIND" = stall ] || die "ledger block $ID: --cause and --host go with --kind stall only (got --kind $KIND)"
     [ -z "$CAUSE" ] || in_list "$CAUSE" "${FORGE_CAUSES:-}" || die "ledger block $ID: --cause must be one of: ${FORGE_CAUSES:-<forge-lib.sh missing beside ledger.sh>} (got '$CAUSE')"
+    # HEF-70: a usage limit's stall names a tier, a stage and a reset time, all three checked by forge-lib.sh. Only the
+    # launcher saw the limit, and a worker may call block for the other causes, so this one needs its marker (NR-002)
+    [ -z "$CAUSE$BTIER$BROLE$RESETS" ] || LIMWHY="$(forge_limit_args_ok "$CAUSE" "$BTIER" "$BROLE" "$RESETS")" || die "ledger block $ID: $LIMWHY"
+    if [ "$CAUSE" = usage-limit ]; then
+      am_not_worker "block $ID --cause usage-limit"
+      am_is_launcher || die "ledger block $ID: --cause usage-limit is the launcher's own record — only session-launch.sh, which reads the run's result, sets it"
+    fi
     E=$(entry "$ID") || exit 1; refuse_closed block "$ID" "$E"
     # A launched worker never REPLACES a person's block: blocking a human:intake entry with `ci` and then
     # clearing `ci` freely was a path around the gate open to any worker, whose allowlist carries the hooks
@@ -683,10 +694,13 @@ case "$SUB" in
       die "ledger block $ID: it is blocked on $CURK — a launched worker never replaces a person's block (only the person's own command clears it)"
     fi
     REASON=""; if [ -n "$CAUSE" ]; then forge_public_host "$HOST" || HOST=""   # a host that is not public is dropped (FR-014)
-      REASON="$(forge_infra_fix "$CAUSE" "$HERE" "$(project_config || echo .claude/project-status.json)" "$HOST")" || die "ledger block $ID: no fix line for cause '$CAUSE'"; fi
-    jq --arg k "$KIND" --arg q "$Q" --arg c "$CAUSE" --arg r "$REASON" '.blocked_on = ({kind: $k, since: (now | todate), question_path: (if $q == "" then null else $q end)}
-      + (if $c == "" then {} else {cause: $c, reason: $r} end))' <<<"$E" | write_entry "$ID" || exit 1
-    echo "$ID blocked_on $KIND" ;;
+      forge_limit_reset_ok "$RESETS" || RESETS=""   # so is a reset time that does not fit its grammar (HEF-70 FR-004, NR-001)
+      REASON="$(forge_infra_fix "$CAUSE" "$HERE" "$(project_config || echo .claude/project-status.json)" "$HOST" "$BTIER" "$BROLE" "$RESETS")" || die "ledger block $ID: no fix line for cause '$CAUSE'"; fi
+    # a usage limit never replaces a block (HEF-70 NR-003), decided in the write itself, as claim does: nothing slips in between
+    jq --arg k "$KIND" --arg q "$Q" --arg c "$CAUSE" --arg r "$REASON" --arg bt "$BTIER" --arg br "$BROLE" --arg rs "$RESETS" 'if $c == "usage-limit" and .blocked_on != null then . else
+      .blocked_on = ({kind: $k, since: (now | todate), question_path: (if $q == "" then null else $q end)}
+      + (if $c == "" then {} else {cause: $c, reason: $r} end) + (if $bt == "" then {} else {tier: $bt, role: $br} end) + (if $rs == "" then {} else {resets: $rs} end)) end' <<<"$E" | write_entry "$ID" || exit 1
+    echo "$ID blocked_on $(jq -r '.blocked_on.kind' "$DIR/$ID.json")" ;;
 
   unblock)
     ID="${1:-}"; [ -n "$ID" ] || usage; shift; REVIEWED=0; RBY=""; MSHA=""; DKIND=""; VARGS=("$@")
@@ -757,8 +771,9 @@ case "$SUB" in
     fi ;;
 
   run)
-    ID="${1:-}"; [ -n "$ID" ] || usage; shift; ROLE=""; RC=""; USD=""; SID=""; RPID=""; RNOTE=""; RTAG=""; RSUM=null
+    ID="${1:-}"; [ -n "$ID" ] || usage; shift; ROLE=""; RC=""; USD=""; SID=""; RPID=""; RNOTE=""; RTAG=""; RSUM=null; RTIER=""; RVTIER=""; RLIM=false
     while [ $# -gt 0 ]; do case "$1" in
+      --tier) RTIER="${2:-}"; shift ;; --reviewer-tier) RVTIER="${2:-}"; shift ;; --limit) RLIM=true ;;   # HEF-70 FR-005, FR-009, FR-010
       --role) ROLE="${2:-}"; shift ;; --exit) RC="${2:-}"; shift ;; --usd) USD="${2:-}"; shift ;; --session-id) SID="${2:-}"; shift ;;
       --pid) RPID="${2:-}"; shift ;; --note) RNOTE="${2:-}"; shift ;;
       --tag) RTAG="${2:-}"; shift ;; --summary-stdin) RSUM=$(run_summary_json) ;;   # ui-live-reads FR-015; ledger-notes.sh
@@ -768,15 +783,26 @@ case "$SUB" in
     [ -z "${HEFESTO_WORKER:-}" ] || [ "$HEFESTO_WORKER" = 0 ] || die "ledger run $ID: never from inside a launched worker — the launcher records the run from the worker's structured output"
     # it names a file of the runs folder, so it is a tag as session-launch.sh writes them, never a path
     [ -z "$RTAG" ] || [[ "$RTAG" =~ ^[A-Za-z0-9]+(\.[A-Za-z0-9]+)*$ ]] || die "ledger run $ID: --tag must be a run tag like implement.20260101T000000Z.123 (got '$(steer_safe "$RTAG")')"
+    [ -z "$RTIER" ] || forge_tier_ok "$RTIER" || die "ledger run $ID: --tier must be haiku, sonnet, opus or fable (got '$RTIER')"
+    [ -z "$RVTIER" ] || forge_tier_ok "$RVTIER" || die "ledger run $ID: --reviewer-tier must be haiku, sonnet, opus or fable (got '$RVTIER')"
     E=$(entry "$ID") || exit 1
     [[ "$RC" =~ ^-?[0-9]+$ ]] && [[ "$USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "ledger run $ID: --exit must be an integer and --usd a non-negative number (got '$RC', '$USD')"
-    jq --arg r "$ROLE" --argjson rc "$RC" --argjson usd "$USD" --arg sid "$SID" --arg p "$RPID" --arg note "$RNOTE" --arg tag "$RTAG" --argjson sum "${RSUM:-null}" \
+    jq --arg r "$ROLE" --argjson rc "$RC" --argjson usd "$USD" --arg sid "$SID" --arg p "$RPID" --arg note "$RNOTE" --arg tag "$RTAG" --argjson sum "${RSUM:-null}" --arg tier "$RTIER" --arg rvt "$RVTIER" --argjson lim "$RLIM" \
       '((.owner.pid // null) == null or ((.owner.pid | tostring) == $p)) as $mine
+       # HEF-70 FR-005: a run a usage limit stopped takes back the attempt its claim counted, in the write that frees the
+       # claim, and only for a claim still held. Not $mine, which is true for an entry with no owner too: a person released
+       # that claim or the reaper freed it, and its count may have started again since
+       | (.owner != null and (.owner.pid | tostring) == $p and .owner.role == $r) as $held
+       | (if ($lim and $held) | not then .
+          elif $r == "implement" then .attempts = ([.attempts - 1, 0] | max)
+          elif (.role_attempts // {})[$r] != null then .role_attempts[$r] = ([.role_attempts[$r] - 1, 0] | max)
+          else . end)
        | .runs += [{role: $r, session_name: (.owner.session_name // null), session_id: (if $sid == "" then null else $sid end), exit: $rc, usd: $usd, at: (now | todate),
                     # a claim released during the run took its start along: the tag has the time of the launch
                     started: ((if $mine then .owner.started else null end) // ($tag | capture("\\.(?<y>[0-9]{4})(?<m>[0-9]{2})(?<d>[0-9]{2})T(?<h>[0-9]{2})(?<i>[0-9]{2})(?<s>[0-9]{2})Z\\.") | "\(.y)-\(.m)-\(.d)T\(.h):\(.i):\(.s)Z") // null),
                     tag: (if $tag == "" then null else $tag end), summary: $sum}
-                  + (if $note != "" then {note: $note} else {} end)]
+                  + (if $note != "" then {note: $note} else {} end) + (if $tier != "" then {tier: $tier} else {} end)
+                  + (if $rvt != "" then {reviewer_tier: $rvt} else {} end) + (if $lim then {limit: true} else {} end)]
        | .budget.usd_spent += $usd
        # a claim made by a launcher (it has a pid) is released only by that launcher (--pid) — never by a worker or a
        # later run without one; a claim made without a pid, by hand, releases as before (review 2026-10-22)
@@ -897,6 +923,8 @@ case "$SUB" in
     valid_id "$ID" || exit 1
     register_item "$ID" "$REF" ;;
   show) ID="${1:-}"; [ -n "$ID" ] || usage; E=$(entry "$ID") && E=$(jq "$JQ_NO_SUMMARY" <<<"$E") || exit 1
+    # HEF-70 FR-011: computed here, never stored; an entry with no flag prints what it printed before
+    E=$(jq "$JQ_SAME_TIER"' same_tier_review as $n | if $n then .review_note = $n else . end' <<<"$E") || exit 1
     set -- "$DIR"/actions/"$ID"-A*.json
     if [ -f "$1" ]; then jq -s --argjson e "$E" '$e + {actions: [sort_by(.at)[] | {aid, status, to, sha256, title: .scope.title, approved_by, at, outcome}]}' "$@"; else printf '%s\n' "$E"; fi ;;
   where)   # branch-model FR-006 — computed from git, never stored

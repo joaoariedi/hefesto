@@ -21,6 +21,14 @@ JQ_LIST_STALE='if $a == 1 then map(if .owner != null then .owner.stale = (live_o
 # words, a command in them too, as the launcher's output (forge-setup SC-004; HEF-91). `runs <id> --json` is their reader
 # shellcheck disable=SC2034,SC2016
 JQ_NO_SUMMARY='del(.runs | arrays | .[] | objects | .summary)'
+# The flag of a review made on the builder's own tier (HEF-70 FR-011), one rule for show, decisions and the automatic merge:
+# a sentence, or null. A tier that is not recorded is not guessed: no flag. The builder is the last build run that worked:
+# not one a usage limit stopped, nor one whose session never started
+# shellcheck disable=SC2034,SC2016
+JQ_SAME_TIER='def same_tier_review:
+    ([(.runs // [])[] | select(.role == "implement" and .limit != true and (.note | IN("launch failed", "prepare failed") | not))] | last | .tier) as $b
+  | ([(.verdicts // [])[] | select(.gate == "review")] | last | .tier) as $r
+  | if $r != null and $r == $b then "reviewer not independent: the review and the build both ran on the \($r) tier" else null end;'
 
 is_done_phase() { jq -e --arg p "$1" "$DONE_PHASES | any(. == \$p)" <<<'null' >/dev/null; }   # is_done_phase <phase>
 
