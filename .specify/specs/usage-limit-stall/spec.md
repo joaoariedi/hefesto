@@ -44,7 +44,7 @@ records the model tier that produced it, and a review made on the builder's own 
 - **Then** both say "reviewer not independent" and name the tier
 - **Edge:** the review was made on `fable` → no flag, and the output has nothing new
 - **Edge:** either tier is unknown (an entry from an older version, a hand-run or lane build) → no flag
-- **Edge:** a limit stopped the last build run before it did anything → the build run before it is the builder
+- **Edge:** a limit stopped the last build run, or its session never started → the build run before it is the builder
 
 ## Functional Requirements
 
@@ -60,7 +60,7 @@ records the model tier that produced it, and a review made on the builder's own 
 | FR-008 | A result with no structured outcome that is not a limit stop is handled exactly as before | P1 | US2 |
 | FR-009 | The plan, implement and verify outcomes accept `reviewer_tier` (one of the four tiers, or null). Their prompts say when to set it, and the ledger records it on the run | P2 | US3 |
 | FR-010 | A run the launcher starts records the tier it asked for. A verdict records the tier that produced it: `verify` and `review` the reviewer's (its fallback, else its pinned tier), any other gate the session's. A verdict no model made, or whose tier the launcher cannot know, records none | P1 | US3, US4 |
-| FR-011 | `ledger.sh show` and the merge decision's evidence in `ledger.sh decisions` say "reviewer not independent" when the latest `review` verdict's tier equals the tier of the last build run that a limit did not stop. Otherwise, or when either tier is unknown, they add nothing | P1 | US4 |
+| FR-011 | `ledger.sh show` and the merge decision's evidence in `ledger.sh decisions` say "reviewer not independent" when the latest `review` verdict's tier equals the tier of the last build run that a limit did not stop and whose session started. Otherwise, or when either tier is unknown, they add nothing | P1 | US4 |
 | FR-012 | The orchestrator's merge form shows the flag. An automatic merge is not stopped by it; the merge's event records it (decision D2) | P1 | US4 |
 | FR-013 | `docs/install.md`, `docs/hooks.md`, `commands/hef.orchestrate.md` and `CHANGELOG.md` describe the stall and the flag | P2 | US1, US4 |
 

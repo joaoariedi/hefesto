@@ -80,8 +80,8 @@ Fields of a ledger entry. Each is written only when it has a value, so older ent
    and `review` are the reviewer agent's gates: the reported fallback, else the `model:` line of
    `agents/code-reviewer.md`. Other gates are the session's. `tests` runs no model, and in a lane's `--finish` the
    session's tier is not known; both record none.
-5. **The flag.** One jq definition compares the latest `review` verdict's tier with that of the last build run a limit did
-   not stop. `show`, `decisions` and the automatic merge's event all use it.
+5. **The flag.** One jq definition compares the latest `review` verdict's tier with that of the last build run that a
+   limit did not stop and whose session started (spec FR-011): a launch that never started built nothing. `show`, `decisions` and the automatic merge's event all use it.
 
 **Alternatives rejected.**
 - Counting the attempt only when the run ends: the count at claim time is what stops a launcher that dies in a loop.
@@ -140,7 +140,8 @@ limit_stop() { # reads OUT, RC, USD, SID, TIER → returns when the result is no
 
 **Why this shape:** the reason is read back from the ledger, as `forge_infra_stall` does. An existing block is kept
 inside the one jq write, as `claim` keeps it (`hooks/ledger.sh:584`), so nothing can slip in between a check and the
-write. Line 778 keeps its beginning, which `tests/smoke-ui-reads-live.sh:127` matches.
+write. An entry that already holds a `usage-limit` stall keeps it, and the launcher reports that stall as it stands, with
+its own tier and role; this run's tier is on its row. Line 778 keeps its beginning, which `tests/smoke-ui-reads-live.sh:127` matches.
 
 ### Sketch 3: the attempt taken back
 **File:** `hooks/ledger.sh` (modify `run`, `:761-783`)
@@ -219,6 +220,8 @@ carry it, and gets `REVIEWER_TIER_RULE` on its own line `:565`.
 ### Documents and commands
 No sketch — text. `commands/hef.orchestrate.md:252` lists `review_note` in each PR's description when `show` prints one.
 `:233` says that the usage limit's reason names a wait or a config change. The rule for "retry" (`:463-467`) stays.
+`docs/install.md` says that another tier for `verify` may not rank below `orchestrate.tiers.implement`: the launcher
+refuses that (`hooks/session-launch.sh:211-212`).
 
 ### Tests
 **File:** `tests/smoke-usage-limit.sh` and `tests/smoke-usage-limit-security.sh` (new parts)
@@ -236,6 +239,7 @@ A repository with a tasks board, a worktree and a `FakeClaude` that prints a cho
 | a cost of 1.5 with the limit | `usd_spent` 1.5 (D1) |
 | `reviewer_tier` for each role and absent | the run's row, the verdicts' tiers |
 | same tier, other tier, no tier; a last build that a limit stopped, or whose launch failed | `show`, `decisions --json`, the merge event |
+| a build stopped by TERM, then a `review` verdict on the same tier (mutant: the stop trap's `record_run`, `session-launch.sh:765`, without `--tier`) | the run's row has `tier`; `show` prints the flag |
 | no `model:` line to read in `agents/code-reviewer.md`; a `tests` verdict; a `quality` verdict from a lane's `--finish` | no tier recorded, no flag |
 | the counts reset to 0 by a person's clear while the claim is still held, then the limit | `attempts` and `role_attempts` 0, not -1 (the floor's mutant) |
 
@@ -279,3 +283,5 @@ The security part:
 1. `tests/smoke-usage-limit.sh` with the fixture and the first case, red.
 2. `hooks/forge-lib.sh`, then `ledger.sh block` and `run`, then `limit_stop`: US1 green.
 3. The tiers (US3), the flag (US4), then the documents.
+
+## Reviewed 2026-12-30 — approved at the plan-review cap by the orchestrator (round 3)
