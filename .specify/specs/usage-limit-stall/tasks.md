@@ -49,7 +49,7 @@ text only after the anchors that `research.md` lists.
 - [x] T030 [P] [FR-013] The launcher's and the ledger's new behaviour `docs/hooks.md` owns: docs/hooks.md
 - [x] T031 [P] [FR-013] The `[Unreleased]` entry `CHANGELOG.md` owns: CHANGELOG.md
 - [x] T032 [FR-013] Checks that the three documents and the command name the stall and the flag; cites FR-013 `tests/smoke-usage-limit.sh`
-- [~] T033 [US1] [US2] [US3] [US4] Full gate: `bash tests/smoke.sh --changed` green with every new mutant caught (SC-001 to SC-005); `bash -n` and shellcheck on the changed scripts; the macOS static guard; the size limits, with `hooks/session-launch.sh` at 500 code lines or fewer `tests/smoke.sh`
+- [x] T033 [US1] [US2] [US3] [US4] Full gate: `bash tests/smoke.sh --changed` green with every new mutant caught (SC-001 to SC-005); `bash -n` and shellcheck on the changed scripts; the macOS static guard; the size limits, with `hooks/session-launch.sh` at 500 code lines or fewer `tests/smoke.sh`
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
