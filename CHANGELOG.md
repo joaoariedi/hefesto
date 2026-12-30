@@ -37,6 +37,10 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+## [11.3.0] - 2026-12-30
+
+**A page can now show the whole pipeline from hefesto's own JSON reads, fast on a large board and with nothing in them that could sign a decision; and a background worker gets a list of variables instead of your whole shell.**
+
 ### Added
 
 - **The board and the pending decisions as JSON, for a UI (HEF-73; `docs/hooks.md`, "The read contract").**
@@ -122,6 +126,17 @@ it is what caught the hand-bumped era:
   has no upstream, so a bare `git pull` there names no branch: use `git pull origin <branch>`. On a board with no
   `branches` block, `pr-files` and its siblings compare such a branch with the newer of `origin/main` and `main`, so a
   local `main` that is behind no longer adds other people's changes.
+
+### Upgrading
+
+- Run `hefesto-setup.sh` again in each project, so that the new reads (`decisions`, `runs`, `lanes`, `branches` and `watch` with
+  `--json`, `status-board.sh --json`, `run-follow.sh --json`) run without a dialog. The autonomy grant is as in 11.2.0: nothing to sign
+  again.
+- **Check what your background workers need from your shell (HEF-69).** You have something to do only when your one `gh` login is a
+  variable (`GH_TOKEN`, `GITHUB_TOKEN`), when git needs `SSH_AUTH_SOCK`, or when a build needs a toolchain variable such as `JAVA_HOME`
+  or `GOPATH`: list those names in `orchestrate.worker_env`. The last lines of a launch's log name what was withheld.
+- On a board with a `branches` block, read the two behaviour changes of HEF-92 above. In a worktree the launcher made, name the branch
+  when you pull: `git pull origin <branch>` (HEF-95).
 
 ## [11.2.0] - 2026-12-25
 
