@@ -230,7 +230,7 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
    | `ci`, `budget`, `verdict` with no `question_path`, and a `stall` with no `blocked_on.reason` (the attempts stall) | the reason from `ledger.sh show <id>` | **Retry** → `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh unblock <id>` · **Later** (a `budget` block: split the item or raise `orchestrate.usd_cap` first) | `kind 2 · priority` (more runs on this item) |
    | `verdict` with a `question_path` (the verify-fix cap, `orchestrate.verify_rounds`) | the open findings and the rounds taken, `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh questions <id>` | **Another round** → `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh rework <id> --past-cap --by "<name>"` (back to the build stage with the findings) · **Re-verify** → `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh unblock <id>` (the verifier runs again on the same head) · **Later** | `kind 2 · priority` (a round past the cap) |
    | `conflict` (the forward cap, no worktree on the head branch, an unusable recorded PR URL, or PR refs that cannot be merged forward) | the block's reason — `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh questions <id>` when it has a `question_path` (no worktree: restore it as it says, then Merge forward works; a wrong URL: `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh record <id> --pr <url>`, then Merge forward; a port in the URL, an invalid or non-plain ref, or a head that is no full sha: the person merges the base forward by hand, then Retry), else `ledger.sh show <id>` — and the live verdict, `${CLAUDE_PLUGIN_ROOT}/hooks/pr-watch.sh state <number>` | verdict `conflict` or `behind`: **Merge forward** → `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh forward <id> --verdict <it> --past-cap --by "<name>"` · **Later**. Any other verdict: **Retry** → `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh unblock <id>` · **Later** | `kind 2 · priority` (a forward past the cap) |
-   | a `stall` with a `blocked_on.reason` (an infrastructure stop: `blocked_on.cause` is set) | no form — it is not a decision | its reason is the brief's **Your move** line (step 5); the person runs the fix in a terminal and says "retry" | — |
+   | a `stall` with a `blocked_on.reason` (an infrastructure stop: `blocked_on.cause` is set) | no form — it is not a decision | its reason is the brief's **Your move** line (step 5); the person runs the fix in a terminal and says "retry". A usage limit's reason names a wait or a config change instead (cause `usage-limit`: until the reset time, or another tier in `orchestrate.tiers`): "retry" comes after either one | — |
 
    **The plan-review cap answer** (HEF-84) — a `human:plan-review` block at the review's round cap whose last round
    asked for no decision is yours to clear, with exactly one of two fixed answers and never other text. In this order:
@@ -251,7 +251,7 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
    next pass ("(then N more)" in the brief). A question holding two or more PRs is **multi-select**, one option per PR
    (label `#<n> <title>`, description: the link, the full head SHA, the four verdicts, and — for an entry whose
    `answers[]` (`ledger.sh show <id>`) holds a `plan-cap` row — "plan approved at the review cap by the orchestrator
-   (round N of cap C, <answer id>)" from that row's `cap_round` and `cap_answer`); an unselected PR is Later. A
+   (round N of cap C, <answer id>)" from that row's `cap_round` and `cap_answer` — and its `review_note`, word for word, when `ledger.sh show <id>` prints one: "reviewer not independent: …", the review ran on the builder's own tier); an unselected PR is Later. A
    question holding a single PR has that PR and **Later** (two options — a one-option question is rejected). Never one
    form per PR. Each selected PR → under `merge_by: person`, **I merged it** for it (a deploy pass records it); under
    `merge_by: lane`, the **Merge** of its drafted action (below). Approve only the PRs the person selected.
@@ -443,8 +443,8 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
    - Awaiting auto-merge (`merge_by: auto`): `▷ DET-7 · awaiting auto-merge (PR #61)`; a skipped one shows its reason:
      `⏸ DET-9 · merge PR #64 — auto-merge skipped: head moved since verify`
    - Blocked otherwise: `ci`, `conflict`, `stall`, `budget`, `verdict`, with the item and its one-line reason — an
-     infrastructure stall shows its `blocked_on.reason` here, word for word (the plugin's fix table rendered it, never
-     the worker)
+     infrastructure stall, a usage limit too, shows its `blocked_on.reason` here, word for word (the plugin's fix table
+     rendered it, never the worker)
    - Done since the last pass: plans approved, PRs opened, merges recorded, each auto-merge — `✓ DET-7 · auto-merged PR #61 into dev (5f3c0a9)`
    - Decided by you since the last pass (`--by orchestrator`), one line each with the ledger's class — `✓ OP-3-A1 ·
      approved (read)`, `✓ DET-9 · merge recorded (merge-record)`, `✓ DET-13 · answered (3 questions, none of a kind)`,

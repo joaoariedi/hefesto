@@ -58,6 +58,9 @@ sr_launch_lines() { # hooks-dir → the normalised plan + implement dry runs of 
   local fg_rule fg_sch=',"infra_cause":{"enum":["push-refused","host-denied","credential-helper-missing",null]},"infra_host":{"type":["string","null"],"maxLength":253}'
   fg_rule="$(. "$hd/forge-lib.sh" && printf '%s' "$FORGE_INFRA_RULE")"
   [ -z "$fg_rule" ] || out="${out//"$fg_rule"/}"; out="${out//"$fg_sch"/}"
+  # HEF-70 (usage-limit-stall/FR-009, SC-005) added reviewer_tier to the outcome schemas, right after infra_host; its
+  # sentence is the end of FORGE_INFRA_RULE, taken out above
+  local lim_sch=',"reviewer_tier":{"enum":["haiku","sonnet","opus","fable",null]}'; out="${out//"$lim_sch"/}"
   # HEF-89 (build-review-limit FR-003) added the self-review limit to the routed prompt: taken out by exact string too
   local br_new='On the light and full routes, run /hefesto:hef.review (code mode) before /hefesto:hef.pr; on the fix route a round is optional. SELF-REVIEW LIMIT: at most 1 round(s) in this whole run; one run of /hefesto:hef.review in code mode is one round, whatever its verdict. Fix the blockers a round reproduced (status REPRODUCED; in a report without statuses, one whose cited evidence you re-ran and saw fail), and check each fix with its own test. Past the limit, do not review again, not even the fixes. Suggestions and unreproduced blockers go into the summary, never into the change. A reproduced blocker still open does not stop the pull request: open or update it; the verify stage decides. Start the summary with this line: Self-review: <rounds run> of 1 round(s); open reproduced blockers: <none, or file:line and the failure of each>. '
   out="${out//"$br_new"/}"

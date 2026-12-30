@@ -504,6 +504,18 @@ For the short path — install, one lane or four, a new or a running project —
    (never the worker's words), shown once as **Your move** in the orchestrator's brief — not asked as a form. Run the
    fix in a terminal and say "retry".
 
+   A run that a usage limit or a rate limit stopped is such a `stall` too (cause `usage-limit`), recorded by the launcher
+   itself. Its reason names the model tier and the reset time, when the message gives one, and the two ways out: wait for
+   the reset and say "retry", or, when the limit is that tier's own, set `orchestrate.tiers.<stage>` to another tier and
+   say "retry". The run does not count as a failed attempt; what it had spent does count. Another tier for `verify` may not rank below `orchestrate.tiers.implement`:
+   the launcher refuses a reviewer weaker than the author.
+
+   Each run and each verdict records its tier (`ledger.sh show <id>`). For `verify` and `review` that is the
+   `code-reviewer` agent's: the tier the worker reports it fell back to, else the one the agent is pinned to. The report is
+   not checked. When the latest review ran on the tier the change was built on, the merge form, `ledger.sh show` and
+   `ledger.sh decisions` say "reviewer not independent" and name the tier. This informs you and blocks nothing: with
+   `merge_by: auto` the merge goes through and its event records the sentence.
+
    Its other flags: `--check` (read-only: `setup: ok`, or what is missing; exit 1), `--print` (show the merged file,
    write nothing), `--remove` (take out every entry it wrote, for any version), `--keep-statusline` (never touch
    `statusLine`), `--strict`, and the command lists below (`--allow-command`, `--unsandboxed-command`,
