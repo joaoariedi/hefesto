@@ -1593,3 +1593,16 @@ did not come back in about 3,700 tries, so which command ignored the stop is not
 new one without it. The suite's jobs in CI get a limit of their own, well under six hours, and the log names the check that was running.
 
 **Done when:** a command that ignores TERM is ended in each of these places, on Linux and on macOS, and a hung check is named in the log of the job.
+
+## HEF-102 — the questions an item was asked and their answers, as JSON for a page
+
+Owner decision 2026-12-30 (kind: feature; for the UI's item page). The ledger keeps the text of every question and of its answer, and no command
+prints it once the question is answered: `show` gives the kind, who answered, when, and two file paths. A page that tells an item's story has
+only those to show.
+
+**Change:** `ledger.sh answers <id> --json` prints, oldest first, each question the item was asked: its kind, when it was asked, its text, who
+answered, when, and the answer's text. It is a read under the read contract (`docs/hooks.md`): versioned, nothing written, one bad entry named in
+`problems` and hiding no other, each text bounded in size, and nothing in it that could sign a decision, as `decisions --json` leaves it out.
+
+**Done when:** an item with two answered questions and one that waits gives all three, a question whose file is gone says so, a text with a signing
+command in it is printed without that command, a file swapped for a link is not followed, and `docs/hooks.md` describes the read.
