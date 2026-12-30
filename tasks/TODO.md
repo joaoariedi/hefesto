@@ -1567,3 +1567,29 @@ category, and the ids name the subject. The rules of the `subjects` block could 
 
 **Done when:** `PERF-*` places `PERF-7` and not `HK-PERF-7` or `XPERF-7`, a pattern and another key must both hold, a pattern with any other sign is refused
 with the place of the mistake, and `docs/install.md` shows one.
+
+## HEF-100 — a lane that works in its own conversation leaves a record of its activity
+
+Owner decision 2026-12-29 (kind: feature; before the UI's live view). A background run keeps an event stream, so its steps can be followed and
+its cost is known. A stage lane works in its own conversation: on a real board 631 of 660 runs left no stream and no cost, so a page has nothing
+live to show there.
+
+**Change:** a stage pass in a lane records what it is doing now, in short lines like those `run-follow.sh` prints, and what it spent when that is
+known. The reads for a page (`run-follow.sh --json`, `runs --json`, `watch --json`) give it as they give a background run's. The plan starts
+with a security design: who may write the record, that no text in it can sign or change anything, and that no secret, file content or
+command output is kept.
+
+**Done when:** a lane's pass is followed live and read again after it ended, a pass that records nothing is said to have no record instead of
+looking idle, the record is bounded in size and in age, and a lane is not slowed in a way a person would notice.
+
+## HEF-101 — a time limit always ends what it limits
+
+Found 2026-12-30 (kind: bug). A Linux job of the suite's mutation tier hung for six hours, until GitHub stopped it, in the checks of
+`pr-watch.sh`. What was left was a shell, `timeout` and a `bash` under it. `timeout` without `-k` sends one TERM and then waits for as long as
+the command lives. That is how `pr-watch.sh`, `block-destructive-commands.sh`, `session-start-context.sh` and `review-repro.sh` call it. The hang
+did not come back in about 3,700 tries, so which command ignored the stop is not known.
+
+**Change:** every time limit in `hooks/` also has a forced stop a few seconds later, with `timeout` and with `run-bounded.sh`. A check fails on a
+new one without it. The suite's jobs in CI get a limit of their own, well under six hours, and the log names the check that was running.
+
+**Done when:** a command that ignores TERM is ended in each of these places, on Linux and on macOS, and a hung check is named in the log of the job.
