@@ -762,7 +762,7 @@ LEASE="$("$LEDGER" dir)/$ID.lease"; touch "$LEASE" 2>/dev/null || true; CHILD=""
 # reports a failure by the first line of this stderr. No `exit` in the trap: it would replace the run's code.
 # disown: macOS's bash 3.2 announces a killed job ("Terminated: 15 …") on stderr, and that was the first line the driver read.
 HB=$!; disown; trap 'rm -f "$CHILDF" "$OUT.tests" "$OUT.sum"; worker_env_log' EXIT   # after the fork: the per-run files go on every exit path but a SIGKILL
-trap '[ -z "$CHILD" ] || { kill "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; }; kill "$HB" 2>/dev/null; record_run "" --exit 143 --usd 0 --pid "$$" --tier "$TIER" >/dev/null 2>&1; exit 143' TERM INT HUP
+trap '[ -z "$CHILD" ] || { kill "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; }; kill "$HB" 2>/dev/null; NOSID="$(launch_note "$EVENTS")"; record_run "" --exit 143 --usd 0 --pid "$$" --tier "$TIER" ${NOSID:+--note "$NOSID"} >/dev/null 2>&1; exit 143' TERM INT HUP
 [ "$ROLE" != verify ] || tests_run_step || { "$LEDGER" show "$ID"; exit 0; }   # tier 1 (FR-014): a FAIL is already recorded and transcribed
 worker_env_exec "${CMD[@]}" > "$EVENTS" 2>"$OUT.err" & CHILD=$!; echo "$CHILD" > "$CHILDF"
 wait "$CHILD"; RC=$?; CHILD=""
@@ -774,7 +774,7 @@ trap - TERM INT HUP; kill "$HB" 2>/dev/null
 jq -c 'select(type == "object" and .type? == "result")' "$EVENTS" 2>/dev/null | tail -1 > "$OUT"
 [ -s "$OUT" ] || { [ "$(jq -s 'length' "$EVENTS" 2>/dev/null)" = 1 ] && cp "$EVENTS" "$OUT"; } || : > "$OUT"
 USD="$(jq -r '.total_cost_usd // 0' "$OUT" 2>/dev/null | head -1)"; SID="$(jq -r '.session_id // ""' "$OUT" 2>/dev/null | head -1)"
-[[ "$USD" =~ ^[0-9]+(\.[0-9]+)?([eE]-?[0-9]+)?$ ]] || USD=0; limit_stop; RVT="$(reviewer_fallback < "$OUT")"; NOSID=""; [ -s "$EVENTS" ] || NOSID="launch failed"   # HEF-70: a usage limit is a named stall, before the run counts as an attempt (launch-item.sh); a claude that printed no event never started a session, so it built nothing (JQ_SAME_TIER)
+[[ "$USD" =~ ^[0-9]+(\.[0-9]+)?([eE]-?[0-9]+)?$ ]] || USD=0; limit_stop; RVT="$(reviewer_fallback < "$OUT")"; NOSID="$(launch_note "$EVENTS")"   # HEF-70: a usage limit is a named stall, before the run counts as an attempt (launch-item.sh); a claude that started no session built nothing (JQ_SAME_TIER)
 record_run "$OUT" --exit "$RC" --usd "${USD:-0}" --session-id "$SID" --pid "$$" --tier "$TIER" ${RVT:+--reviewer-tier "$RVT"} ${NOSID:+--note "$NOSID"} >/dev/null || exit 1   # marked per call (FR-010)
 # FR-011: a session that hit --max-budget-usd is a `budget` block for a person to split or raise the
 # cap, not a retry (three retries would spend 3× the cap on one item — review 2026-09-27).

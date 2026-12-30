@@ -299,6 +299,12 @@ limit_stop() {
 reviewer_fallback() {
   jq -r '(.structured_output // .).reviewer_tier | select(IN("haiku", "sonnet", "opus", "fable"))' 2>/dev/null || true
 }
+# launch_note <event stream> → "launch failed" when no session ever started, else nothing. Such a launch built nothing, so its
+# tier is not the builder's (HEF-70 FR-011). Asked of a session's id, not of an empty stream: a claude that cannot start
+# may print why, as plain text or as an object of its own (verify round 1)
+launch_note() {
+  jq -nRe 'first(inputs | fromjson? | objects | .session_id | strings | select(. != ""))' "$1" >/dev/null 2>&1 || echo "launch failed"
+}
 # verdict_tier <gate> → the tier that made this verdict, or nothing when no model did or it is not known (HEF-70 FR-010).
 # verify and review are the code-reviewer agent's: its reported fallback, else its own pin. The other gates are the
 # session's, whose tier a lane's --finish does not know.

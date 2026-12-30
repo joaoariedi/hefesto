@@ -26,7 +26,7 @@ lim_plugin() { # <folder> → a plugin folder of links: a mutant or another agen
 }
 lim_plugin "$lim_t/plugin"
 # FakeClaude: during.sh, when there is one, plays what happens to the entry while the run goes on; then the chosen result
-printf '#!/bin/bash\n[ ! -f "%s" ] || bash "%s"\n[ ! -f "%s" ] || { : > "%s"; exec sleep 60; }\ncat "%s"\n' \
+printf '#!/bin/bash\n[ ! -f "%s" ] || bash "%s"\n[ ! -f "%s" ] || { echo "{\\"type\\":\\"system\\",\\"session_id\\":\\"s1\\"}"; : > "%s"; exec sleep 60; }\ncat "%s"\n' \
   "$lim_t/during.sh" "$lim_t/during.sh" "$lim_t/hang" "$lim_t/hanging" "$lim_t/result.json" > "$lim_t/bin/claude"
 printf '#!/bin/bash\nexit 1\n' > "$lim_t/bin/gh"   # FakeGh: no login
 chmod +x "$lim_t"/bin/*
@@ -334,14 +334,32 @@ lim_never_started() {
   lim_flag "a last build whose prepare failed" "[$lim_o,$(lim_run_row implement '"note":"prepare failed"')]" "[$(lim_rev review opus)]" opus
 }
 lim_no_session() { # the launcher's own row of a claude that could not start: it built nothing, the build before it counts
-  cp "$lim_t/bin/claude" "$lim_t/claude.orig"; printf '#!/bin/bash\necho cannot start >&2\nexit 127\n' > "$lim_t/bin/claude"
-  lim_entry implement '.runs = [{role: "implement", session_name: "b", exit: 0, usd: 0, tier: "opus"}]'; lim_sl implement HEF-1; cp "$lim_t/claude.orig" "$lim_t/bin/claude"
-  lim_is "a claude that never started is recorded as a failed launch, and counts (usage-limit-stall/FR-011)" '.runs[-1].exit == 127 and .runs[-1].note == "launch failed" and .attempts == 1'
-  lim_l verdict HEF-1 --gate review --verdict PASS --by reviewer --tier opus >/dev/null
-  [ "$(lim_l show HEF-1 | jq -r '.review_note // empty')" = "reviewer not independent: the review and the build both ran on the opus tier" ] || lim_red "the build before a session that never started is the builder (usage-limit-stall/FR-011)"
+  local out; cp "$lim_t/bin/claude" "$lim_t/claude.orig"
+  # nothing on stdout, a sentence, an object of its own, an event whose session has no name (verify round 1)
+  for out in '' 'Error: not logged in' '{"error":"not logged in"}' '{"type":"result","is_error":true,"session_id":""}'; do
+    printf '%s\n' "$out" > "$lim_t/said"; [ -n "$out" ] || : > "$lim_t/said"
+    printf '#!/bin/bash\necho cannot start >&2\ncat "%s"\nexit 127\n' "$lim_t/said" > "$lim_t/bin/claude"
+    lim_entry implement '.runs = [{role: "implement", session_name: "b", exit: 0, usd: 0, tier: "opus"}]'; lim_sl implement HEF-1
+    lim_is "a claude that never started and printed '$out' is recorded as a failed launch, and counts (usage-limit-stall/FR-011)" '.runs[-1].exit == 127 and .runs[-1].note == "launch failed" and .attempts == 1'
+    lim_l verdict HEF-1 --gate review --verdict PASS --by reviewer --tier opus >/dev/null
+    [ "$(lim_l show HEF-1 | jq -r '.review_note // empty')" = "reviewer not independent: the review and the build both ran on the opus tier" ] || lim_red "the build before a session that never started ('$out') is the builder (usage-limit-stall/FR-011)"
+  done
+  cp "$lim_t/claude.orig" "$lim_t/bin/claude"
 }
-lim_same; lim_silent; lim_latest; lim_gate_role; lim_no_builder; lim_never_started; lim_no_session
+lim_stopped_early() { # stopped before a session started: it built nothing either
+  local p i=0; cp "$lim_t/bin/claude" "$lim_t/claude.orig"; rm -f "$lim_t/hanging"; : > "$lim_t/err"
+  printf '#!/bin/bash\n: > "%s"; exec sleep 60\n' "$lim_t/hanging" > "$lim_t/bin/claude"; lim_entry implement
+  (cd "$lim_w" && exec env -u CLAUDE_CODE_SESSION_ID -u HEFESTO_LAUNCHER -u HEFESTO_WORKER PATH="$lim_t/bin:$PATH" CLAUDE_CONFIG_DIR="$lim_t/cfg" HEFESTO_GH_BIN="$lim_t/bin/gh" \
+    bash "$(lim_hooks)/session-launch.sh" implement HEF-1) </dev/null >/dev/null 2>&1 & p=$!
+  until [ -e "$lim_t/hanging" ] || [ "$i" -ge 300 ]; do sleep 0.1; i=$((i + 1)); done
+  kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; cp "$lim_t/claude.orig" "$lim_t/bin/claude"
+  lim_is "a build stopped before its session started is a failed launch (usage-limit-stall/FR-011)" '.owner == null and .runs[-1].exit == 143 and .runs[-1].note == "launch failed"'
+}
+lim_same; lim_silent; lim_latest; lim_gate_role; lim_no_builder; lim_never_started; lim_no_session; lim_stopped_early
 mut_run hooks/session-launch.sh "FR-011 a claude that never started read as the builder" lim_mut session-launch.sh 's/ \${NOSID:+--note "\$NOSID"}//' lim_no_session
+mut_run hooks/launch-item.sh "FR-011 any printed text taken as a session" lim_mut launch-item.sh 's/^  jq -nRe .first(inputs .* "\$1" >.*$/  [ -s "$1" ] || echo "launch failed"/' lim_no_session
+mut_run hooks/launch-item.sh "FR-011 a session without a name taken as one" lim_mut launch-item.sh 's/ | strings | select(\. != ""))/ | strings)/' lim_no_session
+mut_run hooks/session-launch.sh "FR-011 a stop before any session read as the builder" lim_mut session-launch.sh '/--exit 143/s/ \${NOSID:+--note "\$NOSID"}//' lim_stopped_early
 mut_run hooks/ledger.sh "FR-011 show without the flag" lim_mut ledger.sh 's/then \.review_note = \$n else/then . else/' lim_same
 mut_run hooks/ledger-reads.sh "FR-011 the merge decision without the flag" lim_mut ledger-reads.sh 's/, (same_tier_review | select(\. != null));/;/' lim_same
 mut_run hooks/ledger-lifecycle.sh "FR-011 two unknown tiers flagged" lim_mut ledger-lifecycle.sh 's/if \$r != null and \$r == \$b/if $r == $b/' lim_silent
