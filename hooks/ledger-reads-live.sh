@@ -101,19 +101,25 @@ LV_LANES_JQ='def claim: .owner as $o | {entry: .id, stage: $o.role, since: ($o.s
     stale: (if $o.started == null then null else (now - ($o.started | fromdate)) > ($minutes * 60) end), lease: ($leases[.id] // "none")};
   $claims[0] as $c | $sessions.names as $live | [$c.sound[] | select(.owner != null) | {lane: (.owner | lane_of($map; $live)), claim: claim}]
   | sort_by([.claim.since, .claim.entry]) as $held
-  | {schema_version: 1, as_of: (now | todate), sessions: ($sessions | {read, why}),
+  | {schema_version: 1, as_of: (now | todate), configured: $own, sessions: ($sessions | {read, why}),
      lanes: [$map | to_entries[] | .key as $n | [$held[] | select(.lane == $n) | .claim] as $h
-       | {name: $n, role: .value, running: (if $live == null then null else ($live | index([$n])) != null end), holds: ($h[0] // null), holds_more: $h[1:]}],
+       | {name: $n, role: .value, running: (if $live == null then null else ($live | index([$n])) != null end), holds: ($h[0] // null), holds_more: $h[1:]}
+       # nobody named these lanes: a default name is a lane only while a session of that name runs or holds something
+       | select($own or .running == true or .holds != null)],
      unattributed: [$held[] | select(.lane == null) | .claim], problems: $c.faults}'
+lv_lanes_set_up() { # → true when this project names its lanes, or was set up for several; else false: the map then holds hefesto's default names
+  local c; c=$(project_config 2>/dev/null) || c=""
+  if [ "${HEFESTO_LANES:-}" = 1 ] || jq -e '.orchestrate | has("lanes") or has("lane_prefix") or has("pane_sessions")' "$c" >/dev/null 2>&1; then echo true; else echo false; fi
+}
 lanes_json() { # `ledger.sh lanes --json`: each lane of the map, whether its session runs, and what it holds
-  local map minutes claims leases sessions ef
+  local map minutes claims leases sessions ef own
   declare -F dc_load >/dev/null || die "ledger lanes --json: $HERE/ledger-reads.sh not found — the plugin install is incomplete (reinstall it)"
-  minutes=$(lv_stale_minutes) || exit 1; map=$(steer_lane_map) || exit 1
+  minutes=$(lv_stale_minutes) || exit 1; map=$(steer_lane_map) || exit 1; own=$(lv_lanes_set_up)
   shopt -s nullglob; ef=("$DIR"/*.json); shopt -u nullglob
   claims=$(dc_load claim ${ef[@]+"${ef[@]}"}) || exit 1
   leases=$(jq -r '.sound[] | select(.owner.pid != null) | .id' <<<"$claims" | lv_leases) && [ -n "$leases" ] || die "ledger lanes: the leases could not be read"
   sessions=$(lv_sessions) && [ -n "$sessions" ] || exit 1
-  jq -nc --slurpfile claims <(printf '%s' "$claims") --argjson leases "$leases" --argjson sessions "$sessions" --argjson map "$map" --argjson minutes "$minutes" \
+  jq -nc --slurpfile claims <(printf '%s' "$claims") --argjson leases "$leases" --argjson sessions "$sessions" --argjson map "$map" --argjson minutes "$minutes" --argjson own "$own" \
     "$LV_LANE_JQ$LV_LANES_JQ" || die "ledger lanes: the lanes could not be assembled"
 }
 
@@ -126,17 +132,47 @@ lv_ref() { # $1 a branch → the ref to show and its commit: the remote's, where
   elif h=$(git rev-parse -q --verify "refs/heads/$1^{commit}" 2>/dev/null); then printf '%s\t%s\n' "$1" "$h"
   else return 1; fi
 }
-lv_env_row() { # $1 a branch, $2 the final branch's commit or "" → its row; a value git cannot give is null, and named when odd
-  local r ref="" head="" v="" ahead="" why=""
+lv_changelog_version() { # $1 a commit → v<X.Y.Z>, the newest released section of its CHANGELOG.md (changelog-check.sh's headings), or nothing
+  # the blob's own bytes, never `git show`: that runs a textconv the repository's configuration names. awk reads to the end: one
+  # that stopped at the first match would end git with SIGPIPE
+  git cat-file blob "$1:CHANGELOG.md" 2>/dev/null | LC_ALL=C awk '!v && match($0, /^## \[[0-9]+\.[0-9]+\.[0-9]+\]/) { v = substr($0, 5, RLENGTH - 5) } END { if (v != "") print "v" v }'
+}
+lv_env_row() { # $1 a branch, $2 the final branch's commit or "", $3 its merged entries (lv_merged_rows) → its row; a value git cannot give is null, and named when odd
+  local r ref="" head="" v="" ahead="" why="" items=null
   if r=$(lv_ref "$1"); then
     ref="${r%%$'\t'*}"; head="${r#*$'\t'}"
-    v=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$head" 2>/dev/null) || v=""
+    # the CHANGELOG first: where only the final branch is tagged, the tag nearest to another one is of a release long ago (HEF-96)
+    v=$(lv_changelog_version "$head") && [ -n "$v" ] && [ "${#v}" -le 64 ] || v=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$head" 2>/dev/null) || v=""
     # a tag's name is anybody's text: only a plain one is repeated
     [ -z "$v" ] || [[ "$v" =~ ^v[0-9][A-Za-z0-9.+_-]{0,63}$ ]] || { v=""; why="the name of its nearest release tag is not a plain one"; }
     if [ -n "$2" ]; then ahead=$(git rev-list --count "$2..$head" 2>/dev/null) || { ahead=""; why="git could not count its commits"; }; fi
+    items=$(lv_items_in "$head" "$3") && [ -n "$items" ] || { items=null; why="git could not read its history"; }
   fi
-  jq -nc --arg n "$1" --arg ref "$ref" --arg h "$head" --arg v "$v" --arg a "$ahead" --arg w "$why" 'def some: if . == "" then null else . end;
-    {name: $n, ref: ($ref | some), head: ($h | some), version: ($v | some), ahead: ($a | some | if . then tonumber else null end), why: ($w | some)}'
+  jq -nc --arg n "$1" --arg ref "$ref" --arg h "$head" --arg v "$v" --arg a "$ahead" --arg w "$why" --argjson items "$items" 'def some: if . == "" then null else . end;
+    {name: $n, ref: ($ref | some), head: ($h | some), version: ($v | some), ahead: ($a | some | if . then tonumber else null end), items: $items, why: ($w | some)}'
+}
+# The merged entries of a repository (branches_json keeps no other phase) and the commits that say where each stands (HEF-97): what `deployed` recorded for that
+# environment, else the merge commit of every pull request it had, else a branch recorded as a commit. Only whole ids: a short one, or
+# any other text, could name another commit. `released` entries are not here: that phase says it already
+LV_MERGED_JQ='def sha: strings | select(test("\\A[0-9a-f]{40}([0-9a-f]{24})?\\z"));
+  def commits($env): [.deployments[$env]?.commit? | sha] as $d | [((.prs // [.pr])[]? | .merge_sha?)] as $m
+    | if $d != [] then $d elif $m != [] and all($m[]; [sha] != []) then $m else [.branch | sha] end;
+  [.sound[] | select((.repo // ".") == $repo)]'
+lv_merged_rows() { # $1 the claims, $2 repository name, $3 environment → "<id>\t<commit>" per commit; an entry with none has an empty one
+  jq -r --arg repo "$2" --arg env "$3" "$LV_MERGED_JQ"' | .[] | .id as $id | commits($env) | if . == [] then [""] else . end | .[] | "\($id)\t\(.)"' <<<"$1"
+}
+lv_items_in() { # $1 a commit, $2 the rows → the ids whose commits are all in its history, as a JSON list
+  # the history is streamed past the few commits looked for, never held whole
+  [ -n "$2" ] || { echo '[]'; return; }
+  { printf '%s\n' "$2"; echo "--"; git rev-list "$1" 2>/dev/null || echo BROKEN; } | LC_ALL=C awk -F'\t' '
+    !past && $0 == "--" { past = 1; next } !past { id[++n] = $1; want[n] = $2; if ($2 != "") seen[$2] = 0; next }
+    $0 == "BROKEN" { broken = 1 } $0 in seen { seen[$0] = 1 }
+    END { if (broken) exit 1; for (i = 1; i <= n; i++) if (want[i] == "" || !seen[want[i]]) out[id[i]] = 1; for (i = 1; i <= n; i++) if (!(id[i] in out)) print id[i] }' | jq -Rsc 'split("\n") | map(select(. != "")) | unique'
+}
+lv_items_unknown() { # $1 the rows → the ids nothing can place: no commit recorded, or one this clone does not hold
+  local gone; gone=$(cut -f2 <<<"$1" | grep . | git cat-file --batch-check 2>/dev/null | sed -n 's/ missing$//p') || gone=""
+  { printf '%s\n' "$gone"; echo "--"; printf '%s\n' "$1"; } | LC_ALL=C awk -F'\t' '!past && $0 == "--" { past = 1; next } !past { gone[$0] = 1; next } $1 != "" && ($2 == "" || $2 in gone) { print $1 }' \
+    | jq -Rsc 'split("\n") | map(select(. != "")) | unique'
 }
 lv_fetched() { # $1 the common git folder → the time of the last fetch, or nothing. Each worktree has a FETCH_HEAD of its own and
   # they share the refs, so the newest one counts (review of HEF-91). An empty one is a fetch that failed: git empties the
@@ -147,32 +183,42 @@ lv_fetched() { # $1 the common git folder → the time of the last fetch, or not
   done
   printf '%s' "$last"
 }
-lv_repo_branches() { # $1 repository name, $2 its folder → its object. Runs in a subshell: it changes folder
-  local blk rc=0 bm final="" common at="" rows="" b
+lv_repo_branches() { # $1 repository name, $2 its folder, $3 the claims → its object. Runs in a subshell: it changes folder
+  local blk rc=0 bm final="" common at="" rows="" b m unknown
   cd "$2" 2>/dev/null || die "ledger branches: cannot enter the folder of repo $1"
   blk=$(branches_block) || rc=$?; [ "$rc" -ne 2 ] || return 1
   bm=$(branches_model "$blk") || return 1
   ! b=$(lv_ref "$(jq -r .final <<<"$bm")") || final="${b#*$'\t'}"
-  while IFS= read -r b; do rows+="$(lv_env_row "$b" "$final")"$'\n' || return 1; done <<<"$(jq -r '.environments[]' <<<"$bm")"
+  while IFS= read -r b; do
+    m=$(lv_merged_rows "$3" "$1" "$b") || return 1
+    rows+="$(lv_env_row "$b" "$final" "$m")"$'\n' || return 1
+  done <<<"$(jq -r '.environments[]' <<<"$bm")"
+  unknown=$(lv_items_unknown "$(lv_merged_rows "$3" "$1" "")") && [ -n "$unknown" ] || return 1
   common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && at=$(lv_fetched "$common") || at=""
-  jq -sc --arg n "$1" --argjson m "$bm" --arg at "$at" '. as $r | {name: $n, integration: $m.integration, final: $m.final, source: $m.source,
-      fetched_at: (if $at == "" then null else ($at | tonumber | todate) end), environments: map(del(.why)),
+  jq -sc --arg n "$1" --argjson m "$bm" --arg at "$at" --argjson u "$unknown" '. as $r | {name: $n, integration: $m.integration, final: $m.final, source: $m.source,
+      fetched_at: (if $at == "" then null else ($at | tonumber | todate) end), environments: map(del(.why)), items_unknown: $u,
       problems: [$r[] | select(.why != null) | {repo: $n, branch: .name, why}]}' <<<"$rows"
 }
 branches_json() { # $1 a repository's name, or "" for all → `ledger.sh branches --json`. BCTX is set; it runs no fetch
-  local list name path one out=""
+  local list name path one out="" claims ef DIR
+  declare -F dc_load >/dev/null || die "ledger branches --json: $HERE/ledger-reads.sh not found — the plugin install is incomplete (reinstall it)"
   trusted_check; export GIT_NO_LAZY_FETCH=1   # in a partial clone, git would fetch a missing commit by itself
   list=$(au_repos 2>/dev/null) && [ -n "$list" ] || die "ledger branches: not inside a git repository, and no board names one"
   if [ -n "$1" ]; then
     list=$(awk -F'\t' -v n="$1" '$1 == n' <<<"$list")
     [ -n "$list" ] || die "ledger branches --repo $(steer_safe "$1"): the board does not feed that repo ($(repo_names))"
   fi
+  DIR=$(ledger_dir) || exit 1   # computed, never created: this subcommand is answered before the ledger folder is looked up
+  shopt -s nullglob; ef=("$DIR"/*.json); shopt -u nullglob
+  # only what places a merged entry goes on: a large ledger is megabytes, and each environment of each repository reads it
+  claims=$(dc_load claim ${ef[@]+"${ef[@]}"}) && claims=$(jq -c '{faults, sound: [.sound[] | select(.phase == "merged") | {id, repo, phase, pr, prs, branch, deployments}]}' <<<"$claims") || exit 1
   while IFS=$'\t' read -r name path; do
     [ -n "$name" ] || continue
-    one=$(lv_repo_branches "$name" "$path") && [ -n "$one" ] || one=$(lv_unread_repo "$name" "$list") || exit 1
+    one=$(lv_repo_branches "$name" "$path" "$claims") && [ -n "$one" ] || one=$(lv_unread_repo "$name" "$list") || exit 1
     out+="$one"$'\n'
   done <<<"$list"
-  jq -sc '{schema_version: 1, as_of: (now | todate), repos: map(select(.name) | del(.problems)), problems: (map(.problems) | add // [])}' <<<"$out"
+  jq -sc --slurpfile c <(printf '%s' "$claims") '{schema_version: 1, as_of: (now | todate), repos: map(select(.name) | del(.problems)),
+    problems: ((map(.problems) | add // []) + [$c[0].faults[] | {repo: null, branch: null, id, why: "its entry could not be read, so no list says where it is: \(.why)"}])}' <<<"$out"
 }
 lv_unread_repo() { # $1 a repository that could not be read (its reason is on stderr), $2 the ones asked for → its problem alone, so
   # that it hides no other; a refusal when it is the only one, for then there is no answer

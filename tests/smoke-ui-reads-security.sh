@@ -354,7 +354,7 @@ us_table; us_setup
 mut_run hooks/ledger.sh "decisions left out of the no-mkdir list (ui-read-contract/FR-021)" ur_killed ledger.sh 's/^case "\$SUB" in dir|show|where|list|decisions|/case "$SUB" in dir|show|where|list|/' us_table
 mut_run hooks/ledger.sh "runs and watch left out of the no-mkdir list (ui-read-contract/FR-021)" ur_killed ledger.sh 's/^\(case "\$SUB" in dir|show|where|list|decisions|\)runs|watch|/\1/' us_table
 mut_run hooks/ledger.sh "metrics without its version (ui-read-contract/FR-001)" ur_killed ledger.sh "s/then jq '{schema_version: 1, as_of: (now | todate)} + \.' /then jq . /" us_table
-mut_run hooks/ledger-reads-live.sh "lanes without as_of (ui-read-contract/FR-001)" ur_killed ledger-reads-live.sh 's/{schema_version: 1, as_of: (now | todate), sessions:/{schema_version: 1, sessions:/' us_table
+mut_run hooks/ledger-reads-live.sh "lanes without as_of (ui-read-contract/FR-001)" ur_killed ledger-reads-live.sh 's/{schema_version: 1, as_of: (now | todate), configured:/{schema_version: 1, configured:/' us_table
 mut_run hooks/ledger-reads-live.sh "branches without schema_version (ui-read-contract/FR-001)" ur_killed ledger-reads-live.sh 's/{schema_version: 1, as_of: (now | todate), repos:/{as_of: (now | todate), repos:/' us_table
 mut_run hooks/ledger-reads-live.sh "runs without as_of (ui-read-contract/FR-001)" ur_killed ledger-reads-live.sh 's/{schema_version: 1, as_of: (now | todate), id: \$id/{schema_version: 1, id: $id/' us_table
 mut_run hooks/ledger-reads-live.sh "a watch line without schema_version (ui-read-contract/FR-001)" ur_killed ledger-reads-live.sh 's/{schema_version: 1, as_of: (now | todate), event: \$e}/{as_of: (now | todate), event: $e}/' us_table

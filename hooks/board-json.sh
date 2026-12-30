@@ -20,9 +20,10 @@ bj_die() { die "status-board --json: $*"; }
 BJ_SUBJECTS_JQ='def one_line: type == "string" and test("^[^[:cntrl:]]{1,80}\\z") and test("[^ ]");
   def match_ok($at): if . == null then {}
     elif type != "object" then error("\($at).match must be an object")
-    elif (keys - ["app", "category", "kind", "repo"]) != [] then error("\($at).match takes category, kind, repo and app only")
+    elif (keys - ["app", "category", "id", "kind", "repo"]) != [] then error("\($at).match takes category, kind, repo, app and id only")
     elif any(.[]; type != "array" or length == 0 or any(.[]; type != "string" or . == "")) then error("\($at).match: every value must be a non-empty list of strings")
     elif ((.kind // []) - ["feature", "incident", "vulnerability"]) != [] then error("\($at).match.kind takes feature, incident or vulnerability")
+    elif ((.id // []) | all(test("^[A-Za-z0-9._*-]{1,64}\\z")) | not) then error("\($at).match.id takes patterns of letters, digits, . _ - and * (any text), like PERF-*")
     else . end;
   # never a parameter named $keys: jq would define a filter `keys` with it, which hides the builtin
   def subject_ok($at; $allowed): if type != "object" then error("\($at) must be an object")
@@ -69,7 +70,9 @@ BJ_VALUES_JQ='def safe: gsub("[^a-z0-9_-]"; "?") | .[0:32];
         | if . != null and ($p | length) == 1 then {value: {id, sub: null}}
           elif . != null and ($p | length) == 2 and any(.sub[]; .id == $p[1]) then {value: {id, sub: $p[1]}}
           else {bad: "subject \($n[0] | safe) is not in the subjects block"} end end;
-  def holds($m): . as $i | $m != {} and ($m | to_entries | all(. as $e | $e.value | index([$i[$e.key]]) != null));
+  # an id is held by a pattern whole, never a part of it: `*` is any text, every other character itself
+  def id_like($id): any(.[]; . as $p | $id | test("^" + ($p | gsub("\\."; "\\.") | gsub("\\*+"; ".*")) + "\\z"));
+  def holds($m): . as $i | $m != {} and ($m | to_entries | all(. as $e | if $e.key == "id" then $e.value | id_like($i.id) else $e.value | index([$i[$e.key]]) != null end));
   def place($subjects): . as $i | first($subjects[] as $s | ($s.sub[] | select(.match as $m | $i | holds($m)) | {id: $s.id, sub: .id}),
     ($s | select(.match as $m | $i | holds($m)) | {id, sub: null})) // null;
   def title_of($id): (visible | split("\n")[0] // "" | sub("^#+[ \t]*"; "")) as $h | ($h | split($id)) as $p
@@ -108,7 +111,7 @@ BJ_ITEM_JQ='def item_of($c): . as $r | (.trusted and .places == null and .commen
          size: size_of, subject: subject_line($c.subjects)} else {} end) as $v
     | (if .places != null or .commented != null then {} elif has("kind") then {kind, category} else (.text | glyph_of($c.kinds; $r.id)) as $g
          | {kind: ($c.kinds[$g // ""].kind // "feature"), category: (if $g then {glyph: $g, label: $c.kinds[$g].label} else null end)} end) as $k
-    | {category: $k.category.label, kind: $k.kind, repo: $v.repo.value, app: $v.app.value} as $f
+    | {category: $k.category.label, kind: $k.kind, repo: $v.repo.value, app: $v.app.value, id: $r.id} as $f
     | (if $v.subject.value != null then $v.subject.value elif $v.subject.bad != null or .places != null or .commented != null then null else $f | place($c.subjects) end) as $s
     | {item: {id, title: (if .commented != null then .id else (.text | title_of($r.id)) end), column, position, category: $k.category, priority: $v.priority.value, kind: $k.kind,
          repo: $v.repo.value, app: $v.app.value, rfc: $v.rfc.value, subject: $s, size: $v.size.value,

@@ -755,10 +755,12 @@ For the short path — install, one lane or four, a new or a running project —
         "subjects": [
           { "id": "operations", "label": "Operations", "rank": 1, "match": { "category": ["Infrastructure"] },
             "sub": [ { "id": "backend-ops", "label": "Backend", "match": { "category": ["Infrastructure"], "app": ["backend"] } } ] },
+          { "id": "speed", "label": "Performance", "rank": 3, "match": { "id": ["PERF-*", "*-PERF-*"] } },
           { "id": "safety", "label": "Safety", "rank": 2, "match": { "kind": ["incident", "vulnerability"] } } ] }
       ```
 
-      `match` takes lists under `category` (labels), `kind`, `repo` and `app`, and every key given must hold. Subjects are
+      `match` takes lists under `category` (labels), `kind`, `repo`, `app` and `id`, and every key given must hold. An `id` entry is a
+      pattern for the whole id, in which `*` stands for any text (`PERF-*`, `*-BACKUP-*`); letters count as written. Subjects are
       tried in order, each one's `sub` before itself, and the first that holds places the item. Ids are `a-z`, `0-9` and
       `-`, each used once. `rank` is a whole number from 1, and a sub without one takes its parent's.
     - **Body lines of an item**: `subject: <id>` or `subject: <id>/<sub>` places it by hand, before any rule;

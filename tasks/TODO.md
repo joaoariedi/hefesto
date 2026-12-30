@@ -1522,3 +1522,48 @@ the lock.
 `claude -w` made the worktree with and without the lock, on both boards, left `.git/config` unchanged and set no upstream.
 The lock was still there afterwards. So a headless launch is not affected by it; only the worktrees `wt_add` makes needed the
 change.
+
+## HEF-96 — a branch's version is the one its CHANGELOG released last
+
+Owner decision 2026-12-29 (kind: bug; before the 11.3.0 release). `ledger.sh branches --json` (HEF-91, not released yet) gave each
+environment the nearest `v<number>` tag. On a board that tags its final branch only, that showed the dev branch at a release of long ago,
+and the overview of the UI is to show these versions.
+
+**Change:** the version is the newest `## [X.Y.Z]` section of the `CHANGELOG.md` on that branch, read from git, and the nearest tag
+where there is no such section.
+
+**Done when:** a dev branch whose CHANGELOG is ahead of its tags shows the CHANGELOG's version, a branch without one shows the tag, no
+program the repository's configuration names runs on the read, and `docs/hooks.md` says where the version comes from.
+
+## HEF-97 — which merged items each environment holds
+
+Owner decision 2026-12-29 (kind: feature; before the 11.3.0 release, in one pull request with HEF-96). The overview of the UI counts the
+items that wait for a release. An entry stays at `merged` until somebody records its release, so the phase alone counted 324 on a real
+board, most of them out long ago.
+
+**Change:** `ledger.sh branches --json` gives each environment `items`, the merged entries whose merge commits it holds, and each
+repository `items_unknown`, the merged entries that record no commit git can find.
+
+**Done when:** an entry with two pull requests is listed only where both merges are, a recorded deployment counts for its environment, an
+entry with no commit is named as unknown and in no list, an entry of another repository is never listed, and nothing is fetched or written.
+
+## HEF-98 — the lanes read lists the lanes that exist
+
+Owner decision 2026-12-29 (kind: bug; before the 11.3.0 release, in one pull request with HEF-96). The UI is to follow projects of one lane as
+well as of many. For a project that names no lanes, `ledger.sh lanes --json` listed hefesto's 13 default names, all as not running.
+
+**Change:** the read says whether the project names its lanes (`configured`). Without that, a default name is listed only while a session of that
+name runs or holds something; a background run stays in `unattributed`.
+
+**Done when:** a single-lane project with nothing going on gives no lane, one with a build going on gives that run, a session under a default name is
+listed, and a project that names its lanes gets every one of them, running or not.
+
+## HEF-99 — a subject rule can go by the item's id
+
+Owner decision 2026-12-29 (kind: feature; before the 11.3.0 release, in one pull request with HEF-96). On a real board 304 of 456 items have no
+category, and the ids name the subject. The rules of the `subjects` block could not read them.
+
+**Change:** `match.id` takes a list of patterns for the whole id, in which `*` is any text.
+
+**Done when:** `PERF-*` places `PERF-7` and not `HK-PERF-7` or `XPERF-7`, a pattern and another key must both hold, a pattern with any other sign is refused
+with the place of the mistake, and `docs/install.md` shows one.
