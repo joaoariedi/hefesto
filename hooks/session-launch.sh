@@ -774,8 +774,8 @@ trap - TERM INT HUP; kill "$HB" 2>/dev/null
 jq -c 'select(type == "object" and .type? == "result")' "$EVENTS" 2>/dev/null | tail -1 > "$OUT"
 [ -s "$OUT" ] || { [ "$(jq -s 'length' "$EVENTS" 2>/dev/null)" = 1 ] && cp "$EVENTS" "$OUT"; } || : > "$OUT"
 USD="$(jq -r '.total_cost_usd // 0' "$OUT" 2>/dev/null | head -1)"; SID="$(jq -r '.session_id // ""' "$OUT" 2>/dev/null | head -1)"
-[[ "$USD" =~ ^[0-9]+(\.[0-9]+)?([eE]-?[0-9]+)?$ ]] || USD=0; limit_stop; RVT="$(reviewer_fallback < "$OUT")"   # HEF-70: a usage limit is a named stall, before the run counts as an attempt (launch-item.sh)
-record_run "$OUT" --exit "$RC" --usd "${USD:-0}" --session-id "$SID" --pid "$$" --tier "$TIER" ${RVT:+--reviewer-tier "$RVT"} >/dev/null || exit 1   # marked per call (FR-010)
+[[ "$USD" =~ ^[0-9]+(\.[0-9]+)?([eE]-?[0-9]+)?$ ]] || USD=0; limit_stop; RVT="$(reviewer_fallback < "$OUT")"; NOSID=""; [ -s "$EVENTS" ] || NOSID="launch failed"   # HEF-70: a usage limit is a named stall, before the run counts as an attempt (launch-item.sh); a claude that printed no event never started a session, so it built nothing (JQ_SAME_TIER)
+record_run "$OUT" --exit "$RC" --usd "${USD:-0}" --session-id "$SID" --pid "$$" --tier "$TIER" ${RVT:+--reviewer-tier "$RVT"} ${NOSID:+--note "$NOSID"} >/dev/null || exit 1   # marked per call (FR-010)
 # FR-011: a session that hit --max-budget-usd is a `budget` block for a person to split or raise the
 # cap, not a retry (three retries would spend 3× the cap on one item — review 2026-09-27).
 if jq -e '(.subtype // "") | test("budget")' "$OUT" >/dev/null 2>&1; then

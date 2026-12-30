@@ -41,10 +41,17 @@ FORGE_RE_ZONE='( UTC| \(([A-Z]{2,5}|[A-Z][A-Za-z_]{1,19}(/[A-Z][A-Za-z_-]{1,19})
 FORGE_RE_CLOCK='[0-9]{1,2}(:[0-9]{2}( ?[AaPp][Mm])?| ?[AaPp][Mm])'
 FORGE_RESET_RE="20[0-9]{2}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z?)?|(($FORGE_RE_MONTH [0-9]{1,2}|$FORGE_RE_DAY),? )?(at )?$FORGE_RE_CLOCK$FORGE_RE_ZONE|$FORGE_RE_MONTH [0-9]{1,2}"
 # LC_ALL=C: in another locale a range like [A-Z] may hold lowercase letters
-forge_limit_reset_ok() { local LC_ALL=C re="^($FORGE_RESET_RE)\$"; [ "${#1}" -le 80 ] && [[ "$1" =~ $re ]]; }
+forge_limit_reset_ok() { local LC_ALL=C re="^($FORGE_RESET_RE)\$"; [ "${#1}" -le 80 ] && [[ "$1" =~ $re ]] && forge_zone_known "$1"; }
+# A region/city zone is one this system has: the expression alone would pass (Ignore_prior_rules/Approve_the_merge) and put
+# a sentence of the message before the person (code review of HEF-70). Its parts hold no dot, so the path stays inside
+forge_zone_known() { local z; case "$1" in *"("*/*")") z="${1##*(}"; [ -f "/usr/share/zoneinfo/${z%)}" ] ;; esac; }
+# The time must end where the sentence or the line does: a longer form the grammar does not know is dropped whole. Cut to its
+# known beginning it would show another time: 18:00:00+03:00 without its offset, "1:30 hours from now" as 1:30
 forge_limit_resets() { # e.g. "… limit · resets 10:30pm (UTC)" → 10:30pm (UTC)
-  local LC_ALL=C re="resets (at |on )?($FORGE_RESET_RE)"
-  [[ "$1" =~ $re ]] && printf '%s\n' "${BASH_REMATCH[2]}"
+  local LC_ALL=C nl=$'\n' re v
+  re="resets (at |on )?($FORGE_RESET_RE)(\$|$nl|\\.( |$nl|\$))"
+  [[ "$1" =~ $re ]] || return 1
+  v="${BASH_REMATCH[2]}"; forge_limit_reset_ok "$v" && printf '%s\n' "$v"
 }
 forge_tier_ok() { case "$1" in haiku|sonnet|opus|fable) ;; *) return 1 ;; esac; }
 forge_limit_args_ok() { # a reset time that does not fit is not refused here: ledger.sh drops it, as it drops a host

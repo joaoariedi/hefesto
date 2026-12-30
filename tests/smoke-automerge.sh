@@ -576,6 +576,7 @@ am_entry HEF-31 37 feat18 'del(.pr.verified_in) | del(.prs[0].verified_in)'; am_
 am_case "a verified head with no recorded provenance" HEF-31 2 human:merge "records no verify run"
 [ "$x_fail" -eq 0 ] && ok "the verified head is the head the verify run started at — a commit during a worker run or between --prepare and --finish records none; a head with no provenance is skipped (HEF-30 FR-004 NR-004)"
 
+. "$REPO/tests/smoke-automerge-flag.sh"   # part 13d: the merge's event names a review on the builder's tier (HEF-70)
 . "$REPO/tests/smoke-item-kind.sh"   # part 13b: the signed kind downgrade and the intake kind (HEF-54)
 . "$REPO/tests/smoke-automerge-repos.sh"   # part 13c: the per-repo grant on an external board (HEF-65)
 git -C "$am_w" worktree prune 2>/dev/null
