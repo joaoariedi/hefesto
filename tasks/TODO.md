@@ -1606,3 +1606,16 @@ answered, when, and the answer's text. It is a read under the read contract (`do
 
 **Done when:** an item with two answered questions and one that waits gives all three, a question whose file is gone says so, a text with a signing
 command in it is printed without that command, a file swapped for a link is not followed, and `docs/hooks.md` describes the read.
+
+## HEF-103 — the test suite runs to its end in a read-only checkout
+
+Found 2026-12-30 (kind: bug). A verify worker has its worktree read-only, on purpose. Two parts of this repository's suite make a folder beside
+the hooks (`tests/smoke-signatures.sh`, `tests/smoke-autonomy-security2.sh`), because the setup skips a plugin root in a temp folder. There the
+suite stops, long before its end. The verifier of HEF-70 then ran it again in a copy, which met its 90-minute limit: one round of 24 dollars
+without one complete run.
+
+**Change:** where the checkout cannot be written, those two parts make their folder in a place the setup accepts, or say by name which checks they
+leave out and why, and the suite goes on. The verify stage runs `--changed` once, and its brief says what was left out.
+
+**Done when:** in a checkout with no write permission `bash tests/smoke.sh --changed` ends with a total, every check left out is named in it, nothing is
+left out where the checkout can be written, and nothing stays behind in the repository.
