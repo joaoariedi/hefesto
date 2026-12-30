@@ -1619,3 +1619,17 @@ leave out and why, and the suite goes on. The verify stage runs `--changed` once
 
 **Done when:** in a checkout with no write permission `bash tests/smoke.sh --changed` ends with a total, every check left out is named in it, nothing is
 left out where the checkout can be written, and nothing stays behind in the repository.
+
+## HEF-104 — a usage limit never stalls another run's claim, and its time is read where it is
+
+Follow-up of HEF-70 (kind: bug), from the suggestions of its review. Each was reproduced on a scratch ledger on 2026-12-30.
+
+- A run whose claim was lost, and which then meets a usage limit, blocks the entry although another launcher holds it: the run that took over ends on
+  an entry that says `stall`.
+- A reset time that is followed by ` · ` or a comma is dropped, and the stall says that the message names none. `99:99pm` is taken as a time.
+- `ledger.sh show` ends with a jq error, and prints nothing, on an entry whose `runs` holds something that is not an object.
+
+**Change:** `block --cause usage-limit` acts only while the entry's claim is the caller's own, as `run --limit` does, and the launcher says so when it is not. The
+grammar takes the two endings and no clock time that does not exist. The note on the reviewer's tier skips a run it cannot read.
+
+**Done when:** each case above has a test and a mutant, and with the claim taken over by another launcher the entry stays byte for byte as it was.
