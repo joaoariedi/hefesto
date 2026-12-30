@@ -37,6 +37,19 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+### Added
+
+- **Every run and verdict records its model tier, and a review on the builder's own tier is flagged (HEF-70;
+  `docs/install.md`).** When the latest review ran on the tier the change was built on, the merge form, `ledger.sh show` and
+  `ledger.sh decisions` say "reviewer not independent" and name the tier. A worker whose `code-reviewer` agent fell back
+  to another tier reports it as `reviewer_tier`. The flag informs you and stops no merge: an automatic one records it in its event.
+
+### Fixed
+
+- **A run stopped by a usage limit is no longer reported as "no structured_output" and counted as a failed attempt
+  (HEF-70).** The item now waits on a `stall` whose reason names the tier, the reset time when the message gives one, and
+  the two ways out: wait, or set another tier for that stage. What the run had spent is still recorded.
+
 ## [11.3.0] - 2026-12-30
 
 **A page can now show the whole pipeline from hefesto's own JSON reads, fast on a large board and with nothing in them that could sign a decision; and a background worker gets a list of variables instead of your whole shell.**
