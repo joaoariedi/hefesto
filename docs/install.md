@@ -522,6 +522,43 @@ For the short path — install, one lane or four, a new or a running project —
    (above, "The forge, for the workers") — pushes then go over HTTPS with the `gh` credential helper. Add any other
    host a build needs (a package registry) to the list yourself.
 
+   **Which variables of your shell a background worker gets.** Only the names below; the same list holds for the
+   `orchestrate.tests` command. Everything else in the shell that launched it is withheld, so a deploy token there does
+   not reach a session that reads untrusted text. `*` ends a prefix.
+
+   <!-- worker-env:begin -->
+   | For | Names |
+   |-----|-------|
+   | The system | `HOME` `PATH` `PWD` `USER` `LOGNAME` `SHELL` `TERM` `TZ` `LANG` `LANGUAGE` `LC_*` `TMPDIR` `TMP` `TEMP` |
+   | Stored logins (gh, the CLI) | `XDG_CONFIG_HOME` `XDG_DATA_HOME` `XDG_STATE_HOME` `XDG_RUNTIME_DIR` `DBUS_SESSION_BUS_ADDRESS` |
+   | The network | `HTTP_PROXY` `HTTPS_PROXY` `ALL_PROXY` `NO_PROXY` `http_proxy` `https_proxy` `all_proxy` `no_proxy` `NODE_EXTRA_CA_CERTS` `SSL_CERT_FILE` `SSL_CERT_DIR` |
+   | Claude Code's login and settings | `ANTHROPIC_*` `CLAUDE_CODE_*` `CLAUDE_CONFIG_DIR` `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` `CLAUDE_STREAM_IDLE_TIMEOUT_MS` `API_TIMEOUT_MS` `API_FORCE_IDLE_TIMEOUT` `BASH_DEFAULT_TIMEOUT_MS` `BASH_MAX_TIMEOUT_MS` `BASH_MAX_OUTPUT_LENGTH` `MAX_THINKING_TOKENS` `MAX_MCP_OUTPUT_TOKENS` `MAX_STRUCTURED_OUTPUT_RETRIES` `MCP_TIMEOUT` `MCP_TOOL_TIMEOUT` `MCP_CONNECT_TIMEOUT_MS` `MCP_CONNECTION_NONBLOCKING` `DISABLE_TELEMETRY` `DISABLE_ERROR_REPORTING` `DISABLE_AUTOUPDATER` `DISABLE_UPDATES` `DISABLE_AUTO_COMPACT` `DISABLE_COMPACT` `DISABLE_GROWTHBOOK` `DISABLE_INTERLEAVED_THINKING` `DISABLE_PROMPT_CACHING` `DISABLE_PROMPT_CACHING_FABLE` `DISABLE_PROMPT_CACHING_OPUS` `DISABLE_PROMPT_CACHING_SONNET` `DISABLE_PROMPT_CACHING_HAIKU` `ENABLE_PROMPT_CACHING_1H` `ENABLE_PROMPT_CACHING_1H_BEDROCK` `FORCE_PROMPT_CACHING_5M` `ENABLE_TOOL_SEARCH` `ENABLE_CLAUDEAI_MCP_SERVERS` `DO_NOT_TRACK` `USE_BUILTIN_RIPGREP` `SLASH_COMMAND_TOOL_CHAR_BUDGET` |
+   | git configuration | `GIT_CONFIG_COUNT` `GIT_CONFIG_KEY_*` `GIT_CONFIG_VALUE_*` |
+   | hefesto | `HEFESTO_WORKER` `HEFESTO_BOARD_TOP` `HEFESTO_TRUSTED_TOP` `HEFESTO_TRUSTED_BOARD` `HEFESTO_LANES` `HEFESTO_LANE_MAP` `HEFESTO_LANE_REPOS` `HEFESTO_LANE_CACHE` `HEFESTO_GH_BIN` |
+   <!-- worker-env:end -->
+
+   - **AWS.** `AWS_*` passes only when `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_MANTLE` or
+     `CLAUDE_CODE_USE_ANTHROPIC_AWS` is on (not empty, `0` or `false`), in the shell or in the `env` block of the
+     `settings.json` in Claude Code's config folder.
+   - **To pass one more variable**, list its name in the board config, `.claude/project-status.json`:
+     `"orchestrate": {"worker_env": ["GH_TOKEN", "JAVA_HOME"]}`. Names only: no value, no pattern. A list of another shape
+     refuses the launch. The launch log names what the list passed, marks a name that looks like a secret, and names what
+     it withheld.
+   - **You need to** when your only `gh` login is `GH_TOKEN` or `GITHUB_TOKEN` (a login stored by `gh auth login` keeps
+     working), when git needs `SSH_AUTH_SOCK`, when a build needs a toolchain variable (`JAVA_HOME`, `GOPATH`), and on
+     Vertex or Foundry, for the credentials that login reads outside the prefixes above.
+   - **Never passed, listed or not:** `HEFESTO_LAUNCHER`, `HEFESTO_RUN_DETACHED`, `HEFESTO_VERIFIED_IN`,
+     `HEFESTO_LEDGER_DIR`, and what describes the session that launched the worker: `CLAUDE_CODE_SESSION_ID`,
+     `CLAUDE_CODE_MESSAGING_TOKEN`, `CLAUDE_CODE_MESSAGING_SOCKET`, `CLAUDE_CODE_CHILD_SESSION`,
+     `CLAUDE_CODE_CHILD_NOTES_DIR`, `CLAUDE_CODE_SESSION_ATTENDED`, nor hefesto's
+     bypass switches `CLAUDE_SKIP_VERIFY_GATE` and `CLAUDE_ALLOW_DESTRUCTIVE`. Listing one, or `HEFESTO_WORKER`, refuses the launch.
+   - **What this does not cover.** A variable in the `env` block of a Claude Code settings file still reaches every
+     worker: its CLI reads that file itself. `GIT_CONFIG_VALUE_*` passes and can hold a credential (an
+     `http.extraHeader`). `XDG_CACHE_HOME`, `GOCACHE` and `npm_config_cache` are always the launcher's own, and a listed
+     name the launcher also uses for itself (`NAME`, `BRANCH`, `CONFIG`, `TOP`) carries the launcher's value, not yours. The
+     line a `--dry-run` prints does not show what is withheld: pasted into a terminal, it runs with that terminal's whole
+     environment. A worker can still read files your user can read, such as `~/.aws`.
+
    **What a worker reaches of the forge, and what fences it.** The lanes keep `api.github.com` in
    `sandbox.network.deniedDomains` (they run `gh` unsandboxed, under the permission rules), and **that deny reaches
    the workers too, by design** (owner's decision, 2026-11-14): a worker reaches the API only through `gh`, which runs
@@ -709,6 +746,28 @@ For the short path — install, one lane or four, a new or a running project —
     report that gate, and a missing or SKIPPED one blocks the entry on `verdict`. `/hefesto:hef.status` reads
     a heading's first token as its sub-state, so add the kind glyphs to `states` if you want them
     labelled.
+    - **Labels and subjects for a UI** (optional, HEF-73; read by `status-board.sh --json`, see
+      [`hooks.md`](hooks.md#the-read-contract-json-for-a-ui)). A `kinds` value may also be `{"kind", "label"}`; the label
+      is the item's category, and a plain kind is its own label. `subjects` groups the items:
+
+      ```json
+      { "kinds": { "🐞": "incident", "🏗": { "kind": "feature", "label": "Infrastructure" } },
+        "subjects": [
+          { "id": "operations", "label": "Operations", "rank": 1, "match": { "category": ["Infrastructure"] },
+            "sub": [ { "id": "backend-ops", "label": "Backend", "match": { "category": ["Infrastructure"], "app": ["backend"] } } ] },
+          { "id": "speed", "label": "Performance", "rank": 3, "match": { "id": ["PERF-*", "*-PERF-*"] } },
+          { "id": "safety", "label": "Safety", "rank": 2, "match": { "kind": ["incident", "vulnerability"] } } ] }
+      ```
+
+      `match` takes lists under `category` (labels), `kind`, `repo`, `app` and `id`, and every key given must hold. An `id` entry is a
+      pattern for the whole id, in which `*` stands for any text (`PERF-*`, `*-BACKUP-*`); letters count as written. Subjects are
+      tried in order, each one's `sub` before itself, and the first that holds places the item. Ids are `a-z`, `0-9` and
+      `-`, each used once. `rank` is a whole number from 1, and a sub without one takes its parent's.
+    - **Body lines of an item**: `subject: <id>` or `subject: <id>/<sub>` places it by hand, before any rule;
+      `size: S|M|L|XL` gives its size.
+    - **Old claims** (optional, HEF-91): `orchestrate.stale_claim_minutes`, a whole number of minutes (default 60), is the
+      age at which `ledger.sh lanes --json` marks what a lane holds as `stale`. It releases nothing. Run `hefesto-setup.sh`
+      again after the upgrade, so that `ledger.sh runs` and `ledger.sh watch` need no dialog.
 11. **Providers: other vendors as arena readers and as a second opinion** (optional, HEF-13). Declare
     the model access you already have in `.claude/project-status.json`:
 
@@ -889,7 +948,7 @@ For the short path — install, one lane or four, a new or a running project —
     - **The RFC** is still a file in the repo, linked from the issue body by an `rfc: docs/rfcs/<ID>.md` line.
       `/hefesto:hef.ship` writes that line.
     - **Kinds** come from labels (`kinds_labels`; by default `bug` and `incident` → incident, `security` →
-      vulnerability).
+      vulnerability). A value may also be `{"kind", "label"}`, as in `kinds` (step 10).
     - **Author trust.** An issue opened by an account that is not an owner, member or collaborator of the repo,
       or last edited by someone other than its author who is not a collaborator, is registered already blocked
       `human:intake`. You read it before any stage takes it. Widen the set with

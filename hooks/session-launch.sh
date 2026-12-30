@@ -59,6 +59,8 @@ usage() { echo "usage: session-launch.sh <plan|implement|verify|deploy> <id> [--
 [ -f "$HERE/session-launch-rework.sh" ] && . "$HERE/session-launch-rework.sh" || die "session-launch: $HERE/session-launch-rework.sh not found — the plugin install is incomplete (reinstall it)"   # the verify-fix arm (HEF-57)
 # shellcheck source=hooks/session-launch-tests.sh
 [ -f "$HERE/session-launch-tests.sh" ] && . "$HERE/session-launch-tests.sh" || die "session-launch: $HERE/session-launch-tests.sh not found — the plugin install is incomplete (reinstall it)"   # tier 1 (single-lane-driver FR-014)
+# shellcheck source=hooks/session-launch-env.sh
+[ -f "$HERE/session-launch-env.sh" ] && . "$HERE/session-launch-env.sh" || die "session-launch: $HERE/session-launch-env.sh not found — the plugin install is incomplete (reinstall it)"   # the variables a worker gets (HEF-69)
 # shellcheck source=hooks/host-limits.sh
 # hl_detacher, hl_run_detached, hl_memory_gate (run-survival, HEF-25); LAUNCH_CWD before any cd: the detached copy
 # starts where the caller did (lane mode checks the folder)
@@ -309,7 +311,7 @@ DOMJ="$(printf '%s\n' "$DOMAINS" | sed '/^$/d' | jq -R . | jq -sc .)"
 # (Not under hefesto/runs/, where the outcomes the launcher reads back live.)
 WCACHE="${XDG_CACHE_HOME:-$HOME/.cache}/hefesto/worker-cache/$(basename "$TOP")-$(printf '%s' "$TOP" | cksum | cut -d' ' -f1)"
 [ "$DRY" = 1 ] || mkdir -p "$WCACHE" || die "session-launch $ROLE $ID: cannot create the workers' cache $WCACHE"
-WORKER_ENV+=("XDG_CACHE_HOME=$WCACHE" "GOCACHE=$WCACHE/go-build" "npm_config_cache=$WCACHE/npm")
+WORKER_ENV+=("XDG_CACHE_HOME=$WCACHE" "GOCACHE=$WCACHE/go-build" "npm_config_cache=$WCACHE/npm"); worker_env_config   # HEF-69: a bad orchestrate.worker_env refuses here, before the claim
 # env HEFESTO_WORKER: a project settings `env` would otherwise override the process env for the worker's hooks (#169)
 SETTINGS="$(jq -nc --argjson d "$DOMJ" --arg w "$WCACHE" --argjson n "$(verify_deny_write)" --arg b "${PR_BASE_RULE:+fresh}" '{env: {HEFESTO_WORKER: "1"}, sandbox: ({enabled: true, failIfUnavailable: true, filesystem: {allowWrite: [$w]}} + (if ($d | length) > 0 then {network: {allowedDomains: $d}} else {} end)), crossSessionInbound: "refuse", permissions: {deny: ["SendMessage", "ListAgents"]}} | if ($n | length) > 0 then .sandbox.filesystem.denyWrite = $n else . end | if $b != "" then .worktree = {baseRef: $b} else . end')"   # verify: launch-item.sh; baseRef (HEF-87): with a person's "head", claude -w ignores origin/HEAD
 jq -e . <<<"$SETTINGS" >/dev/null 2>&1 || die "session-launch: settings JSON invalid: $SETTINGS"
@@ -447,7 +449,7 @@ if [ "$MODE" = finish ]; then
   RC=0; NAME="$LANE"; [ "$ROLE" = verify ] && NAME="$LANE:code-reviewer"   # FR-018: the lane's fresh-context reviewers
   case "$ROLE" in verify|deploy) WT="$WORKTREE" ;; esac
   # HEF-27 FR-010: claim/run carry the launcher marker per call, never exported — the claude worker would inherit it
-  [ "$FWD" = 1 ] || { HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 0 --usd 0 --session-id in-lane --note in-lane >/dev/null || exit 1
+  [ "$FWD" = 1 ] || { record_run - --exit 0 --usd 0 --session-id in-lane --note in-lane <<<"$SO" >/dev/null || exit 1   # $SO, never the file again: the lane can write it
     transcribe; }
   rm -f "$PF" "$LDF/$ID.prompt.md"
   # #160: one line the lane quotes before it tells the person where a decision waits — read back from the ledger
@@ -625,7 +627,7 @@ if [ "$MODE" = prepare ]; then
   # HEF-27 FR-010: the launcher marker per call, never exported (the claude worker would inherit it)
   HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$LANE" --role "$ROLE" --mode interactive >/dev/null || { rm -f "${RFC_PIN:-}"; exit 1; }
   # the RFC pin, recorded after the claim here too (HEF-25 verify: the prepare path had lost it)
-  undo() { HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 1 --usd 0 --session-id in-lane --note "prepare failed" >/dev/null 2>&1; die "$1"; }; rfc_pin_record || undo "session-launch $ROLE $ID --prepare: cannot record the RFC pin"
+  undo() { record_run "" --exit 1 --usd 0 --session-id in-lane --note "prepare failed" >/dev/null 2>&1; die "$1"; }; rfc_pin_record || undo "session-launch $ROLE $ID --prepare: cannot record the RFC pin"
   [ -z "$APP_NEW" ] || "$LEDGER" record "$ID" --spec-root "$APP_NEW" >/dev/null || undo "session-launch $ROLE $ID --prepare: cannot record the app"
   case "$ROLE:$PHASE" in
     implement:queued|implement:tasks) "$LEDGER" advance "$ID" implement >/dev/null || undo "session-launch implement $ID --prepare: advance failed" ;;
@@ -697,7 +699,7 @@ esac
 q() { if [[ "$1" =~ ^[A-Za-z0-9_./:=,@+-]+$ ]]; then printf '%s ' "$1"; else printf "'%s' " "${1//\'/\'\\\'\'}"; fi; }
 # External only, a first line `# cwd: <dir>` (a shell comment: the output stays copy-pasteable); in-repo output
 # is byte-identical to before.
-if [ "$DRY" = 1 ]; then { [ "$EXT" = 1 ] || [ -n "$APPDIR" ]; } && echo "# cwd: ${APP_CWD:-$PWD}"; for a in "${CMD[@]}"; do q "$a"; done; echo; exit 0; fi
+if [ "$DRY" = 1 ]; then worker_env_plan; worker_env_log; { [ "$EXT" = 1 ] || [ -n "$APPDIR" ]; } && echo "# cwd: ${APP_CWD:-$PWD}"; for a in "${CMD[@]}"; do q "$a"; done; echo; exit 0; fi
 
 # --- run and transcribe (FR-011) -------------------------------------------------------------------
 # A person's gate is never worked around by a launch (code review 2026-10-13): refuse a human:* block before
@@ -718,7 +720,7 @@ MIN_FREE="$(cfg '.orchestrate.min_free_mb // 4096')"; [[ "$MIN_FREE" =~ ^[0-9]{1
 # take the run. This caller only waits, relays the copy's output and exits with its code (hl_run_detached); it
 # forwards no signal: the copy's own trap below stops a run (`kill <owner.pid>`). The worker never inherits the marker.
 if [ "$RUN_COPY" = 0 ]; then read -r -a PRE <<<"$(hl_detacher "$ID" "$ROLE" "$LANE_MODE" "$RUNDIR")"
-  [ "${#PRE[@]}" -eq 0 ] || { rm -f "${RFC_PIN:-}"; hl_run_detached "$RUNDIR/$ID.$ROLE.$(date -u +%Y%m%dT%H%M%SZ).$$.launcher" "$LAUNCH_CWD" "$HERE/session-launch.sh" "$ROLE" "$ID" "${GIT_RESTORE[@]}" -- "${PRE[@]}"; exit $?; }; fi; unset HEFESTO_RUN_DETACHED
+  [ "${#PRE[@]}" -eq 0 ] || { rm -f "${RFC_PIN:-}"; hl_run_detached "$RUNDIR/$ID.$ROLE.$(date -u +%Y%m%dT%H%M%SZ).$$.launcher" "$LAUNCH_CWD" "$HERE/session-launch.sh" "$ROLE" "$ID" "${GIT_RESTORE[@]}" -- "${PRE[@]}"; exit $?; }; fi; unset HEFESTO_RUN_DETACHED; worker_env_plan   # HEF-69, in the copy that claims: it decides on every variable exported HERE — nothing below may export one
 # D6/D7: measured in the copy that claims, at the moment that matters — the detach marker grants no way around it
 MEMMSG="$(hl_memory_gate "$MIN_FREE" "$MEMINFO" "$PSI")" || { rm -f "${RFC_PIN:-}"; echo "session-launch $ROLE $ID: $MEMMSG — retry on the next pass" >&2; exit 75; }
 wt_point_base   # HEF-87: after the human gate and in the copy that claims (one fetch per launch), before the claim (a refusal leaves none)
@@ -756,10 +758,13 @@ LEASE="$("$LEDGER" dir)/$ID.lease"; touch "$LEASE" 2>/dev/null || true; CHILD=""
 # renewed while the launcher OR its current child lives: a SIGKILL of the launcher cannot be trapped, and its worker
 # must keep its claim while it runs (review 2026-10-22). touch, not ": >", moves the mtime on every filesystem.
 ( while kill -0 "$$" 2>/dev/null || { c="$(cat "$CHILDF" 2>/dev/null)"; [ -n "$c" ] && kill -0 "$c" 2>/dev/null; }; do touch "$LEASE" 2>/dev/null; sleep 20; done ) >/dev/null 2>&1 &
-HB=$!; trap 'rm -f "$CHILDF" "$OUT.tests"' EXIT   # after the fork: the per-run files go on every exit path but a SIGKILL
-trap '[ -z "$CHILD" ] || { kill "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; }; kill "$HB" 2>/dev/null; HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit 143 --usd 0 --pid "$$" >/dev/null 2>&1; exit 143' TERM INT HUP
+# HEF-69 FR-011: worker_env_log here, so its lines print on every exit after this trap is set and come last: lane-driver.sh
+# reports a failure by the first line of this stderr. No `exit` in the trap: it would replace the run's code.
+# disown: macOS's bash 3.2 announces a killed job ("Terminated: 15 …") on stderr, and that was the first line the driver read.
+HB=$!; disown; trap 'rm -f "$CHILDF" "$OUT.tests" "$OUT.sum"; worker_env_log' EXIT   # after the fork: the per-run files go on every exit path but a SIGKILL
+trap '[ -z "$CHILD" ] || { kill "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; }; kill "$HB" 2>/dev/null; record_run "" --exit 143 --usd 0 --pid "$$" >/dev/null 2>&1; exit 143' TERM INT HUP
 [ "$ROLE" != verify ] || tests_run_step || { "$LEDGER" show "$ID"; exit 0; }   # tier 1 (FR-014): a FAIL is already recorded and transcribed
-"${CMD[@]}" > "$EVENTS" 2>"$OUT.err" & CHILD=$!; echo "$CHILD" > "$CHILDF"
+worker_env_exec "${CMD[@]}" > "$EVENTS" 2>"$OUT.err" & CHILD=$!; echo "$CHILD" > "$CHILDF"
 wait "$CHILD"; RC=$?; CHILD=""
 trap - TERM INT HUP; kill "$HB" 2>/dev/null
 # the outcome: the stream's last `result` event — or, from a session that printed one JSON object (the json
@@ -770,7 +775,7 @@ jq -c 'select(type == "object" and .type? == "result")' "$EVENTS" 2>/dev/null | 
 [ -s "$OUT" ] || { [ "$(jq -s 'length' "$EVENTS" 2>/dev/null)" = 1 ] && cp "$EVENTS" "$OUT"; } || : > "$OUT"
 USD="$(jq -r '.total_cost_usd // 0' "$OUT" 2>/dev/null | head -1)"; SID="$(jq -r '.session_id // ""' "$OUT" 2>/dev/null | head -1)"
 [[ "$USD" =~ ^[0-9]+(\.[0-9]+)?([eE]-?[0-9]+)?$ ]] || USD=0
-HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" --exit "$RC" --usd "${USD:-0}" --session-id "$SID" --pid "$$" >/dev/null || exit 1   # marked per call (FR-010)
+record_run "$OUT" --exit "$RC" --usd "${USD:-0}" --session-id "$SID" --pid "$$" >/dev/null || exit 1   # marked per call (FR-010)
 # FR-011: a session that hit --max-budget-usd is a `budget` block for a person to split or raise the
 # cap, not a retry (three retries would spend 3× the cap on one item — review 2026-09-27).
 if jq -e '(.subtype // "") | test("budget")' "$OUT" >/dev/null 2>&1; then

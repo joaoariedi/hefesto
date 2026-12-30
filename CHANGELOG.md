@@ -37,6 +37,107 @@ it is what caught the hand-bumped era:
 
 ## [Unreleased]
 
+## [11.3.0] - 2026-12-30
+
+**A page can now show the whole pipeline from hefesto's own JSON reads, fast on a large board and with nothing in them that could sign a decision; and a background worker gets a list of variables instead of your whole shell.**
+
+### Added
+
+- **The board and the pending decisions as JSON, for a UI (HEF-73; `docs/hooks.md`, "The read contract").**
+  `status-board.sh --json` prints every item of a tasks board or a GitHub Project with its category, priority, kind,
+  repository, app, RFC, subject, size, block and pull request, and names each value it could not read.
+  `ledger.sh decisions --json` prints one row per decision that waits on you, with its evidence and options, and leaves out
+  anything that could sign one: a UI may show it. `--commands` adds the command lines, for the orchestrator session and a
+  terminal only. One bad item, entry or action hides no other: `problems` names it. Both are versioned and write nothing. Run `hefesto-setup.sh` again to allow them without a dialog.
+- **What goes on now as JSON, for a UI (HEF-91; `docs/hooks.md`, "The read contract").** Four reads of `ledger.sh`, and a
+  JSON form of `run-follow.sh`. None of them writes or fetches. Run `hefesto-setup.sh` again to allow the new ones without a dialog.
+  - `runs <id> --json`: every run of an item, the one going on too. The launcher now keeps what each run reported (at most
+    2,000 characters), its start and its tag on the run's row, so a summary outlives the event stream, which is kept for the
+    last five runs.
+  - `run-follow.sh <id> --json`: the narrated steps as JSON lines; `--run <tag>` takes an older kept run, in the text form too.
+  - `lanes --json`: whether the project names its lanes, whether each lane's session runs, what it holds, since when, and the state of its lease. What cannot be
+    known is null and says why. `orchestrate.stale_claim_minutes` (default 60) sets when a claim counts as old.
+  - `branches --json`: per environment its head, its version (the newest release in the `CHANGELOG.md` of that branch, else the
+    nearest tag), the commits the final branch lacks, and the merged items it holds.
+  - `watch --json`: one line per change of an entry, action, run, lane or board column, within five seconds.
+
+  `metrics --json` gains `schema_version` and `as_of`. `run-follow.sh` now refuses an argument it does not know. Its text
+  form is as before in all but two cases: hidden C1 control characters are blanked too, and a damaged line of the stream hides
+  only itself, where the narration used to stop.
+- **Labels and subjects in the board config (HEF-73; `docs/install.md`).** A `kinds` or `kinds_labels` value may be
+  `{"kind", "label"}`, `subjects` groups items by rules (category, kind, repository, app, or a pattern of the id such as
+  `PERF-*`), and an item may carry `subject:` and `size:` lines.
+
+### Changed
+
+- **A background worker no longer inherits your whole shell (HEF-69; `docs/install.md`, "Which variables of your shell a
+  background worker gets").** Every launched worker, and the `orchestrate.tests` command, now starts with an allowlist:
+  the system's variables, Claude Code's login and settings, proxies, git configuration and hefesto's own. `AWS_*` passes
+  only with a Bedrock-type login. **Behaviour change:** `GH_TOKEN`, `GITHUB_TOKEN`, `SSH_AUTH_SOCK` and toolchain
+  variables such as `JAVA_HOME` or `GOPATH` are withheld. If your only `gh` login is a variable, or a build needs one, add
+  its name to `orchestrate.worker_env` in the board config. The last lines of a launch's log name what was passed and
+  what was not, never a value.
+- **The two JSON reads are fast enough for a large board (HEF-94; `hooks/ledger-reads.sh`,
+  `hooks/ledger-autonomy-cmds.sh`, `hooks/board-steer.sh`).**
+  On 800 entries, 900 actions and 50 decisions, `ledger.sh decisions --json` takes about 1.6 s instead of 15.8 s and
+  `status-board.sh --json` about 2.3 s instead of 16.5 s. They print what they printed before, and who decides is the same.
+  One grant is stricter: when a hand edit made one of its lists something else than a list of texts, which `autonomy grant` refuses,
+  the approve classifier now asks about every scope.
+
+### Fixed
+
+- **On macOS the launcher no longer announces its own stopped timer (HEF-69; `hooks/session-launch.sh`).** The old bash there
+  printed `Terminated: 15` before a failed run's cause, and the single-lane driver's `✖` line shows the first line of output. The
+  launcher's notes about a missing `systemd-run`, `setsid` or `/proc` still come first there.
+- **The two JSON reads for a UI: seven defects of HEF-73 (HEF-93; `docs/hooks.md`, "The read contract").**
+  `ledger.sh decisions --json` judges the file it opened, never its name a second time, so a file or a worktree folder
+  swapped for a link during the read is never followed. A recorded worktree counts only when `git worktree list` names it
+  too: a copied `.git` file no longer makes any folder pass.
+  `status-board.sh --json` lists every heading that carries an id. One that may stand inside an HTML comment is there by
+  its id alone, with a problem naming the line of the `<!--`; a `## ` line in a code block, CRLF line ends or a longer
+  fence no longer shows commented text or drops a live item. An item moved between two columns during the read is listed
+  once, and a board that keeps changing is refused.
+- **A configured 🛡 is no longer overridden by the default one (HEF-73).** `kinds` with `🛡` spelled without the emoji
+  variation selector lost to the built-in `🛡️`, so mapping it to another kind had no effect.
+- **A relaunch keeps the item's own work, and leaves no worktree it cannot use (HEF-92; `hooks/launch-item.sh`).** On a
+  board with a `branches` block, an item whose worktree folder was gone could restart from an older copy of its own spec,
+  and an app item could leave behind a worktree every retry refused. **Two behaviour changes there**, for a headless
+  launch and for `--prepare`, both exit 1 with nothing claimed:
+  - The `worktree-<id>` branch the item's entry records
+    is never reset while it has a commit the integration branch lacks. The refusal prints the `git worktree add` that
+    restores the folder. An item merged by squash meets it once when it is reopened: delete the branch to start over.
+    This replaces 11.2.0's check on the spec folder, so a leftover branch the entry does not record
+    is reset even when it holds the spec of the item, provided `origin` holds its commits.
+  - An app item whose app folder has no `.specify/` on the integration branch is refused before the claim, not after it.
+    A worktree an earlier version left behind that way stays until you remove it: check that it holds no work, then run
+    `git worktree remove <folder>`.
+- **A config value can no longer forge a line in the single-lane driver's output (HEF-62; `hooks/lane-driver.sh`).** A
+  multi-line `.board`, or a value with terminal control characters, reached the driver's output raw when a ledger call
+  failed, and a line of it could read `⏸ <id> · human:merge`. A failing helper's text now comes first, on lines that start
+  `lane-driver: <call> stderr | `, without control characters and at most 500 bytes each; the driver's own one-line message
+  follows. The `✖` line is cleaned the same way. Exit codes do not change. Three behaviours that were already right gained
+  tests: a busy item is not relaunched early, another launcher's live run keeps the driver going, and the lease is renewed
+  while the test suite runs without its launcher.
+- **A leftover `.git/config.lock` no longer stops a new item worktree (HEF-95; `hooks/launch-item.sh`).** Claude Code's
+  sandbox can leave that empty file behind, and `--prepare` or the launch of an app item then failed with "cannot create
+  the worktree" until somebody removed it. The launcher now writes nothing to `.git/config` when it makes the worktree,
+  and leaves the lock alone. When `git worktree add` fails for another reason, the refusal names a command that shows it.
+  **Behaviour change:** an item branch the launcher makes
+  has no upstream, so a bare `git pull` there names no branch: use `git pull origin <branch>`. On a board with no
+  `branches` block, `pr-files` and its siblings compare such a branch with the newer of `origin/main` and `main`, so a
+  local `main` that is behind no longer adds other people's changes.
+
+### Upgrading
+
+- Run `hefesto-setup.sh` again in each project, so that the new reads (`decisions`, `runs`, `lanes`, `branches` and `watch` with
+  `--json`, `status-board.sh --json`, `run-follow.sh --json`) run without a dialog. The autonomy grant is as in 11.2.0: nothing to sign
+  again.
+- **Check what your background workers need from your shell (HEF-69).** You have something to do only when your one `gh` login is a
+  variable (`GH_TOKEN`, `GITHUB_TOKEN`), when git needs `SSH_AUTH_SOCK`, or when a build needs a toolchain variable such as `JAVA_HOME`
+  or `GOPATH`: list those names in `orchestrate.worker_env`. The last lines of a launch's log name what was withheld.
+- On a board with a `branches` block, read the two behaviour changes of HEF-92 above. In a worktree the launcher made, name the branch
+  when you pull: `git pull origin <branch>` (HEF-95).
+
 ## [11.2.0] - 2026-12-25
 
 **New item worktrees start from the board's integration branch, or the launch refuses before it claims anything; an item is found by its own heading only; and a build run reviews its own work once.**

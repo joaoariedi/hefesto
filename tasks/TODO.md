@@ -1438,3 +1438,132 @@ reproduced by its third verify, on a board with a `branches` block.
 - Case 2 refuses with nothing claimed and no worktree, and the same launch works once the integration branch is fixed.
 - Boards with no `branches` block behave as before, and each rule has a mutant that is caught.
 - `docs/hooks.md` names the refusal.
+
+## HEF-93 — the JSON reads for a UI: no text from outside the worktree, no item lost or shown from a comment
+
+Owner decision 2026-12-26 (kind: fix; not placed in the queue yet): HEF-73 merged before its second verify ended. Its
+review had already reproduced these seven defects at 170e4f4, in three groups.
+
+1. **Evidence can come from outside the worktree** (`hooks/ledger-reads.sh`; the reader runs outside the sandbox, the
+   files are a sandboxed worker's).
+   - `dc_file_read` checks that the file is no link, then opens the name again. A file swapped for a link between the two
+     is read, whatever it points at.
+   - `dc_base` accepts a recorded worktree whose `.git` file points into this repository, and never checks that git lists
+     that folder. A copied `.git` file makes any folder pass. Narrow: the worker must be able to write that file.
+2. **Code blocks and comments are misread** (`hooks/board-json.sh`, `BJ_COMMENTS_JQ`), so an item inside a comment is
+   listed with its hidden text, or a live item is dropped as "inside an HTML comment".
+   - A `## ` line inside a code block ends the block, and a later comment is missed, or a `<!--` in the block opens one.
+   - With CRLF line ends a closing fence is not recognised.
+   - A fence of four or more backticks is not recognised.
+3. **An item moved during the read can vanish.** The columns are read one after another, so an item moved from TODO to
+   DOING in between is in neither, at exit 0 with no problem named.
+
+**Change:**
+- One open per file, with the check made on what was opened; a worktree must be one `git worktree list` names.
+- Do not add more fence rules. This parser has had blockers in two reviews: where it cannot be sure a heading is live, list the
+  id alone, with no title or value from its text, and one problem that says why.
+- The board read notices a column that changed while it ran, and reads again or refuses, as the neighbouring reads do.
+
+**Done when:**
+- Each of the seven has a regression test that fails before its fix, and a mutant that is caught.
+- No text from inside an HTML comment is printed, and no heading is missing from both `items` and `problems`.
+- A swapped link is never followed, on Linux and on macOS.
+
+## HEF-94 — the JSON reads are fast enough for a large board
+
+Owner decision 2026-12-28 (kind: improvement; next, before the 11.3.0 release). Measured on a real board of 821 entries, 912
+actions and 53 rows to decide, on a quiet machine: `ledger.sh decisions --json` takes about 16 s, almost all of it processor
+time, and `status-board.sh --json` takes as long, because it calls it. A UI that asks again every few seconds gives up after 5 s
+and never shows that board.
+
+Where the time goes (a trace of the same read): about 0.3 s per row. `dc_action_kind` classifies each action on its own (up to
+2 s for one), and `dc_rows`, `dc_block_row` and `dc_action_row` hand the whole list of entries or actions to a new `jq` for each
+row. Loading and checking the files costs about 1.5 s in all.
+
+**Change:**
+- A row is built without passing the whole ledger to a process again: what the rows need is picked once.
+- The classifiers' answers do not change. One that is slow on a long scope is made faster, or asked once for equal scopes.
+- `status-board.sh --json` keeps reading the ledger and the decisions, at the lower cost.
+- The output is the same, byte for byte but for `as_of`.
+
+**Done when:**
+- On a generated ledger of 800 entries, 900 actions and 50 rows (a mix of blocks and actions, some with long scopes),
+  `decisions --json` takes under 3 s and `status-board.sh --json` under 4 s on the development machine. The suite measures both
+  and prints them; the check that gates is one that a loaded machine cannot fail: the number of processes started per row is
+  bounded.
+- On every fixture ledger of the suite, the old and the new code print the same rows.
+- Every rule of HEF-73 and HEF-93 still holds: one odd record hides no other, a file is opened once, a link is never followed.
+
+## HEF-95 — a leftover .git/config.lock no longer stops a new worktree
+
+Owner decision 2026-12-28 (kind: bug; next after HEF-94, before the 11.3.0 release). Claude Code's sandbox masks
+`.git/config.lock` and leaves an empty file of that name behind. While it is there, a launch that makes the item's worktree itself
+(`--prepare`, an app item) stops with "cannot create the worktree".
+
+The cause, reproduced on a scratch repository (git 2.98): `wt_add` in `hooks/launch-item.sh` runs `git worktree add -b` or `-B` from
+a remote-tracking ref, so git also writes the branch's upstream into `.git/config`. With the lock there, git has already made the
+branch, fails on that write and makes no worktree. On a board with a `branches` block a retry fails too, until somebody removes
+the lock.
+
+**Change:**
+- The `git worktree add` calls of `wt_add` that make a branch pass `--no-track`: the launch writes nothing to `.git/config`.
+- Whatever relied on the upstream they set keeps working without it; check the launcher, the ledger and the stage guides for
+  `@{u}`, `git pull` and a bare `git push`.
+- When `git worktree add` fails for another reason, the refusal says why in words of our own, or names the command that shows it.
+
+**Done when:**
+- With an empty `.git/config.lock` in the repository, a new `--prepare` claim and a new app item each get their worktree on
+  `worktree-<id>` from the integration branch, on a board with a `branches` block and on one without. The checks fail on today's
+  code, on Linux and macOS.
+- The lock file and `.git/config` are as they were before the launch. Setup still reports the lock (HEF-22).
+- What a headless launch does with that lock (there `claude -w` makes the worktree) is measured and written down here.
+
+**Measured 2026-12-28** (git 2.98.0, Claude Code 2.1.358, Linux; `measure.sh` in the spec folder, run by the orchestrator):
+`claude -w` made the worktree with and without the lock, on both boards, left `.git/config` unchanged and set no upstream.
+The lock was still there afterwards. So a headless launch is not affected by it; only the worktrees `wt_add` makes needed the
+change.
+
+## HEF-96 — a branch's version is the one its CHANGELOG released last
+
+Owner decision 2026-12-29 (kind: bug; before the 11.3.0 release). `ledger.sh branches --json` (HEF-91, not released yet) gave each
+environment the nearest `v<number>` tag. On a board that tags its final branch only, that showed the dev branch at a release of long ago,
+and the overview of the UI is to show these versions.
+
+**Change:** the version is the newest `## [X.Y.Z]` section of the `CHANGELOG.md` on that branch, read from git, and the nearest tag
+where there is no such section.
+
+**Done when:** a dev branch whose CHANGELOG is ahead of its tags shows the CHANGELOG's version, a branch without one shows the tag, no
+program the repository's configuration names runs on the read, and `docs/hooks.md` says where the version comes from.
+
+## HEF-97 — which merged items each environment holds
+
+Owner decision 2026-12-29 (kind: feature; before the 11.3.0 release, in one pull request with HEF-96). The overview of the UI counts the
+items that wait for a release. An entry stays at `merged` until somebody records its release, so the phase alone counted 324 on a real
+board, most of them out long ago.
+
+**Change:** `ledger.sh branches --json` gives each environment `items`, the merged entries whose merge commits it holds, and each
+repository `items_unknown`, the merged entries that record no commit git can find.
+
+**Done when:** an entry with two pull requests is listed only where both merges are, a recorded deployment counts for its environment, an
+entry with no commit is named as unknown and in no list, an entry of another repository is never listed, and nothing is fetched or written.
+
+## HEF-98 — the lanes read lists the lanes that exist
+
+Owner decision 2026-12-29 (kind: bug; before the 11.3.0 release, in one pull request with HEF-96). The UI is to follow projects of one lane as
+well as of many. For a project that names no lanes, `ledger.sh lanes --json` listed hefesto's 13 default names, all as not running.
+
+**Change:** the read says whether the project names its lanes (`configured`). Without that, a default name is listed only while a session of that
+name runs or holds something; a background run stays in `unattributed`.
+
+**Done when:** a single-lane project with nothing going on gives no lane, one with a build going on gives that run, a session under a default name is
+listed, and a project that names its lanes gets every one of them, running or not.
+
+## HEF-99 — a subject rule can go by the item's id
+
+Owner decision 2026-12-29 (kind: feature; before the 11.3.0 release, in one pull request with HEF-96). On a real board 304 of 456 items have no
+category, and the ids name the subject. The rules of the `subjects` block could not read them.
+
+**Change:** `match.id` takes a list of patterns for the whole id, in which `*` is any text.
+
+**Done when:** `PERF-*` places `PERF-7` and not `HK-PERF-7` or `XPERF-7`, a pattern and another key must both hold, a pattern with any other sign is refused
+with the place of the mistake, and `docs/install.md` shows one.

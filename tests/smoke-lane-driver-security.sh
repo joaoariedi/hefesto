@@ -271,15 +271,19 @@ if ts_waitf "$ts_t/suite.pid" 100; then
 else bad "the TERM fixture's suite never started (single-lane-driver/FR-014)"; x_fail=1; kill -9 "$ts_lp" 2>/dev/null; fi
 # the heartbeat: a copy whose only change is the period (20 s → 1 s), so the property shows in seconds
 ts_hb_sed='s/touch "\$LEASE" 2>\/dev\/null; sleep 20; done/touch "$LEASE" 2>\/dev\/null; sleep 1; done/'
-ts_hb_case() { # ts_hb_case <id> → ts_hb_alive (lease renewed after the launcher's SIGKILL, entry owned by it), ts_hb_gone
-  local lp lease="$ts_ld/$1.lease"; ts_hb_alive=0; ts_hb_gone=0
-  ts_wt "$1"; ts_cfg '{}'; echo 5 > "$ts_t/claude.sleep"; rm -f "$ts_t/claude.pid" "$ts_t/claude.done"
+ts_hb_case() { # ts_hb_case <id> [suite] → ts_hb_alive (lease renewed after the launcher's SIGKILL, entry owned by it), ts_hb_gone
+  # the launcher is killed while its worker runs, or — suite — while the orchestrate.tests suite does (driver-stderr-relay/FR-008)
+  local lp lease="$ts_ld/$1.lease" pidf="$ts_t/claude.pid" donef="$ts_t/claude.done"; ts_hb_alive=0; ts_hb_gone=0
+  ts_wt "$1"
+  if [ "${2:-}" = suite ]; then pidf="$ts_t/suite.pid"; donef="$ts_t/suite.done"; ts_cfgt "echo \$\$ > $pidf; sleep 5; touch $donef"
+  else ts_cfg '{}'; echo 5 > "$ts_t/claude.sleep"; fi
+  rm -f "$pidf" "$donef"
   ts_bg "$1"; lp=$!
-  ts_waitf "$ts_t/claude.pid" 100 || { bad "the heartbeat fixture's worker never started (single-lane-driver/FR-014)"; x_fail=1; kill -9 "$lp" 2>/dev/null; rm -f "$ts_t/claude.sleep"; return; }
+  ts_waitf "$pidf" 100 || { bad "the heartbeat fixture's ${2:-worker} never started (single-lane-driver/FR-014)"; x_fail=1; kill -9 "$lp" 2>/dev/null; rm -f "$ts_t/claude.sleep"; return; }
   kill -9 "$(jq -r '.owner.pid // empty' "$ts_ld/$1.json")" 2>/dev/null; wait "$lp" 2>/dev/null
   touch -t 202601010000 "$lease"; sleep 2.5
   [ -n "$(find "$lease" -mmin -1 2>/dev/null)" ] && ts_j "$1" --argjson p "$lp" '.owner.pid == $p' && ts_hb_alive=1
-  ts_waitf "$ts_t/claude.done" 100; sleep 1.5; touch -t 202601010000 "$lease"; sleep 2.5
+  ts_waitf "$donef" 100; sleep 1.5; touch -t 202601010000 "$lease"; sleep 2.5
   [ -z "$(find "$lease" -mmin -1 2>/dev/null)" ] && ts_hb_gone=1
   rm -f "$ts_t/claude.sleep"; ts_put "$1" '.owner = null'
 }
@@ -287,13 +291,22 @@ if ts_mut session-launch.sh "$ts_hb_sed"; then
   ts_hb_case TS-K
   [ "$ts_hb_alive" = 1 ] || { bad "SIGKILL of the launcher (owner.pid) while the worker runs: the heartbeat keeps the lease fresh and the entry owned (single-lane-driver/FR-014)"; x_fail=1; }
   [ "$ts_hb_gone" = 1 ] || { bad "once the worker ends, the orphaned heartbeat stops renewing the lease (single-lane-driver/FR-014)"; x_fail=1; }
+  ts_c0="$(ts_calls)"; ts_hb_case TS-KS suite
+  { [ "$ts_hb_alive" = 1 ] && [ "$(ts_calls)" = "$ts_c0" ]; } || { bad "SIGKILL of the launcher while the orchestrate.tests suite runs: the heartbeat keeps the lease fresh and the entry owned, no verifier starts (driver-stderr-relay/FR-008)"; x_fail=1; }
+  [ "$ts_hb_gone" = 1 ] || { bad "once the suite ends, the orphaned heartbeat stops renewing the lease (driver-stderr-relay/FR-008)"; x_fail=1; }
 else x_fail=1; fi; ts_unmut
 if mut_begin hooks/session-launch.sh "tier 1: the heartbeat watching the launcher pid only"; then
   if ts_mut session-launch.sh "$ts_hb_sed;"'s/kill -0 "\$\$" 2>\/dev\/null || { c=.*; }; do touch/kill -0 "$$" 2>\/dev\/null; do touch/'; then
     ts_hb_case TS-K1; [ "$ts_hb_alive" = 1 ] && ts_survived "the heartbeat watching \$\$ only, yet the lease stayed fresh after the launcher's SIGKILL"
   fi; ts_unmut
   mut_end; fi
-[ "$x_fail" -eq 0 ] && ok "SC-016: TERM to the launcher during the suite records exit 143, releases the claim and stops the suite; SIGKILL of the launcher leaves the heartbeat renewing the lease while the worker runs and stopping once it ends (single-lane-driver/FR-014)"
+if mut_begin hooks/session-launch-tests.sh "tier 1: the suite's pid never written for the heartbeat"; then
+  if ts_mut session-launch-tests.sh 's/ echo "\$CHILD" > "\$CHILDF";//'; then   # two scratch files change: the period too, as above
+    rm -f "$ts_t/mut/session-launch.sh"; sed "$ts_hb_sed" "$REPO/hooks/session-launch.sh" > "$ts_t/mut/session-launch.sh"
+    ts_hb_case TS-KS1 suite; [ "$ts_hb_alive" = 1 ] && ts_survived "the suite's pid never written, yet the lease stayed fresh after the launcher's SIGKILL"
+  fi; ts_unmut
+  mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "SC-016: TERM to the launcher during the suite records exit 143, releases the claim and stops the suite; SIGKILL of the launcher leaves the heartbeat renewing the lease while the worker, or the suite, runs and stopping once it ends (single-lane-driver/FR-014 driver-stderr-relay/FR-008)"
 
 # --- code review B1: TESTS_ONLY in the caller's environment never skips the verifier's required-gate synthesis --------
 x_fail=0

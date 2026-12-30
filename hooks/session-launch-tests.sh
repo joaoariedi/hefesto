@@ -55,18 +55,22 @@ tests_run_step() { # FR-014, from the verifier's cwd under the run block's trap 
   # (the verifier starts); 1: FAIL or timeout, already recorded and transcribed (the launcher exits 0)
   local trc
   [ -n "$TESTS_CMD" ] || return 0
-  # the worker's environment (no git neutralisers, its own caches, the marker); -k 30: a suite that ignores the
-  # timeout's TERM is KILLed 30 s later, so it cannot hold a fresh lease forever
-  env "${WORKER_ENV[@]}" HEFESTO_WORKER=1 "$HERE/run-bounded.sh" -k 30 "$((TESTS_MIN * 60))" bash -c "$TESTS_CMD" > "$OUT.tests" 2>&1 &
+  # the worker's environment (the allowlist of session-launch-env.sh, no git neutralisers, its own caches, the marker);
+  # -k 30: a suite that ignores the timeout's TERM is KILLed 30 s later, so it cannot hold a fresh lease forever
+  worker_env_exec env "${WORKER_ENV[@]}" HEFESTO_WORKER=1 "$HERE/run-bounded.sh" -k 30 "$((TESTS_MIN * 60))" bash -c "$TESTS_CMD" > "$OUT.tests" 2>&1 &
   CHILD=$!; echo "$CHILD" > "$CHILDF"; wait "$CHILD"; trc=$?; CHILD=""
   if [ "$trc" -eq 0 ]; then
     "$LEDGER" verdict "$ID" --gate tests --verdict PASS --by "$NAME" --evidence "orchestrate.tests exited 0" >/dev/null || exit 1
     return 0
   fi
   trap - TERM INT HUP; kill "$HB" 2>/dev/null   # as after the worker: heartbeat and trap gone before `run` drops the lease
-  HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role verify --exit "$trc" --usd 0 --pid "$$" >/dev/null || exit 1
+  # the outcome goes through a file, for the run's summary (HEF-91). One that cannot be written is passed over until the run
+  # is recorded, which frees the claim; only then is it missed, below. It is parsed there: a file cut short holds no FAIL
+  # verdict, and an outcome without one would move the entry on to pr
+  { tests_fail_outcome "$trc" "$OUT.tests" > "$OUT.sum"; } 2>/dev/null || true
+  record_run "$OUT.sum" --exit "$trc" --usd 0 --pid "$$" >/dev/null || exit 1
   # shellcheck disable=SC2034  # RC is read by the launcher's transcribe
-  SO="$(tests_fail_outcome "$trc" "$OUT.tests")" && RC="$trc" || die "session-launch verify $ID: cannot read the tests output $OUT.tests"
+  SO="$(jq -ce 'select(.verdicts[0].verdict == "FAIL")' "$OUT.sum" 2>/dev/null)" && RC="$trc" || die "session-launch verify $ID: cannot read the tests output $OUT.tests"
   TESTS_ONLY=1 transcribe   # an ordinary verify FAIL: rework_route, or the cap's block — no kind gate, no review synthesis
   return 1
 }

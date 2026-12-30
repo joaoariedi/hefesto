@@ -38,7 +38,7 @@ hef_sib() { # $1 file name → its path beside this script
   printf '%s/%s' "$d" "$1"
 }
 # shellcheck source=/dev/null
-for HEF_F in board-setup.sh board-github.sh board-mark.sh board-steer.sh; do HEF_F="$(hef_sib "$HEF_F")"; [ -f "$HEF_F" ] && . "$HEF_F"; done
+for HEF_F in board-setup.sh board-github.sh board-mark.sh board-steer.sh board-json.sh; do HEF_F="$(hef_sib "$HEF_F")"; [ -f "$HEF_F" ] && . "$HEF_F"; done
 need_fn() { declare -F "$1" >/dev/null || die "status-board: $1 is missing — hooks/$2 must sit beside status-board.sh"; }
 
 MODE="run"; CONFIG=""; ITEM_ID=""; MARK=""; WAS=""; ADD_TITLE=""; ADD_INC=0; ADD_RFC=0; ADD_APP=""; LIST_COL=""; SET_STATE=""; NOTE_FILE=""; BODY_FILE=""
@@ -57,13 +57,12 @@ while [ $# -gt 0 ]; do
     --item-app) shift; MODE="item-app"; ITEM_ID="${1:-}" ;;   # the item's app: line, shape only (#172; spec-root-lib.sh)
     --item-steer|--item-priority|--item-position|--item-owner) MODE="${1#--}"; shift; ITEM_ID="${1:-}" ;;   # next-priority (board-steer.sh)
     --config) shift; CONFIG="${1:-}" ;;
-    --init) MODE="init" ;;
-    --detect) MODE="detect" ;;
+    --init|--detect|--json) MODE="${1#--}" ;;   # --json: the whole board as one object (board-json.sh)
     --add) shift; MODE="add"; ADD_TITLE="${1:-}" ;;
     --incident) ADD_INC=1 ;;
     --rfc) ADD_RFC=1 ;;
     --app) shift; ADD_APP="${1:-}"; [[ "$ADD_APP" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { echo "status-board --app: a name like backend (got '$(printf '%s' "$ADD_APP" | tr -cd 'a-zA-Z0-9._-' | head -c 40)')" >&2; exit 2; } ;;
-    --help|-h) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; echo "Usage: $(basename "$0") [--check | --detailed | --item <id> | --item-raw <id> | --item-kind <id> | --item-repo <id> | --item-rfc <id> | --item-steer|--item-priority|--item-position|--item-owner <id> | --mark <id> <marker|-> [--was <marker>] | --locate <id>] [--config <path>]"; exit 0 ;;
+    --help|-h) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; echo "Usage: $(basename "$0") [--check | --detailed | --json | --item <id> | --item-raw <id> | --item-kind <id> | --item-repo <id> | --item-rfc <id> | --item-steer|--item-priority|--item-position|--item-owner <id> | --mark <id> <marker|-> [--was <marker>] | --locate <id>] [--config <path>]"; exit 0 ;;
     *) n=0; if declare -F ghb_parse_arg >/dev/null; then ghb_parse_arg "$@"; n=$?; fi   # board-github.sh: count consumed
        if [ "$n" -gt 1 ]; then shift $((n - 1)); elif [ "$n" -eq 0 ]; then echo "unknown option: $1 (try --check, --detailed, --item <id>, --item-raw <id>, --item-kind <id>, --item-repo <id>, --item-rfc <id>, --mark <id> <marker>, --locate <id>, --config <path>, or --help)" >&2; exit 2; fi ;;
   esac
@@ -270,29 +269,33 @@ PUBLISH_MARKERS_DEFAULT='{"human_block":"⏸","block":"⛔","plan":"📐","build
 # (U+FE0E text, U+FE0F emoji) are stripped from both the map's keys and the heading's tokens before the
 # lookup — editors add or drop VS16 at will, and 🛡 / 🛡️ must be one glyph (quality gate 2026-10-02).
 KINDS_DEFAULT='{"🐞":"incident","🛡":"vulnerability","🛡️":"vulnerability"}'
-item_kind() { # $1 id → feature|incident|vulnerability
-  local map at c f n line pre t k
+# One lookup for --item-kind and --json (ui-read-contract FR-003, FR-004): glyph_of reads an item's text, kind_value a
+# config value, a kind or {kind, label}; a plain kind's label is its name, capitalised.
+KIND_JQ='def kind_value: (if type == "string" then {kind: ., label: ((.[0:1] | ascii_upcase) + .[1:])}
+      elif type == "object" and keys == ["kind", "label"] and (.label | type == "string" and test("^[^[:cntrl:]]{1,80}\\z") and test("[^ ]")) then . else error("bad value") end)
+    | if .kind | IN("feature", "incident", "vulnerability") then . else error("bad kind") end;
+  def glyph_of($map; $id): (split("\n")[0] // "") | split($id)[0] // "" | [splits("[ \t]+")
+    | gsub("[\ufe0e\ufe0f]"; "")   # U+FE0E, U+FE0F
+    ] | first(.[] | select(. != "" and $map[.] != null)) // null;'
+kinds_map() { # $1 the option a refusal names → {glyph: {kind, label}}, variation selectors stripped from the glyphs
   # Values must be one of the three kinds and keys must not be publish markers (--mark would strip them):
   # a bad override is named here, not later by `ledger init` (code review 2026-10-02).
-  map=$(jq -ce --argjson d "$KINDS_DEFAULT" --argjson pm "$PUBLISH_MARKERS_DEFAULT" '
+  jq -ce --argjson d "$KINDS_DEFAULT" --argjson pm "$PUBLISH_MARKERS_DEFAULT" "$KIND_JQ"'
       def novs: gsub("[\ufe0e\ufe0f]"; "");
       (.kinds // {}) as $k | ((.orchestrate.publish_markers // {}) | if type == "object" then [.[]] else [] end) + [$pm[]] | map(strings | novs) as $marks
       | if ($k | type) != "object" then error("kinds must be an object")
-        elif ($k | to_entries | any(.value as $v | ["feature","incident","vulnerability"] | index($v) | not)) then error("a kinds value is not feature, incident or vulnerability")
         elif ($k | keys | any(novs as $g | $marks | index($g))) then error("a kinds glyph is also a publish marker")
-        else $d + $k | with_entries(.key |= novs) end' "$CONFIG" 2>/dev/null) \
-    || die "status-board --item-kind: .kinds in $CONFIG must map glyphs (never a publish marker) to feature, incident or vulnerability"
+        else [$d, $k | with_entries(.key |= novs | .value |= kind_value)] | add end' "$CONFIG" 2>/dev/null \
+    || die "status-board $1: .kinds in $CONFIG must map glyphs (never a publish marker) to feature, incident or vulnerability, or to {\"kind\", \"label\"}"
+}
+item_kind() { # $1 id → feature|incident|vulnerability
+  local map at c f n line
+  map=$(kinds_map --item-kind) || exit 1
   at="$(owned_heading "$1" --item-kind)" || exit 1; IFS=$'\t' read -r c f n <<<"$at"
   [ "$c" != 'done' ] || die "status-board --item-kind $1: no such item in $COL_todo, $COL_doing or $COL_backlog under $TROOT"
   line="$(sed -n "${n}p" "$f")"
   check_owned "$1" --item-kind "$(col "$c")" "$n" "$line"
-  pre="${line%%"$1"*}"
-  set -f; for t in $pre; do
-    t="${t//$'\xef\xb8\x8e'/}"; t="${t//$'\xef\xb8\x8f'/}"   # U+FE0E, U+FE0F
-    k=$(jq -r --arg t "$t" '.[$t] // empty' <<<"$map")
-    [ -n "$k" ] && { set +f; echo "$k"; return 0; }
-  done; set +f
-  echo feature
+  jq -Rr --arg id "$1" --argjson map "$map" "$KIND_JQ"' glyph_of($map; $id) as $g | $map[$g // ""].kind // "feature"' <<<"$line"
 }
 # mark_item and locate_item (--mark, --locate) live in board-mark.sh (publish-commit FR-004, HEF-16).
 
@@ -603,6 +606,7 @@ case "$SOURCE" in
   tasks-repo)
     tasks_config
     [ "$MODE" = list ] && { [ "$LIST_COL" != review ] || die "status-board --list review: a tasks board has no review column"; column_items "$TROOT/$(col "$LIST_COL")" | cut -f1; exit 0; }
+    [ "$MODE" = json ] && { need_fn board_json board-json.sh; board_json; exit $?; }
     case "$MODE" in item-url|item-trust|set-status) die "status-board --$MODE: a github-project board mode (this board is tasks-repo)" ;; esac
     [ "$MODE" = add ] && { add_item; exit $?; }
     case "$MODE" in item-steer|item-priority|item-position|item-owner) need_fn steer_print board-steer.sh; steer_print "$MODE" "$ITEM_ID"; exit $? ;; esac
@@ -611,11 +615,12 @@ case "$SOURCE" in
     source_tasks ;;
   github-project)
     case "$MODE" in
-      list|item|item-raw|item-kind|item-rfc|item-app|item-url|item-trust|add|set-status|item-steer|item-priority|item-position|item-owner) need_fn ghb_config board-github.sh; ghb_config ;;
+      list|json|item|item-raw|item-kind|item-rfc|item-app|item-url|item-trust|add|set-status|item-steer|item-priority|item-position|item-owner) need_fn ghb_config board-github.sh; ghb_config ;;
       item-repo) die "status-board --item-repo: a github-project board is in-repo only — there is no repo to route to" ;;
       mark|locate) die "status-board --$MODE: a github-project board is published with ledger.sh publish (--set-status), not by editing a file" ;;
     esac
     case "$MODE" in
+      json) need_fn board_json board-json.sh; board_json; exit $? ;;
       list) ghb_list "$LIST_COL"; exit $? ;; item) GT="$(ghb_text "$ITEM_ID")" || exit 1; as_untrusted "$ITEM_ID" <<<"$GT"; exit $? ;;
       item-raw) ghb_text "$ITEM_ID"; exit $? ;; item-kind) ghb_kind "$ITEM_ID"; exit $? ;; item-rfc) item_rfc "$ITEM_ID"; exit $? ;;
       item-app) A="$(ghb_text "$ITEM_ID")" || exit 1; item_app_shape "status-board --item-app $ITEM_ID" "$(strip_comments <<<"$A")"; exit $? ;;

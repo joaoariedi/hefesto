@@ -269,7 +269,7 @@ launcher_alive() { # $1 entry file → 0 when its owner.pid is a live `session-l
 reap_dead_owners() { # every owned entry whose lease ran out → owner released (call under claim_lock)
   # single-lane-driver FR-003: the result is data — REAPED_IDS (released) and REAP_FAILED (the write failed); claim
   # ignores both, `reap` prints the first and fails on the second. The stderr note stays human text, never parsed.
-  local f e id
+  local f e id tag
   REAPED_IDS=""; REAP_FAILED=""
   [ -z "${HEFESTO_WORKER:-}" ] || [ "$HEFESTO_WORKER" = 0 ] || return 0
   for f in "$DIR"/*.json; do
@@ -277,8 +277,9 @@ reap_dead_owners() { # every owned entry whose lease ran out → owner released 
     [ "$(jq -r '.owner != null and .owner.mode != "interactive"' "$f" 2>/dev/null)" = true ] || continue   # a lane's claim has no lease (FR-016)
     lease_stale "$f" || continue
     launcher_alive "$f" && continue   # review B2: stale by age, yet its launcher lives — the heartbeat renews it
-    e=$(jq '.runs = ((.runs // []) + [{kind: "reaped", role: .owner.role, session_name: .owner.session_name, session_id: "", usd: 0, at: (now | todate), note: "the launcher stopped renewing its lease — the run was cut off"}]) | .owner = null' "$f") || continue
-    id=$(basename "$f" .json)
+    id=$(basename "$f" .json); tag=""   # HEF-91: the row keeps its start and its stream, as a recorded run's does
+    ! declare -F lv_claim_tag >/dev/null || tag=$(lv_claim_tag "$id" "$(jq -r '.owner.started // empty' "$f")")
+    e=$(jq --arg tag "$tag" '.runs = ((.runs // []) + [{kind: "reaped", role: .owner.role, session_name: .owner.session_name, session_id: "", usd: 0, at: (now | todate), started: (.owner.started // null), tag: (if $tag == "" then null else $tag end), note: "the launcher stopped renewing its lease — the run was cut off"}]) | .owner = null' "$f") || continue
     # in a subshell: write_entry dies on a failed write, which would end this loop (and the caller) unrecorded
     if ( write_entry "$id" <<<"$e" ); then
       rm -f "$DIR/$id.lease"; REAPED_IDS="$REAPED_IDS $id"
