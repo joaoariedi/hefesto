@@ -36,7 +36,7 @@ pass: one short line per step while it works, and the cost when it is known. `ru
 ### US4: Nothing private is kept, and nothing in a record has power [P1]
 - **Given** a lane whose commands, files and replies hold secrets, or text that imitates a step, a signature or a command
 - **When** its steps are recorded and read
-- **Then** the record holds only names of closed shapes. No gate, launch, approval or merge reads a record
+- **Then** the record holds only words of hefesto's own lists and the names of files in the worktree, skills and agents. No gate, launch, approval or merge reads a record
 - **Error**: a lane's file tool aims at a record → the call is denied
 
 ### US5: Know what a pass cost [P2]
@@ -56,7 +56,7 @@ pass: one short line per step while it works, and the cost when it is known. `ru
 |----|-------------|----------|----------|
 | FR-001 | `--prepare` called from a Claude session opens one record for the pass, in the ledger's runs folder, with a tag `<role>.<UTC time>.lane<pid>`; its first step is `started`. `<id>.current` names it with the start of the claim it belongs to | P1 | US1 |
 | FR-002 | While the pass is open, the recorder adds one step per call of `Bash`, `Edit`, `Write`, `NotebookEdit`, `Skill` and `Agent` (or `Task`) in that session, its subagents included. A step is `{type: "step", at, event, text}`, with `event` one of `run`, `edit`, `write`, `skill`, `agent` | P1 | US1 |
-| FR-003 | A step's text is built from closed shapes only. **Command**: the base name of its first word after leading assignments, plus the second word when the program is on a fixed list of programs with subcommands and the word has a subcommand's shape; ` …` when there is more; `a command` when the first word has no plain shape. **File**: its path relative to the item's worktree, else `a file outside the worktree`. **Skill, agent**: its name, else `a skill`, `an agent` | P1 | US4 |
+| FR-003 | A step's text is built from closed shapes only. **Command**: words of hefesto's own fixed lists, never a word taken from the command. After leading plain assignments, the base name of the first word is looked up in the list of programs; the list's own word is written. For a program with subcommands, the second word is looked up in that program's list the same way, and left out when it is not there. `bash` is shown only with one of hefesto's own scripts after it. ` …` is added when the command has more. Any other command reads `a command`. **File**: its path relative to the item's worktree, else `a file outside the worktree`. **Skill, agent**: its name, else `a skill`, `an agent` | P1 | US4 |
 | FR-004 | The recorder writes only for the session that holds the pass, and only while the entry's claim is that pass's claim (same start, interactive). Otherwise it writes no step. When a session has several open passes, a step goes to the one prepared last | P1 | US1, US4 |
 | FR-005 | `--finish` closes the record with a `done` step (`outcome`, `usd`) and stores the tag on the run's row. A deploy pass that handed its entry back (merge forward) closes its record too | P1 | US2 |
 | FR-006 | After a compaction, a resume, a restart or `/clear`, a lane that still holds the item goes on in the same record. This holds for a lane of the lane map; another session goes on only while its session id is the same | P1 | US1 |
@@ -66,7 +66,7 @@ pass: one short line per step while it works, and the cost when it is known. `ru
 | FR-010 | Every row of `runs --json` has `record`: `kept` (its stream or record can be read), `gone` (its row names one that is not there any more) or `none` (its row names none). It is null only for a launch that has its claim and not yet its stream | P1 | US2, US3 |
 | FR-011 | `watch --json` gives a `run` line with the change `started` for such a claim, and `ended` when its row is written, with the tag | P1 | US1 |
 | FR-012 | `--prepare` opens no record when the recorder gave no sign of life in this session within the last 10 minutes, or when the session is not known. It then prints `record: none` and why, and the pass goes on | P1 | US3 |
-| FR-013 | A record holds at most 512 KB. At the limit it gets one `full` step, which says that later steps are not kept; only `done` is added after it | P1 | US6 |
+| FR-013 | A record holds at most 512 KB. At the limit it gets one `full` step, which says that later steps are not kept. No later call adds a step after it, however short; only `done` is added. A call that was writing its step at the very moment the record filled may still land after `full`, within the limit | P1 | US6 |
 | FR-014 | An item keeps its five newest streams and records together, as today. A lane's record is removed 30 days after its last step. The files that link a session to its pass have the same age limit | P1 | US6 |
 | FR-015 | The recorder runs asynchronously: no tool call waits for it. It calls no git, no network, no `ledger.sh`, and prints nothing | P1 | US6 |
 | FR-016 | A failure of the recorder, or of opening or closing a record, never stops a tool call, a `--prepare` or a `--finish` | P1 | US6 |
@@ -78,7 +78,7 @@ pass: one short line per step while it works, and the cost when it is known. `ru
 
 | ID | Requirement | Scenario |
 |----|-------------|----------|
-| NR-001 | No step holds an argument of a command, a prompt, a skill's arguments, a reply's text, a tool's description, file content or a tool's output. The recorder never opens the transcript | US4 |
+| NR-001 | No text of a command is copied into a record: a step shows only a word of hefesto's own lists that the command matched. No step holds an argument of a command, the name of a program or a subcommand that is not on the lists, a prompt, a skill's arguments, a reply's text, a tool's description, file content or a tool's output. The recorder never opens the transcript | US4 |
 | NR-002 | No code that decides (a gate, a claim, an approval, a merge, a launch) reads a record. A record's text is never part of a prompt | US4 |
 | NR-003 | The file tools cannot write in the runs folder, in any project, through a link either | US4 |
 | NR-004 | A launched background worker writes no record: it has its stream. A session with no open pass leaves no step | US4 |
@@ -89,17 +89,18 @@ pass: one short line per step while it works, and the cost when it is known. `ru
 | ID | Criterion | Validation Method |
 |----|-----------|-------------------|
 | SC-001 | A fixture pass of 6 tool calls gives 8 lines in `run-follow.sh --live --json` (`started`, 6 steps, `done`), and the replay gives the same events and texts | `tests/smoke-lane-record.sh` |
-| SC-002 | With a planted token in a command's assignment, header, argument, heredoc, file content, description, prompt and skill argument, no file of the runs folder holds it | `tests/smoke-lane-record-security.sh` |
+| SC-002 | With a planted token in a command's assignment, header, argument, heredoc, file content, description, prompt and skill argument, and as the program's own name and as a second word, no file of the runs folder holds it. The text of every `run` step of the suite is one of the finite set the lists allow | `tests/smoke-lane-record-security.sh` |
 | SC-003 | A claim with no record: `runs` says `none`, and neither form of `run-follow.sh` prints a step of the item's earlier run | `tests/smoke-lane-record.sh` |
 | SC-004 | A record never exceeds 512 KB, its `full` and `done` steps included, with up to 38 calls at the same moment | `tests/smoke-lane-record.sh` |
 | SC-005 | The hook is registered with `async: true`. Its own time, over 50 calls, is printed by the suite; a median over 150 ms is reported and does not fail the suite, because it depends on the host | `tests/smoke-lane-record.sh` |
 | SC-006 | A pass whose gauge read 1.00 at the start and 1.75 at the end is recorded at 0.75; each case of FR-018 is recorded as null and adds nothing to `budget.usd_spent` | `tests/smoke-lane-record.sh` |
-| SC-007 | A live lane is followed from `--prepare` to `--finish` on a real project, with one `/compact` between | By a person, before the release |
+| SC-007 | A live lane is followed from `--prepare` to `--finish` on a real project, with one `/compact` between, and the record holds the step of a `Skill` call, of an `Agent` call and of a command that the subagent ran | By the orchestrator, before the release (the plan's "Live check") |
 
 ## Decisions made here
 
 - **What a command leaves.** A background run's follow shows 80 characters of a command. A lane's record does not: a command
-  line may carry a secret, and no filter finds every one. The program's name is enough to see what goes on.
+  line may carry a secret, and no filter finds every one. A program and its subcommand from hefesto's own lists are enough to
+  see what goes on. A program that is not on the lists reads `a command`: its name alone can be private (the person's decision, below).
 - **No `says` lines.** The words of a reply may quote a file or an output, and the hooks do not get them as they are written.
 - **The cost comes from the status line**, the one place where Claude Code gives a session's cost. It is an estimate at list price.
   The transcript has token counts only; a price table here would go stale.
@@ -115,3 +116,17 @@ pass: one short line per step while it works, and the cost when it is known. `ru
 ## Clarifications
 <!-- Max 3 [NEEDS CLARIFICATION] markers allowed, each tagged with exactly one {kind: …} (step 5) -->
 _None open. The item fixes the limits of the security design; what it left free is under "Decisions made here"._
+
+### 2026-12-31, answered by the person who owns the item, after the third plan review
+
+**Decision: a step that runs a command shows a program only from a fixed list, and never a word that is not in hefesto's own lists.**
+
+1. **Which programs?** Those that have subcommands (`git`, `gh`, `npm` and so on), the common build, test and file tools, and `bash` with a
+   hefesto script. Any other command reads `a command` (FR-003).
+2. **The second word?** The same rule: a fixed list of subcommands for each program that has them. A word outside the list is left out (FR-003).
+3. **What is copied from a command?** Nothing. What is written is a word of hefesto's own list that the command matched. The security
+   design says so, and the tests use the hostile commands of the three reviews and an unknown program (NR-001, SC-002).
+4. **The names of a file in the worktree, of a skill and of an agent?** They stay as they were (FR-003).
+5. **The third review's changes?** The required 1 and 2 as worded there, and the optional 3 and 4 (FR-013, NR-003).
+6. **Who does the live check?** The orchestrator, before the release (SC-007). The plan says what to run and what to look for.
+7. **`probe.jq` in the spec folder?** The orchestrator removes it.

@@ -17,6 +17,7 @@
 | `hooks/lane-lib.sh` | Session files shared by the hooks | `hef_cache` `:10`, `valid_sid` `:11`, `prune_session_records` `:16-22` |
 | `hooks/lane-guard.sh` | Denies file tools in hefesto's state | `protected` `:38-46` |
 | `hooks/hooks.json` | Hook registration | `PreToolUse` |
+| `hooks/hefesto-setup.sh` | Writes the lanes' `Edit` deny rules | the list of protected folders `:297`; the header's text `:18` |
 
 ## Relevant Symbols
 
@@ -44,6 +45,9 @@
 - `tests/smoke.sh:2965-2973` — the hook count, in `README.md:26`, `docs/hooks.md` (in words) and `docs/architecture.md:19` (in digits)
 - `tests/smoke-ui-reads-live.sh:177` — the mutant "a running run left out" matches the `$o.pid == null` text
 - `tests/smoke-ui-reads-live.sh:69` — a finish outside a Claude session keeps `tag == null`. It stays as it is
+- `tests/smoke-spec-roots.sh:574` — finds `undo()` by a line that starts with `  undo() {`: `hooks/session-launch.sh:630` keeps that start
+- `tests/smoke.sh:7020` — its mutant removes `; rfc_pin_record || undo "…"` from the same line: that text stays
+- `tests/smoke-forward.sh:368` — its mutant matches `    transcribe; }` alone on a line (`hooks/session-launch.sh:453`): that line stays
 - `tests/smoke.sh:7052` — the in-lane run's `usd == 0`: it becomes null
 
 ## Claude Code, from its documentation (hooks and status line pages, read 2026-12-31)
@@ -54,7 +58,7 @@
 - `SessionStart` has the sources `startup`, `resume`, `clear`, `compact` and `fork`
 - The status line's input has `session_id` and `cost.total_cost_usd`: "Estimated session cost in USD, computed client-side
   at list price". It "resets to $0 when `/clear` starts a new session". A run that is still going is cancelled when a new update arrives
-- **Not documented**, so checked by a person before the release (T-live in tasks.md): that a subagent's `session_id` is its
+- **Not documented**, so checked by the orchestrator before the release ("Live check" in `plan.md`): that a subagent's `session_id` is its
   parent's; that `Skill` is a matcher name; whether the cost resets on a resume. The design loses at most those steps, or the cost, when one is not so
 
 ## Open Questions

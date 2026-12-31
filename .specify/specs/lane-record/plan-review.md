@@ -36,3 +36,15 @@ optional: 3,4
 2. Sketch 4: keep the two line shapes that existing checks match. Define `undo` first and call `lr_open` after it (`  undo() { … }; lr_open; rfc_pin_record || undo …`), which also keeps the mutant at `tests/smoke.sh:7020` valid. Put `lr_close` at the end of the `record_run … || exit 1` line, so that `    transcribe; }` stays alone on its line. Otherwise add `tests/smoke-spec-roots.sh:574` and `tests/smoke-forward.sh:368` to Affected Files and to the moved checks in `research.md`.
 3. [OPTIONAL] State how `lane-record-lib.sh` gets `valid_sid`, `hef_cache` and `session_file` inside the launcher, which does not source `lane-lib.sh` on purpose (`hooks/session-launch.sh:115`).
 4. [OPTIONAL] Add `runs` to the `Edit` deny rules that `hooks/hefesto-setup.sh:297` writes for `ledger`, `approvals` and `sessions`, so that NR-003 has the same second layer as the other state folders.
+
+## Segment — person answer — 2026-12-31 — cap 3
+
+## Round 1 — 2026-12-31 — APPROVE
+decision: no
+required: none
+optional: 1,2,3,4,5
+1. [OPTIONAL] In Sketch 7, resolve the base folder and then append `/runs`, as `protected()` does now, for both `~/.cache/hefesto` and the `XDG_CACHE_HOME` one. Add to the NR-003 row a write through a linked cache folder while `runs` does not exist yet.
+2. [OPTIONAL] In Sketch 5, let `cost` also give null for an old row with `usd` 0, no tag and a note that starts with `released by `. Add it to the FR-019 row.
+3. [OPTIONAL] Say what a live follow does for a forwarded deploy pass that finishes more than 60 seconds after the hand-back: either accept the early "ended without a result" and put it in the docs, or keep the follow open while `<id>.prepare` still names the followed tag.
+4. [OPTIONAL] State in the API Contracts whether the `tag` of `watch`'s `started` line is filled or stays null for a lane's claim, and make the FR-011 check assert that value.
+5. [OPTIONAL] Name in Sketch 2 where the library's own `plain` is defined, since `lane-record-lib.sh` sources nothing.

@@ -21,12 +21,15 @@ from a closed list, and a line of another shape is skipped and counted. The one 
 a number from the status line, checked as a number, which the model does not write.
 
 **No secret, file content or output is kept (NR-001).** The text is built from closed shapes, never filtered out of a longer
-text: a filter would have to know every secret. The recorder reads `tool_name` and four fields of `tool_input`: the start of
+text: a filter would have to know every secret. **No text of a command is ever copied into the record.** The recorder looks
+a command's first word up in hefesto's own list of programs, and the second in that program's list of subcommands. What it
+writes is the list's word, never the command's. A word that is on no list is not shown: an unknown program reads
+`a command`. The recorder reads `tool_name` and four fields of `tool_input`: the start of
 `command`, `file_path` (or `notebook_path`), `skill`, `subagent_type`. A `PreToolUse` hook gets no output, and the recorder
-never opens the transcript. What can remain is a name: a program, a file in the worktree, a skill, an agent.
+never opens the transcript. What can remain is a word of those lists, or the name of a file in the worktree, of a skill or of an agent.
 
-**The trap in a command.** In `TOKEN="a secret b" curl …`, a split on spaces takes `secret` for the program. So an
-assignment before the program is passed over only when its value is made of plain characters. With a quote, `$`, a backslash or a
+**The trap in a command.** In `TOKEN="a secret b" curl …`, a split on spaces takes `secret` for the program. The lists already
+keep `secret` out, but a word of a value could name a program that did not run. So an assignment before the program is passed over only when its value is made of plain characters. With a quote, `$`, a backslash or a
 bracket in it, the whole command reads `a command`.
 
 **Trust that stays as it is.** A person who gives a lane write access to `~/.cache/hefesto`, or approves a command outside the
@@ -58,12 +61,13 @@ See `research.md`. What shapes the plan:
 | `hooks/context-gauge.sh` | modify | Stores the session's cost |
 | `hooks/session-start-context.sh` | modify | Links a new conversation to the pass its lane holds; removes old records |
 | `hooks/lane-guard.sh` | modify | The runs folder is hefesto's own state |
+| `hooks/hefesto-setup.sh` | modify | `:297`: `runs` joins the folders of the lanes' `Edit` deny rules, the second layer of NR-003; the header's list at `:18` |
 | `commands/hef.orchestrate.md` | modify | The `record:` line of `--prepare`: relay a `none` in the pane, and go on |
 | `docs/hooks.md`, `docs/install.md`, `docs/architecture.md`, `CHANGELOG.md` | modify | The hook, the read contract (the sentence at `docs/hooks.md:145` that a lane's pass is no run until it finishes goes), what is kept and for how long, the cost and the daily cap |
 | `README.md` | modify | `:26`, "seventeen hooks". The count check (`tests/smoke.sh:2965-2973`) reads it here, in `docs/hooks.md` ("seventeen hooks") and in `docs/architecture.md:19` ("# 17 hooks") |
 | `tests/smoke-lane-record.sh` | create | FR-001 to FR-019, each code rule with its mutant; the fixture both parts use |
 | `tests/smoke-lane-record-security.sh` | create | NR-001 to NR-005, FR-003, FR-004, each with its mutant; removes the fixture |
-| `tests/smoke.sh` | modify | Sources the two parts; the in-lane `usd` at `:7052` |
+| `tests/smoke.sh` | modify | Sources the two parts; the in-lane `usd` at `:7052`; the deny rules that setup writes, at `:6035` |
 | `tests/smoke-ui-reads-live.sh` | modify | The list of fields at `:154`; `:162`, "a claim with no launcher is no run", which FR-009 reverses: it is now a `running` row with `tag` null and `record` `none`; the mutant at `:177` |
 
 ## Data Model
@@ -140,8 +144,8 @@ A background run's stream keeps today's rule.
 ```bash
 [ -z "${HEFESTO_WORKER:-}" ] || [ "$HEFESTO_WORKER" = 0 ] || exit 0          # a worker has its stream (NR-004)
 IN="$(cat)"; SID="$(jq -r '.session_id // empty' <<<"$IN" 2>/dev/null)"
-valid_sid "$SID" && [ -f "$(session_file "$SID")" ] || exit 0                # not a set-up session
-touch "$(hef_cache)/sessions/$SID.alive.json" 2>/dev/null                    # the sign of life (FR-012). touch, not `: >` (session-launch.sh:759 says why)
+lr_sid_ok "$SID" && [ -f "$(lr_sessions)/$SID.json" ] || exit 0              # not a set-up session
+touch "$(lr_sessions)/$SID.alive.json" 2>/dev/null                           # the sign of life (FR-012). touch, not `: >` (session-launch.sh:759 says why)
 while IFS= read -r P; do                                                     # this session's pass files, the pass prepared last first (by `at`)
   EV="$(lr_event_file "$P")" || continue                                     # <runs>/<digits>/<id>.….lane<n>.events.jsonl, a plain file (NR-005)
   lr_claim_holds "$P" || continue                                            # the entry's claim is this pass's: same start, interactive (FR-004)
@@ -152,26 +156,50 @@ done < <(lr_session_passes "$SID"); exit 0
 
 **Why this shape:** the entry is read at every step, so a claim that was released or taken again stops the recording with no message between processes.
 With two passes open in one session, a step goes to the one prepared last: nothing tells which item a call is for.
+`lane-record-lib.sh` sources nothing, because the launcher does not source `lane-lib.sh` on purpose (`hooks/session-launch.sh:115`). It has two one-line functions of
+its own: `lr_sid_ok` (the pattern of `valid_sid`) and `lr_sessions` (`$HOME/.cache/hefesto/sessions`, never XDG). The launcher, the recorder and the session start use
+them through the library. A check compares their answers with those of `valid_sid` and `session_file`.
 
 ### Sketch 2: the closed shapes
 **File:** `hooks/lane-record-lib.sh` (new)
 **Intent:** what a step may say (FR-003)
 
 ```jq
-def sub_programs: ["git","gh","npm","cargo","go","docker","kubectl","uv","ledger.sh","session-launch.sh","pr-watch.sh","speckit-helper.sh"];
-def command_text: (try capture("\\A[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:@%+,-]*[ \t]+)*(?<w>[A-Za-z0-9_./+-]+)(?<rest>[ \t\n;|&][\\s\\S]*)?\\z") catch null)
-  // null | if . == null then "a command" else (.w | split("/") | last // "") as $prog | (.rest // "") as $rest
-  | if ($prog | test("\\A[A-Za-z_][A-Za-z0-9_.+-]{0,31}\\z") | not) then "a command"
-    else ((if (sub_programs | index([$prog])) then ($rest | capture("\\A[ \t]+(?<s>[a-z][a-z-]{1,23})(?=[ \t\n]|\\z)")? | .s) else null end) // null) as $s
-    | $prog + (if $s then " " + $s else "" end) + (if ($rest | ltrimstr(" " + ($s // "")) | test("[^ \t\n]")) then " …" else "" end) end end;
+def programs: {   # each program that has subcommands, and the ones that may be shown
+  git: "add am apply bisect blame branch checkout cherry-pick clean clone commit config describe diff fetch grep init log ls-files merge mv pull push rebase remote reset restore rev-list rev-parse revert rm show stash status submodule switch tag worktree",
+  gh: "api auth issue label pr project release repo run search workflow",
+  npm: "audit ci exec install pack run start test version view",
+  cargo: "add audit bench build check clean clippy doc fmt run test update",
+  go: "build env fmt generate get install list mod run test tool vet version",
+  docker: "build compose exec images inspect logs ps pull push rm run stop tag",
+  kubectl: "apply describe diff exec get logs rollout",
+  uv: "add build lock pip run sync tool venv", pip: "check install list show", ruff: "check format", playwright: "install test",
+  "ledger.sh": "actions advance block decisions list next note questions record runs show verdict watch where",
+  "session-launch.sh": "deploy implement plan verify",
+  "pr-watch.sh": "checks comment failed-log fixes in-diff ledger-id reply resolve state threads",
+  "speckit-helper.sh": "check-artifacts check-plan-review clarifications deps-audit deps-diff detect-stack mutation-ratchet plan-review-round req-coverage shellcheck-changed trivial-change-check"
+  } | map_values(split(" "));
+def scripts: "ledger.sh session-launch.sh pr-watch.sh speckit-helper.sh lane-build.sh run-follow.sh status-board.sh changelog-check.sh run-bounded.sh smoke.sh" | split(" ");
+def tools: scripts + (programs | keys_unsorted) + ("awk basename black cat cd chmod cmake cp curl cut date diff dirname du echo eslint file find gitleaks gofmt golangci-lint gosec gradle graphify grep head java javac jest jq lizard ln ls make mkdir mktemp mocha mv mvn mypy node npx pnpm prettier printf pwd pyright pytest python python3 realpath rg rm rtk rustc sed semgrep shellcheck sort stat tail tar tee touch tr tree tsc uniq vite vitest wc xargs yarn" | split(" "));
+def listed($l): . as $x | first($l[] | select(. == $x)) // null;   # the LIST's word, or null
+def base: split("/") | last // "";
+def word: capture("\\A[ \t]*(?<w>[A-Za-z0-9_./+-]+)(?<r>[ \t\n;|&][\\s\\S]*)?\\z") // {w: "", r: ""} | .r //= "";
+def shown: . as $c | ($c.w | base | listed(tools)) as $p | if $p == null then null else ($c.r | word) as $n
+  | (if $c.r | test("\\A[ \t]") then $n.w | listed(programs[$p] // []) else null end) as $s
+  | $p + (if $s then " " + $s else "" end) + (if (if $s then $n.r else $c.r end) | test("[^ \t\n]") then " …" else "" end) end;
+def command_text: if type != "string" then "a command" else .[0:4096]
+  | capture("\\A[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:@%+,-]*[ \t]+)*(?<c>[\\s\\S]*)\\z").c | word
+  | if (.w | base) == "bash" then (.r | word | if .w | base | listed(scripts) then "bash " + shown else null end) else shown end // "a command" end;
 def named($re; $else): if type == "string" and test("\\A" + $re + "\\z") then . else $else end;
 def file_text($wt): if type == "string" and ($wt // "") != "" and startswith($wt + "/") and (split("/") | index([".."]) | not) then ltrimstr($wt + "/") | plain | .[0:80] else "a file outside the worktree" end;
 ```
 
-**Why this shape:** a text is made only from a match of the whole start of the command. Anything else is the fixed phrase. `\A` and `\z`, never `^`
-and `$`: in some regex modes those match at every line, and the second line of a quoted value would pass for a program. `command_text` was run on 18
-commands while planning (2026-12-31), multi-line quoted values among them: no planted word came out. The fixed list has only programs
-whose second word is a subcommand. `make` (a target), `yarn` and `pnpm` (a script's name) and `lane-build.sh` (a command) are not on it: their second word is an argument, so they read `make …`.
+**Why this shape:** `listed` gives back the list's element, so `shown` can only join words of the lists, `bash` and ` …`. The set of texts is finite, and a test checks each step against it.
+The second word is compared whole, never by its base name: `git tmp/push` reads `git …`. The mark ` …` says that the command had more, a left-out second word included: `git s3cr3t` reads `git …`.
+`make` (a target), `python` and `npx` (a file, a package), `yarn` and `pnpm` (a script's name) and `lane-build.sh` (a command) have no list of subcommands: their second word is an argument, so they read `make …`.
+`\A` and `\z`, never `^` and `$`: in some regex modes those match at every line, and the second line of a quoted value would pass for a program.
+The logic of `command_text` was run on 34 inputs while planning (2026-12-31) with shorter lists: multi-line quoted values, an unknown program, a planted word as the program and as the second word, `bash` with
+a script of hefesto and with another. No planted word came out. The suite is the first to run it with the full lists.
 
 ### Sketch 3: the size limit
 **File:** `hooks/lane-record-lib.sh` (new)
@@ -180,7 +208,8 @@ whose second word is a subcommand. `make` (a target), `yarn` and `pnpm` (a scrip
 ```bash
 LR_STEPS_MAX=507904   # 512 KB less 16 KB: room for the steps of 38 hooks that all read the size at the same moment, then `full` and `done`
 lr_append() { # $1 the record, $2 a line of at most 400 bytes. One printf, so two hooks never mix their lines
-  local size LC_ALL=C; size=$(wc -c < "$1" 2>/dev/null) || return 0
+  local size LC_ALL=C; [ ! -e "${1%.events.jsonl}.full" ] || return 0   # full is for good: a shorter step that would still fit is not added either
+  size=$(wc -c < "$1" 2>/dev/null) || return 0
   if [ "$((size + ${#2} + 1))" -le "$LR_STEPS_MAX" ]; then printf '%s\n' "$2" >> "$1" 2>/dev/null
   elif ( set -C; : > "${1%.events.jsonl}.full" ) 2>/dev/null; then lr_step full "the record is full — later steps are not kept" >> "$1" 2>/dev/null; fi
   return 0
@@ -188,24 +217,26 @@ lr_append() { # $1 the record, $2 a line of at most 400 bytes. One printf, so tw
 ```
 
 **Why this shape:** the check and the write are two moments, and a lock would make hooks wait on each other. So the room is reserved: 38 lines of 400 bytes, more than
-the calls a session starts at once. `noclobber` lets one hook alone create `<record>.full`, so there is one `full` step; the pruning removes that file with its record.
+the calls a session starts at once. `noclobber` lets one hook alone create `<record>.full`, so there is one `full` step. The first line stops every later call. A call that was past it at that very moment may still add its line, inside the reserved room (FR-013). The pruning removes that file with its record.
 `LC_ALL=C` makes `${#2}` count bytes. `done` is written without this check. A line over 400 bytes is never built: 80 characters of a path are at most 320 bytes, and the rest is fixed.
 
 ### Sketch 4: `--prepare` and `--finish`
-**File:** `hooks/session-launch.sh` (modify at `:630`, `:657-660`, `:449`, `:452-454`, `:749`)
+**File:** `hooks/session-launch.sh` (modify at `:630`, `:658-660`, `:449`, `:452`, `:454`, `:749`)
 **Intent:** the five edits, each on an existing line
 
 ```bash
-lr_open; undo() { record_run "" --exit 1 --usd 0 …; lr_close "prepare failed" 0; die "$1"; }; rfc_pin_record || undo …           # :630, the claim is held
+  undo() { record_run "" --exit 1 --usd 0 …; lr_close "prepare failed" 0; die "$1"; }; lr_open; rfc_pin_record || undo …         # :630, the claim is held
   … --arg lt "${RUNTAG:-}" … + (if $lt == "" then {} else {tag: $lt} end)                                                         # :658, <id>.prepare
   echo "worktree: $WT"; lr_note                                                                                                   # :660
 RC=0; NAME="$LANE"; … ; lr_end "$PF"                                                 # :449 → RUNTAG, LR_USD (a number or "unknown")
-[ "$FWD" = 1 ] || { record_run - --exit 0 --usd "$LR_USD" … || exit 1
-  lr_close "$(jq -r '.outcome // .verdict // empty' <<<"$SO")" "$LR_USD"; transcribe; }
+  [ "$FWD" = 1 ] || { record_run - --exit 0 --usd "$LR_USD" … || exit 1; lr_close "$(jq -r '.outcome // .verdict // empty' <<<"$SO")" "$LR_USD"   # :452
+    transcribe; }                                                                                                                 # :453, not edited
 [ "$FWD" = 0 ] || lr_close "handed back" "$LR_USD"; rm -f "$PF" …                     # :454
 ```
 
 **Why this shape:** `record_run` already passes `RUNTAG` as `--tag`. `done` comes after the run is recorded, so a page that sees `done` finds the row. The outcome comes from the validated object, cut to 30 characters.
+Three existing checks match the text of these lines, so the lines keep their shape: `  undo() {` starts its line (`tests/smoke-spec-roots.sh:574`), `; rfc_pin_record || undo …` stays as it is
+(the mutant at `tests/smoke.sh:7020`), and `    transcribe; }` stays alone on its line (the mutant at `tests/smoke-forward.sh:368`).
 
 ### Sketch 5: the reads
 **File:** `hooks/ledger-reads-live.sh` (modify at `:36-43`, `:295`) and `hooks/run-follow.sh` (modify at `:36-59`, `:83-108`)
@@ -253,7 +284,7 @@ lr_cost() { # $1 pass file, $2 cost file → the pass's cost, or "unknown"
 decimal, and four digits never print as an exponent (the smallest is 0.0001).
 
 ### Sketch 7: the guard and the registration
-**File:** `hooks/lane-guard.sh` (modify at `:38-46`), `hooks/hooks.json` (modify)
+**File:** `hooks/lane-guard.sh` (modify at `:38-46`), `hooks/hefesto-setup.sh` (modify at `:297`), `hooks/hooks.json` (modify)
 **Intent:** the runs folder joins the protected ones, wherever `XDG_CACHE_HOME` puts it (NR-003)
 
 ```bash
@@ -265,19 +296,25 @@ under "$1" "$(hef_cache)/runs" || under "$1" "${XDG_CACHE_HOME:-$HOME/.cache}/he
  "hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/lane-record.sh", "async": true}]}
 ```
 
-**Why this shape:** an entry of its own leaves the blocking guards and their `timeout` and `onFailure` as they are.
+```bash
+for b in "$HC" ${HCP:+"$HCP"}; do for sub in ledger approvals sessions runs; do …   # hefesto-setup.sh:297, the same line
+```
+
+**Why this shape:** an entry of its own leaves the blocking guards and their `timeout` and `onFailure` as they are. The deny rule is a second layer over `~/.cache/hefesto/runs`; the guard also covers an
+`XDG_CACHE_HOME`. A project that is already set up gets the rule when its setup runs again after the upgrade, and the guard protects it before that. The docs say so.
 
 No sketch, trivial: `launch-item.sh` (one `source` line), `ledger-notes.sh` (two fields), `ledger.sh` (`unknown` → null in the check and the sum), the docs.
 
 ## Tests
 
 The fixture is that of `smoke-ui-reads-live.sh`: a repository, an entry, `lane_mode: "interactive"`, `CLAUDE_CODE_SESSION_ID` set for the launcher, and
-hook input written by a named fake, `lr_call <tool> <tool_input>`. The suite calls the hook directly: whether Claude Code runs it is SC-007's.
+hook input written by a named fake, `lr_call <tool> <tool_input>`. The suite calls the hook directly: whether Claude Code runs it is the live check's (SC-007).
 
 | Rule | Check | Mutant |
 |---|---|---|
 | FR-001, FR-002, FR-007, SC-001 | prepare, 6 calls (one with an `agent_id`), finish; live and replay give the same 8 events; `at` rises | one event left out of `STEPS` |
-| FR-003 | a table of 20 commands, among them `A=1 git push x`, `/usr/bin/git status`, `"git" x`, `# text`, `cd x && y`, `make deploy` (→ `make …`), an empty one; files in the worktree, outside it, and `<worktree>/../../x` (→ outside) | the second word kept for any program; the `..` test removed |
+| FR-003 | a table of commands with the exact text of each: `A=1 git push x`, `/usr/bin/git status`, `"git" x`, `# text`, `cd x && y`, `gh pr view 7` (→ `gh pr …`), `make deploy` (→ `make …`), an unknown program with an argument (→ `a command`), `git s3cr3t` and `git tmp/push` (→ `git …`), `bash tests/smoke.sh --changed` (→ `bash smoke.sh …`), `bash other.sh`, `bash -c "x"` and `bash` alone (→ `a command`), an empty one. Each name of `scripts` is a file of `hooks/` or `tests/`. Files in the worktree, outside it, and `<worktree>/../../x` (→ outside) | `listed` made to give back the command's word when the list has none, for the program and for the second word, one by one; `base` used on the second word; the `..` test removed |
+| FR-004, the library's own names | `lr_sid_ok` and `lr_sessions` against `valid_sid` and `session_file`, on good and bad ids | the pattern of `lr_sid_ok` widened |
 | FR-004 | after a release, after another claim of the item, and with a claim that has a pid: no step | the start not compared |
 | FR-005 | the row has the tag; a forwarded deploy pass ends with `done` and adds no row; a failed prepare ends its record | `lr_close` left out for a forward |
 | FR-006 | a new session id with the lane's title goes on in the same record; a session with another title does not | the title not compared |
@@ -286,19 +323,47 @@ hook input written by a named fake, `lr_call <tool> <tool_input>`. The suite cal
 | FR-008, SC-003 | an earlier background run and a claim with no record: both forms, live within 10 s | the start not compared |
 | FR-009, FR-010, FR-011 | `runs` for kept, gone, none and a starting launch; `watch` gives `started` and `ended` with the tag | the pid condition put back, in each read |
 | FR-012 | no sign, a sign 11 minutes old, no session id: `record: none`, exit 0, no file left; the row has no tag. A sign file 11 minutes old, then the hook again: its time moves and the record opens | the age not checked; the `touch` skipped when the file is there (`: >` keeps the time on some filesystems only, so it is no reliable mutant) |
-| FR-013, SC-004 | a record filled to one line below the limit, then 3 calls in a row, then 20 at the same moment, then finish: one `full`, at most 512 KB. The longest line there can be (80 characters of 4 bytes) is under 400 bytes | the limit removed; `set -C` removed |
+| FR-013, SC-004 | a record filled to one line below the limit, then 3 calls in a row, then 20 at the same moment, then finish: one `full`, at most 512 KB. A step of 400 bytes that does not fit, then a short one that would: the record holds nothing after `full` until `done`. The longest line there can be (80 characters of 4 bytes) is under 400 bytes | the limit removed; `set -C` removed; the test for `<record>.full` removed |
 | FR-014 | six passes leave five; a lane record of 31 days goes, a background stream of that age stays | the name not checked |
 | FR-015, SC-005 | the registration; stubs of `git` and `claude` on the PATH never called; no output; the time printed | `async` removed |
 | FR-016 | the runs folder read-only, the entry torn, the pass file torn: the hook exits 0, prepare and finish go on | `lr_open` made to return 1 |
 | FR-017, FR-018, SC-006 | 1.00 → 1.75; each unknown case, a resumed session that is no lane of the map among them; the spending unchanged | each condition of `lr_cost`, one by one; `usd0` cleared for a lane of the map only |
 | FR-019 | an old in-lane row gives null; a background run at 0 gives 0 | the note not checked |
-| NR-001, SC-002 | a token planted in each place SC-002 names, and `TOKEN="a secret b" curl`, `T=$(x) y`, `T=a\ secret z` | the value's plain characters widened to `[^ ]*` |
+| NR-001, SC-002 | a token planted in each place SC-002 names, and `TOKEN="a secret b" curl`, `T=$(x) y`, `T=a\ secret z`, a quoted value over two lines; the token as the program's own name, as the last part of its path, and as the second word of `git`, `npm run` and `bash`. The text of every `run` step that the two parts made is in the finite set built from the lists. `TOKEN="a git b" curl` reads `a command` | an unknown program's name written instead of `a command`; the value's plain characters widened to `[^ ]*` (the last command then reads `git …`) |
 | NR-002 | every file of `hooks/` that names `events.jsonl`, the runs folder (`hefesto/runs`, `RUNDIR`, `lv_runs_dir`) or an `lr_` function, against the allowed list: `session-launch.sh`, `launch-item.sh`, `lane-record.sh`, `lane-record-lib.sh`, `session-start-context.sh`, `run-follow.sh`, `ledger-reads-live.sh`, `lane-guard.sh`; and `host-limits.sh`, `lane-driver.sh`, which name the folder today for a launch's own files. In the launcher, no line after `lr_open` or `lr_end` reads a stream before `--prepare` and `--finish` exit | a copy of `ledger-automerge.sh` with a line that greps a record |
-| NR-003 | Edit and Write aimed at a record, directly, through a link, and under an `XDG_CACHE_HOME` | the runs line removed |
+| NR-003 | Edit and Write aimed at a record, directly, through a link, and under an `XDG_CACHE_HOME`; the deny rule for `runs` in the settings that setup writes, and gone after `--remove` | the runs line removed; `runs` taken out of setup's list |
 | NR-004 | `HEFESTO_WORKER=1`; a session with no pass | the worker line removed |
 | NR-005 | the record a link; a pass file whose `file` holds `../`; `run-follow` on a link | the link test removed |
 
 Everything runs on bash 3.2 and BSD tools as the suite does now (no `mapfile`, no GNU `stat`, `find -mmin` only).
+
+## Live check
+
+By the orchestrator, before the release (SC-007). It answers what Claude Code's documentation leaves open: does the hook fire for `Skill`, and for a subagent's calls, in a lane?
+
+**What to run**
+
+1. In a throwaway repository with a board of one item and `lane_mode: "interactive"`, run `hooks/hefesto-setup.sh --lanes` of this branch's checkout. Start the builder lane there:
+   `claude --plugin-dir <this branch's checkout> --name <repository>-builder`.
+2. In the lane: `session-launch.sh implement <id> --prepare --lane <repository>-builder`. Its output must have `record: <tag>`, not `record: none`.
+3. In another terminal: `run-follow.sh <id> --live --json`, left running.
+4. Give the lane this text: "Load the skill hefesto:quality-tooling. Then start one Explore agent that runs `git log -1` with Bash. Then write the file live.txt in the worktree. Do not run git log yourself."
+5. Type `/compact` in the lane. Then ask it to run `git status`, to write the outcome file and to run the `--finish` line.
+6. `ledger.sh runs <id> --json`, then `run-follow.sh <id> --run <tag> --json`.
+
+**What to look for**
+
+| In the follow | It proves | When it is missing |
+|---|---|---|
+| A `skill` step with `hefesto:quality-tooling` | `Skill` is a matcher name | Correct the matcher in `hooks/hooks.json` |
+| An `agent` step with `Explore` | `Agent` or `Task` fires | The same |
+| A `run` step `git log …` after the `agent` step | A subagent's calls reach the recorder under the lane's session id | Run it again with `claude --debug` and see which `session_id` the hook gets |
+| A `write` step with `live.txt`, within 5 seconds | US1 | The hook is slow, or not registered |
+| `git status` after `/compact`, in the same record | FR-006 | Compare the pass file's name with the session's id |
+| One `done`, then the end of the follow. The replay has the same events. The row has the tag, `record: "kept"`, and a `usd` that is a number | FR-005, FR-007, FR-010, FR-017 | A defect |
+
+Then search the runs folder for `log -1`, a piece of a command: nothing may be found. The orchestrator writes the results on the pull request. When a row is missing, the release waits for the fix, or for the
+person's decision to change FR-002 and the docs.
 
 ## Constitution Compliance
 
@@ -317,7 +382,8 @@ Everything runs on bash 3.2 and BSD tools as the suite does now (no `mapfile`, n
 | A process starts for every tool call of every session | Load on the host | It ends after one jq call when the session is not set up; no call waits for it; SC-005 prints the time |
 | The recorder stops in the middle of a pass | The pass looks quiet | `at` of the last step shows it. FR-012 covers the start only; the docs say so |
 | A session that is no lane of the map, after `/clear` | Its later steps are missing | Said in the docs; `/compact` keeps the session |
-| `Skill` is not a matcher name | Skills missing from the record | The live check before the release |
+| `Skill` is not a matcher name, or a subagent's calls have another session id | Those steps are missing from the record | The live check, by the orchestrator, before the release |
+| A program that is not on the lists | Its steps read `a command` | The person's decision. The lists are in one place; a word is added there, with a row of the FR-003 table |
 | A file's name is itself private | It is kept for up to 30 days, on this machine, mode 600 | Said in the docs |
 
 ## Quick Start
@@ -325,3 +391,6 @@ Everything runs on bash 3.2 and BSD tools as the suite does now (no `mapfile`, n
 1. `tests/smoke-lane-record.sh` with its fixture and the first red check: prepare, one call, one step.
 2. `hooks/lane-record-lib.sh`, then `hooks/lane-record.sh`, then the edits of `session-launch.sh`.
 3. The reads, the guard, the cost, the docs. Then `bash tests/smoke.sh --changed`.
+4. The live check, by the orchestrator, before the release.
+
+## Reviewed 2026-12-31
