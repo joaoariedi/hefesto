@@ -31,6 +31,15 @@ REVIEWER_TIER_RULE='If a usage limit kept the code-reviewer agent from running o
 # shellcheck disable=SC2034  # read by session-launch.sh, which sources this file
 FORGE_INFRA_RULE='If the run stopped on infrastructure rather than on the work, also set infra_cause: "push-refused" when git push was refused (an SSH remote, or the sandbox), "host-denied" when the sandbox denied a host the build needs (its hostname in infra_host), "credential-helper-missing" when an HTTPS push had no credential helper; otherwise leave infra_cause null. The fix the person sees comes from a fixed table, never from your summary. '"$REVIEWER_TIER_RULE"
 
+# The checks a run can say it did not run (not-run-checks, HEF-71): one closed list behind the outcome schemas, the prompts, the
+# launcher's filter and the ledger's own check. The schema and the sentence spell it out; tests/smoke-not-run.sh compares the three
+# shellcheck disable=SC2034  # these three are read by the scripts that source this file
+CHECK_NAMES="tests lint complexity secrets mutants coverage graph"
+# shellcheck disable=SC2034
+NOT_RUN_SCHEMA='"not_run":{"type":"array","items":{"type":"object","required":["check","reason"],"properties":{"check":{"enum":["tests","lint","complexity","secrets","mutants","coverage","graph"]},"reason":{"type":"string","maxLength":200}}}}'
+# shellcheck disable=SC2034
+NOT_RUN_RULE='Always set not_run in the structured output: every check of this list that this run did not execute to its end, refused calls included, each with a reason of at most 200 characters: tests, lint (type checks too), complexity, secrets, mutants, coverage, graph. Leave out a check this project has no command for. An empty list says that every one of them ran. '
+
 # The reset time of a usage limit (HEF-70 FR-004), a closed grammar: the text around it comes from outside and is never
 # shown (NR-001). An ISO date; or a clock time, with an optional day or date before it and an optional zone after it; or a
 # month and a day. Fixed words, digits and, in parentheses, one zone name: no other punctuation, so no command passes.

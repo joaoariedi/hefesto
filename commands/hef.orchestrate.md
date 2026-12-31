@@ -251,7 +251,8 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
    next pass ("(then N more)" in the brief). A question holding two or more PRs is **multi-select**, one option per PR
    (label `#<n> <title>`, description: the link, the full head SHA, the four verdicts, and — for an entry whose
    `answers[]` (`ledger.sh show <id>`) holds a `plan-cap` row — "plan approved at the review cap by the orchestrator
-   (round N of cap C, <answer id>)" from that row's `cap_round` and `cap_answer` — and its `review_note`, word for word, when `ledger.sh show <id>` prints one: "reviewer not independent: …", the review ran on the builder's own tier); an unselected PR is Later. A
+   (round N of cap C, <answer id>)" from that row's `cap_round` and `cap_answer` — and its `review_note`, word for word, when `ledger.sh show <id>` prints one: "reviewer not independent: …", the review ran on the builder's own tier — and its `checks_note`, word for word, when `ledger.sh show <id>` prints one: "not run on head …: tests (refused)", the checks
+   no run of that head ran; when the head it names is not the start of the pull request's head SHA, add "no run recorded on this head"); an unselected PR is Later. A
    question holding a single PR has that PR and **Later** (two options — a one-option question is rejected). Never one
    form per PR. Each selected PR → under `merge_by: person`, **I merged it** for it (a deploy pass records it); under
    `merge_by: lane`, the **Merge** of its drafted action (below). Approve only the PRs the person selected.
@@ -438,7 +439,8 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
 
    **Status**, one line per kind, a kind with nothing left out:
    - Running: each claim — `▶ plan DET-12 · 6m (planner lane)`, `▶ implement DET-11 · 2m (here)`
-   - Waiting on the person: `⏸ DET-7 · plan approval`, `⏸ DET-10 · merge PR #63 on GitHub`, `⏸ OP-3-A1 · action: remove the stg volumes`
+   - Waiting on the person: `⏸ DET-7 · plan approval`, `⏸ DET-10 · merge PR #63 on GitHub`, `⏸ OP-3-A1 · action: remove the stg volumes`;
+     a merge whose entry has a `checks_note` shows it, word for word: `⏸ DET-10 · merge PR #63 on GitHub — not run on head 5f3c0a9b1c2d: tests (refused)`
    - Lane actions running or done since the last pass: `▶ repo-deployer DET-10-A2 · action`, `✓ DET-10-A1 · done (merge 5f3c0a9)`
    - Awaiting auto-merge (`merge_by: auto`): `▷ DET-7 · awaiting auto-merge (PR #61)`; a skipped one shows its reason:
      `⏸ DET-9 · merge PR #64 — auto-merge skipped: head moved since verify`

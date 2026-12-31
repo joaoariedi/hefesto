@@ -9,7 +9,7 @@
 # person's user — HEFESTO_WORKER=1 makes the ledger refuse a suite that calls a person's or the launcher's subcommand
 # carelessly, and that is all: a marker, not containment (spec D4, the quickstart's trust note).
 
-TESTS_CMD=""; TESTS_MIN=30
+TESTS_CMD=""; TESTS_MIN=30; TESTS_RAN=""   # TESTS_RAN: "tests" once the suite ran to its end, never the caller's
 
 # Review round 2, B1 (spec D4: the command is the PERSON's): the board config is a file a sandboxed lane can write, and
 # this launcher is the one command a lane runs outside its sandbox — so in lane mode (HEFESTO_TRUSTED_TOP set, from
@@ -59,6 +59,9 @@ tests_run_step() { # FR-014, from the verifier's cwd under the run block's trap 
   # -k 30: a suite that ignores the timeout's TERM is KILLed 30 s later, so it cannot hold a fresh lease forever
   worker_env_exec env "${WORKER_ENV[@]}" HEFESTO_WORKER=1 "$HERE/run-bounded.sh" -k 30 "$((TESTS_MIN * 60))" bash -c "$TESTS_CMD" > "$OUT.tests" 2>&1 &
   CHILD=$!; echo "$CHILD" > "$CHILDF"; wait "$CHILD"; trc=$?; CHILD=""
+  # HEF-71 FR-009: 124 is the time limit, 125 to 127 a command that could not start, 128 and up one that a signal killed
+  # shellcheck disable=SC2034  # read by run_checks (launch-item.sh)
+  [ "$trc" -ge 124 ] || TESTS_RAN=tests
   if [ "$trc" -eq 0 ]; then
     "$LEDGER" verdict "$ID" --gate tests --verdict PASS --by "$NAME" --evidence "orchestrate.tests exited 0" >/dev/null || exit 1
     return 0

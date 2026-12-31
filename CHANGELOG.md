@@ -43,6 +43,12 @@ it is what caught the hand-bumped era:
   `docs/install.md`).** When the latest review ran on the tier the change was built on, the merge form, `ledger.sh show` and
   `ledger.sh decisions` say "reviewer not independent" and name the tier. A worker whose `code-reviewer` agent fell back
   to another tier reports it as `reviewer_tier`. The flag informs you and stops no merge: an automatic one records it in its event.
+- **When you decide a merge, you see which checks no run has executed on that commit (HEF-71; `docs/install.md`).** A build or
+  verify run now records the checks it did not run (`not_run`: tests, lint, complexity, secrets, mutants, coverage, graph), from
+  the worker's report and from Claude Code's own list of refused calls (`permission_denials`). The merge form, the status brief,
+  `ledger.sh show` and `ledger.sh decisions` then say, for example, "not run on head 5f3c0a9b1c2d: tests (refused)", until a later
+  run of the same commit runs the check. The verifier is told too. It stops no merge. No word of a refused command is stored.
+  `ledger.sh runs <id> --json` gains `head`, `not_run`, `denied` and `denied_total`.
 
 ### Fixed
 

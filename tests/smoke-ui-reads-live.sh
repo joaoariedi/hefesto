@@ -77,7 +77,7 @@ ul_finish() { # an interactive lane's outcome
 ul_record() { # record_run on its own, with a ledger that prints its arguments and its stdin
   local o rc=0; printf '#!/bin/bash\nprintf "%%s\\n" "$*"; cat\n' > "$ul_t/bin/echo-ledger"; chmod +x "$ul_t/bin/echo-ledger"
   # shellcheck disable=SC2034,SC2317  # the launcher's globals, for the sourced part
-  o="$(set -o pipefail; HERE="$(ul_hooks)" LEDGER="$ul_t/bin/echo-ledger" ID=HEF-1 ROLE=plan RUNTAG=plan.x.1; . "$HERE/launch-item.sh"; record_run "$ul_t/not-there.json" --exit 3)" || rc=$?
+  o="$(set -o pipefail; HERE="$(ul_hooks)" LEDGER="$ul_t/bin/echo-ledger" ID=HEF-1 ROLE=plan RUNTAG=plan.x.1; cfg() { :; }; . "$HERE/launch-item.sh"; record_run "$ul_t/not-there.json" --exit 3)" || rc=$?
   { [ "$rc" = 0 ] && [ "$o" = "run HEF-1 --role plan --exit 3 --tag plan.x.1 --summary-stdin" ]; } || ur_red "an outcome that cannot be read stops nothing (ui-live-reads/FR-015) — rc $rc '$o'"
 }
 ul_tier1() { # a red suite before the verifier: the run's summary is the outcome's. $1 set: the outcome file cannot be written
@@ -151,7 +151,7 @@ ul_runs_fx() {
 ul_runs() {
   local o; ul_runs_fx; o="$(ul_lg runs HEF-1 --json)"
   ur_is "every row, oldest first, then the run going on (ui-live-reads/FR-016)" '[.runs[] | [.role, .state, .exit, .tag]] == [["plan", "ended", 0, null], ["implement", "ended", 1, "implement.a.1"], ["implement", "ended", 0, "implement.b.2"], ["verify", "running", null, "verify.c.3"]]' "$o"
-  ur_is "the documented fields and no other (ui-live-reads/FR-016)" 'all(.runs[]; keys_unsorted == ["role", "session_name", "state", "exit", "usd", "started", "at", "summary", "note", "tag", "events"]) and .id == "HEF-1"' "$o"
+  ur_is "the documented fields and no other (ui-live-reads/FR-016)" 'all(.runs[]; keys_unsorted == ["role", "session_name", "state", "exit", "usd", "started", "at", "summary", "note", "tag", "events", "head", "not_run", "denied", "denied_total"]) and .id == "HEF-1"' "$o"
   ur_is "a row of an earlier release has a null summary and tag (ui-live-reads/FR-016)" '.runs[0] | .summary == null and .tag == null and .started == null and .events == null and .usd == 1.5' "$o"
   ur_is "a stream's path only while it is there (ui-live-reads/FR-016)" "[.runs[].events] == [null, null, \"$ul_rd/HEF-1.implement.b.2.events.jsonl\", \"$ul_rd/HEF-1.verify.c.3.events.jsonl\"]" "$o"
   ur_is "a row that is no run is named, and hides no other (ui-live-reads/FR-016)" '.problems == [{run: 3, why: "its run 3 is not an object"}] and .runs[2].summary == "kept here"' "$o"

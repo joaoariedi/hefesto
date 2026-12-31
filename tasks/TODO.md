@@ -853,8 +853,8 @@ missing.
 - The merge form, `ledger.sh show` and the status brief list what no run of the current head ever executed.
 
 **Added 2026-12-12 (report 20, section 3.1):** the CLI's result already lists every call a headless worker was
-refused, in its `permission_denials` field. The launcher stores that list (tool, the command's first words, bounded)
-on the run's row, and `not_run` is derived from it where a refused call is a check's command. The worker's own
+refused, in its `permission_denials` field. The launcher stores, for each refused call, its tool's name and the names of
+the checks its command belongs to, and no word of the command (owner's decision, 2026-12-30), on the run's row, and `not_run` is derived from it where a refused call is a check's command. The worker's own
 account stays as a second source, never the only one. Done when: a fake result with two refused calls leaves both on
 the run's row, and the merge moment names the check they belong to; a mutant for each.
 

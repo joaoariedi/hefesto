@@ -39,8 +39,13 @@ LV_RUNS_JQ='def run_fault: if type != "object" then "is not an object"
       tag: (if ($cur | type) == "object" and $o.started != null and $cur.started == $o.started and ($cur.file | type) == "string"
           and ($cur.file | startswith("\($id).") and endswith(".events.jsonl"))
         then ($cur.file | ltrimstr("\($id).") | rtrimstr(".events.jsonl")) else null end)} end;
+  # HEF-71 FR-014: the checks a run did not run, with the reasons its worker gave, and its refused calls; an odd value is null
+  def listed(f): if type == "array" then map(objects | f) else null end;
   def shown: {role: (.role | text), session_name: (.session_name | text), state, exit, usd, started: (.started | text), at: (.at | text),
-    summary: (.summary | text), note: (.note | text), tag: (.tag | text), events: stream};
+    summary: (.summary | text), note: (.note | text), tag: (.tag | text), events: stream, head: (.head | text),
+    not_run: (.not_run | listed({check: (.check | text), source: (.source | text), reason: (.reason | text)})),
+    denied: (.denied | listed({tool: (.tool | text), checks: (.checks | if type == "array" then map(text) else null end), count: ((.count | numbers) // null)})),
+    denied_total: ((.denied_total | numbers) // null)};
   (.runs // []) as $r | (if ($r | type) == "array" then $r else [] end | to_entries | map({n: (.key + 1), run: .value, why: (.value | run_fault)})) as $rows
   | [running | {n: null, run: ., why: run_fault}] as $now
   | {schema_version: 1, as_of: (now | todate), id: $id,

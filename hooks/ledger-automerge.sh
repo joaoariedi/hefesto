@@ -442,7 +442,8 @@ automerge_merge() { # $1 entry, after automerge_gate — the pinned checks, the 
   fact=$(gh_pr_fact "$AM_URL") || am_block ci "merged, but gh cannot read $AM_URL back — the merge is not recorded" 3
   read -r mst _ oid <<<"$fact"
   [ "$mst" = MERGED ] && [ "$oid" != - ] || am_block ci "gh pr merge returned, but $AM_URL is $mst" 3
-  # HEF-70 FR-012: a review on the builder's own tier stops no merge the person's grant allows; the event says so
-  flag=$(jq -r "$JQ_SAME_TIER"' same_tier_review // empty' <<<"$1")
+  # HEF-70 FR-012, HEF-71 FR-013: a review on the builder's own tier, or a check no run of the head ran, stops no merge the
+  # person's grant allows; the event says so
+  flag=$(jq -r "$JQ_SAME_TIER$JQ_CHECKS_NOTE"' [same_tier_review, checks_note] | map(select(. != null)) | join("; ")' <<<"$1")
   am_record_merge "$1" "$oid" auto-merged "auto-merged PR #$AM_N into $int (${oid:0:12})${flag:+; $flag}" || am_block ci "$AM_URL is merged, but the merge evidence is missing (see above)" 3
 }

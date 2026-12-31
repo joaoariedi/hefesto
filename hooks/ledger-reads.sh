@@ -218,10 +218,10 @@ dc_overview_text() { # $1 base, after dc_fields → the spec's Overview section
   printf '%s\n' "${t:-the spec has no Overview section}"
 }
 # The evidence the ledger itself holds, as lines: DC_PICK_JQ prints them. merge_lines: the PR, the latest verdict of each
-# gate, and whether the review ran on the builder's tier (JQ_SAME_TIER, ledger-lifecycle.sh). run_lines: what the last run left, and the latest FAIL. action_lines: an action's scope — its commands are what the
+# gate, the checks no run of the head ran (JQ_CHECKS_NOTE) and whether the review ran on the builder's tier (JQ_SAME_TIER), both in ledger-lifecycle.sh. run_lines: what the last run left, and the latest FAIL. action_lines: an action's scope — its commands are what the
 # person is asked to allow, so they are evidence. A comment is stripped as anywhere else, so a command that holds one is named
 # instead of shown shorter than it is
-DC_LINES_JQ='def merge_lines: "PR \(pr_link.url // "not recorded as an https link")", ((.verdicts // []) | group_by(.gate) | .[] | last | "\(.gate): \(.verdict)"), (same_tier_review | select(. != null));
+DC_LINES_JQ='def merge_lines: "PR \(pr_link.url // "not recorded as an https link")", ((.verdicts // []) | group_by(.gate) | .[] | last | "\(.gate): \(.verdict)"), (checks_note | select(. != null)), (same_tier_review | select(. != null));
   def run_lines: ((.runs // [])[-1] | if . == null then "no run is recorded" else "last run: \(.role // "unknown"), exit \(.exit // "unknown")", (.summary // empty), (.note // empty) end),
     ([(.verdicts // [])[] | select(.verdict == "FAIL")][-1] | if . == null then empty else "latest FAIL: \(.gate) — \(.evidence // "no evidence recorded")" end);
   def shown: no_controls | if contains("<!--") then "(a line that holds an HTML comment: read it in the orchestrator session)" else . end;
@@ -342,7 +342,7 @@ DC_PICK_JQ='def pretty($i): if type == "object" and length > 0 then "{\n" + (to_
       + (if .status == "stopped" then {how: "known", kind: "4"} elif .scope.kind // "" | cut | IN("merge", "train") then {how: "known", kind: "3"}
          else {how: "classify", rec: {scope: (.scope | {commands, kind, irreversible})}} end);'
 dc_pick() { # $1 entries, $2 actions → one list: every decision that waits, the entries' first; an infrastructure stall is a fix to run, not a decision
-  jq -nc --slurpfile e <(printf '%s' "$1") --slurpfile a <(printf '%s' "$2") --arg by "$DC_MERGE_BY" "$DC_CUT_JQ$DC_PLAIN_JQ$DC_DRAFT_JQ$JQ_SAME_TIER$DC_LINES_JQ$DC_PICK_JQ"'
+  jq -nc --slurpfile e <(printf '%s' "$1") --slurpfile a <(printf '%s' "$2") --arg by "$DC_MERGE_BY" "$DC_CUT_JQ$DC_PLAIN_JQ$DC_DRAFT_JQ$JQ_SAME_TIER$JQ_CHECKS_NOTE$DC_LINES_JQ$DC_PICK_JQ"'
     $e[0] as $entries | $a[0] as $all | ($all | map(select(.status | IN("approved", "taken")))) as $open | [$entries[] | select(.blocked_on != null)] as $blocked
     | [$blocked[] | draft_in($all) | select(. != null) | .aid] as $joined
     | [($blocked[] | select(merge_decided($open) | not)

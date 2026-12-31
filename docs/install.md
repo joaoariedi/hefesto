@@ -516,6 +516,15 @@ For the short path — install, one lane or four, a new or a running project —
    `ledger.sh decisions` say "reviewer not independent" and name the tier. This informs you and blocks nothing: with
    `merge_by: auto` the merge goes through and its event records the sentence.
 
+   Each run also records the checks it did not run, on the commit it worked on. There are seven: `tests`, `lint`,
+   `complexity`, `secrets`, `mutants`, `coverage` and `graph`. Two sources say so: the worker's report (`not_run` in its
+   outcome) and Claude Code's own list of the calls it was refused (`permission_denials` in the result), which outweighs the
+   report. Of a refused call the ledger keeps the tool's name and the checks its command belongs to, and no word of the
+   command. When no run of the current commit ran a check, the merge form, `ledger.sh show` and `ledger.sh decisions` say so:
+   "not run on head 5f3c0a9b1c2d: tests (refused), lint (reported)". A later run of the same commit that ran the check clears
+   it, and so does `orchestrate.tests` for `tests`. The sentence blocks nothing, an automatic merge neither: its event records
+   it. A report is the worker's word: nothing proves that a check it does not name was run.
+
    Its other flags: `--check` (read-only: `setup: ok`, or what is missing; exit 1), `--print` (show the merged file,
    write nothing), `--remove` (take out every entry it wrote, for any version), `--keep-statusline` (never touch
    `statusLine`), `--strict`, and the command lists below (`--allow-command`, `--unsandboxed-command`,

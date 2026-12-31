@@ -261,17 +261,101 @@ app_enter() {
 # its tag and, from <outcome>, its summary. <outcome> is a JSON file, `-` for stdin, or "" for none: then nothing is read,
 # stdin least of all, so the stop trap can never wait. An outcome that cannot be read gives no summary and stops nothing, for
 # this call also frees the claim. Its exit code is the ledger's.  record_run "$OUT" --exit 0 --usd 1.2 --pid "$$"
+# The checks the run did not run, and the calls it was refused, go along as --checks (HEF-71): none when there is nothing to say,
+# and none, with CHECKS_LOST set, when they cannot be worked out, for that must not stop the record either.
 record_run() {
-  local src="$1"; shift
-  [ -n "$src" ] || { HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" "$@" ${RUNTAG:+--tag "$RUNTAG"} </dev/null; return; }
+  local src="$1" ck; shift
+  ck="$(run_checks "$src" </dev/null)" || ck=""; [ -n "$ck" ] || CHECKS_LOST=1; [ "$ck" != '{}' ] || ck=""
+  [ -n "$src" ] || { HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" "$@" ${ck:+--checks "$ck"} ${RUNTAG:+--tag "$RUNTAG"} </dev/null; return; }
   [ "$src" != - ] || src=/dev/stdin
   { jq -j '(.structured_output // .).summary // "" | strings' "$src" 2>/dev/null || true; } \
-    | HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" "$@" ${RUNTAG:+--tag "$RUNTAG"} --summary-stdin
+    | HEFESTO_LAUNCHER=1 "$LEDGER" run "$ID" --role "$ROLE" "$@" ${ck:+--checks "$ck"} ${RUNTAG:+--tag "$RUNTAG"} --summary-stdin
+}
+
+# --- the checks a run did not run (not-run-checks, HEF-71) --------------------------------------------------------------
+CHECKS_LOST=""   # set here, when this file is sourced, so it is never the caller's
+checks_lost_note() { # FR-016: called where the launcher ends. lane-driver.sh reports a failure by the first line of stderr, so
+  # what says why the run failed is printed before this
+  [ -z "$CHECKS_LOST" ] || echo "session-launch: the checks of this run could not be worked out; its row holds none" >&2
+}
+# A refused command → the names of the checks it belongs to (FR-006): the program that stands first in one of its parts must
+# match a row; the first column is all that ever leaves `named`, which ends in a selection from the closed list. So no word of
+# a command can get out, whatever its quoting (NR-002, the owner's decision D8), and the patterns may stay loose: a separator
+# inside quotes names a check too many, and a command they cannot place (bash -c "…") names none.
+CHECK_COMMANDS='[["tests","^(\\S*/)?(pytest|jest|vitest|rspec|phpunit|ctest)(\\s|$)|^(npm|pnpm|yarn|bun)( run)? test(\\s|$)|^(go|cargo|dotnet|mix|deno) (test|nextest)(\\s|$)|^node --test(\\s|$)|^make (tests?|check)(\\s|$)|^(\\S*/)?(mvnw?|gradlew?)(\\s.*)?\\s(test|check|verify)(\\s|$)|^(\\S*/)?tests?/\\S+\\.(sh|py|js|ts)(\\s|$)"],
+ ["lint","^(\\S*/)?(shellcheck|eslint|ruff|flake8|pylint|golangci-lint|biome|mypy|pyright|tsc)(\\s|$)|^cargo clippy(\\s|$)|^go vet(\\s|$)|^(npm|pnpm|yarn|bun)( run)? lint(\\s|$)|^make lint(\\s|$)"],
+ ["complexity","^(\\S*/)?(lizard|radon|gocyclo)(\\s|$)"],
+ ["secrets","^(\\S*/)?(gitleaks|trufflehog|detect-secrets)(\\s|$)"],
+ ["mutants","^(\\S*/)?(stryker|mutmut|cosmic-ray|gremlins)(\\s|$)|^cargo mutants(\\s|$)"],
+ ["coverage","^(\\S*/)?(coverage|c8|nyc)(\\s|$)|^cargo (tarpaulin|llvm-cov)(\\s|$)|^(\\S*/)?pytest(\\s.*)?\\s--cov|^go test(\\s.*)?\\s-cover"],
+ ["graph","^(\\S*/)?graphify(\\s|$)"]]'
+# bare: what may stand before the program goes, an assignment or a wrapper. \u0027 is the single quote, for the bash string
+# around this. parts: the commands of a line, each up to its first redirection; "x 2>&1 | tail" is split at the & too.
+# Then the row's fields from any result: an outcome that is no object is an empty one; a list with an unknown name or a wrong
+# shape is no report (FR-003); not_run is read from every refused call, before the cut to 20 (FR-005). What comes out always
+# fits the ledger's own check (checks_row, ledger-lifecycle.sh), so no odd value can stop the record (NR-003).
+RUN_CHECKS_JQ='def bare: sub("^\\s+"; "") | . as $s
+    | sub("^([A-Za-z_][A-Za-z0-9_]*=(\"[^\"]*\"|\u0027[^\u0027]*\u0027|[^\\s\"\u0027]*)|(\\S*/)?(bash|sh|zsh|env|time|nice|exec|npx|bunx|sudo)|(\\S*/)?timeout( -k \\S+)? \\S+|(uv|poetry|pipenv) run|bundle exec|(\\S*/)?python3? -m|\\S*/(run-bounded|lane-build)\\.sh( -k \\S+)?( [0-9]+)?)\\s+"; "")
+    | if . == $s then . else bare end;
+  def parts: .[:2000] | [splits("&&|\\|\\||[;|&\n]") | sub("(\\s+[0-9]*)?[<>].*"; "") | bare | sub("\\s+$"; "") | select(. != "")];
+  def named($own; $all): [parts[] as $p
+      | ($table[] | . as $row | select($p | test($row[1])) | $row[0]),
+        (select($own != "" and ($p == $own or ($p | startswith($own + " ")))) | "tests")] as $hit
+    | [$all[] | select(IN($hit[]))];
+  ($names | split(" ")) as $all
+  | ($role | IN("implement", "verify")) as $judged
+  | ([fromjson? | objects] | .[0] // {}) as $r
+  | ($r.structured_output // $r | if type == "object" then . else {} end) as $o
+  | ($tests | parts | map(select(test("^cd(\\s|$)") | not)) | .[0] // "") as $own
+  | [$r.permission_denials | arrays | .[] | objects
+      | {tool: (.tool_name | if type == "string" then .[:128] | gsub("[^A-Za-z0-9_.:-]"; "") else "" end | if . == "" then "unknown" else . end),
+         checks: ([select(.tool_name == "Bash") | .tool_input | objects | .command | strings | named($own; $all)] | .[0] // [])}] as $calls
+  | ($calls | group_by([.tool, .checks]) | map(.[0] + {count: length}) | sort_by(-.count)
+      | map(if .checks == [] then del(.checks) else . end)) as $kinds
+  | (if $judged then [$calls[].checks[]] else [] end) as $refused
+  | (if $judged then $o.not_run else null end
+      | if type == "array" and all(.[]; type == "object" and (.check | IN($all[])) and (.reason | type) == "string") then . else null end) as $told
+  | {head: $head, checks_reported: (if $told == null then null else true end),
+     not_run: [$all[] as $c | ([$told // [] | .[] | select(.check == $c)] | .[0]) as $t
+       | ($c | IN($refused[])) as $no | select($no or $t != null)
+       | {check: $c, source: (if $no then "refused" else "reported" end)}
+         + (if $t == null then {} else {reason: ($t.reason | .[:1000] | gsub("[[:cntrl:]]+"; " ") | .[:200])} end)],
+     ran: ($ran | split(" ")), denied: $kinds[:20],
+     denied_total: (if ($kinds | length) > 20 then ($calls | length) else null end)}
+  | with_entries(select(.value | IN(null, "", []) | not))'
+HEAD_GIVEN=""   # the commit a background verifier was given, read where it works; set by session-launch.sh, never the caller's
+run_head() { # → the commit this row concerns (FR-007), or nothing: for verify the one it was given, else the branch's now
+  local b h="" w="$WT"
+  # a deploy pass works in the entry's recorded worktree, which can be another folder than the default one (a hand-off)
+  [ "$ROLE" != deploy ] || w="${WORKTREE:-$WT}"
+  case "$ROLE" in
+    verify) h="${HEAD_GIVEN:-${VH0:-}}" ;;   # VH0: a lane's, from --prepare
+    implement|deploy)
+      # in lane mode git never runs in the worktree, whose .git file a sandboxed session can redirect
+      if [ "${LANE_MODE:-0}" = 1 ]; then b="$(wt_branch "$w")" && h="$(git -C "$TOP" rev-parse -q --verify "refs/heads/$b^{commit}" 2>/dev/null)"
+      else h="$(git -C "$w" rev-parse HEAD 2>/dev/null)"; fi ;;
+  esac
+  ! [[ "$h" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || printf '%s' "$h"
+}
+run_checks() { # $1 record_run's <outcome> → the --checks object, {} for nothing to say; no output when jq failed. `-` is the
+  # lane's outcome, read from $SO: its stdin is the summary's. jq's error text is dropped, for it can quote its input
+  local text='{}'
+  case "$1" in "") ;; -) text="$SO" ;; *) text="$(cat "$1" 2>/dev/null)" ;; esac
+  jq -Rsc --arg role "$ROLE" --arg head "$(run_head)" --arg ran "${TESTS_RAN:-}" --arg names "${CHECK_NAMES:-}" \
+    --arg tests "$(cfg '.orchestrate.tests | strings' 2>/dev/null)" --argjson table "$CHECK_COMMANDS" "$RUN_CHECKS_JQ" <<<"$text" 2>/dev/null
+}
+checks_rule() { # → the text after an implement or a verify prompt (FR-002); for a verifier also what no run ran yet (FR-012), in
+  # the ledger's fixed words: no worker's text reaches it
+  local n; printf '\n%s' "$NOT_RUN_RULE"
+  [ "$ROLE" = verify ] && n="$(jq -r '.checks_note // empty' <<<"$E")" && [ -n "$n" ] || return 0
+  printf '\nWhat the ledger holds on the checks so far: %s. Run yourself, where you can, each check named there, and every check of the list when no run reported them; list in not_run those you cannot.' "$n"
+  [ -z "$TESTS_CMD" ] || [ "$MODE" != run ] || printf ' The launcher runs the project'"'"'s test command on this head before you start.'
 }
 
 # launch_undo <why> → a headless launch that failed after its claim, before its session: a failed run, which releases the
 # claim (--pid: it is this launcher's) and counts as an attempt, then die
 launch_undo() {
+  trap checks_lost_note EXIT   # before the launcher sets its own trap (HEF-71 FR-016)
   record_run "" --exit 1 --usd 0 --pid "$$" --note "launch failed" >/dev/null 2>&1 \
     || die "$1 (and the failed run could not be recorded: the claim is still held)"
   die "$1"
