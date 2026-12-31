@@ -39,6 +39,11 @@ it is what caught the hand-bumped era:
 
 ### Added
 
+- **`ledger.sh pause` and `ledger.sh resume`: a board-wide pause (HEF-72; `docs/quickstart.md`).** While it is set, no stage
+  run starts on any item, by a launcher, a lane or the driver; what is running finishes and is recorded. `--until` lifts it by
+  itself. `ledger.sh paused`, `next`, `list` and both briefs say why nothing starts. The orchestrator sets and lifts it
+  under your autonomy grant, or you do. **After the upgrade:** run `hefesto-setup.sh` again in each project, for the new
+  permission rules, and answer the autonomy grant form once more: the grant you signed does not name the two commands.
 - **Every run and verdict records its model tier, and a review on the builder's own tier is flagged (HEF-70;
   `docs/install.md`).** When the latest review ran on the tier the change was built on, the merge form, `ledger.sh show` and
   `ledger.sh decisions` say "reviewer not independent" and name the tier. A worker whose `code-reviewer` agent fell back

@@ -49,6 +49,8 @@ AU_TESTS='[
  {"entry":["kubectl apply --dry-run=client","kubectl apply --dry-run=server","kubectl diff"],"admits":"-f <path>, -k <dir>, -n <ns>; never a second --dry-run or a remote-selecting option"}]'
 # The plan-review cap answer (HEF-84, ledger-plancap.sh): the two fixed answers' ids and what stays the person's
 AU_PLAN_CAP='{"answers":["apply-and-approve","approve-as-is"],"person_keeps":["decision","marker","tag","incident","vulnerability"]}'
+# The board-wide pause (HEF-72): in the preview, so in the grant's sha — a grant signed before it is asked once more
+AU_HOLD='["pause","resume"]'
 # The program names setup writes into sandbox.excludedCommands for each live hefesto root: dropped from `excluded`, so a
 # helper-path change after an upgrade (a new plugin-cache folder) does not stale the grant.
 AU_HELPER_RE='/hooks/(session-launch|lane-driver|ledger|pr-watch|status-board)[.]sh$'
@@ -144,8 +146,8 @@ au_policy() { # → the preview object as one line, or dies naming the bad key o
   # the board's key, "(board)": a repo name never has parentheses (the repos map's names are plain words)
   if is_external; then x=$(au_board_excluded) || exit 1; ex=$(jq -c --argjson x "$x" '. + {"(board)": $x}' <<<"$ex"); fi
   # plan_cap (HEF-84 FR-012): the cap answer is a widened delegation, so it is in the sha — a grant signed before it is stale
-  jq -c --argjson r "$AU_READS" --argjson t "$AU_TESTS" --argjson pc "$AU_PLAN_CAP" --argjson b "$br" --argjson x "$ex" \
-    '{kinds: [1, 2, 3, 4]} + . + {reads: $r, tests: $t, plan_cap: $pc, branches: $b, excluded: $x}' <<<"$pol"
+  jq -c --argjson r "$AU_READS" --argjson t "$AU_TESTS" --argjson pc "$AU_PLAN_CAP" --argjson h "$AU_HOLD" --argjson b "$br" --argjson x "$ex" \
+    '{kinds: [1, 2, 3, 4]} + . + {reads: $r, tests: $t, plan_cap: $pc, hold: $h, branches: $b, excluded: $x}' <<<"$pol"
 }
 au_grant_match() { # $1 the command, for the message → 0 when a grant exists and pins today's policy (FR-003)
   local g p d
@@ -255,6 +257,13 @@ au_classify_op() { # close|drop <id> [--outcome-file|--reason-file <f>] → owne
   k=$(jq -r '.item_kind // empty' <<<"$e") || return 1
   [ "$k" = op ] || { au_line "kind 4: $2 is not an op entry (item_kind ${k:-none}) — an item is ended by the person (drop, fold, supersede)"; return; }
   au_line delegable:owned-op
+}
+au_classify_hold() { # pause --reason-file <f> [--until <t>], in either order | resume → hold (reversible: it only delays starts)
+  local v="$1"; shift; au_rest "$@"; set -- ${AU_REST[@]+"${AU_REST[@]}"}
+  case "$v:$#:${1:-}:${3:-}" in
+    resume:0::|pause:2:--reason-file:|pause:4:--reason-file:--until|pause:4:--until:--reason-file) au_line delegable:hold ;;
+    *) au_line "kind 4: unclassified — a delegated pause takes --reason-file <f> [--until <t>], a delegated resume nothing else" ;;
+  esac
 }
 # approve's arm — the scope's commands against the grant (au_classify_approve and the per-verb tables) — lives in its
 # own part, ledger-autonomy-cmds.sh, so this file stays under the length limit; ledger.sh sources it right after this
@@ -418,6 +427,7 @@ au_classify() { # $1 the subcommand ("op close" may come as one word), then its 
     op) au_classify_op "$@" ;;
     approve) au_classify_approve "$@" ;;
     answer) au_classify_answer "$@" ;;
+    pause|resume) au_classify_hold "$sub" "$@" ;;
     drop) au_line "kind 4: deletion — drop is person-only" ;;
     fold|supersede|reopen) au_line "kind 4: $sub is person-only" ;;
     *) au_line "kind 4: unclassified" ;;

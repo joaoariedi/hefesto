@@ -11,6 +11,7 @@
 #             lane is offered only its own items (FR-012..014); --all prints the whole order (FR-015)
 #   prioritize  the person pins an id into the next-up list (FR-008, FR-009)
 # This is ROUTING, not enforcement (plan review 2 #4): it decides what `next` offers a lane; claims are unchanged.
+# One part is enforced: pause | resume | paused, the board-wide pause (board-pause, HEF-72), which `claim` obeys.
 
 steer_safe() { local n="${1//[^A-Za-z0-9._-]/?}"; printf '%s' "${n:0:32}"; }            # a name from board text
 steer_safe_text() { local n="${1//[^A-Za-z0-9 ._:()-]/?}"; printf '%s' "${n:0:120}"; }  # a reason from board text
@@ -137,6 +138,118 @@ prioritize_cmd() { # prioritize <id> [--first] --reviewed-by-human --by <name> [
   nextup_write "$(jq -c --arg i "$ID" --argjson f "$first" --argjson dz "$(decider_json)" \
     '.ids |= (map(select(. != $i)) | if $f then [$i] + . else . + [$i] end) | .pins += [{id: $i, at: (now | todate), first: $f} + $dz]' <<<"$l")" || exit 1
   nextup_read | jq -r '.[]'
+}
+
+# --- the board-wide pause: $DIR/pause/state.json (board-pause, HEF-72) ----------------------------------------------------
+# While it is in force `claim` refuses every role, so no stage run starts; what is already claimed finishes as before.
+# A sub-folder, as next-up is. One reader, pause_line, decides "in force" for claim, next, list, the launcher and the
+# driver. The reason is cleaned on reading too: a hand-edited record cannot start a second line either (NR-003).
+# shellcheck disable=SC2016  # a jq program
+PAUSE_JQ='def oneline: explode | map(if . < 32 or (. > 126 and . < 160) or . == 8232 or . == 8233 then 32 else . end) | implode | gsub("  +"; " ") | sub("^ "; "") | sub(" $"; "");
+  def when: fromdateiso8601;   # a value that is no UTC time fails the read
+  def line: "paused: \(.reason | oneline) (by \(.by | oneline), since \(.at | oneline)\(if .until then ", until \(.until | oneline)" else "" end))";'
+pause_file() { printf '%s/pause/state.json\n' "$DIR"; }
+nothing_at() { [ ! -e "$1" ] && [ ! -L "$1" ]; }   # a dangling link is something: what it led to is out of reach
+above_searchable() { # $1 a folder → 0 when it and each one above it can be searched or is not there: only then "does not exist" is true below
+  local p="$1"
+  while [ -n "$p" ]; do
+    nothing_at "$p" || [ -x "$p" ] || return 1
+    case "$p" in */*) p="${p%/*}" ;; *) break ;; esac
+  done
+}
+pause_absent() { # $1 the record, $2 its folder → 0 only when it is certain that no record is there (NR-001)
+  nothing_at "$1" || return 1
+  above_searchable "$DIR" || return 1
+  # no pause/ at all, or a folder that can be searched. A dangling link, or a file in the folder's place, is neither
+  nothing_at "$2" || { [ -d "$2" ] && [ -x "$2" ]; }
+}
+pause_line() { # → 0 and the line in force | 3 none | dies on a damaged record, never "none" (NR-001)
+  local f l; f=$(pause_file)
+  ! pause_absent "$f" "${f%/*}" || return 3
+  l=$(jq -ers "$PAUSE_JQ"' if length == 1 and (.[0] | type == "object" and has("pause") and (.log | type) == "array") then .[0].pause else error("shape") end
+      | if . == null then "none"
+        elif (.reason | oneline) == "" or (.at | when | not) then error("shape")
+        elif .until != null and (.until | when) <= now then "none" else line end' "$f" 2>/dev/null) \
+    || die "ledger: the pause record $f is damaged or cannot be read — nothing is claimed until it is repaired or removed"
+  [ "$l" != none ] || return 3
+  printf '%s\n' "$l"
+}
+pause_write() { # $1 paused|resumed, [$2 reason, $3 until or ""] → written temp + mv under the caller's claim_lock
+  local f d t old='{"pause":null,"log":[]}'; f=$(pause_file); d="${f%/*}"
+  [ ! -e "$f" ] || old=$(cat "$f") || die "ledger: cannot read $f"
+  mkdir -p "$d" 2>/dev/null || die "ledger: cannot create $d"
+  t=$(mktemp "$d/.state.XXXXXX") || die "ledger: cannot write in $d"
+  if ! jq -e --arg ev "$1" --arg r "${2:-}" --arg u "${3:-}" --argjson dz "$(decider_json)" '
+      ({at: (now | todate)} + $dz) as $who
+      | (if $ev == "paused" then {reason: $r, until: (if $u == "" then null else $u end)} else {} end) as $what
+      | .pause = (if $ev == "paused" then $what + $who else null end)
+      | .log += [{event: $ev} + $what + $who]' > "$t" 2>/dev/null <<<"$old"; then
+    rm -f "$t"; die "ledger: refusing to write an empty or invalid pause record"
+  fi
+  mv "$t" "$f" || { rm -f "$t"; die "ledger: cannot replace $f"; }
+}
+pause_reason() { # $1 the reason file → one line of 1 to 300 characters, or dies (FR-002)
+  local r
+  { [ -f "$1" ] && [ -r "$1" ]; } || die "ledger pause: --reason-file '$1' is not a readable file — the reason is shown wherever work is held"
+  [ "$(wc -c < "$1" | tr -d ' ')" -le 8192 ] || die "ledger pause: the reason file $1 is over 8 KB — give one line of 1 to 300 characters"
+  r=$(jq -Rrs "$PAUSE_JQ oneline" "$1") || die "ledger pause: the reason file $1 could not be read"
+  jq -ne --arg r "$r" '($r | length) as $n | $n >= 1 and $n <= 300' >/dev/null \
+    || die "ledger pause: the reason must be one line of 1 to 300 characters (got $(jq -nr --arg r "$r" '$r | length'))"
+  printf '%s\n' "$r"
+}
+pause_until() { # $1 the --until value → it with its seconds, or dies (FR-003); an empty one is the sign of a failed $(…)
+  local u="$1"
+  [[ "$u" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z$ ]] && u="${u%Z}:00Z"
+  # the round trip checks the form and the date in one: a time jq reads otherwise (31 February as 3 March) comes back changed
+  jq -ne --arg u "$u" '($u | fromdateiso8601 | todate) == $u' >/dev/null 2>&1 \
+    || die "ledger pause: --until takes a real UTC time, YYYY-MM-DDTHH:MM[:SS]Z (got '$(steer_safe_text "$1")')"
+  jq -ne --arg u "$u" '($u | fromdateiso8601) > now' >/dev/null || die "ledger pause: --until $u is not ahead of now — a pause that is over holds nothing"
+  printf '%s\n' "$u"
+}
+pause_cmd() { # pause --reason-file <f> [--until <t>] <decider>
+  local rf="" until="" timed=0 r rc=0 args=("$@")
+  # shellcheck disable=SC2034  # read by decider_gate and decider_json (ledger-autonomy.sh)
+  ID=""; REVIEWED=0; RBY=""; DKIND=""
+  # shellcheck disable=SC2034  # as above
+  while [ $# -gt 0 ]; do case "$1" in
+    --reason-file) rf="${2:-}"; shift ;; --until) timed=1; until="${2:-}"; shift ;;
+    --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; --decision-kind) DKIND="${2:-}"; shift ;;
+    *) usage ;; esac; [ $# -eq 0 ] || shift; done
+  # the gate before the file is read: a refused caller learns nothing about it
+  decider_gate human:pause pause ${args[@]+"${args[@]}"}
+  r=$(pause_reason "$rf") || exit 1
+  [ "$timed" = 0 ] || until=$(pause_until "$until") || exit 1
+  claim_lock pause   # FR-007: claim's own lock, so once this returns no claim can still slip in
+  (pause_line) >/dev/null || rc=$?
+  case "$rc" in 0|3) ;; *) exit 1 ;; esac   # a damaged record is never replaced: its log would be lost
+  pause_write paused "$r" "$until"
+  pause_line || [ $? -eq 3 ]   # 3: an --until one second ahead is over already
+}
+resume_cmd() { # resume <decider>
+  local l rc=0 args=("$@")
+  # shellcheck disable=SC2034  # as in pause_cmd
+  ID=""; REVIEWED=0; RBY=""; DKIND=""
+  # shellcheck disable=SC2034  # as in pause_cmd
+  while [ $# -gt 0 ]; do case "$1" in
+    --reviewed-by-human) REVIEWED=1 ;; --by) au_by "${2:-}"; shift ;; --decision-kind) DKIND="${2:-}"; shift ;;
+    *) usage ;; esac; [ $# -eq 0 ] || shift; done
+  decider_gate human:pause resume ${args[@]+"${args[@]}"}
+  claim_lock resume
+  l=$(pause_line) || rc=$?
+  case "$rc" in
+    0) pause_write resumed; echo "resumed by $RBY — was $l" ;;
+    3) echo "not paused — nothing to clear" ;;
+    *) exit 1 ;;
+  esac
+}
+paused_cmd() { [ $# -eq 0 ] || usage; pause_line; }   # exit 0 and the line | 3 not paused | 1 the record cannot be read (FR-011)
+pause_refuse_claim() { # $1 id — under claim's lock and before the reaper, which writes other entries (FR-006)
+  local l rc=0; l=$(pause_line) || rc=$?
+  case "$rc" in 3) return 0 ;; 0) echo "ledger claim $1: $l — nothing claimed" >&2; exit 75 ;; *) exit 1 ;; esac
+}
+pause_note() { # next and list: the line, or the damaged record's error, on stderr; their own answer is unchanged (FR-012)
+  local l; if l=$(pause_line); then printf '%s\n' "$l" >&2; fi
+  return 0
 }
 
 # --- register: the steering fields (FR-004..006, FR-018, Sketch 2) --------------------------------------------------------

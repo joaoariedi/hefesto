@@ -474,3 +474,16 @@ record_worktree() { # $1 extra --route or ""
   s="$(jq -r '.spec_dir // empty' <<<"$SO")"; case "$s" in "") ;; "$WT"/*) args+=(--spec-dir "${s#"$WT"/}") ;; /*) args+=(--spec-dir "$s") ;; *) s="${s#./}"; [ -z "$APPDIR" ] || s="${s#"$APPDIR"/}"; args+=(--spec-dir "${APPDIR:+$APPDIR/}$s") ;; esac
   "$LEDGER" record "$ID" "${args[@]}" >/dev/null || exit 1
 }
+
+# board-pause FR-008 (HEF-72): asked before the launch writes anything — a deploy launch records a merge, or merges a pull
+# request, before it claims. claim refuses under a pause too, which settles a pause that lands after this check. --finish
+# records work already claimed (FR-009) and --dry-run starts none, so neither asks.
+launch_pause_gate() {
+  [ "$MODE" != finish ] && [ "$DRY" = 0 ] || return 0
+  local l rc=0; l="$("$LEDGER" paused)" || rc=$?
+  case "$rc" in
+    3) return 0 ;;
+    0) echo "session-launch $ROLE $ID: $l — nothing claimed; it can start after ledger.sh resume" >&2; exit 75 ;;
+    *) die "session-launch $ROLE $ID: ledger.sh paused failed (see above) — nothing launched" ;;
+  esac
+}

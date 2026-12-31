@@ -234,7 +234,7 @@ CFGDIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 [ "$MODE" != run ] || { [ -d "$CFGDIR" ] && [ -w "$CFGDIR" ]; } || die "session-launch: $CFGDIR is not writable — this shell is running inside a sandbox, and a child claude could neither reach the API nor save its transcript. Launch from an unsandboxed session (the orchestrator pane; --dry-run is refused here too so the check is exercised where it matters); workers get their own sandbox via --settings"
 
 # --- the entry and the daily cap (FR-011, FR-013) ----------------------------------------------
-E="$("$LEDGER" show "$ID")" || exit 1
+launch_pause_gate; E="$("$LEDGER" show "$ID")" || exit 1   # the gate: launch-item.sh (board-pause FR-008)
 TODAY_SPENT="$("$LEDGER" list --today | jq '[.[].budget.usd_spent] | add // 0')"
 CAP_MSG="session-launch $ROLE $ID: daily cap $DAILY_CAP USD would be exceeded (spent today $TODAY_SPENT + session cap $USD_CAP) — raise orchestrate.daily_usd_cap or wait for tomorrow"
 # HEF-19 (spec D1): no daily cap → no check (an empty cap would read as 0 and refuse every launch); a
@@ -625,7 +625,7 @@ if [ "$MODE" = prepare ]; then
   fi
   wt_point_base   # HEF-88: after the human gate and before the claim, as a headless launch does (a refusal leaves none)
   # HEF-27 FR-010: the launcher marker per call, never exported (the claude worker would inherit it)
-  HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$LANE" --role "$ROLE" --mode interactive >/dev/null || { rm -f "${RFC_PIN:-}"; exit 1; }
+  HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$LANE" --role "$ROLE" --mode interactive >/dev/null || { CLRC=$?; rm -f "${RFC_PIN:-}"; [ "$CLRC" != 75 ] || exit 75; exit 1; }   # 75: paused
   # the RFC pin, recorded after the claim here too (HEF-25 verify: the prepare path had lost it)
   undo() { record_run "" --exit 1 --usd 0 --session-id in-lane --note "prepare failed" >/dev/null 2>&1; die "$1"; }; rfc_pin_record || undo "session-launch $ROLE $ID --prepare: cannot record the RFC pin"
   [ -z "$APP_NEW" ] || "$LEDGER" record "$ID" --spec-root "$APP_NEW" >/dev/null || undo "session-launch $ROLE $ID --prepare: cannot record the app"
@@ -727,7 +727,8 @@ wt_point_base   # HEF-87: after the human gate and in the copy that claims (one 
 # HEF-27 FR-010: claim/run carry the launcher marker per call, never exported — the claude worker launched below
 # would inherit an exported one, and its own session could then claim. A `busy:` refusal (the run cap) is exit 75, and so
 # is the per-repository stage limit (max_builders, one planner): both are "try again later" (single-lane-driver US3, FR-006).
-CLERR="$(HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$NAME" --role "$ROLE" --pid "$$" 2>&1 >/dev/null)" && { [ -z "$CLERR" ] || echo "$CLERR" >&2; rfc_pin_record; } || { rm -f "${RFC_PIN:-}"; echo "$CLERR" >&2; case "$CLERR" in *": busy: "*|*": the repository is busy with "*) exit 75 ;; esac; exit 1; }
+# A pause is claim's own exit 75, passed on by its code: the reason is free text, so no words are read (board-pause FR-008).
+CLERR="$(HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$NAME" --role "$ROLE" --pid "$$" 2>&1 >/dev/null)" && { [ -z "$CLERR" ] || echo "$CLERR" >&2; rfc_pin_record; } || { CLRC=$?; rm -f "${RFC_PIN:-}"; echo "$CLERR" >&2; [ "$CLRC" != 75 ] || exit 75; case "$CLERR" in *": busy: "*|*": the repository is busy with "*) exit 75 ;; esac; exit 1; }
 [ -z "$APP_NEW" ] || "$LEDGER" record "$ID" --spec-root "$APP_NEW" >/dev/null || exit 1   # #172: after the gate and the claim
 # HEF-88: an app item's new worktree, made only once the claim is held, and before the phase moves. A kill between the claim
 # and the trap below leaves the claim to the ledger's five-minute grace, as it did before this line.

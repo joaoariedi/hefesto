@@ -29,7 +29,7 @@ usage() {
 usage: ledger.sh <subcommand> …
   dir | board                                           print the ledger directory; the resolved board as JSON: mode (in-repo|external), board_top, config, ledger_dir, repos, repo
   init <id> --kind <tasks-repo|github-project> --ref <ref> [--url <u>] [--body-file <f>] [--item-kind feature|incident|vulnerability] [--repo <name>] [--intake-file <f>] [--steer-file <f>]   (--repo: required on an external board; --intake-file: born blocked human:intake; --steer-file: born with its priority, board_pos, lane_affinity)
-  claim <id> --session <name> --role <role> [--pid <launcher pid>]   exclusive; implement attempts > 2, plan or verify attempts > 3 → stall (a person's clear starts the count again); releases claims whose lease (<id>.lease, renewed by the launcher) is over 5 min old
+  claim <id> --session <name> --role <role> [--pid <launcher pid>]   exclusive; implement attempts > 2, plan or verify attempts > 3 → stall (a person's clear starts the count again); releases claims whose lease (<id>.lease, renewed by the launcher) is over 5 min old; exit 75 while the board is paused
   advance <id> <phase>                                  forward-only along the phase enum
   verdict <id> --gate <g> --verdict <PASS|FAIL|SKIPPED> --by <session> [--evidence <text>] [--tier <haiku|sonnet|opus|fable>]   (--tier: the model tier that made it)
   block <id> --kind <kind> [--question <path>] [--cause push-refused|host-denied|credential-helper-missing [--host <h>]]   (--cause/--host: stall only; the reason is rendered from the plugin's fix table)
@@ -41,6 +41,8 @@ usage: ledger.sh <subcommand> …
   record <id> --repo <name> --reviewed-by-human --by <name> [--decision-kind k]   external board: re-file the entry under another board repo, alone and person-only; clears its verified head and withdraws its open merge actions
   register <id> --ref <column>#<id> | register --board   route, detect the kind and init in one call; an existing entry's steering (priority, position, owner lane) follows the board, nothing else; --board: the todo/doing/backlog columns in one call (exit 4 = one or more refused)
   prioritize <id> [--first] --reviewed-by-human --by <name> [--decision-kind 2]   the person pins the id into the next-up list (end, or front with --first)
+  pause --reason-file <f> [--until <YYYY-MM-DDTHH:MM[:SS]Z>] <decider> | resume <decider>   hold every new claim on the board, or lift the hold; running work finishes
+  paused                                                the pause in force, on one line (exit 0), or nothing (exit 3 = not paused, 1 = the record cannot be read)
   decisions --json [--commands]                         every decision waiting on the person, one row each, safe to show in a browser; --commands adds each option's command lines (the orchestrator, or a terminal; never a worker or a stage lane)
   runs <id> --json | watch --json                       what each run of an entry left; or one line per change, until the reader stops
   questions <id>                                        the planner's or builder's open questions (a human:* block but human:merge), delimited as data
@@ -472,7 +474,7 @@ caller_gate "$@"
 launcher_gate "$@"
 DIR=$(ledger_dir) || exit 1
 ledger_settle "$DIR" "$(jq -r '.git_common // empty' <<<"$BCTX")" || exit 1
-case "$SUB" in dir|show|where|list|decisions|runs|watch|next|metrics|questions|lanes|actions|directives|park|merge-by|-h|--help) ;; *) ledger_mkdir ;; esac
+case "$SUB" in dir|show|where|list|decisions|runs|watch|paused|next|metrics|questions|lanes|actions|directives|park|merge-by|-h|--help) ;; *) ledger_mkdir ;; esac
 
 case "$SUB" in
   dir) echo "$DIR" ;;
@@ -531,6 +533,7 @@ case "$SUB" in
     # A claim whose launcher stopped renewing its lease is released here, under the lock (ledger-lanes.sh) —
     # never by list or next, which stay read-only (code review 2026-10-22).
     claim_lock
+    pause_refuse_claim "$ID"   # board-pause FR-006: before the reaper, which writes other entries
     reap_dead_owners
     E=$(entry "$ID") || exit 1; claim_refuse_done "$ID" "$E"
     OWNER=$(jq -r '.owner.session_name // empty' <<<"$E")
@@ -916,6 +919,9 @@ case "$SUB" in
   runs) live_part runs_cmd; runs_cmd "$@" ;;       # read-only; HEF-91
   watch) live_part watch_cmd; watch_cmd "$@" ;;    # read-only; HEF-91
   prioritize) prioritize_cmd "$@" ;;   # next-priority FR-008/FR-009 — person-only; ledger-priority.sh
+  pause) pause_cmd "$@" ;;             # board-pause FR-001; the three are in ledger-priority.sh
+  resume) resume_cmd "$@" ;;           # board-pause FR-004
+  paused) paused_cmd "$@" ;;           # board-pause FR-011; read-only
   register)
     if [ "${1:-}" = --board ]; then [ $# -eq 1 ] || usage; register_board; exit $?; fi   # FR-016; ledger-priority.sh
     ID="${1:-}"; [ -n "$ID" ] || usage; shift; REF=""
@@ -1074,7 +1080,8 @@ case "$SUB" in
     PH=""; BLOCKED=0; ACTIVE=0; TODAY=0
     while [ $# -gt 0 ]; do case "$1" in
       --phase) PH="${2:-}"; shift ;; --blocked) BLOCKED=1 ;; --active) ACTIVE=1 ;; --today) TODAY=1 ;;
-      --undecided-app) undecided_app_list; exit $? ;; *) usage ;; esac; shift; done
+      --undecided-app) pause_note; undecided_app_list; exit $? ;; *) usage ;; esac; shift; done
+    pause_note
     D=$(date -u +%Y-%m-%d)
     shopt -s nullglob; FILES=("$DIR"/*.json); shopt -u nullglob
     [ "${#FILES[@]}" -gt 0 ] || { echo '[]'; exit 0; }              # an empty ledger is an answer; an unreadable one is not
@@ -1095,6 +1102,7 @@ case "$SUB" in
     while [ $# -gt 0 ]; do case "$1" in --stage) STAGE="${2:-}"; shift ;; --skip) SKIPJ=$(next_skip_json "${2-}") || exit 2; shift ;;
       --lane) LANE="${2:-}"; [[ "$LANE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { echo "ledger next: --lane takes a session name ([A-Za-z0-9._-], ≤ 64; got '$(steer_safe "$LANE")')" >&2; exit 2; }; shift ;;
       --all) NALL=1 ;; *) usage ;; esac; shift; done
+    pause_note   # board-pause FR-012: the answer is unchanged; the reason nothing starts goes to stderr
     case "$STAGE" in
       # lanes-v3 FR-017: a queued 🐞 fix is the build stage's, never planned — with plan_first or without
       plan)   SEL='.owner == null and .blocked_on == null and (.phase == "queued" or .phase == "intake") and (.phase != "queued" or .item_kind != "incident")'; ORDER="$NEXT_ORDER" ;;

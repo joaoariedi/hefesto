@@ -11,7 +11,8 @@
 # <runs dir>/driver.trace — an audit log, not a seam: the driver never reads it back and no variable redirects it (FR-011).
 #
 # stdout, one line per event: reaped <id> | launch <role> <id> | busy <id> — retry in <n>s | exit <role> <id> <rc> |
-#   ✖ <id> · exit <rc> — <first stderr line> | ⏸ <id> · <kind>[ — <reason>] | ▷ <id> · awaiting deploy (PR <url>) | idle
+#   ✖ <id> · exit <rc> — <first stderr line> | ⏸ <id> · <kind>[ — <reason>] | ▷ <id> · awaiting deploy (PR <url>) | idle |
+#   paused: <reason> (…), once per pause text: it launches nothing, and waits while an item it could launch is held (HEF-72)
 # exit 0 stopped (or --once done) · 1 a refusal, a ledger error, or only ✖ entries remain · 75 another driver holds the lock
 #
 # Zero-install: bash 3.2 (no wait -n, no associative arrays), jq, coreutils/BSD tools (constitution 4).
@@ -115,6 +116,9 @@ CHILDREN=""   # "pid|kind|id|seq" records
 BUSY=""       # "id:stamp" tokens (FR-006)
 FAILED=""     # ids this driver never launches again (FR-007)
 SEQ=0; EARLY=0; NEXT_AT=0; LAUNCHED=0; DRV_ERR=""
+PAUSED=""     # the board-wide pause's line, read once per pass (board-pause FR-014, HEF-72)
+SAID=""       # the pause line already printed
+HELD=0        # 1: this pass would have launched something, and the pause held it
 in_words() { case " $2 " in *" $1 "*) return 0 ;; esac; return 1; }   # in_words <word> <list>
 inflight_ids() { local r; for r in $CHILDREN; do r="${r#*|}"; r="${r#*|}"; printf '%s ' "${r%%|*}"; done; }
 busy_stamp() { local t; for t in $BUSY; do [ "${t%%:*}" = "$1" ] && { echo "${t#*:}"; return 0; }; done; return 1; }
@@ -182,9 +186,24 @@ build_child() { # $1 id, $2 seq: implement, then — exit 0, the entry at verify
   st="$(drv_call "$LEDGER" show "$1" 2>/dev/null | jq -r '.phase + "/" + (.blocked_on.kind // "")')"
   [ "$st" = "verify/" ] || return 0
   lock_mine || return 0   # FR-013: stopped or taken over — no verify; the next driver's verify candidate picks it up
+  # board-pause FR-014: a pause that came while it was built holds the chained verify too; the next pass says so. 3 = not paused
+  drv_call "$LEDGER" paused >/dev/null 2>&1; [ $? -eq 3 ] || { : > "$CHDIR/held"; return 0; }
   run_launch verify "$1" "$2"
 }
+pause_read() { # → 0 with PAUSED the line in force, or ""; 1 with DRV_ERR when the record cannot be read, never "no pause"
+  local out rc=0
+  out="$(drv_call "$LEDGER" paused 2>"$CHDIR/paused.err")" || rc=$?
+  case "$rc" in
+    0) PAUSED="$(cfg_q "$out" 1500)" ;;
+    3) PAUSED="" ;;
+    *) relay_err ledger.sh paused "$CHDIR/paused.err"; DRV_ERR="lane-driver: ledger.sh paused exited $rc"; return 1 ;;
+  esac
+  [ -z "$PAUSED" ] || [ "$PAUSED" = "$SAID" ] || printf '%s\n' "$PAUSED"
+  SAID="$PAUSED"
+}
 launch_kind() { # $1 kind (verify|build|plan), $2 id → a background child (or, --dry-run, the line only)
+  # board-pause FR-014: held here, after every limit and ✖ was applied, so "held" is exactly "would have been launched now"
+  [ -z "$PAUSED" ] || { HELD=1; return 0; }
   local role="$1"; [ "$1" != build ] || role=implement
   LAUNCHED=1; SEQ=$((SEQ + 1))
   if [ "$DRY" = 1 ]; then echo "launch $role $2 (dry run)"; CHILDREN="${CHILDREN:+$CHILDREN }dry|$1|$2|$SEQ"; return 0; fi
@@ -235,7 +254,7 @@ pick() { # $1 stage, $2 owner role, $3 per-repository limit → 0 launched; 1 no
 }
 drive_pass() { # one pass: reap, the lists, then at most one launch per kind while there is room → 0, or 1 with DRV_ERR
   local room id out
-  LAUNCHED=0; DRV_ERR=""
+  LAUNCHED=0; HELD=0; DRV_ERR=""
   [ "$DRY" = 1 ] || lock_renew   # no pass launches anything without first proving it holds the lock
   trace_trim
   if [ "$DRY" = 0 ]; then
@@ -245,6 +264,7 @@ drive_pass() { # one pass: reap, the lists, then at most one launch per kind whi
   drv_list ACTIVE --active || return 1
   drv_list ALL || return 1
   busy_prune
+  pause_read || return 1
   room=$(( RUN_CAP - $(live_runs) - $(unclaimed_children any any) ))
   [ "$room" -gt 0 ] || return 0
   if id="$(verify_candidate)"; then launch_kind verify "$id"; room=$((room - 1)); fi
@@ -258,7 +278,11 @@ drive_pass() { # one pass: reap, the lists, then at most one launch per kind whi
 }
 
 # --- the loop, the stop rule and the report (FR-001, FR-006, FR-012) -------------------------------------------------
-should_stop() { [ "$LAUNCHED" = 0 ] && [ -z "$CHILDREN" ] && [ -z "$BUSY" ] && [ "$(live_runs)" = 0 ]; }
+held_after() { # --once has no next pass: a chained verify held while its build ran is told here → 1 with DRV_ERR as in a pass
+  [ -e "$CHDIR/held" ] || return 0
+  HELD=1; pause_read
+}
+should_stop() { [ "$HELD" = 0 ] && [ "$LAUNCHED" = 0 ] && [ -z "$CHILDREN" ] && [ -z "$BUSY" ] && [ "$(live_runs)" = 0 ]; }
 wait_round() { # 1 s steps until a non-75 child exit (EARLY) or NEXT_AT; the lock renewed every 5 s
   local n=0
   EARLY=0
@@ -292,15 +316,15 @@ report() { # one line per entry waiting on a person or on deploy, then the ✖ l
     || die "lane-driver: the ledger list could not be read for the stop report"
   [ -z "$lines" ] || printf '%s\n' "$lines"
   [ ! -s "$CHDIR/failed" ] || cat "$CHDIR/failed"
-  [ -n "$lines" ] || [ -s "$CHDIR/failed" ] || [ -n "$BUSY" ] || echo idle
-  [ -n "$lines" ] || [ ! -s "$CHDIR/failed" ] || exit 1
+  [ -n "$lines" ] || [ -s "$CHDIR/failed" ] || [ -n "$BUSY" ] || [ "$HELD" = 1 ] || echo idle
+  [ -n "$lines" ] || [ ! -s "$CHDIR/failed" ] || [ "$HELD" = 1 ] || exit 1   # HELD: only a pause keeps an item, so not only ✖ remain
   exit 0
 }
 drive() {
   while :; do
     NEXT_AT=$(( $(date +%s) + INTERVAL ))
     drive_pass || { echo "$DRV_ERR" >&2; exit 1; }
-    if [ "$ONCE" = 1 ]; then wait_all; break; fi
+    if [ "$ONCE" = 1 ]; then wait_all; held_after || { echo "$DRV_ERR" >&2; exit 1; }; break; fi
     should_stop && break
     wait_round
   done

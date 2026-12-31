@@ -110,6 +110,16 @@ pare o processo dele (Ctrl-C no terminal); as execuções que ele lançou contin
 ledger. Num host sem `systemd-run` e sem `setsid` (o macOS de fábrica) as execuções ficam presas ao condutor: pará-lo
 para todas elas, cada uma registrando exit 143 e liberando seu claim, e o próximo condutor as lança de novo.
 
+**Pausar o quadro.** Para cortar uma versão, fazer uma atualização ou ter uma hora de silêncio, peça à orchestrator uma
+pausa: nenhum plan, build, verify ou deploy começa em item nenhum, e o que está rodando termina e é registrado. Ela roda
+o comando; você também pode, num terminal na pasta principal do projeto, com o motivo num arquivo:
+```bash
+~/.claude-framework/hooks/ledger.sh pause --reason-file motivo.txt --until 2027-01-04T09:00Z --reviewed-by-human --by <seu nome>
+~/.claude-framework/hooks/ledger.sh resume --reviewed-by-human --by <seu nome>
+```
+`--until` é opcional: nessa hora (UTC) a pausa termina sozinha. `ledger.sh paused` mostra a pausa em vigor, e todo resumo
+começa por ela. O condutor continua esperando enquanto houver um item que ele poderia lançar, e o lança depois do `resume`.
+
 ## 6. Quatro sessões
 
 1. **Prepare o projeto uma vez** — num terminal, na pasta principal do projeto:

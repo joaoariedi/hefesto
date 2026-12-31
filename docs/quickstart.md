@@ -107,6 +107,16 @@ Deploy stays with the orchestrator, one babysitter pass per orchestrator pass. T
 with neither `systemd-run` nor `setsid` (stock macOS) the runs are attached to the driver: stopping it stops them too,
 each recording exit 143 and releasing its claim, and the next driver launches them again.
 
+**Hold the board.** For a release cut, an upgrade or a quiet hour, tell the orchestrator to pause: no plan, build,
+verify or deploy starts on any item, and what is running finishes and is recorded. It runs the command itself; you can
+too, in a terminal in the project's main folder, with the reason in a file:
+```bash
+~/.claude-framework/hooks/ledger.sh pause --reason-file reason.txt --until 2027-01-04T09:00Z --reviewed-by-human --by <your name>
+~/.claude-framework/hooks/ledger.sh resume --reviewed-by-human --by <your name>
+```
+`--until` is optional: at that UTC time the pause ends by itself. `ledger.sh paused` shows the pause in force, and every
+brief opens with it. The driver keeps waiting while there is an item it could launch, and launches it after `resume`.
+
 ## 6. Four lanes
 
 1. **Set the project up once** — in a terminal, in the project's main folder:
