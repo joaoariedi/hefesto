@@ -151,15 +151,15 @@ ul_runs_fx() {
 ul_runs() {
   local o; ul_runs_fx; o="$(ul_lg runs HEF-1 --json)"
   ur_is "every row, oldest first, then the run going on (ui-live-reads/FR-016)" '[.runs[] | [.role, .state, .exit, .tag]] == [["plan", "ended", 0, null], ["implement", "ended", 1, "implement.a.1"], ["implement", "ended", 0, "implement.b.2"], ["verify", "running", null, "verify.c.3"]]' "$o"
-  ur_is "the documented fields and no other (ui-live-reads/FR-016)" 'all(.runs[]; keys_unsorted == ["role", "session_name", "state", "exit", "usd", "started", "at", "summary", "note", "tag", "events"]) and .id == "HEF-1"' "$o"
+  ur_is "the documented fields and no other (ui-live-reads/FR-016)" 'all(.runs[]; keys_unsorted == ["role", "session_name", "state", "exit", "usd", "started", "at", "summary", "note", "tag", "events", "record"]) and .id == "HEF-1"' "$o"
   ur_is "a row of an earlier release has a null summary and tag (ui-live-reads/FR-016)" '.runs[0] | .summary == null and .tag == null and .started == null and .events == null and .usd == 1.5' "$o"
   ur_is "a stream's path only while it is there (ui-live-reads/FR-016)" "[.runs[].events] == [null, null, \"$ul_rd/HEF-1.implement.b.2.events.jsonl\", \"$ul_rd/HEF-1.verify.c.3.events.jsonl\"]" "$o"
   ur_is "a row that is no run is named, and hides no other (ui-live-reads/FR-016)" '.problems == [{run: 3, why: "its run 3 is not an object"}] and .runs[2].summary == "kept here"' "$o"
 }
-ul_runs_other() { # .current belongs to another claim; a lane's own claim is no run; an unknown id
+ul_runs_other() { # .current belongs to another claim; a lane's own claim has no launcher; an unknown id
   local o; ul_runs_fx; ul_set HEF-1 '.owner.started = "2026-12-06T00:00:00Z"'; o="$(ul_lg runs HEF-1 --json)"
   ur_is "another claim's stream is not this run's (ui-live-reads/FR-016)" '.runs[-1] | .state == "running" and .tag == null and .events == null' "$o"
-  ul_set HEF-1 'del(.owner.pid)'; o="$(ul_lg runs HEF-1 --json)"; ur_is "a claim with no launcher is no run (ui-live-reads/FR-016)" '[.runs[].state] | index("running") == null' "$o"
+  ul_set HEF-1 'del(.owner.pid)'; o="$(ul_lg runs HEF-1 --json)"; ur_is "a claim with no launcher is a run too, with no record (ui-live-reads/FR-016, lane-record/FR-009)" '.runs[-1] | .state == "running" and .role == "verify" and .tag == null and .events == null and .record == "none"' "$o"
   ur_no "an unknown id (ui-live-reads/FR-016)" "no entry 'HEF-9'" ur_lg runs HEF-9 --json
 }
 ul_runs_reaped() { # the launcher died: `reap` writes the row, which keeps the claim's start and stream; not another claim's stream
@@ -174,7 +174,7 @@ ul_runs; ul_runs_other; ul_runs_reaped
 mut_run hooks/ledger-lanes.sh "a dead launcher's run without its start (ui-live-reads/FR-016)" ur_killed ledger-lanes.sh 's/ started: (\.owner\.started \/\/ null),//' ul_runs_reaped
 mut_run hooks/ledger-reads-live.sh "a dead launcher's run given any stream of the item (ui-live-reads/FR-016)" ur_killed ledger-reads-live.sh 's/select(\$s != "" and \.started == \$s) | //' ul_runs_reaped
 mut_run hooks/ledger-reads-live.sh "a pruned stream still given a path (ui-live-reads/FR-016)" ur_killed ledger-reads-live.sh 's/if \.tag != null and (\$kept | index(\[\$f\])) then/if .tag != null then/' ul_runs
-mut_run hooks/ledger-reads-live.sh "a running run left out (ui-live-reads/FR-016)" ur_killed ledger-reads-live.sh 's/if (\$o | type) != "object" or \$o\.pid == null then empty/if true then empty/' ul_runs
+mut_run hooks/ledger-reads-live.sh "a running run left out (ui-live-reads/FR-016)" ur_killed ledger-reads-live.sh 's/if (\$o | type) != "object" then empty/if true then empty/' ul_runs
 mut_run hooks/ledger-reads-live.sh "any stream of the item taken for the run going on (ui-live-reads/FR-016)" ur_killed ledger-reads-live.sh 's/ and \$cur\.started == \$o\.started and/ and/' ul_runs_other
 mut_run hooks/ledger-reads-live.sh "an odd run dropped without a word (ui-live-reads/FR-016)" ur_killed ledger-reads-live.sh 's/(\$rows + \$now)\[\] | select(\.why != null)/empty/' ul_runs
 [ "$x_fail" -eq 0 ] && ok "runs --json: each row oldest first and the one going on, a stream's path only while it is kept, an odd row named (ui-live-reads/FR-016)"
@@ -516,7 +516,7 @@ ul_documented() { # each field and event name is a code span of the contract's s
     grep -qE "(^|[^a-z_])$k([^a-z_]|\$)" <<<"$c" || ur_red "docs/hooks.md does not document '$k' (ui-live-reads/FR-023)"
   done < <({ ul_lg runs HEF-1 --json; ul_lg lanes --json; UL_IN="$ul_b" ul_lg branches --json; ul_rf HEF-1 --json --run plan.a.1; } \
     | jq -r '[keys[], (.runs, .lanes, .repos, .problems, .repos[0]?.environments | arrays | .[0] | objects | keys[]), (.lanes[]?.holds | objects | keys[])] | .[]' | sort -u
-    printf '%s\n' started skill write edit run agent says 'done' ready entry action lane board heartbeat board_watched added phase blocked updated removed ended holds free unreadable)
+    printf '%s\n' started skill write edit run agent says 'done' ready entry action lane board heartbeat board_watched added phase blocked updated removed ended holds free unreadable full kept gone none)
   for k in 'runs <id> --json' 'lanes --json' 'branches --json' 'watch --json' 'metrics --json' 'run-follow.sh <id> --json'; do grep -qF -- "$k" <<<"$c" || ur_red "docs/hooks.md does not name '$k' (ui-live-reads/FR-023)"; done
   grep -qF 'orchestrate.stale_claim_minutes' "$REPO/docs/install.md" || ur_red "docs/install.md documents stale_claim_minutes (ui-live-reads/FR-023)"
 }

@@ -61,6 +61,16 @@
             "onFailure": "block"
           }
         ]
+      },
+      {
+        "matcher": "Bash|Edit|Write|NotebookEdit|Skill|Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}\"/hooks/lane-record.sh",
+            "async": true
+          }
+        ]
       }
     ],
     "SessionStart": [

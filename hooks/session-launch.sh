@@ -446,12 +446,12 @@ if [ "$MODE" = finish ]; then
   SO="$(jq -ce . "$OUTF" 2>/dev/null)" || die "session-launch $ROLE $ID --finish: $OUTF is not JSON"
   SCHEMA="$(jq -c '.schema' "$PF")"; PR_MODE="$(jq -r '.pr_mode // empty' "$PF")"; VH0="$(jq -r '.head // empty' "$PF")"
   BAD="$(schema_errors "$SCHEMA" "$SO")"; [ -z "$BAD" ] || die "session-launch $ROLE $ID --finish: the outcome does not fit the $ROLE schema — $BAD"
-  RC=0; NAME="$LANE"; [ "$ROLE" = verify ] && NAME="$LANE:code-reviewer"; RVT="$(reviewer_fallback <<<"$SO")"   # FR-018: the lane's fresh-context reviewers; HEF-70 FR-009: the tier they fell back to
+  RC=0; NAME="$LANE"; [ "$ROLE" = verify ] && NAME="$LANE:code-reviewer"; RVT="$(reviewer_fallback <<<"$SO")"; lr_end "$PF"   # lr_end: the pass's RUNTAG and LR_USD (lane-record-lib.sh). FR-018: the lane's fresh-context reviewers; HEF-70 FR-009: the tier they fell back to
   case "$ROLE" in verify|deploy) WT="$WORKTREE" ;; esac
   # HEF-27 FR-010: claim/run carry the launcher marker per call, never exported — the claude worker would inherit it
-  [ "$FWD" = 1 ] || { record_run - --exit 0 --usd 0 --session-id in-lane --note in-lane ${RVT:+--reviewer-tier "$RVT"} <<<"$SO" >/dev/null || exit 1   # $SO, never the file again: the lane can write it
+  [ "$FWD" = 1 ] || { record_run - --exit 0 --usd "$LR_USD" --session-id in-lane --note in-lane ${RVT:+--reviewer-tier "$RVT"} <<<"$SO" >/dev/null || exit 1; lr_close "$(jq -r '.outcome // .verdict // empty' <<<"$SO")" "$LR_USD"   # $SO, never the file again: the lane can write it
     transcribe; }
-  rm -f "$PF" "$LDF/$ID.prompt.md"
+  [ "$FWD" = 0 ] || lr_close "handed back" "$LR_USD"; rm -f "$PF" "$LDF/$ID.prompt.md"
   # #160: one line the lane quotes before it tells the person where a decision waits — read back from the ledger
   "$LEDGER" show "$ID" | jq -r --arg r "$ROLE" '"finished: \(.id) \($r) → phase \(.phase), blocked_on \(.blocked_on.kind // "none")"' || exit 1
   "$LEDGER" show "$ID"; exit 0
@@ -627,7 +627,7 @@ if [ "$MODE" = prepare ]; then
   # HEF-27 FR-010: the launcher marker per call, never exported (the claude worker would inherit it)
   HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$LANE" --role "$ROLE" --mode interactive >/dev/null || { rm -f "${RFC_PIN:-}"; exit 1; }
   # the RFC pin, recorded after the claim here too (HEF-25 verify: the prepare path had lost it)
-  undo() { record_run "" --exit 1 --usd 0 --session-id in-lane --note "prepare failed" >/dev/null 2>&1; die "$1"; }; rfc_pin_record || undo "session-launch $ROLE $ID --prepare: cannot record the RFC pin"
+  undo() { record_run "" --exit 1 --usd 0 --session-id in-lane --note "prepare failed" >/dev/null 2>&1; lr_close "prepare failed" 0; die "$1"; }; lr_open; rfc_pin_record || undo "session-launch $ROLE $ID --prepare: cannot record the RFC pin"
   [ -z "$APP_NEW" ] || "$LEDGER" record "$ID" --spec-root "$APP_NEW" >/dev/null || undo "session-launch $ROLE $ID --prepare: cannot record the app"
   case "$ROLE:$PHASE" in
     implement:queued|implement:tasks) "$LEDGER" advance "$ID" implement >/dev/null || undo "session-launch implement $ID --prepare: advance failed" ;;
@@ -655,9 +655,9 @@ if [ "$MODE" = prepare ]; then
     printf '%s\n' "$PROMPT"
   } > "$LDP/$ID.prompt.md" || undo "session-launch $ROLE $ID --prepare: cannot write the prompt"
   # head: the worktree's commit when the lane starts, read back by --finish (VH0) — HEF-30 code review 2026-11-13
-  jq -n --arg role "$ROLE" --arg lane "$LANE" --argjson schema "$SCHEMA" --arg pr "${PR_MODE:-}" --arg h "$(git -C "$WT" rev-parse HEAD 2>/dev/null)" --arg tn "${TXT_N:-}" \
-    '{role: $role, lane: $lane, schema: $schema, pr_mode: $pr, head: $h, at: (now | todate)} + (if $tn == "" then {} else {txt_n: $tn} end)' > "$LDP/$ID.prepare" || undo "session-launch $ROLE $ID --prepare: cannot write the record"   # txt_n: HEF-86
-  echo "worktree: $WT"
+  jq -n --arg role "$ROLE" --arg lane "$LANE" --argjson schema "$SCHEMA" --arg pr "${PR_MODE:-}" --arg h "$(git -C "$WT" rev-parse HEAD 2>/dev/null)" --arg tn "${TXT_N:-}" --arg lt "${RUNTAG:-}" \
+    '{role: $role, lane: $lane, schema: $schema, pr_mode: $pr, head: $h, at: (now | todate)} + (if $tn == "" then {} else {txt_n: $tn} end) + (if $lt == "" then {} else {tag: $lt} end)' > "$LDP/$ID.prepare" || undo "session-launch $ROLE $ID --prepare: cannot write the record"   # txt_n: HEF-86
+  echo "worktree: $WT"; lr_note   # record: <tag>, or none and why (lane-record FR-012)
   [ -z "$APPDIR" ] || echo "app: $WT/$APPDIR"   # #172 FR-014: the lane works from this folder
   echo "prompt: $LDP/$ID.prompt.md"
   echo "finish: $FIN"
@@ -746,7 +746,7 @@ jq -nc --arg f "$(basename "$EVENTS")" --arg s "$(jq -r '.owner.started // empty
 # keep the last five runs of this item
 # and the last five launcher logs of each kind a killed caller never relayed (HEF-25 R5) — on their own: a copy that
 # refused before its claim left no event stream to prune them with
-ls -1t "$RUNDIR/$ID".*.events.jsonl 2>/dev/null | sed -n '6,$p' | while IFS= read -r old; do rm -f "$old" "${old%.events.jsonl}.result.json" "${old%.events.jsonl}.result.json.err"; done; for lsfx in out err started; do ls -1t "$RUNDIR/$ID".*.launcher."$lsfx" 2>/dev/null | sed -n '6,$p' | while IFS= read -r old; do rm -f "$old"; done; done
+lr_prune_item "$RUNDIR" "$ID"; for lsfx in out err started; do ls -1t "$RUNDIR/$ID".*.launcher."$lsfx" 2>/dev/null | sed -n '6,$p' | while IFS= read -r old; do rm -f "$old"; done; done
 # The worker runs as our child; if this launcher is stopped (a closed session, a kill), it stops the worker
 # and records the run first — a released claim must never leave an orphaned worker behind (review 2026-10-22).
 # The lease: renewed every 20 s while this launcher lives, so a later claim can tell a cut-off run from a

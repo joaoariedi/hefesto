@@ -39,10 +39,22 @@ it is what caught the hand-bumped era:
 
 ### Added
 
+- **A pass a lane does in its own conversation can be followed and read again, like a background run (HEF-100;
+  `docs/hooks.md`, "The record of a lane's pass").** With `lane_mode: "interactive"`, a new asynchronous hook writes one short step per tool call:
+  a program from hefesto's own lists, a file of the worktree, a skill or an agent, and never an argument, a prompt, content or an output. `run-follow.sh` shows it live or as a
+  replay, `ledger.sh runs --json` lists the lane's claim as a running run and says for every run whether its record is
+  `kept`, `gone` or `none`, and `watch --json` tells when it starts and ends. A pass with no record says so, instead of showing an earlier run.
+  Run `hefesto-setup.sh` again in a project that is set up: it adds an `Edit` deny rule for the folder the records are in.
 - **Every run and verdict records its model tier, and a review on the builder's own tier is flagged (HEF-70;
   `docs/install.md`).** When the latest review ran on the tier the change was built on, the merge form, `ledger.sh show` and
   `ledger.sh decisions` say "reviewer not independent" and name the tier. A worker whose `code-reviewer` agent fell back
   to another tier reports it as `reviewer_tier`. The flag informs you and stops no merge: an automatic one records it in its event.
+
+### Changed
+
+- **What a lane's pass cost is recorded, or null when it is not known; it was 0 (HEF-100).** It needs hefesto's gauge in
+  the status line. A project with `orchestrate.daily_usd_cap` may see a launch refused earlier, because the lanes' passes
+  now count in the day's total.
 
 ### Fixed
 

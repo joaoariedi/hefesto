@@ -519,8 +519,9 @@ never contain it.
 2. **Interactive lane mode** (`${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh lanes --modes` names this stage `interactive`, #134):
    you do the stage here, in this conversation — no background session, no USD cap.
    - `${CLAUDE_PLUGIN_ROOT}/hooks/session-launch.sh <role> <id> --prepare --lane <your name>` (role: `plan`, `implement`,
-     `deploy`). It makes every check a launch makes, claims the item for you, makes the worktree, and prints three
-     lines: `worktree:`, `prompt:` and `finish:` — or one `done:` line when there is nothing to do (a deploy whose PR a
+     `deploy`). It makes every check a launch makes, claims the item for you, makes the worktree, and prints four
+     lines: `worktree:`, `record:`, `prompt:` and `finish:` — `record: none (<why>)` means this pass keeps no record of
+     its steps: say so in this pane with the reason, and go on — or one `done:` line when there is nothing to do (a deploy whose PR a
      person merged: it is recorded). A refusal prints why: report it, and claim nothing else.
      Exit 75 from `--prepare` means the remote of the integration branch cannot be reached and nothing was claimed:
      report it, and run the same command again on a later pass.
