@@ -46,7 +46,7 @@ mutants edit (plan.md, Sketches 3 and 4).
 - [x] T029 [P] [FR-018] The same in Portuguese `docs/quickstart.pt-BR.md` owns: docs/quickstart.pt-BR.md
 - [x] T030 [P] [FR-018] The `[Unreleased]` entry: the pause, the grant to sign once more, `hefesto-setup.sh` to run again `CHANGELOG.md` owns: CHANGELOG.md
 - [x] T031 [FR-018] Checks that the two commands and the documents name the pause, each with its deletion mutant; cites FR-013 and FR-018 `tests/smoke-pause.sh`
-- [~] T032 [US1] [US2] [US3] [US4] [US5] Full gate: `bash tests/smoke.sh --changed` green with every mutant caught (SC-001 to SC-005); `bash -n` and shellcheck on the changed scripts; the macOS static guard; the size limits `tests/smoke.sh`
+- [x] T032 [US1] [US2] [US3] [US4] [US5] Full gate: `bash tests/smoke.sh --changed` green with every mutant caught (SC-001 to SC-005); `bash -n` and shellcheck on the changed scripts; the macOS static guard; the size limits `tests/smoke.sh`
 
 ---
 **Legend**: `[P]` = parallelizable | `[US#]` = user scenario | `[FR-NNN]` = functional requirement
