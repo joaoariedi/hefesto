@@ -535,6 +535,11 @@ sg_gd_want orchestrator "$LGL record LT-2 \\--body-from-board" deny
 # merge-forward/FR-018: forward is allowed, its --past-cap form is the signature — a quoted or tab spelling is denied
 sg_gd_want orchestrator "$LGL forward LT-2 --verdict behind \"--past-cap\" --by Ana" deny
 sg_gd_want orchestrator "$LGL forward LT-2 --verdict behind"$'\t'"--past-cap --by Ana" deny
+# board-pause/FR-017: with the flag first the ask rule is a prefix, so a tab behind the flag would get the allow and no dialog
+for sg_v in "pause --reviewed-by-human"$'\t'"--by Ana --reason-file f" "resume --reviewed-by-human"$'\t'"--by Ana" "pause"$'\t'"--reviewed-by-human --by Ana --reason-file f" "resume '--reviewed-by-human' --by Ana"; do
+  sg_gd_want orchestrator "$LGL $sg_v" deny
+done
+for sg_v in "resume --reviewed-by-human --by Ana" "resume --by Ana --reviewed-by-human" "resume --by orchestrator"; do sg_gd_want orchestrator "$LGL $sg_v" none; done
 sg_gd_want orchestrator "$LGL release LT-2 --reviewed-by-'human' --by Ana" deny
 # ledger-repo-refile/FR-010: the re-file asks even unsigned (`record * --repo*`), so a quoted --repo is denied too
 sg_gd_want orchestrator "$LGL record LT-2 \"--repo\" security" deny
@@ -571,6 +576,14 @@ if mut_begin hooks/lane-guard.sh "FR-007 the signature-spelling check removed"; 
     [ "$(gd orchestrator "$LGL record LT-2 \"--body-from-board\"")" = deny ] && bad "mutation survived (FR-007): the signature-spelling check removed, yet the quoted --body-from-board was denied"
     [ "$(gd orchestrator "$SG_PW reply"$'\t'"7 --body-file b.md")" = deny ] && bad "mutation survived (FR-007): the signature-spelling check removed, yet the tab after pr-watch.sh reply was denied"
   fi
+  rm -f "$sg_md/lane-guard.sh"; ln -s "$REPO/hooks/lane-guard.sh" "$sg_md/lane-guard.sh"; LG_GD=""
+  mut_end; fi
+
+if mut_begin hooks/lane-guard.sh "board-pause FR-017 a tab behind the person's flag accepted"; then
+  rm -f "$sg_md/lane-guard.sh"; sed '/signature and asks for a dialog/!s/^    \[\[ "\$text" =~ .*{f}(.*$/    [[ "$text" =~ \\ ${f}([[:space:]=]|$) ]] \\/' "$REPO/hooks/lane-guard.sh" > "$sg_md/lane-guard.sh"; LG_GD="$sg_md/lane-guard.sh"
+  if cmp -s "$REPO/hooks/lane-guard.sh" "$sg_md/lane-guard.sh"; then mut_not_applied "board-pause/FR-017: the sed matched nothing"
+  elif [ "$(gd orchestrator "$LGL resume '--reviewed-by-human' --by Ana")" != deny ]; then mut_not_applied "board-pause/FR-017: the mutant does not run"
+  else [ "$(gd orchestrator "$LGL resume --reviewed-by-human"$'\t'"--by Ana")" = deny ] && bad "mutation survived (board-pause/FR-017): a tab behind the flag accepted, yet the command was denied"; fi
   rm -f "$sg_md/lane-guard.sh"; ln -s "$REPO/hooks/lane-guard.sh" "$sg_md/lane-guard.sh"; LG_GD=""
   mut_end; fi
 

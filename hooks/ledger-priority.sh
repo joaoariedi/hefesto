@@ -149,13 +149,19 @@ PAUSE_JQ='def oneline: explode | map(if . < 32 or (. > 126 and . < 160) or . == 
   def when: fromdateiso8601;   # a value that is no UTC time fails the read
   def line: "paused: \(.reason | oneline) (by \(.by | oneline), since \(.at | oneline)\(if .until then ", until \(.until | oneline)" else "" end))";'
 pause_file() { printf '%s/pause/state.json\n' "$DIR"; }
+nothing_at() { [ ! -e "$1" ] && [ ! -L "$1" ]; }   # a dangling link is something: what it led to is out of reach
+above_searchable() { # $1 a folder → 0 when it and each one above it can be searched or is not there: only then "does not exist" is true below
+  local p="$1"
+  while [ -n "$p" ]; do
+    nothing_at "$p" || [ -x "$p" ] || return 1
+    case "$p" in */*) p="${p%/*}" ;; *) break ;; esac
+  done
+}
 pause_absent() { # $1 the record, $2 its folder → 0 only when it is certain that no record is there (NR-001)
-  local p="$DIR"
-  [ ! -e "$1" ] && [ ! -L "$1" ] || return 1
-  # a folder that cannot be searched, at any level, hides what is below it: "does not exist" means nothing there
-  while :; do [ ! -e "$p" ] || [ -x "$p" ] || return 1; case "$p" in */*) p="${p%/*}" ;; *) break ;; esac; [ -n "$p" ] || break; done
+  nothing_at "$1" || return 1
+  above_searchable "$DIR" || return 1
   # no pause/ at all, or a folder that can be searched. A dangling link, or a file in the folder's place, is neither
-  { [ ! -e "$2" ] && [ ! -L "$2" ]; } || { [ -d "$2" ] && [ -x "$2" ]; }
+  nothing_at "$2" || { [ -d "$2" ] && [ -x "$2" ]; }
 }
 pause_line() { # → 0 and the line in force | 3 none | dies on a damaged record, never "none" (NR-001)
   local f l; f=$(pause_file)

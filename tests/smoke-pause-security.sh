@@ -151,6 +151,9 @@ pz_broken_ledger() { # the ledger folder itself: next and list cannot answer the
     o="$(pz_l "$c" ${who[@]+"${who[@]}"} 2>&1)" || rc=$?; chmod 700 "$pz_ld"
     [ "$rc" = 1 ] || pz_red "a ledger folder that cannot be searched: $c fails, never 'not paused' (board-pause/NR-001) — rc $rc: $(head -c 300 <<<"$o")"
   done
+  # the ledger folder a link to a place that is gone (a disk not mounted)
+  pz_clean; pz_hold; mv "$pz_ld" "$pz_ld.away"; ln -s "$pz_t/nowhere" "$pz_ld"; rc=0; o="$(pz_l paused 2>&1)" || rc=$?; rm -f "$pz_ld"; mv "$pz_ld.away" "$pz_ld"
+  [ "$rc" = 1 ] || pz_red "the ledger folder a dangling link: paused fails, never 'not paused' (board-pause/NR-001) — rc $rc: $(head -c 300 <<<"$o")"
   # the folder above it: the ledger folder then looks as if it did not exist
   pz_clean; pz_hold; chmod 000 "${pz_ld%/*}"; rc=0; o="$(pz_l paused 2>&1)" || rc=$?; chmod 700 "${pz_ld%/*}"
   [ "$rc" = 1 ] || pz_red "the folder above the ledger cannot be searched: paused fails, never 'not paused' (board-pause/NR-001) — rc $rc: $(head -c 300 <<<"$o")"
@@ -165,19 +168,19 @@ pz_broken_place() { # pause/ itself is a dangling link (moved, or a disk not mou
 pz_broken; pz_broken_fields; pz_broken_link; pz_broken_place; pz_broken_deploy; [ "$(id -u)" = 0 ] || { pz_broken_folder; pz_broken_ledger; }   # root searches every folder
 mut_run hooks/ledger-priority.sh "board-pause NR-001 a damaged record read as none" pz_mut ledger-priority.sh 's/^    || die "ledger: the pause record .*$/    || l=none/' pz_broken
 mut_run hooks/ledger-priority.sh "board-pause NR-001 pause replaces a damaged record" pz_mut ledger-priority.sh 's/^  case "\$rc" in 0|3) ;; \*) exit 1 ;; esac .*$/  :/' pz_broken_fields
-mut_run hooks/ledger-priority.sh "board-pause NR-001 a dangling link read as none" pz_mut ledger-priority.sh 's/^  \[ ! -e "\$1" \] && \[ ! -L "\$1" \] || return 1$/  [ ! -e "$1" ] || return 1/' pz_broken_link
-mut_run hooks/ledger-priority.sh "board-pause NR-001 a pause/ that is no folder read as none" pz_mut ledger-priority.sh 's/^  { \[ ! -e "\$2" \] && \[ ! -L "\$2" \]; }/  [ ! -d "$2" ]/' pz_broken_place
+mut_run hooks/ledger-priority.sh "board-pause NR-001 a dangling link read as none" pz_mut ledger-priority.sh 's/^nothing_at() { .* }/nothing_at() { [ ! -e "$1" ]; }/' pz_broken_link
+mut_run hooks/ledger-priority.sh "board-pause NR-001 a pause/ that is no folder read as none" pz_mut ledger-priority.sh 's/^  nothing_at "\$2" ||/  [ ! -d "$2" ] ||/' pz_broken_place
 if mut_begin hooks/ledger-priority.sh "board-pause NR-001 a folder that cannot be searched read as none"; then
   if [ "$(id -u)" = 0 ]; then mut_skip "root searches every folder"
-  else pz_mut ledger-priority.sh 's/^\(  { .*\) && \[ -x "\$2" \]; }$/\1; }/' pz_broken_folder; fi
+  else pz_mut ledger-priority.sh 's/^\(  nothing_at "\$2" .*\) && \[ -x "\$2" \]; }$/\1; }/' pz_broken_folder; fi
   mut_end; fi
 if mut_begin hooks/ledger-priority.sh "board-pause NR-001 a ledger folder that cannot be searched read as none"; then
   if [ "$(id -u)" = 0 ]; then mut_skip "root searches every folder"
-  else pz_mut ledger-priority.sh '/^  while :; do \[ ! -e "\$p" \]/d' pz_broken_ledger; fi
+  else pz_mut ledger-priority.sh '/^  above_searchable "\$DIR"/d' pz_broken_ledger; fi
   mut_end; fi
 if mut_begin hooks/ledger-priority.sh "board-pause NR-001 only the ledger folder itself looked at"; then
   if [ "$(id -u)" = 0 ]; then mut_skip "root searches every folder"
-  else pz_mut ledger-priority.sh 's/case "\$p" in \*\/\*) p="\${p%\/\*}" ;; \*) break ;; esac; \[ -n "\$p" \] || break; done/break; done/' pz_broken_ledger; fi
+  else pz_mut ledger-priority.sh 's/^    case "\$p" in .* esac$/    break/' pz_broken_ledger; fi
   mut_end; fi
 mut_run hooks/ledger-priority.sh "board-pause NR-001 an executable file in the place of pause/ read as none" pz_mut ledger-priority.sh 's/ || { \[ -d "\$2" \] && / || { /' pz_broken_place
 mut_run hooks/launch-item.sh "board-pause NR-001 the launcher reads a damaged record as none" pz_mut launch-item.sh '/^launch_pause_gate()/,/^}/s/^    \*) die .*$/    *) return 0 ;;/' pz_broken_deploy

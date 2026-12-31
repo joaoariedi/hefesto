@@ -211,8 +211,10 @@ sign_spelling_check() {
   case "$EXCL_HIT" in */ledger.sh) [ -f "${EXCL_HIT%/ledger.sh}/ledger-autonomy.sh" ] || flags+=(--merge-sha --rfc) ;; esac
   for f in "${flags[@]}"; do
     [[ "$read_" =~ (^|[[:space:]])${f}([[:space:]=]|$) ]] || continue
-    [[ "$text" =~ \ ${f}([[:space:]=]|$) ]] \
-      || deny "$f is a person's signature and asks for a dialog: spell it plain — ' $f', unquoted and unescaped, after a single space — so the ask rule matches; this command quotes, escapes or tab-separates it"
+    # after it too: `pause --reviewed-by-human:*` is a PREFIX rule, so a tab behind the flag matches no ask and gets the
+    # `pause:*` allow, while the shell reads the flag all the same (HEF-72, verify round 3). A new line ends the command
+    [[ "$text" =~ \ ${f}(\ |=|$'\n'|$) ]] \
+      || deny "$f is a person's signature and asks for a dialog: spell it plain — ' $f', unquoted and unescaped, between single spaces — so the ask rule matches; this command quotes, escapes or tab-separates it"
   done
 }
 sign_spelling_check
