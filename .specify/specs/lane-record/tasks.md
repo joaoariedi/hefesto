@@ -48,7 +48,7 @@ The five optional changes of the approved review round are settled in T006, T011
 
 - [x] T019 [US4] [NR-001] [NR-002] [NR-005] The security part: a token planted in every place SC-002 names, as the program's own name, as the last part of its path and as a second word; the hostile commands of the three review rounds; every `run` text of both parts is in the finite set built from the lists; the list of files of `hooks/` that may name a record, with its mutant in a copy of `ledger-automerge.sh`; links and `../` `tests/smoke-lane-record-security.sh`
 - [x] T020 [P] [US3] [FR-012] [FR-014] The docs: the hook and the read contract, with the sentence at `docs/hooks.md:145` taken out; what a step shows and that an unlisted program reads `a command`; what is kept and for how long; the cost and `daily_usd_cap`; the forwarded deploy pass (no run row, and T011's early end); `tag: null` in `watch`'s `started`; setup run again for the new deny rule; "seventeen hooks" in the three places. The `record:` line of `--prepare` in the orchestrate command `docs/hooks.md`, owns: docs/hooks.md, docs/install.md, docs/architecture.md, README.md, CHANGELOG.md, commands/hef.orchestrate.md
-- [~] T021 [US1] [US4] [US6] Run `bash tests/smoke.sh --changed` with every mutant red, `shellcheck` on the changed hooks, and count the code lines of `hooks/session-launch.sh` (at most 500) `tests/smoke.sh`
+- [x] T021 [US1] [US4] [US6] Run `bash tests/smoke.sh --changed` with every mutant red, `shellcheck` on the changed hooks, and count the code lines of `hooks/session-launch.sh` (at most 500) `tests/smoke.sh`
 
 ## Before the release — the orchestrator's, not the builder's
 

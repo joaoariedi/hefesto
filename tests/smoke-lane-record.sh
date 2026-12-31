@@ -91,14 +91,14 @@ lr_open_close() {
   jq -es 'all(.[]; .type == "step" and (.at | fromdate) > 0) and ([.[].at] | . == sort)' "$f" >/dev/null 2>&1 || lr_red "each step has its type and its own time, which never goes back (lane-record/FR-002)"
   lr_fin HEF-1; lr_e HEF-1 ".owner == null and (.runs | length) == 1 and .runs[0].tag == \"$tag\" and .runs[0].note == \"in-lane\"" "the run's row has the tag (lane-record/FR-005)"
   jq -es '.[-1] | .event == "done" and .outcome == "failed" and has("usd") and .usd == null and .text == "done · cost unknown · failed"' "$f" >/dev/null 2>&1 || lr_red "the last step is done, with the outcome and the cost (lane-record/FR-005) — $(tail -n 1 "$f")"
-  [ -z "$(ls "$lrs"/*.pass.json 2>/dev/null)" ] || lr_red "the session holds no pass any more (lane-record/FR-005)"
+  [ -z "$(ls "$lrs"/lr-session-*.pass.json 2>/dev/null)" ] || lr_red "the session holds no pass any more (lane-record/FR-005)"
 }
 lr_failed() { # a --prepare that fails after its claim
   local f; lr_fresh; mkdir "$lrl/HEF-1.prompt.md"; lr_prep HEF-1; f="$(ls "$lrr"/HEF-1.*.events.jsonl 2>/dev/null)"
   [ "$LR_RC" = 1 ] || lr_red "the fixture's --prepare must fail — rc $LR_RC"
   lr_is "a failed --prepare ends its record (lane-record/FR-005)" "done|done · \$0 · prepare failed" "$(lr_said "$f" | tail -n 1)"
   lr_e HEF-1 '.owner == null and .runs[-1].note == "prepare failed" and (.runs[-1].tag | startswith("implement."))' "and its row names it (lane-record/FR-005)"
-  [ -z "$(ls "$lrs"/*.pass.json 2>/dev/null)" ] || lr_red "and the session holds no pass (lane-record/FR-005)"
+  [ -z "$(ls "$lrs"/lr-session-*.pass.json 2>/dev/null)" ] || lr_red "and the session holds no pass (lane-record/FR-005)"
 }
 lr_forwarded() { # a deploy lane that handed its entry back: no run row, and the record ends
   local f; lr_fresh; lr_session "$LR_A" lr-dep; [ -d "$lrw/.claude/worktrees/HEF-2" ] || git -C "$lrw" worktree add -q "$lrw/.claude/worktrees/HEF-2" -b worktree-HEF-2 >/dev/null 2>&1
@@ -119,7 +119,7 @@ lr_finish_again() { # the run cannot be recorded: nothing changed, and a second 
   lr_is "and one done (lane-record/FR-005)" "done|done · \$0.75 · failed" "$(lr_said "$f" | tail -n +2)"
 }
 lr_no_pass_file() { # a restart outside the lane map: the tag and done are written all the same, the cost is not known
-  local f; lr_fresh; lr_prep HEF-1; f="$(lr_of HEF-1)"; rm -f "$lrs"/*.pass.json; lr_fin HEF-1
+  local f; lr_fresh; lr_prep HEF-1; f="$(lr_of HEF-1)"; rm -f "$lrs"/lr-session-*.pass.json; lr_fin HEF-1
   lr_e HEF-1 '.owner == null and .runs[0].tag != null and .runs[0].usd == null' "a --finish with no pass file puts the tag on the row (lane-record/FR-005)"
   lr_is "and closes the record (lane-record/FR-005)" "done|done · cost unknown · failed" "$(lr_said "$f" | tail -n 1)"
 }
@@ -142,13 +142,13 @@ head_ "lane record: no sign of life, no record; no claim of this pass, no step; 
 x_fail=0
 lr_ago() { jq -rn --argjson s "$1" 'now - $s | localtime | strftime("%Y%m%d%H%M.%S")'; }   # <seconds> → touch -t's form
 lr_none() { # <label> <a text of the reason>: the pass goes on without a record
-  [ "$LR_RC" = 0 ] && grep -qF "record: none ($2" "$lrt/out" && [ -z "$(ls "$lrr"/*.events.jsonl 2>/dev/null)" ] && [ -z "$(cat "$lrs"/*.pass.json 2>/dev/null | jq -r '.file | strings')" ] \
+  [ "$LR_RC" = 0 ] && grep -qF "record: none ($2" "$lrt/out" && [ -z "$(ls "$lrr"/*.events.jsonl 2>/dev/null)" ] && [ -z "$(cat "$lrs"/lr-session-*.pass.json 2>/dev/null | jq -r '.file | strings')" ] \
     || lr_red "$1: record: none and why, no file, exit 0 (lane-record/FR-012) — rc $LR_RC $(grep record "$lrt/out") $(ls "$lrr" 2>/dev/null | head -3) $(head -c 200 "$lrt/err")"
 }
 lr_alive_rules() {
   lr_fresh; rm -f "$lrs/$LR_A.alive.json"; lr_prep HEF-1; lr_none "no sign of life" "the recorder gave no sign of life"
   lr_fin HEF-1; lr_e HEF-1 '.owner == null and .runs[0].tag == null and .runs[0].usd == null' "and its row has no tag (lane-record/FR-012)"
-  [ -z "$(ls "$lrs"/*.pass.json 2>/dev/null)" ] || lr_red "and the session holds no pass any more (lane-record/FR-012)"
+  [ -z "$(ls "$lrs"/lr-session-*.pass.json 2>/dev/null)" ] || lr_red "and the session holds no pass any more (lane-record/FR-012)"
   lr_fresh; touch -t "$(lr_ago 660)" "$lrs/$LR_A.alive.json"; lr_prep HEF-1; lr_none "a sign eleven minutes old" "the recorder gave no sign of life"
 }
 lr_alive_again() { # the hook runs again on an old sign file: its time moves, and the record opens
@@ -303,7 +303,7 @@ mut_run hooks/lane-record-lib.sh "FR-013 no limit" lr_mut lane-record-lib.sh 's/
 mut_run hooks/lane-record-lib.sh "FR-013 a full from each call at the same moment" lr_mut lane-record-lib.sh 's/( set -C; : > "/( : > "/' lr_crowd
 mut_run hooks/lane-record-lib.sh "FR-013 a short step after full" lr_mut lane-record-lib.sh 's/ \[ ! -e "\${1%\.events\.jsonl}\.full" \] || return 0 / /' lr_short_after
 mut_run hooks/lane-record-lib.sh "FR-014 a background stream removed by its age" lr_mut lane-record-lib.sh "s/ -name '\*\.lane\*\.events\.jsonl' / /; s/^    \[\[ \"\${f##\*\/}\" =~ \^\${LR_FILE_RE}\\\$ \]\] && rm/    rm/" lr_old
-mut_run hooks/lane-record-lib.sh "FR-014 every record kept" lr_mut lane-record-lib.sh "s/^  lr_prune_item \"\\\$rd\" \"\\\$ID\"\$/  :/" lr_kept
+mut_run hooks/lane-record-lib.sh "FR-014 every record kept" lr_mut lane-record-lib.sh "s/^  lr_prune_item \"\\\$LR_RD\" \"\\\$ID\"\$/  :/" lr_kept
 lr_time() { # SC-005: the hook's own time over 50 calls, as it is printed; it depends on the host, so it never fails the suite
   local i t; lr_fresh; lr_prep HEF-1; : > "$lrt/times"
   for i in {1..50}; do t="$(jq -n now)"; lr_bash 'git status'; jq -n --argjson t "$t" '(now - $t) * 1000' >> "$lrt/times"; done
