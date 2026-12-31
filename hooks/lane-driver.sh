@@ -317,7 +317,7 @@ report() { # one line per entry waiting on a person or on deploy, then the ✖ l
   [ -z "$lines" ] || printf '%s\n' "$lines"
   [ ! -s "$CHDIR/failed" ] || cat "$CHDIR/failed"
   [ -n "$lines" ] || [ -s "$CHDIR/failed" ] || [ -n "$BUSY" ] || [ "$HELD" = 1 ] || echo idle
-  [ -n "$lines" ] || [ ! -s "$CHDIR/failed" ] || exit 1
+  [ -n "$lines" ] || [ ! -s "$CHDIR/failed" ] || [ "$HELD" = 1 ] || exit 1   # HELD: only a pause keeps an item, so not only ✖ remain
   exit 0
 }
 drive() {

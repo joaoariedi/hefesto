@@ -377,7 +377,7 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
    each question, and the brief lists it.
 
 3. **Send each stage its work.**
-   **Paused → launch nothing, start no driver, ring no lane for new work** (the pre-flight's `ledger.sh paused` exited 0):
+   **Paused → launch nothing, start no driver, ring no lane for new work** (the pre-flight's `ledger.sh paused` exited 0; ask it again when this pass paused or resumed the board):
    go on to step 4. A driver already running waits by itself and launches again after `resume`; an approved lane action
    has its own approval and is rung as usual.
    Not paused: first — unless no stage lane is open at all (single-lane: the driver below chains

@@ -157,6 +157,12 @@ pz_until_case() { # <value> — in both decider forms
   pz_no "--until '$1' (person, board-pause/FR-003)" pause --reviewed-by-human --by Ana --until "$1" --reason-file "$pz_t/reason.md"
 }
 pz_until_form() { local v; pz_clean; for v in tomorrow 2099-01-01 '2099-01-01 10:00Z' 2099-01-01T10:00 2099-01-01T10:00+02:00 2099-13-01T10:00Z $'2099-01-01T10:00Z\nx'; do pz_until_case "$v"; done; }
+pz_until_kept() { # both forms are kept, each with its seconds
+  local v; for v in 2099-01-01T10:00Z=2099-01-01T10:00:00Z 2099-01-01T10:00:07Z=2099-01-01T10:00:07Z; do
+    pz_clean; pz_say why; pz_l pause --reason-file "$pz_t/reason.md" --until "${v%%=*}" --by orchestrator >/dev/null 2>&1
+    [ "$(jq -r .pause.until "$pz_f" 2>/dev/null)" = "${v#*=}" ] || pz_red "--until ${v%%=*} is kept as ${v#*=} (board-pause/FR-003) — $(head -c 300 "$pz_f" 2>&1)"
+  done
+}
 pz_until_real() { pz_clean; pz_until_case 2099-02-31T10:00Z; }
 pz_until_ahead() { pz_clean; pz_until_case 2020-01-01T00:00Z; pz_until_case "$(jq -nr 'now | todate')"; }
 pz_until_empty() { # an empty value, and the flag last with none: the sign of a failed $(…), never "no end time"
@@ -164,7 +170,8 @@ pz_until_empty() { # an empty value, and the flag last with none: the sign of a 
   pz_no "--until last with no value (orchestrator, board-pause/FR-003)" pause --reason-file "$pz_t/reason.md" --by orchestrator --until
   pz_no "--until last with no value (person, board-pause/FR-003)" pause --reason-file "$pz_t/reason.md" --reviewed-by-human --by Ana --until
 }
-pz_until_form; pz_until_real; pz_until_ahead; pz_until_empty
+pz_until_kept; pz_until_form; pz_until_real; pz_until_ahead; pz_until_empty
+mut_run hooks/ledger-priority.sh "board-pause FR-003 a time with seconds refused" pz_mut ledger-priority.sh 's/^\(  \[\[ "\$u" =~ .* \]\] && u="\${u%Z}:00Z"\)$/\1 || u=""/' pz_until_kept
 mut_run hooks/ledger-priority.sh "board-pause FR-003 a date read but not compared" pz_mut ledger-priority.sh 's/(\$u | fromdateiso8601 | todate) == \$u/$u | fromdateiso8601 | . != null/' pz_until_real
 mut_run hooks/ledger-priority.sh "board-pause FR-003 a time that has passed accepted" pz_mut ledger-priority.sh 's/(\$u | fromdateiso8601) > now/true/' pz_until_ahead
 mut_run hooks/ledger-priority.sh "board-pause FR-003 an empty value read as not given" pz_mut ledger-priority.sh 's/--until) timed=1; until="\${2:-}"/--until) until="${2:-}"; [ -z "$until" ] || timed=1/' pz_until_empty
@@ -210,7 +217,13 @@ pz_order() { # a claim that waits for the lock while the pause is written sees i
   mv "$pz_t/later.json" "$pz_f"; rmdir "$pz_ld/.claim.lock"; wait "$p"; rc=$?
   { [ "$rc" = 75 ] && [ "$(pz_sum "$pz_ld/PB-1.json")" = "$s" ]; } || pz_red "a claim that waited for the lock obeys a pause written meanwhile (board-pause/FR-007) — rc $rc: $(head -c 300 "$pz_t/o1")"
 }
-pz_claim; pz_lock; pz_order
+pz_lock_resume() { # resume takes it too: a claim and a resume at the same moment never both write
+  local o rc s; pz_clean; pz_hold; s="$(pz_sum "$pz_f")"; mkdir "$pz_ld/.claim.lock"
+  o="$(pz_l resume --by orchestrator 2>&1)"; rc=$?; rmdir "$pz_ld/.claim.lock" 2>/dev/null
+  { [ "$rc" = 1 ] && [ "$(pz_sum "$pz_f")" = "$s" ]; } || pz_red "resume while the claim lock is held is refused, nothing written (board-pause/FR-007) — rc $rc: $o"
+}
+pz_claim; pz_lock; pz_lock_resume; pz_order
+mut_run hooks/ledger-priority.sh "board-pause FR-007 resume without the claim lock" pz_mut ledger-priority.sh 's/^  claim_lock resume$/  :/' pz_lock_resume
 mut_run hooks/ledger.sh "board-pause FR-007 claim asks before it has the lock" pz_mut ledger.sh 's/^    pause_refuse_claim "\$ID" .*$/    :/; s/^    claim_lock$/    pause_refuse_claim "$ID"; claim_lock/' pz_order
 mut_run hooks/ledger.sh "board-pause FR-006 claim does not ask" pz_mut ledger.sh 's/^    pause_refuse_claim "\$ID" .*$/    :/' pz_claim
 mut_run hooks/ledger.sh "board-pause FR-006 claim asks after the reaper" pz_mut ledger.sh 's/^    pause_refuse_claim "\$ID" .*$/    :/; s/^    reap_dead_owners$/    reap_dead_owners; pause_refuse_claim "$ID"/' pz_claim
@@ -391,6 +404,18 @@ pz_drv_waits() { # two passes, then resume
   [ "$(grep -c '^paused: ' "$pz_t/dout")" = 1 ] || pz_red "over two passes the line is printed once (board-pause/FR-014) — $(pz_why)"
   if [ "$x_fail" = 0 ]; then pz_dwait 900; else pz_dwait 5; fi
   { [ "$PZ_RC" = 0 ] && grep -qx 'impl-PB-1' "$pz_t/claude.log" && ! grep -q '^✖' "$pz_t/dout"; } || pz_red "the run goes to its end with no ✖ (board-pause/FR-014 board-pause/NR-004) — $(pz_why)"
+  ! grep -q '^$' "$pz_t/dout" || pz_red "after resume no empty line stands for the pause (board-pause/FR-014) — $(pz_why)"
+}
+pz_drv_free() { # no pause and nothing to do: --once is idle, so "held" is said only of a held item
+  pz_clean; pz_dbg --once --interval 5; pz_dwait 300
+  { [ "$PZ_RC" = 0 ] && [ "$(cat "$pz_t/dout")" = idle ]; } || pz_red "--once with no pause and an empty board prints idle, and nothing else (board-pause/FR-014) — $(pz_why)"
+}
+pz_drv_text() { # another reason while the driver waits: a new text, so a new line
+  pz_clean; pz_put PB-1 implement; pz_hold "the first reason"; pz_dbg --interval 5
+  pz_till 300 grep -q '^paused: the first reason ' "$pz_t/dout" || pz_red "fixture: the driver did not print the first pause — $(pz_why)"
+  pz_hold "the second reason"; pz_till 300 grep -q '^paused: the second reason ' "$pz_t/dout" || pz_red "a pause with another text is printed too (board-pause/FR-014) — $(pz_why)"
+  [ "$(grep -c '^paused: ' "$pz_t/dout")" = 2 ] || pz_red "each pause text is printed once (board-pause/FR-014) — $(pz_why)"
+  pz_dwait 1
 }
 pz_drv_empty() { # nothing it could launch: it stops and reports, as without a pause
   pz_clean; pz_put PB-1 plan '.phase = "plan" | .blocked_on = {kind: "human:clarify", since: "2026-12-30T00:00:00Z", question_path: null}'; pz_hold; pz_dbg --interval 5; pz_dwait 150
@@ -417,7 +442,26 @@ pz_drv_chain() { # the pause lands while the build runs: the build ends and is r
   [ "$(grep -c '^paused: held during a build (by Ana, since ' "$pz_t/dout")" = 1 ] || pz_red "--once says why the verify is held (board-pause/FR-014) — $(pz_why)"
   { ! grep -qE '^(launch verify|busy|✖|idle)' "$pz_t/dout" && [ "$(wc -l < "$pz_t/claude.log" | tr -d ' ')" = 1 ]; } || pz_red "its chained verify is not launched under the pause (board-pause/FR-014) — $(pz_why)"
 }
-pz_drv_once; pz_drv_waits; pz_drv_empty; pz_drv_damaged; pz_drv_race; pz_drv_chain
+pz_drv_chain_damaged() { # the record is damaged while the build runs: --once has no next pass to say it
+  pz_clean; pz_put PB-1 implement
+  printf 'mkdir -p "%s/pause"; : > "%s"\n' "$pz_ld" "$pz_f" > "$pz_t/during.sh"
+  pz_dbg --once --interval 5; pz_dwait 900; rm -f "$pz_t/during.sh"
+  { [ "$PZ_RC" = 1 ] && grep -qF 'lane-driver: ledger.sh paused exited 1' "$pz_t/derr" && ! grep -qE '^(launch verify|idle)' "$pz_t/dout"; } \
+    || pz_red "a record damaged during a --once build ends it with exit 1 and the message (board-pause/FR-014 board-pause/NR-001) — $(pz_why)"
+}
+pz_drv_mixed() { # one item fails, another is held: not only ✖ remain
+  pz_clean; pz_put PB-1 implement; pz_put PB-3 plan '.item_kind = "none"'; pz_say "held during a build"   # a launch of PB-3 dies before its claim
+  printf 'cd "%s" && env -u HEFESTO_WORKER -u CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR="%s" bash "%s/hooks/ledger.sh" pause --reason-file "%s" --reviewed-by-human --by Ana >/dev/null 2>&1\n' "$pz_w" "$pz_t/cfg" "$REPO" "$pz_t/reason.md" > "$pz_t/during.sh"
+  pz_dbg --once --interval 5; pz_dwait 900; rm -f "$pz_t/during.sh"
+  { grep -q '^✖ PB-3 ' "$pz_t/dout" && grep -q '^paused: held during a build' "$pz_t/dout"; } || pz_red "fixture: one item fails and one is held — $(pz_why)"
+  [ "$PZ_RC" = 0 ] || pz_red "--once with a held item exits 0, a failed one beside it too (board-pause/FR-014) — $(pz_why)"
+}
+pz_drv_once; pz_drv_free; pz_drv_waits; pz_drv_text; pz_drv_empty; pz_drv_damaged; pz_drv_race; pz_drv_chain; pz_drv_chain_damaged; pz_drv_mixed
+mut_run hooks/lane-driver.sh "board-pause FR-014 an empty line printed after resume" pz_mut lane-driver.sh 's/^  \[ -z "\$PAUSED" \] || \[ "\$PAUSED" = /  [ "$PAUSED" = /' pz_drv_waits
+mut_run hooks/lane-driver.sh "board-pause FR-014 --once takes every item for held" pz_mut lane-driver.sh '/^  \[ -e "\$CHDIR\/held" \] || return 0$/d' pz_drv_free
+mut_run hooks/lane-driver.sh "board-pause FR-014 only the first pause text printed" pz_mut lane-driver.sh 's/\[ "\$PAUSED" = "\$SAID" \]/[ -n "$SAID" ]/' pz_drv_text
+mut_run hooks/lane-driver.sh "board-pause FR-014 --once drops a record damaged during a build" pz_mut lane-driver.sh 's/held_after || { echo "\$DRV_ERR" >&2; exit 1; }/held_after || true/' pz_drv_chain_damaged
+mut_run hooks/lane-driver.sh "board-pause FR-014 a held item beside a failed one exits 1" pz_mut lane-driver.sh 's/ || \[ "\$HELD" = 1 \] || exit 1 / || exit 1 /' pz_drv_mixed
 mut_run hooks/lane-driver.sh "board-pause FR-014 --once says idle for a held chained verify" pz_mut lane-driver.sh 's/ held_after || { echo "\$DRV_ERR" >&2; exit 1; };//' pz_drv_chain
 mut_run hooks/lane-driver.sh "board-pause FR-014 the chained verify launched under a pause" pz_mut lane-driver.sh 's/^  drv_call "\$LEDGER" paused .*$/  :/' pz_drv_chain
 mut_run hooks/lane-driver.sh "board-pause FR-014 the driver launches under a pause" pz_mut lane-driver.sh 's/^  \[ -z "\$PAUSED" \] || { HELD=1; return 0; }$/  :/' pz_drv_once

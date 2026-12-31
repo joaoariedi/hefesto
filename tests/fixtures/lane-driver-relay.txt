@@ -38,6 +38,6 @@ out="$(drv_call "$LEDGER" reap 2>"$CHDIR/reap.err")" || { relay_err ledger.sh re
 [ -e "$CHDIR/held" ] || return 0
 [ ! -s "$CHDIR/failed" ] || cat "$CHDIR/failed"
 [ -n "$lines" ] || [ -s "$CHDIR/failed" ] || [ -n "$BUSY" ] || [ "$HELD" = 1 ] || echo idle
-[ -n "$lines" ] || [ ! -s "$CHDIR/failed" ] || exit 1
+[ -n "$lines" ] || [ ! -s "$CHDIR/failed" ] || [ "$HELD" = 1 ] || exit 1   # HELD: only a pause keeps an item, so not only ✖ remain
 mk_chdir() { CHDIR="$(mktemp -d "$RUNDIR/driver.XXXXXX")" || die "lane-driver: cannot create a scratch folder in $RUNDIR"; }
 if [ "$DRY" = 1 ]; then mk_chdir; trap 'rm -rf "$CHDIR"' EXIT; drive_pass || die "$DRV_ERR"; exit 0; fi

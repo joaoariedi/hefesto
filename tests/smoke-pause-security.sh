@@ -160,6 +160,7 @@ pz_broken_place() { # pause/ itself is a dangling link (moved, or a disk not mou
   [ -L "$pz_ld/pause" ] && [ ! -e "$pz_t/nowhere" ] || pz_red "pause/ a dangling link is left as it is (board-pause/NR-001)"
   pz_clean; pz_put PB-1 implement; printf 'x' > "$pz_ld/pause"; pz_broken_calls "pause/ a file"
   [ "$(cat "$pz_ld/pause")" = x ] || pz_red "a file in the place of pause/ is left as it is (board-pause/NR-001)"
+  chmod 700 "$pz_ld/pause"; pz_broken_calls "pause/ a file that can be executed"   # x on a file is no search permission
 }
 pz_broken; pz_broken_fields; pz_broken_link; pz_broken_place; pz_broken_deploy; [ "$(id -u)" = 0 ] || { pz_broken_folder; pz_broken_ledger; }   # root searches every folder
 mut_run hooks/ledger-priority.sh "board-pause NR-001 a damaged record read as none" pz_mut ledger-priority.sh 's/^    || die "ledger: the pause record .*$/    || l=none/' pz_broken
@@ -178,6 +179,7 @@ if mut_begin hooks/ledger-priority.sh "board-pause NR-001 only the ledger folder
   if [ "$(id -u)" = 0 ]; then mut_skip "root searches every folder"
   else pz_mut ledger-priority.sh 's/case "\$p" in \*\/\*) p="\${p%\/\*}" ;; \*) break ;; esac; \[ -n "\$p" \] || break; done/break; done/' pz_broken_ledger; fi
   mut_end; fi
+mut_run hooks/ledger-priority.sh "board-pause NR-001 an executable file in the place of pause/ read as none" pz_mut ledger-priority.sh 's/ || { \[ -d "\$2" \] && / || { /' pz_broken_place
 mut_run hooks/launch-item.sh "board-pause NR-001 the launcher reads a damaged record as none" pz_mut launch-item.sh '/^launch_pause_gate()/,/^}/s/^    \*) die .*$/    *) return 0 ;;/' pz_broken_deploy
 [ "$x_fail" -eq 0 ] && ok "an empty file, two objects, a wrong shape, an empty or missing field, a bad date, a dangling link, a pause/ that is a dangling link or a file, and a folder with no search permission, the ledger's own or one above it too: claim, pause, resume, paused and a launch fail naming the file, nothing written; next and list answer and print the error (board-pause/NR-001)"
 
