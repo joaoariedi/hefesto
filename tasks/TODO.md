@@ -1654,3 +1654,21 @@ Reported by the orchestrator of a project with three branches, 2026-12-31 (kind:
 **Done when:** with a three-branch fixture, a release pull request merged into staging becomes `merged` with its commit as evidence; one merged into a branch outside
 the model is refused, as is a base given by a worker or a caller; and in a call with five ids, of which two are not merged, three are recorded, two are named with
 their reasons, and those two entries stay byte for byte as they were. Each rule has a mutant.
+
+## HEF-106 — the pause's small gaps, found by its last verification
+
+From HEF-72's fourth verification, 2026-12-31 (kind: bug). None blocks the pause: it holds, and only its owner's command ends it. The first one goes first.
+
+**Change:**
+- `pause --reason-file` reads any path and prints what it read, so a delegated pause can show a short file that the sandbox denies to a worker
+  (`hooks/ledger-priority.sh`). The plan says from which folder a reason file may come; any other path is refused, and its content is never printed.
+- A reason file whose name starts with `-` is read as an option of `jq`. It is read as a file.
+- A reason made only of invisible characters is refused, like an empty one.
+- `run --once` says that a verify was held, also when the pause ended before its other children finished (`hooks/lane-driver.sh`).
+- A tab or two spaces around a ledger verb match no ask and no allow rule (`hooks/lane-guard.sh`; older than the pause, and true for every ledger verb).
+  The spacing is made one before the rules are read, and the rules stay as strict as they are.
+- A refused pause leaves no empty ledger folder.
+- `docs/hooks.md` names `hold` with the other verbs.
+
+**Done when:** each change has a behaviour test, and each rule has a mutant; the cleaning of U+2028, U+2029 and DEL, the log row's `until`, the pre-flight text, the
+two texts of exit 75 and the allow rule of `paused`, which no check notices today, have one too.
