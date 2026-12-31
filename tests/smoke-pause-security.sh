@@ -129,7 +129,10 @@ pz_broken() {
   pz_broken_text "no object" '[]'; pz_broken_text "no pause key" '{"log":[]}'; pz_broken_text "no log" "{\"pause\":$PZ_OK}"
 }
 pz_broken_fields() {
-  local f; for f in '.reason = ""' '.reason = 7' 'del(.by)' '.at = "yesterday"' '.until = "soon"' '.until = false'; do pz_broken_text "$f" "$(jq -nc --argjson p "$PZ_OK" "{pause: (\$p | $f), log: []}")"; done
+  # the filter stands in a variable first: inside "$(… "{a, b}")" bash 3.2 (macOS) splits the braces at the comma, and jq got half a filter
+  local f q; for f in '.reason = ""' '.reason = 7' 'del(.by)' '.at = "yesterday"' '.until = "soon"' '.until = false'; do
+    q="{pause: (\$p | $f), log: []}"; q="$(jq -nc --argjson p "$PZ_OK" "$q")" || pz_red "$f: the broken record was not made"; pz_broken_text "$f" "$q"
+  done
 }
 pz_broken_link() {
   pz_clean; pz_put PB-1 implement; mkdir -p "$pz_ld/pause"; ln -s "$pz_t/nowhere.json" "$pz_f"; pz_broken_calls "a dangling link"
