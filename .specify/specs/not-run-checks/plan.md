@@ -12,14 +12,21 @@ See `research.md`. What shapes the plan:
   Three of them run the ledger without `forge-lib.sh`, which `ledger.sh` supports, so the ledger's part works without it (Sketch 4).
 - `hooks/session-launch.sh` gets edits on existing lines only.
 - The launcher reads `E` from `ledger.sh show`, so the verify brief takes the computed sentence from there.
+- **No word of a refused command is stored** (the owner's decision, spec D8). The sketches read a command only to name its checks.
+- **An existing message would print one.** For a run with no outcome, `hooks/session-launch.sh:786` prints the first 300 bytes of
+  the result, and `permission_denials` can be among them. Sketch 3 takes that field out of the message.
+- **The jq of Sketches 2 to 4 has not been run.** The planning session is refused `jq` (tried again on 2026-12-31). It is run once on
+  real input before the build relies on it: by the builder as its first task, or by the orchestrator when the builder is
+  refused `jq` too. The input is a real result file with refused calls from the runs folder, then the command table of the
+  tests. The output is checked by eye and never pasted into the repository. A defect found there is fixed in the sketch first.
 
 ## Affected Files
 
 | File | Change Type | Description |
 |------|------------|-------------|
 | `hooks/forge-lib.sh` | modify | `CHECK_NAMES`, `NOT_RUN_SCHEMA`, `NOT_RUN_RULE` |
-| `hooks/launch-item.sh` | modify | `CHECK_COMMANDS`, `run_head`, `run_checks`, `checks_rule`; `record_run` passes `--checks` |
-| `hooks/session-launch.sh` | modify | On existing lines: `not_run` in two schemas (`:500`, `:569`), the rule in both prompts (`:501`, `:567`) |
+| `hooks/launch-item.sh` | modify | `CHECK_COMMANDS`, `RUN_CHECKS_JQ`, `run_head`, `run_checks`, `checks_rule`, `checks_lost_note`; `record_run` passes `--checks` |
+| `hooks/session-launch.sh` | modify | On existing lines: `not_run` in two schemas (`:500`, `:569`), the rule in both prompts (`:501`, `:567`), `checks_lost_note` (`:454`, `:764`), the crash message without the refused calls (`:786`) |
 | `hooks/session-launch-tests.sh` | modify | `TESTS_RAN` |
 | `hooks/ledger-lifecycle.sh` | modify | `JQ_CHECKS_NOTE`, `checks_row`; `JQ_NO_SUMMARY` also drops the reasons and the refused calls |
 | `hooks/ledger.sh` | modify | `run --checks <json>`; `show` adds `checks_note`; the usage text |
@@ -28,7 +35,8 @@ See `research.md`. What shapes the plan:
 | `hooks/ledger-automerge.sh` | modify | the merge event's note carries the sentence |
 | `commands/hef.orchestrate.md` | modify | the merge form and the brief show `checks_note` |
 | `docs/install.md`, `docs/hooks.md`, `CHANGELOG.md` | modify | the field, its two sources, the sentence |
-| `tests/smoke-not-run.sh` | create | FR-001 to FR-012, FR-014, FR-015, each code rule with its mutant; the fixture both parts use |
+| `tasks/TODO.md` | modify | the item's sentence on what is stored of a refused call (`:855-857`), by the build, in the same pull request |
+| `tests/smoke-not-run.sh` | create | FR-001 to FR-012, FR-014 to FR-016, each code rule with its mutant; the fixture both parts use |
 | `tests/smoke-not-run-security.sh` | create | FR-004, NR-001 to NR-004, each with its mutant; removes the fixture |
 | `tests/smoke-automerge-flag.sh` | modify | FR-013, beside the fake GitHub it needs |
 | `tests/smoke.sh` | modify | sources the two new parts |
@@ -45,8 +53,8 @@ Fields of a row in `.runs[]`. Each is written only when it has a value, so other
 | `checks_reported` | `true` when the worker gave a valid `not_run`, an empty one too |
 | `not_run` | `[{check, source, reason?}]`, at most one per check, in the order of the list. `source` is `refused` (a refused call, or both) or `reported` |
 | `ran` | `["tests"]` when `orchestrate.tests` ran to its end before the verifier |
-| `denied` | `[{tool, words, checks?}]`: at most 20 different refused calls, on any background run; `words` is null when there is nothing safe to show |
-| `denied_total` | how many different calls there were, when more than 20 |
+| `denied` | `[{tool, checks?, count}]`, on any background run: refused calls of the same tool and the same checks are one entry; at most 20 entries, the most refused first. `tool` fits `^[A-Za-z0-9_.:-]{1,128}$`; `checks` holds names of the list and is left out when there is none |
+| `denied_total` | how many calls were refused in all, when entries were left out |
 
 `ledger.sh show` prints a computed `checks_note`. It is never stored.
 
@@ -55,8 +63,9 @@ Fields of a row in `.runs[]`. Each is written only when it has a value, so other
 - Implement and verify outcomes: optional
   `"not_run":{"type":"array","items":{"type":"object","required":["check","reason"],"properties":{"check":{"enum":[<the seven>]},"reason":{"type":"string","maxLength":200}}}}`.
 - `ledger.sh run … [--checks <json>]`, the launcher's alone, as `run` is today. The object holds the fields above and no
-  other key. An unknown check in `not_run`, `ran` or `denied[].checks` is refused with the seven names; a wrong shape or a
-  `head` that is no full commit id is refused too. A refusal writes nothing.
+  other key, at any level: a `denied` entry with a fourth field is refused. An unknown check in `not_run`, `ran` or
+  `denied[].checks` is refused with the seven names; a wrong shape or a `head` that is no full commit id is refused too. A
+  refusal writes nothing and quotes nothing of the argument.
 - `ledger.sh show <id>`: `checks_note`, a sentence, only when there is one.
 - `ledger.sh runs <id> --json`: four more fields per run, after `events`, null when absent. `schema_version` stays 1: fields are added, none changes.
 
@@ -68,15 +77,18 @@ Fields of a row in `.runs[]`. Each is written only when it has a value, so other
    strange result cannot lose the run's record (NR-003). The ledger still checks its argument (FR-004).
 3. **Everything goes through `record_run`.** Each recorded run passes there: a normal end, a usage limit, a crash, the stop
    trap, a red suite, a lane's `--finish`. A run with no outcome records its head only, which clears nothing.
-4. **Refused calls are read by program, not by text.** The command is split at `&&`, `||`, `;`, `|`, `&` and line breaks;
-   each part loses assignments and wrappers (`bash`, `env`, `timeout 60`, `npx`, `uv run` …); what stands first must match a
-   row of `CHECK_COMMANDS`. This is no parser: a separator inside quotes can name a check too many, never hide the call.
-   What it cannot see (`bash -c "…"`) stays on the row, and the worker's own report covers it.
+4. **A refused command is read in memory and answers with check names only.** It is split at `&&`, `||`, `;`, `|`, `&` and line
+   breaks; assignments and wrappers (`bash`, `env`, `timeout 60`, `npx`, `uv run` …) are skipped; what stands first must match
+   a row of `CHECK_COMMANDS`, whose first column is the only thing that leaves the function. This is no parser: a separator
+   inside quotes can name a check too many. A command it cannot place (`bash -c "…"`) names none; the call is still counted
+   under its tool, and the worker's own report covers the check.
 5. **One rule for "missing".** `JQ_CHECKS_NOTE` is used by `show`, `decisions` and the merge event, and through `show` by the
    verify brief. Its output holds fixed words, names of the list and hex digits only (NR-001).
 6. **Tier 1 stays as it is.** `TESTS_RAN` only records that it ran.
 
 **Alternatives rejected.**
+- Keeping a command's first words (the item's text, and this plan up to round 3): each round found another quoting that cut a
+  secret open. The owner decided that no word is kept.
 - Clearing a check only on proof from the event stream: it needs a parser of every tool's output, and the item asks for the report.
 - Treating a missing `not_run` as "all ran": a silent worker would clear every check.
 - Making `not_run` required: a worker that cannot fill it would lose its whole outcome (`error_max_structured_output_retries`). Its absence is shown instead.
@@ -115,31 +127,55 @@ run_checks() { # $1 record_run's <outcome> → the --checks object; always valid
   local text='{}'
   case "$1" in "") ;; -) text="$SO" ;; *) text="$(cat "$1" 2>/dev/null)" ;; esac
   jq -Rsc --arg role "$ROLE" --arg head "$(run_head)" --arg ran "${TESTS_RAN:-}" --arg names "$CHECK_NAMES" \
-    --arg tests "$(cfg '.orchestrate.tests | strings' 2>/dev/null)" --argjson table "$CHECK_COMMANDS" --argjson wrap "$CHECK_WRAP" "$RUN_CHECKS_JQ" <<<"$text" 2>/dev/null
+    --arg tests "$(cfg '.orchestrate.tests | strings' 2>/dev/null)" --argjson table "$CHECK_COMMANDS" "$RUN_CHECKS_JQ" <<<"$text" 2>/dev/null
 }
-# record_run:  ck="$(run_checks "$1")"; … run "$ID" --role "$ROLE" "$@" ${ck:+--checks "$ck"} …   on both of its calls
+CHECKS_LOST=""   # set when this file is sourced, so it is never the caller's
+# record_run, on both of its calls:  ck="$(run_checks "$1")" || ck=""; [ -n "$ck" ] || CHECKS_LOST=1
+#                                    … run "$ID" --role "$ROLE" "$@" ${ck:+--checks "$ck"} …
+checks_lost_note() { # FR-016: called where the launcher ends, after what says why the run failed
+  [ -z "$CHECKS_LOST" ] || echo "session-launch: the checks of this run could not be worked out; its row holds none" >&2
+}
+# session-launch.sh :764, the EXIT trap   …"$OUT.sum"; checks_lost_note; worker_env_log' EXIT
+#                   :454, --finish        rm -f "$PF" "$LDF/$ID.prompt.md"; checks_lost_note
 ```
 
 ```jq
-# RUN_CHECKS_JQ, its core
-([fromjson? | objects] | .[0] // {}) as $r | ($r.structured_output // $r | if type == "object" then . else {} end) as $o | ($names | split(" ")) as $n
+# RUN_CHECKS_JQ: Sketch 3's defs `parts` and `named` come first, then
+($names | split(" ")) as $all
 | ($role | IN("implement", "verify")) as $judged
-| [$r.permission_denials | arrays | .[] | objects | denial] | unique as $d          # {tool, words, checks}
-| ($o.not_run | if type == "array" and all(.[]; type == "object" and (.check | IN($n[])) and (.reason | type) == "string") then . else null end) as $w
-| [$n[] as $c | first($w // [] | .[] | select(.check == $c)) // null | …] …         # one per check; refused wins, the reason is kept
+| ([fromjson? | objects] | .[0] // {}) as $r
+| ($r.structured_output // $r | if type == "object" then . else {} end) as $o
+| ($tests | parts | map(select(test("^cd(\\s|$)") | not)) | .[0] // "") as $own
+| [$r.permission_denials | arrays | .[] | objects
+    | {tool: (.tool_name | if type == "string" then .[:128] | gsub("[^A-Za-z0-9_.:-]"; "") else "" end | if . == "" then "unknown" else . end),
+       checks: ([select(.tool_name == "Bash") | .tool_input | objects | .command | strings | named($own; $all)] | .[0] // [])}] as $calls
+| ($calls | group_by([.tool, .checks]) | map(.[0] + {count: length}) | sort_by(-.count)
+    | map(if .checks == [] then del(.checks) else . end)) as $kinds
+| (if $judged then [$calls[].checks[]] else [] end) as $refused          # from every call, before the cut to 20
+| (if $judged then $o.not_run else null end
+    | if type == "array" and all(.[]; type == "object" and (.check | IN($all[])) and (.reason | type) == "string") then . else null end) as $told
+| {head: $head, checks_reported: (if $told == null then null else true end),
+   not_run: [$all[] as $c | ([$told // [] | .[] | select(.check == $c)] | .[0]) as $t
+     | ($c | IN($refused[])) as $no | select($no or $t != null)
+     | {check: $c, source: (if $no then "refused" else "reported" end)}
+       + (if $t == null then {} else {reason: ($t.reason | .[:1000] | gsub("[[:cntrl:]]+"; " ") | .[:200])} end)],
+   ran: ($ran | split(" ")), denied: $kinds[:20],
+   denied_total: (if ($kinds | length) > 20 then ($calls | length) else null end)}
+| with_entries(select(.value | IN(null, "", []) | not))
 ```
 
-`not_run` is derived from every refused call, before the list is cut to the 20 that are kept. An outcome that is no object is
-an empty one, so the head and the refused calls are recorded all the same. A `reason` loses its control characters and is cut to 200 characters here, so the ledger's bound never refuses what the
-filter passes. In a lane, `--finish` refuses a longer one before anything is recorded.
+An outcome that is no object is an empty one, so the head and the refused calls are recorded all the same. A `reason` loses its
+control characters and is cut to 200 characters here, and a tool's name to 128 plain ones, so the ledger's bounds never refuse
+what the filter passes. In a lane, `--finish` refuses a longer reason before anything is recorded. The note is printed at the
+launcher's end because `lane-driver.sh` reports a failure by the first line of stderr, and that line must stay the cause.
 
 **Why this shape:** the `-` form reads `$SO`, which `--finish` has set (`session-launch.sh:446`), so stdin is still read
 once, by the summary. The stop trap passes `""`, which reads no file. `TESTS_RAN` is set to empty when
-`session-launch-tests.sh` is sourced, so it is never the caller's. When jq fails, `ck` is empty and the run is recorded as today.
+`session-launch-tests.sh` is sourced, so it is never the caller's. When jq fails, `ck` is empty, the run is recorded as today, and the fixed line says so (FR-016).
 
-### Sketch 3: a refused call
-**File:** `hooks/launch-item.sh` (`CHECK_COMMANDS` and part of `RUN_CHECKS_JQ`)
-**Intent:** the check of a command, and words that can hold no secret.
+### Sketch 3: the checks of a refused command
+**File:** `hooks/launch-item.sh` (`CHECK_COMMANDS` and the defs of `RUN_CHECKS_JQ`), `hooks/session-launch.sh` (`:786`)
+**Intent:** a command goes in, names of the closed list come out, and nothing else.
 
 ```bash
 CHECK_COMMANDS='[["tests","^(\\S*/)?(pytest|jest|vitest|rspec|phpunit|ctest)(\\s|$)|^(npm|pnpm|yarn|bun)( run)? test(\\s|$)|^(go|cargo|dotnet|mix|deno) (test|nextest)(\\s|$)|^node --test(\\s|$)|^make (tests?|check)(\\s|$)|^(\\S*/)?(mvnw?|gradlew?)(\\s.*)?\\s(test|check|verify)(\\s|$)|^(\\S*/)?tests?/\\S+\\.(sh|py|js|ts)(\\s|$)"],
@@ -148,30 +184,34 @@ CHECK_COMMANDS='[["tests","^(\\S*/)?(pytest|jest|vitest|rspec|phpunit|ctest)(\\s
  ["mutants","^(\\S*/)?(stryker|mutmut|cosmic-ray|gremlins)(\\s|$)|^cargo mutants(\\s|$)"],
  ["coverage","^(\\S*/)?(coverage|c8|nyc)(\\s|$)|^cargo (tarpaulin|llvm-cov)(\\s|$)|^(\\S*/)?pytest(\\s.*)?\\s--cov|^go test(\\s.*)?\\s-cover"],
  ["graph","^(\\S*/)?graphify(\\s|$)"]]'
-# wrappers, taken off the front one by one; a JSON string, so \u0027 is the quote. An assignment only when its value is plain:
-# no $, backtick, parenthesis or backslash outside single quotes, so a substitution is never cut open
-CHECK_WRAP='"[A-Za-z_][A-Za-z0-9_]*=(\"[^\"$`\\\\]*\"|\u0027[^\u0027]*\u0027|[^\\s\"\u0027$`()\\\\]*)|(\\S*/)?(bash|sh|zsh|env|time|nice|exec|npx|bunx|sudo)|(\\S*/)?timeout( -k \\S+)? \\S+|(uv|poetry|pipenv) run|bundle exec|(\\S*/)?python3? -m|\\S*/(run-bounded|lane-build)\\.sh( -k \\S+)?( [0-9]+)?"'
 ```
 
 ```jq
-def bare: . as $s | sub("^\\s+"; "") | sub("^(" + $wrap + ")\\s+"; "") | if . == $s then . else bare end;
-def parts: gsub("[0-9]*(>>?|<)&?\\s*[^\\s;|&]+"; "") | [splits("&&|\\|\\||[;|&\n]")]   # redirections first: "2>&1" is no separator
-   | map(bare | select(. != ""));   # a leading "cd x" stays a part of its own: it names no check
-# the program, and after it at most a subcommand of a tool known to have them. Any other argument is never kept
-def words: [splits("\\s+")] as $w | ($w[0] // "") as $p | if ($p | test("^[A-Za-z0-9_./][A-Za-z0-9_./+-]{0,59}\\z") | not) then null
-  elif ($p | sub("^.*/"; "") | IN("git", "gh", "npm", "pnpm", "yarn", "bun", "cargo", "go", "make", "docker"))
-    and ($w[1] // "" | test("^[a-z][a-z-]{0,19}\\z")) then "\($p) \($w[1])" else $p end;
+# what may stand before the program: an assignment, a wrapper. \u0027 is the single quote, for the bash string around this
+def bare: sub("^\\s+"; "") | . as $s
+  | sub("^([A-Za-z_][A-Za-z0-9_]*=(\"[^\"]*\"|\u0027[^\u0027]*\u0027|[^\\s\"\u0027]*)|(\\S*/)?(bash|sh|zsh|env|time|nice|exec|npx|bunx|sudo)|(\\S*/)?timeout( -k \\S+)? \\S+|(uv|poetry|pipenv) run|bundle exec|(\\S*/)?python3? -m|\\S*/(run-bounded|lane-build)\\.sh( -k \\S+)?( [0-9]+)?)\\s+"; "")
+  | if . == $s then . else bare end;
+# the commands of a line, each up to its first redirection: "x 2>&1 | tail" is split at the & too, which leaves "x"
+def parts: .[:2000] | [splits("&&|\\|\\||[;|&\n]") | sub("(\\s+[0-9]*)?[<>].*"; "") | bare | select(. != "")];
+def named($own; $all): [parts[] as $p
+    | ($table[] | . as $row | select($p | test($row[1])) | $row[0]),
+      (select($own != "" and ($p == $own or ($p | startswith($own + " ")))) | "tests")] as $hit
+  | [$all[] | select(IN($hit[]))];
 ```
 
-A `denial` of a `Bash` call takes the words of the first part that names a check, else of the first part. `coverage` also
-matches `pytest … --cov` and `go test … -cover`, which name both checks. For `tests`, the first part of `orchestrate.tests`
-that is no `cd` matches too, alone or followed by arguments. The command is cut to 2,000 characters first. Another tool's `words` is null.
+```bash
+# session-launch.sh:786, the crash message: the result without its refused calls
+stdout: $(jq -c 'if type == "object" then del(.permission_denials) else . end' "$OUT" 2>/dev/null | head -c 300 | tr '\n' ' ')
+```
 
-**Why this shape:** the program must stand first, so `grep x tests/smoke.sh` and `git commit -m "fix pytest"` name nothing.
-`words` keeps a program and never a free argument, so `redis-cli AUTH x`, `curl u:p@h/r` and `mysql db` leave their program
-only. An assignment whose value is not plain (`$(…)`, a backtick, `\ `, a quote left open) is not taken off: it stays in front,
-holds `=`, is no plain word, and gives null. Words come from the first part, or from one whose program is in the table, so
-what a split leaves of a quoted or substituted value is never shown. That is NR-002.
+`coverage` also matches `pytest … --cov` and `go test … -cover`, which name both checks. For `tests`, the first part of
+`orchestrate.tests` that is no `cd` (`$own`) matches too, alone or followed by arguments.
+
+**Why this shape:** NR-002 holds by construction, not by a rule on quoting: `named` ends in a selection from `$all`, the closed
+list, so whatever the patterns make of a hostile command, only names of that list can leave. The patterns decide how well a
+command is placed and nothing about what is kept, so they stay loose. The program must stand first, so `grep x tests/smoke.sh`
+and `git commit -m "fix pytest"` name nothing. jq's own error text is dropped (`2>/dev/null`), for it can quote its input. `:786`
+has `$OUT` as one JSON value or empty (`:774-775`), so the message says what it said, without that field.
 
 ### Sketch 4: the ledger's side
 **File:** `hooks/ledger-lifecycle.sh` (beside `JQ_SAME_TIER:28`), `hooks/ledger.sh` (`:776`, `:788`, `:805`, `:927`)
@@ -179,7 +219,8 @@ what a split leaves of a quoted or substituted value is never shown. That is NR-
 
 ```bash
 checks_row() { # $1 --checks → the row's fields as JSON, or 1 with the reason on stdout
-  # keys, types, bounds; an unknown check: "unknown check "x" — expected one of: tests, lint, complexity, secrets, mutants, coverage, graph"
+  # keys at every level, types, bounds. It never quotes the argument: "a check name outside the list — expected one of: tests,
+  # lint, complexity, secrets, mutants, coverage, graph", or "wrong shape" with the name of the known field it was found in
 }
 # ledger.sh run, before the write:  RCK=$(checks_row "$RCHK") || die "ledger run $ID: --checks: $RCK"      and in the row: + $ck
 JQ_CHECKS_NOTE='def checks_note: [(.runs | arrays | .[] | objects | select(.head | strings | test("\\A[0-9a-f]{40}([0-9a-f]{24})?\\z")))] as $h
@@ -230,7 +271,7 @@ after the prompt, so `tests/smoke-spec-roots.sh` takes it out by exact string. `
 ```bash
 # merge_lines:  …, (checks_note | select(. != null)), (same_tier_review | select(. != null));
 # automerge:    flag=$(jq -r "$JQ_SAME_TIER$JQ_CHECKS_NOTE"' [same_tier_review, checks_note] | map(select(. != null)) | join("; ")' <<<"$1")
-# runs --json:  … events: stream, head: (.head | text), not_run: (.not_run | listed({check, source, reason})), denied: (.denied | listed({tool, words, checks})), denied_total: (.denied_total | numbers // null)}
+# runs --json:  … events: stream, head: (.head | text), not_run: (.not_run | listed({check, source, reason})), denied: (.denied | listed({tool, checks, count})), denied_total: (.denied_total | numbers // null)}
 ```
 
 `checks_note` goes before `same_tier_review`, whose closing `;` an existing mutant matches.
@@ -240,7 +281,9 @@ No sketch — text. `commands/hef.orchestrate.md`: the merge form's description 
 `review_note` (`:254`), and says "no run recorded on this head" when the head it names is not the start of the pull
 request's; the brief's waiting line shows it (`⏸ DET-10 · merge PR #63 on GitHub — not run on head 5f3c0a9b1c2d: tests (refused)`).
 `docs/install.md` explains it after the tier paragraph (`:512-517`); `docs/hooks.md` documents `--checks`, the row's fields
-and the four new fields of `runs --json` (`:141-149`).
+and the four new fields of `runs --json` (`:141-149`). `tasks/TODO.md:855-857`: "The launcher stores that list (tool, the
+command's first words, bounded)" becomes "The launcher stores, for each refused call, its tool's name and the names of the
+checks its command belongs to, and no word of the command (owner's decision, 2026-12-30)". Nothing else of the board changes.
 
 ### Tests
 **File:** `tests/smoke-not-run.sh`, `tests/smoke-not-run-security.sh` (new)
@@ -255,7 +298,8 @@ prints a chosen result, `hooks/` as links so that one file can be a mutant.
 | two refused calls, with an outcome that names neither; a crash with the same calls | both in `denied`, `tests` and `lint` in the note as refused |
 | the command table: every name in it, each wrapper (`python -m pytest`, `bundle exec rspec`, `./gradlew test`, `mvn -q test` among them), `cd x && …`, a pipe, `2>&1 \| tail`, an `orchestrate.tests` of its own (plain, after a `cd`, ending in `2>&1`, ending in `\| tail -40`); near misses (`grep x tests/smoke.sh`, `git commit -m "fix pytest"`, `make checkout`, `cat lizard`) | `denied[].checks` |
 | a refused call and a report that names the same check, and one that does not | one entry, `refused`, the reason kept |
-| 25 different calls, one of them a check that is not among the 20 kept; one call refused 5 times | 20 kept, `denied_total` 25, the check in `not_run`; one kept and no total |
+| calls of 25 different tools, 24 of them refused twice and a `Bash` check once, so it is not among the 20 kept; one call refused 5 times; two unplaced `Bash` commands | 20 entries, `denied_total` 49, the check in `not_run`; one entry, `count` 5 and no total; one entry, `count` 2 and no `checks` |
+| the filter fails (mutant: a broken program), on a good run, on a crash, on the stop trap and in `--finish` | the run recorded without the new fields, the claim freed, the exit code as without it; the fixed line once on stderr, and on a crash after the line that names the cause |
 | a plan and a deploy run with a refused call | `denied`, no `not_run`; plan has no `head` |
 | builder names two checks, verify on the same head names one; the reverse order; verify on another head; no report on a new head | the note |
 | `orchestrate.tests` passes, fails (exit 1), times out, cannot start, is killed by a signal (137, 143), each with a mutant of the bound | `ran`, the note |
@@ -270,11 +314,11 @@ prints a chosen result, `hooks/` as links so that one file can be a mutant.
 
 | Security case | Asserts on |
 |---|---|
-| an unknown check in `run --checks` (`not_run`, `ran`, `denied[].checks`), an unknown key, a bad `head`, no JSON | refused with the seven names, or the shape; the entry unchanged |
+| an unknown check in `run --checks` (`not_run`, `ran`, `denied[].checks`), an unknown key (`words` in a `denied` entry too), a `tool` of 129 characters or with a space, a bad `head`, no JSON; each value holds a marker text | refused with the seven names, or the shape, and no marker in the message; the entry unchanged |
 | an unknown check in a lane's `--finish`; in a background outcome | refused with the names; recorded with no report, the claim freed |
-| `structured_output` as a string and a list; `not_run` and `permission_denials` as a string, a number, an object, a list of odd values; a command of 1 MB; `tool_input` null | the run is recorded, the claim freed, exit code as without them |
-| `reason` and a command that hold a marker text | absent from `show`, `list`, `decisions --json`, the merge event and the verify dry run |
-| `curl -H "Authorization: S3"`, `TOKEN=S3 cmd`, `TOKEN="a S3 b" cmd`, `TOKEN='a S3 b' cmd`, `TOKEN="a"S3 cmd`, `TOKEN="a\" S3" cmd`, `curl u:S3@h/r`, `git push https://u:S3@h/r`, `mysql -pS3`, `redis-cli AUTH S3`; ``TOKEN=$(echo S3 \| base64) cmd``, ``TOKEN=`echo S3` cmd``, `TOKEN=a\ S3 cmd`, `T="$(echo " S3 ")" cmd`, `TOKEN="a; S3 b" cmd`, `cd "a; S3 b"` | `S3` is nowhere in the row: the program, or null; mutant: the wide value class back in `CHECK_WRAP` |
+| `structured_output` as a string and a list; `not_run` and `permission_denials` as a string, a number, an object, a list of odd values; a command of 1 MB; `tool_input` null; a `tool_name` of 5,000 characters, one with spaces and control characters, an empty one, a number | the run is recorded, the claim freed, exit code as without them; the tool is cut to 128 plain characters, or `unknown` |
+| a `reason` that holds a marker text | absent from `show`, `list`, `decisions --json`, the merge event and the verify dry run |
+| `curl -H "Authorization: S3"`, `TOKEN=S3 cmd`, `TOKEN="a S3 b" cmd`, `TOKEN='a S3 b' cmd`, `TOKEN="a"S3 cmd`, `TOKEN="a\" S3" cmd`, `curl u:S3@h/r`, `git push https://u:S3@h/r`, `mysql -pS3`, `redis-cli AUTH S3`; ``TOKEN=$(echo S3 \| base64) cmd``, ``TOKEN=`echo S3` cmd``, `TOKEN=a\ S3 cmd`, `T="$(echo " S3 ")" cmd`, `TOKEN="a; S3 b" cmd`, `cd "a; S3 b"`; `2>"my S3 log" cmd`, `> "a S3 b" cmd`, `T="x>$(echo " S3 ")" cmd`, `timeout "5 S3 x" cmd`, `PW="a$/env S3 b" cmd`; `S3 x` (the program itself), `pytest S3 --cov=S3`, `TOKEN=S3 pytest`. In each, `cmd` is a second marker word. Each runs in a build with an outcome, in a crash and in a usage-limit stop | neither marker is in the entry's file, in the launcher's stdout or stderr, in `show`, `list`, `decisions --json` or `runs --json`, or in the verify dry run; the call is counted under `Bash`, and the two `pytest` lines name their checks. Mutants: the command, or its first word, added to a `denied` entry in the filter (the ledger then refuses the row); `named` answering a part instead of a name; `:786` printing the whole result |
 | a `reason` of 5,000 characters, and one with control characters, in a background outcome; the long one in `--finish` | recorded at 200 characters without them, the claim freed; refused |
 | a row with `head`, `not_run` or `ran` edited to odd values | `show` and `decisions` still answer; no text of it in the note |
 | an entry of an older release, a `handoff` row, a reaped row | no `checks_note` |
@@ -283,7 +327,7 @@ prints a chosen result, `hooks/` as links so that one file can be a mutant.
 
 ## Constitution Compliance
 
-- [x] **1. The payload never lives under `.claude/`**: every file is under `hooks/`, `commands/`, `docs/` or `tests/`.
+- [x] **1. The payload never lives under `.claude/`**: every file is under `hooks/`, `commands/`, `docs/` or `tests/`, besides `CHANGELOG.md` and the board's text.
 - [x] **2. Every command is namespaced**: no command is added.
 - [x] **3. Every guard is mutation-tested**: each code rule has a mutant; checks read the ledger's JSON, exit codes and a marker file.
 - [x] **4. Zero-install**: bash, jq and git; the patterns use only what jq 1.6 has.
@@ -295,6 +339,8 @@ prints a chosen result, `hooks/` as links so that one file can be a mutant.
 |------|--------|------------|
 | A worker reports `not_run: []` untruthfully | a missing check is not shown | refused calls outweigh the report; `tests` has tier 1's own evidence; `docs/install.md` says the rest is the worker's word |
 | A refused spelling, then the check ran another way | the check stays listed as refused | D3: the next run of the head clears it, tier 1 too |
+| The sketches' jq was never run | a wrong filter: runs recorded without checks | it is run on real input before the build relies on it (Research Notes); FR-016's line shows a failure later |
+| A session's commands are still visible elsewhere: the live narration, the event stream and result files of the runs folder | a refused command can be read there, as today | out of scope (spec); this item adds no command text to them |
 | A subagent's refused calls may not be in the list | fewer refused calls | the worker's report is the second source |
 | `--checks` is refused by a defect of ours | the run is not recorded and the claim is held | the filter builds only valid values; the odd-value cases go through the real ledger. No second try without `--checks`: it would hide the defect, and a claim whose launcher ended is freed by its lease |
 | An existing check compares a whole prompt or a whole row | a red test | anchors are listed in `research.md`; `tests/smoke-build-review.sh` and `tests/smoke-forward.sh` are run first |
@@ -303,6 +349,9 @@ prints a chosen result, `hooks/` as links so that one file can be a mutant.
 
 ## Quick Start
 
-1. `tests/smoke-not-run.sh` with the fixture and the first case, red.
+1. The jq of Sketches 2 to 4 on real input, by the builder or the orchestrator; then `tests/smoke-not-run.sh` with the fixture and
+   the first case, red.
 2. `forge-lib.sh`, then `ledger.sh run --checks` and `checks_note`, then `run_checks`: US1 green.
 3. Refused calls (US2), `ran` and the heads (US3), the prompts (US4), the readers, then the documents.
+
+## Reviewed 2026-12-31

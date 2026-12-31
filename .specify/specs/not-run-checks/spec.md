@@ -28,8 +28,10 @@ its prose summary, and nothing on the entry showed that a check was missing.
 ### US2: the CLI's own list of refused calls [P1]
 - **Given** a result whose `permission_denials` holds two refused calls, `bash tests/smoke.sh --changed` and `shellcheck hooks/ledger.sh`
 - **When** the launcher records the run
-- **Then** both calls are on the run's row, and the merge moment names `tests` and `lint` as refused, whatever the worker reported
-- **Edge:** a refused call that is no check's command (`git push`) → it is on the row and names no check
+- **Then** both calls are on the run's row, each as its tool and its check and no word of its command, and the merge moment
+  names `tests` and `lint` as refused, whatever the worker reported
+- **Edge:** a refused call that is no check's command (`git push`), or one that cannot be placed → it is counted on the row
+  under its tool and names no check
 - **Edge:** a check's name inside another command (`grep x tests/smoke.sh`) → it names no check
 - **Error:** a result with no outcome (a crash) that lists refused calls → they are recorded all the same; the run counts as
   having run nothing
@@ -55,8 +57,8 @@ its prose summary, and nothing on the entry showed that a check was missing.
 | FR-002 | Every implement prompt (planned, routed, merge forward, rework) and the verify prompt say to always set `not_run`: every check of the list the run did not execute to its end, with why; a check the project has no command for is left out; an empty list means that every one ran | P1 | US1, US4 |
 | FR-003 | The launcher records the worker's list on the run's row, in a background run and in a lane's `--finish`. A list that holds an unknown name or a wrong shape counts as no report and never stops the run's record | P1 | US1 |
 | FR-004 | `ledger.sh` refuses a run record that holds an unknown check name, with the seven names in the message, and writes nothing. A lane's `--finish` refuses it the same way | P1 | US1 |
-| FR-005 | The launcher records the calls listed in the result's `permission_denials` on the row of any background run: the tool, and for a `Bash` call the command's first words (its program and, for a known tool, the subcommand). At most 20 different calls are kept, with the total when there were more | P1 | US2 |
-| FR-006 | In an implement or verify run, a refused `Bash` call whose program is a check's command adds that check to the row's `not_run` as `refused`, also when the worker did not name it. The commands are a fixed table of common tools, plus the board's `orchestrate.tests` command for `tests` | P1 | US2 |
+| FR-005 | The launcher records the calls listed in the result's `permission_denials` on the row of any background run. A call is kept as its tool's name and the names of the checks its command belongs to, from the closed list, and nothing else of it. Calls that are the same in both are one entry with a count. At most 20 entries are kept, with the total of refused calls when there were more. A tool's name is at most 128 characters: letters, digits, `_`, `.`, `:` and `-` | P1 | US2 |
+| FR-006 | In an implement or verify run, a refused `Bash` call whose program is a check's command adds that check to the row's `not_run` as `refused`, also when the worker did not name it. The commands are a fixed table of common tools, plus the board's `orchestrate.tests` command for `tests`. The command is read in memory only, and what comes out is names of the closed list | P1 | US2 |
 | FR-007 | An implement, verify or deploy row records the head it concerns: for verify the commit it was given, otherwise the branch's commit when the run ended. A head that cannot be read is left out | P1 | US3 |
 | FR-008 | A check is **missing** on the current head (the head of the newest row that has one) when a row of that head names it in `not_run` and no row of that head ran it. A row ran a check when its worker's report does not name it and no refused call does, or when the launcher itself ran it (FR-009) | P1 | US3 |
 | FR-009 | When `orchestrate.tests` ran to its end, pass or fail, the row of that verify launch records that `tests` ran. A command that its time limit or a signal stopped, or that could not start, did not | P1 | US3 |
@@ -64,15 +66,16 @@ its prose summary, and nothing on the entry showed that a check was missing.
 | FR-011 | The orchestrator's merge form and its status brief show `checks_note`, word for word, beside the head it names | P1 | US1 |
 | FR-012 | The verify brief carries the sentence of FR-010 and asks the verifier to run those checks. `orchestrate.tests` is never skipped because of what a build reported | P1 | US4 |
 | FR-013 | An automatic merge is not stopped by a missing check; its event records the sentence (decision D2) | P2 | US1 |
-| FR-014 | `ledger.sh runs <id> --json` shows a run's `head`, `not_run` with its reasons, and refused calls | P2 | US1, US2 |
-| FR-015 | `docs/install.md`, `docs/hooks.md`, `commands/hef.orchestrate.md` and `CHANGELOG.md` describe the field, its two sources and the sentence | P2 | US1, US4 |
+| FR-014 | `ledger.sh runs <id> --json` shows a run's `head`, `not_run` with its reasons, and refused calls (tool, checks, count) | P2 | US1, US2 |
+| FR-015 | `docs/install.md`, `docs/hooks.md`, `commands/hef.orchestrate.md` and `CHANGELOG.md` describe the field, its two sources and the sentence. The item's text in `tasks/TODO.md` is corrected in the same pull request: a refused call is stored as its tool and its checks, not as "the command's first words" | P2 | US1, US4 |
+| FR-016 | When the launcher cannot work out a run's checks, the run is recorded without them and one fixed line on stderr says so, after any line that says why the run failed | P2 | US1 |
 
 ### Must not happen
 
 | ID | Rule |
 |----|------|
-| NR-001 | A worker's `reason`, or words of a refused command, appear in `show`, `list`, the merge evidence, the merge event or the verify brief. Those carry fixed words, names of the closed list and a commit id only |
-| NR-002 | The recorded words of a refused command hold an option, an assignment, a URL, a quoted text or a free argument, any of which may be a secret |
+| NR-001 | A worker's `reason` appears in `show`, `list`, the merge evidence, the merge event or the verify brief. Those carry fixed words, names of the closed list and a commit id only |
+| NR-002 | A word of a refused command, taken from the result's `permission_denials`, is in the ledger entry, in an output or in a message of the launcher or the ledger. Any word may be a secret |
 | NR-003 | An odd value in a result or an outcome stops the run's record, which frees the claim |
 | NR-004 | A row recorded before this release, or by hand, gains a sentence: it has no head |
 
@@ -84,7 +87,7 @@ its prose summary, and nothing on the entry showed that a check was missing.
 | SC-002 | A later run of the same head that ran the check clears it; a run of another head does not | `tests/smoke-not-run.sh` |
 | SC-003 | A fake result with two refused calls leaves both on the row, and the merge moment names the check of each | `tests/smoke-not-run.sh` |
 | SC-004 | An unknown check name is refused with the seven names, by `--finish` and by the ledger | `tests/smoke-not-run-security.sh` |
-| SC-005 | Each code rule of FR-001 to FR-014 and NR-001 to NR-004 has a mutant, and each is caught | `tests/smoke.sh --changed` |
+| SC-005 | Each code rule of FR-001 to FR-014, FR-016 and NR-001 to NR-004 has a mutant, and each is caught | `tests/smoke.sh --changed` |
 | SC-006 | The plan launch line is unchanged; the implement line differs from the 9.2.0 fixture only by the added sentence and schema field | `tests/smoke-spec-roots.sh` |
 
 ## Decisions
@@ -102,13 +105,32 @@ its prose summary, and nothing on the entry showed that a check was missing.
 - **D6: `orchestrate.tests` is not skipped today.** FR-012 keeps it so with a test; no skip is added or removed.
 - **D7: the "status brief" is the orchestrator's** (step 5 of `/hefesto:hef.orchestrate`), which reads the ledger.
   `/hefesto:hef.status` reports the board to management and names no run.
+- **D8: no word of a refused command is stored** (the person who owns the item, 2026-12-30; see Clarifications). It replaces
+  the item's "the command's first words". A rule that shortens a command safely needed a new exception in each review round.
 
 ## Out of scope
 
 - Proving from the event stream that a check ran.
 - Refusing a merge because a check is missing.
 - A probe of what a worker is allowed to run (report 20, section 3.2).
+- What already shows a session's commands: the live narration of a run (`hooks/run-follow.sh`), the event stream and result
+  files in the runs folder, and a worker's own prose. This item adds no command text to any of them and removes none.
 
 ## Clarifications
 
-_None: every question had an answer in the item or the code; see Decisions._
+### 2026-12-30: how much of a refused command is stored (plan review, after round 3)
+
+**Answer of the person who owns the item:** store no word of a refused command. A refused call is kept as the tool's name and
+the names of the checks its command belongs to, from the fixed set, and nothing else of the command, on the run's row and
+everywhere it is shown.
+
+1. FR-005 and the item's "the command's first words" are amended with this decision. The sentence in the item's text on the
+   board is corrected in the same pull request (FR-015).
+2. The code that shortens a command for storage is dropped, and round 3's required change 1 with it. What stays is only what
+   tells which check a refused command belongs to: it reads the command in memory and gives names from the fixed set. A
+   command it cannot place gives no check name, and the refused call is still counted under its tool (FR-005, FR-006).
+3. The security cases stay, as tests of the new rule: with each hostile command of the three rounds, no word of it is in the
+   ledger entry, in any output or in any message (NR-002).
+4. Round 3's optional changes 2 and 3 go in: the tool's name is bounded (FR-005), and one fixed line on stderr says that the
+   filter failed (FR-016).
+5. The jq of the plan's sketches is run once on real input before the build relies on it.

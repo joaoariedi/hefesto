@@ -32,3 +32,14 @@ optional: 2,3
 1. Sketch 3: apply one rule to everything taken off a command: it is removed only when it is plain text. (a) In the redirection strip of `parts`, exclude both quotes, `$`, a backtick, `(`, `)` and a backslash from the target class, so that any other target stays in place. (b) In `CHECK_WRAP`, replace every `\S` with plain classes: the path before a wrapper's name (for example `[A-Za-z0-9_./+-]*/`), the arguments of `timeout`, and the path and `-k` value of the two helper scripts. (c) Correct the "Why this shape" text. (d) Add `2>"my S3 log" cmd`, `> "a S3 b" cmd`, `T="x>$(echo " S3 ")" cmd`, `timeout "5 S3 x" cmd` and `PW="a$/env S3 b" cmd` to the security cases. Add one mutant that restores the wide class in the redirection strip and one that restores it in the wrappers.
 2. [OPTIONAL] Sketch 2: state the bound of a denial's `tool` name, cut in the filter to what the ledger accepts, and add a very long and an empty `tool_name` to the odd-value cases.
 3. [OPTIONAL] Sketch 2: when `run_checks` gives nothing because jq failed, print one fixed line on stderr after the run is recorded, so a filter that does not work on some jq version is noticed.
+
+## Segment — person answer — 2026-12-31 — cap 3
+
+## Round 1 — 2026-12-31 — APPROVE
+decision: no
+required: none
+optional: 1,2,3,4
+1. [OPTIONAL] Sketch 3: trim trailing blanks in `parts` as well, for example `sub("\\s+$"; "")` after `bare`. In the command table, add a refused plain `make verify` with `orchestrate.tests` set to `make verify | tail -40`.
+2. [OPTIONAL] Sketch 4: write out the new `JQ_NO_SUMMARY` so that it tolerates rows without the field and hand-edited ones, for example `del(.runs | arrays | .[] | objects | (.summary, .denied, (.not_run | arrays | .[] | objects | .reason)))`.
+3. [OPTIONAL] Affected Files: name `tests/smoke-ui-reads-live.sh:81` beside `:154`. Either update its expected arguments, or have `record_run` pass no `--checks` when the object is `{}`.
+4. [OPTIONAL] Sketch 2: in `--finish`, print the FR-016 line also when `transcribe` ends the script, for example with an EXIT trap set just before `record_run`. Add that case to the "filter fails" row.

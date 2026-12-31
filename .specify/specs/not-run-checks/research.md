@@ -68,6 +68,14 @@ Claude Code's Agent SDK reference (`https://code.claude.com/docs/en/agent-sdk/ty
 It calls this list the authoritative record of denials. A `Bash` call's text is `tool_input.command`. Report 20, section
 3.1, saw the field in a real result on 2026-12-09. A lane's `--finish` has no CLI result, so no such list.
 
+Where the launcher prints a result today: `hooks/session-launch.sh:786`, the first 300 bytes of `$OUT` when it holds no outcome
+(a crash). `permission_denials` can be in them. Tests read only "no structured_output" of that line
+(`tests/smoke-usage-limit.sh:194`, `:198`, `tests/smoke-worker-env-security.sh:206`). `hooks/run-follow.sh:48` narrates each
+`Bash` call of a running session, refused or not, which this item leaves as it is.
+
+More anchors, on lines edited since the owner's decision: `; worker_env_log' EXIT` at `hooks/session-launch.sh:764`
+(`tests/smoke-worker-env-security.sh:265`), so a call added to that trap goes before it.
+
 ## Open Questions
 
 None.
