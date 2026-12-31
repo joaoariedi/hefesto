@@ -150,8 +150,12 @@ PAUSE_JQ='def oneline: explode | map(if . < 32 or (. > 126 and . < 160) or . == 
   def line: "paused: \(.reason | oneline) (by \(.by | oneline), since \(.at | oneline)\(if .until then ", until \(.until | oneline)" else "" end))";'
 pause_file() { printf '%s/pause/state.json\n' "$DIR"; }
 pause_line() { # → 0 and the line in force | 3 none | dies on a damaged record, never "none" (NR-001)
-  local f l; f=$(pause_file)   # a folder that cannot be searched hides the file: it goes on, and the read fails
-  [ -e "$f" ] || [ -L "$f" ] || { [ -d "${f%/*}" ] && [ ! -x "${f%/*}" ]; } || return 3
+  local f d l; f=$(pause_file); d="${f%/*}"
+  # none: no pause/ at all, or a folder that can be searched and holds no record. Anything else that hides the record (a
+  # dangling link, a file in the folder's place, no search permission) goes on, and the read fails
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then
+    { [ ! -e "$d" ] && [ ! -L "$d" ]; } || { [ -d "$d" ] && [ -x "$d" ]; } && return 3
+  fi
   l=$(jq -ers "$PAUSE_JQ"' if length == 1 and (.[0] | type == "object" and has("pause") and (.log | type) == "array") then .[0].pause else error("shape") end
       | if . == null then "none"
         elif (.reason | oneline) == "" or (.at | when | not) then error("shape")

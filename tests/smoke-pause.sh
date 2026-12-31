@@ -199,7 +199,19 @@ pz_lock() { # pause waits for claim's lock, so no claim that passed the check ca
   rmdir "$pz_ld/.claim.lock" 2>/dev/null; pz_l pause --reason-file "$pz_t/reason.md" --by orchestrator >/dev/null 2>&1; [ ! -e "$pz_ld/.claim.lock" ] || pz_red "pause frees the lock (board-pause/FR-007)"
   pz_put PB-1 implement; pz_ll claim PB-1 --session s --role implement >/dev/null 2>&1; [ ! -e "$pz_ld/.claim.lock" ] || pz_red "a refused claim frees the lock (board-pause/FR-007)"
 }
-pz_claim; pz_lock
+pz_order() { # a claim that waits for the lock while the pause is written sees it: claim asks under the lock, never before it
+  local p i=0 rc s; pz_clean; pz_put PB-1 implement; s="$(pz_sum "$pz_ld/PB-1.json")"; pz_hold; mv "$pz_f" "$pz_t/later.json"
+  # FakeSleep: claim_lock sleeps only while the lock is held, so its first call says that the claim is waiting there
+  mkdir -p "$pz_t/wait"; printf '#!/bin/bash\n: > "%s"\nexec %s "$@"\n' "$pz_t/waiting" "$(command -v sleep)" > "$pz_t/wait/sleep"; chmod +x "$pz_t/wait/sleep"
+  rm -f "$pz_t/waiting"; mkdir "$pz_ld/.claim.lock"
+  pz_in env PATH="$pz_t/wait:$PATH" HEFESTO_LAUNCHER=1 bash "${PZ_HK:-$REPO/hooks}/ledger.sh" claim PB-1 --session s --role implement --pid $$ >"$pz_t/o1" 2>&1 & p=$!
+  until [ -e "$pz_t/waiting" ] || [ "$i" -ge 300 ]; do sleep 0.1; i=$((i + 1)); done
+  [ -e "$pz_t/waiting" ] || pz_red "fixture: the claim never waited for the lock"
+  mv "$pz_t/later.json" "$pz_f"; rmdir "$pz_ld/.claim.lock"; wait "$p"; rc=$?
+  { [ "$rc" = 75 ] && [ "$(pz_sum "$pz_ld/PB-1.json")" = "$s" ]; } || pz_red "a claim that waited for the lock obeys a pause written meanwhile (board-pause/FR-007) — rc $rc: $(head -c 300 "$pz_t/o1")"
+}
+pz_claim; pz_lock; pz_order
+mut_run hooks/ledger.sh "board-pause FR-007 claim asks before it has the lock" pz_mut ledger.sh 's/^    pause_refuse_claim "\$ID" .*$/    :/; s/^    claim_lock$/    pause_refuse_claim "$ID"; claim_lock/' pz_order
 mut_run hooks/ledger.sh "board-pause FR-006 claim does not ask" pz_mut ledger.sh 's/^    pause_refuse_claim "\$ID" .*$/    :/' pz_claim
 mut_run hooks/ledger.sh "board-pause FR-006 claim asks after the reaper" pz_mut ledger.sh 's/^    pause_refuse_claim "\$ID" .*$/    :/; s/^    reap_dead_owners$/    reap_dead_owners; pause_refuse_claim "$ID"/' pz_claim
 mut_run hooks/ledger-priority.sh "board-pause FR-006 exit 1 instead of 75" pz_mut ledger-priority.sh '/ledger claim \$1: \$l/s/exit 75/exit 1/' pz_claim
