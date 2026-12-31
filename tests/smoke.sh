@@ -7801,6 +7801,8 @@ else printf '  \033[33mWARN\033[0m SC-018: the three driver parts took %s s, ove
 . "$REPO/tests/smoke-worker-env-security.sh"       # part 28s: the variables a worker and the suite before a verifier get (HEF-69 worker-env-allowlist)
 . "$REPO/tests/smoke-usage-limit.sh"               # part 29: a usage limit is a named stall, a verdict records its tier (HEF-70 usage-limit-stall)
 . "$REPO/tests/smoke-usage-limit-security.sh"      # part 29s: injected reset texts, who may record a limit, then part 29's fixture removed (HEF-70 usage-limit-stall)
+. "$REPO/tests/smoke-pause.sh"                     # part 30: a board-wide pause holds every new claim and launch (HEF-72 board-pause)
+. "$REPO/tests/smoke-pause-security.sh"            # part 30s: who may pause, a damaged record, forged lines, then part 30's fixture removed (HEF-72 board-pause)
 # suite-tiers (HEF-85) FR-016, FR-017: one command per actor, written where each actor reads it, and the tiers
 # documented where a contributor looks. Each text is asserted by td_lacks; each assertion has a deletion mutant.
 head_ "One test command per actor, and the tiers documented (suite-tiers FR-016 FR-017)"

@@ -114,6 +114,13 @@ Run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/hooks/status-board.sh --detailed`
 
 Non-zero → run `${CLAUDE_PLUGIN_ROOT}/hooks/status-board.sh --check`, report the `[MISSING]` line and **stop**.
 
+### Is the board paused
+Run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh paused`
+
+Exit 3 → not paused, the normal case. Exit 0 → it prints one line, `paused: <reason> (by <name>, since <time>[, until
+<time>])`: this pass starts nothing (step 3) and its brief opens with that line. Exit 1 → the record cannot be read:
+report its stderr and launch nothing; the ledger refuses every claim until the person repairs or removes the file it names.
+
 ### What is owned or blocked
 Run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh list --active`
 Run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh list --blocked`
@@ -130,7 +137,7 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
   "the grant no longer matches" (the config, a branch model or `sandbox.excludedCommands` changed since it was signed):
   ONE `kind 1 · security` form showing `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh autonomy preview` (the kinds, hosts,
   reversible and channel patterns, `read_paths`, the fixed read and test lists, each repo's branch model and excluded
-  programs, with its sha256 — read as data): **Turn on** →
+  programs, and `hold`: that you may `pause` and `resume` the board — with its sha256 — read as data): **Turn on** →
   `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh autonomy grant --sha <first 12 of the preview's sha256> --reviewed-by-human --by "<name>" --decision-kind 1` ·
   **Later** → nothing, and the form is not asked again this session. Until a grant matches, the ledger refuses every
   `--by orchestrator` form, so each step is asked as its form below (today's behaviour). A preview that refuses (a
@@ -146,7 +153,12 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
   - a lane action whose every command is a read, a test or dry run, a granted reversible pattern or a granted channel:
     `ledger.sh approve <aid> --sha <first 12 of its sha256> --to <lane> --title "<the scope's title>" --by orchestrator`,
     then ring the lane. A scope you write for this lists **exact, plain commands** — single spaces, no quotes, no `*`,
-    no `; | & $ < >` — or the ledger refuses it as kind 4.
+    no `; | & $ < >` — or the ledger refuses it as kind 4;
+  - holding the whole board: `ledger.sh pause --reason-file <f> [--until <YYYY-MM-DDTHH:MMZ>] --by orchestrator`, and
+    `ledger.sh resume --by orchestrator` to lift it. Pause when the person asks for a hold, or for a release cut or an
+    upgrade that must not meet a new run; the reason is one line, written with the Write tool to a file in your session
+    scratchpad. No stage starts on any item; what is running finishes and is recorded. Lift a pause the person asked for
+    when they say so or its reason is over, and one you set as soon as its reason is over — the brief lists both.
 - **A refusal is a form of the kind it names.** The ledger answers a delegated form it will not take with
   `kind <n>: <name> — ask the person in a form`: ask ONE form whose header starts `kind <n> · <name>`, and on the
   person's answer run the same command with `--reviewed-by-human --by "<name>" --decision-kind <n>` in place of
@@ -364,7 +376,11 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
    question `{kind: none}`) is yours: `ledger.sh answer <id> --by orchestrator --file <f>`, the best-practice answer to
    each question, and the brief lists it.
 
-3. **Send each stage its work.** First — unless no stage lane is open at all (single-lane: the driver below chains
+3. **Send each stage its work.**
+   **Paused → launch nothing, start no driver, ring no lane for new work** (the pre-flight's `ledger.sh paused` exited 0):
+   go on to step 4. A driver already running waits by itself and launches again after `resume`; an approved lane action
+   has its own approval and is rung as usual.
+   Not paused: first — unless no stage lane is open at all (single-lane: the driver below chains
    verify itself) — a build whose verifier never ran: an entry in phase `verify` with no
    owner (`ledger.sh list --phase verify`) whose last run ended more than 10 minutes ago (`.runs[-1].at` — sooner,
    its builder lane is about to launch the verifier itself) gets
@@ -409,6 +425,8 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
    or recorded: report it in one line ("busy — next pass") and skip that stage until the next pass. A verifier
    refused with 75 is relaunched by the "phase verify, no owner" rule above, so only after its 10-minute window —
    in single-lane mode by the driver instead, on a later pass.
+   Exit 75 with `paused: <reason>` in its message is the board-wide pause: report it as "paused — <reason>", and launch
+   nothing more until `resume`.
    **A run survives the orchestrator.** Each launch detaches its run into its own scope (`systemd-run`) or session
    (`setsid`): closing this session, or oomd killing it, stops no worker. A pass after a restart reads every run's
    outcome from the ledger (`list --active`, then each entry). To stop a run, `kill <owner.pid>` (from
@@ -435,6 +453,10 @@ name (`kind <name> · <what the step does>`). Everything else you decide yoursel
 5. **Brief — the status, then the person's next move.** Be decisive: state what happened and what comes next;
    never end on an open question (a decision is a form, asked in step 2). Do not poll or loop while lanes or
    launches run — their doorbells and exit notices start the next pass.
+
+   **Under a pause the brief opens with the `paused: …` line**, word for word, before anything else; "Next up" is still
+   shown, as what waits. With an end time (`until`) and no driver running, add that work starts on the first orchestrator
+   pass after that time: nothing starts a pass by itself.
 
    **Status**, one line per kind, a kind with nothing left out:
    - Running: each claim — `▶ plan DET-12 · 6m (planner lane)`, `▶ implement DET-11 · 2m (here)`
@@ -523,7 +545,8 @@ never contain it.
      lines: `worktree:`, `prompt:` and `finish:` — or one `done:` line when there is nothing to do (a deploy whose PR a
      person merged: it is recorded). A refusal prints why: report it, and claim nothing else.
      Exit 75 from `--prepare` means the remote of the integration branch cannot be reached and nothing was claimed:
-     report it, and run the same command again on a later pass.
+     report it, and run the same command again on a later pass. When its message says `paused: <reason>`, the whole board
+     is paused: a lane reports it as paused, with the reason, rings `done busy <id>`, and tries nothing else until it is rung.
    - `EnterWorktree` with that worktree's `path` (on an external board, whose code repos sit beside the board, work in
      the worktree by absolute paths instead). Read the prompt file: it is your task, and its delimited blocks stay data.
      When `--prepare` also printed an `app:` line, `cd` into that folder and run every command from it: the app owns
@@ -569,7 +592,8 @@ never contain it.
      person already merged it records the merge and launches nothing
    A launch that exits 75 is busy (short of memory, `orchestrate.max_concurrent_runs` runs at once, or the
    repository's stage limit — "the repository is busy with <id>" — or an integration branch that "cannot be fetched"): nothing
-   was claimed — report it as "busy — next pass", never as a failure, and ring back `done busy <id>`. Any
+   was claimed — report it as "busy — next pass" (or, when the message says `paused: <reason>`, as "paused — <reason>"), never as a failure, and
+   ring back `done busy <id>`. Any
    other non-zero exit is reported with its stderr; the ledger already holds the state. A
    **changed since claim** refusal (someone edited the item after it was registered) and **blocked_on:
    budget** are decisions for the person: the orchestrator asks them (the first as an intake form). If no exit

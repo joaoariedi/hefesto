@@ -63,6 +63,7 @@ sg_sign_rules() { # $1 hooks dir → the signature ask rules for it, as FR-001 s
   for s in "${LEDGER_SIGN_WHOLE[@]}"; do printf 'Bash(%s/ledger.sh %s:*)\n' "$1" "$s"; done
   # split on the LAST space, as sign_asks does (HEF-61): "op close --reviewed-by-human" → `op close * --reviewed-by-human*`
   for s in "${LEDGER_SIGN_FLAG[@]}"; do printf 'Bash(%s/ledger.sh %s * %s*)\n' "$1" "${s% *}" "${s##* }"; done
+  printf 'Bash(%s/ledger.sh pause --reviewed-by-human:*)\nBash(%s/ledger.sh resume --reviewed-by-human:*)\n' "$1" "$1"   # board-pause/FR-017: no id, so the flag may come first
   printf 'Bash(%s/pr-watch.sh reply:*)\nBash(%s/pr-watch.sh comment:*)\n' "$1" "$1"
 }
 
@@ -99,8 +100,8 @@ sg_reduced() { # → empty when $SG_F holds the reduced shape (SC-001), else the
     def ours: test("/hooks/(ledger|pr-watch|session-launch|status-board|speckit-helper|run-follow|hefesto-setup)[.]sh");
     def tail($h): ltrimstr("Bash(" + $h + "/") | rtrimstr(")");
     (.permissions.allow | map(select(ours))) as $al
-    | [ (if (.permissions.ask | sort) == $want then empty else "permissions.ask is not exactly the 24 signature forms × the two live roots + the rules of the person: extra \(.permissions.ask - $want), missing \($want - .permissions.ask)" end),
-        (if ($want | length) == 49 then empty else "the signature set is not 24 forms per root (HEF-30 adds merge-auto grant/revoke, HEF-54 record --reviewed-by-human, merge-forward forward --past-cap, verify-fix-loop rework --past-cap, HEF-66 record --repo, HEF-40 prioritize) (\($want | length) rules for two roots + 1)" end),
+    | [ (if (.permissions.ask | sort) == $want then empty else "permissions.ask is not exactly the 28 signature forms × the two live roots + the rules of the person: extra \(.permissions.ask - $want), missing \($want - .permissions.ask)" end),
+        (if ($want | length) == 57 then empty else "the signature set is not 28 forms per root (HEF-30 adds merge-auto grant/revoke, HEF-54 record --reviewed-by-human, merge-forward forward --past-cap, verify-fix-loop rework --past-cap, HEF-66 record --repo, HEF-40 prioritize, HEF-72 pause and resume in both flag orders) (\($want | length) rules for two roots + 1)" end),
         (if (.permissions.allow | group_by(.) | all(length == 1)) then empty else "a duplicated allow rule" end),
         (if ($al | all(startswith("Bash(" + $c + "/") or startswith("Bash(" + $i + "/"))) then empty
          else "an allow rule in another spelling or version: \($al | map(select((startswith("Bash(" + $c + "/") or startswith("Bash(" + $i + "/")) | not)))" end),
@@ -116,7 +117,7 @@ sg_reduced() { # → empty when $SG_F holds the reduced shape (SC-001), else the
 sg_o="$(sg_su "$sg_p" "$sg_cfg" --lanes 2>&1)"
 sg_r="$(sg_reduced)"
 # SC-001 / FR-004: the 9.3 file → the signature set once per live root, in that root's canonical spelling
-[ -z "$sg_r" ] && ok "SC-001: the 9.3-shape file is reduced to 24 signature asks per live root, one spelling each, the person's rules kept" \
+[ -z "$sg_r" ] && ok "SC-001: the 9.3-shape file is reduced to 28 signature asks per live root, one spelling each, the person's rules kept" \
   || { bad "SC-001 (FR-004): setup --lanes on the 9.3-shape file: $sg_r — setup said: $(tail -3 <<<"$sg_o")"; sg_fail=1; }
 [ "$(jq -c '.permissions.ask | index(["Bash(rm -rf:*)"]) != null' "$SG_F")" = true ] || { bad "SC-001: the person's own ask rule Bash(rm -rf:*) must stay"; sg_fail=1; }
 sg_h="$(cksum < "$SG_F")"; sg_o="$(sg_su "$sg_p" "$sg_cfg" --lanes 2>&1)"
@@ -253,6 +254,7 @@ sg_table() { # $1 a settings file holding the clone's rules → the lines decide
 # autonomy-policy/FR-010 autonomy-policy/FR-001 (HEF-61): a delegable verb (approve answer revise op close|drop) and the
 # decider forms of unblock --merge-sha and record --rfc allow with --by orchestrator and ask with --reviewed-by-human;
 # drop fold supersede reopen and autonomy grant|revoke ask in every form
+# board-pause/FR-017 (HEF-72): pause and resume take no id, so their person's form asks with the flag first or later
 sg_rows() { # the table: <ask|allow|none>|<helper and arguments> — read by sg_table and by the live check below
   cat <<EOF
 ask|ledger.sh unblock HEF-1 --by "A" --reviewed-by-human
@@ -287,6 +289,16 @@ ask|ledger.sh autonomy grant --sha 0123456789ab --reviewed-by-human --by A
 ask|ledger.sh autonomy revoke --reviewed-by-human --by A
 allow|ledger.sh autonomy preview
 allow|ledger.sh autonomy show
+ask|ledger.sh pause --reviewed-by-human --by A --reason-file f
+ask|ledger.sh pause --reason-file f --reviewed-by-human --by A
+ask|ledger.sh pause --reason-file f --until 2099-01-01T00:00Z --by A --reviewed-by-human
+ask|ledger.sh resume --reviewed-by-human --by A
+ask|ledger.sh resume --reviewed-by-human
+ask|ledger.sh resume --by A --reviewed-by-human
+allow|ledger.sh pause --reason-file f --by orchestrator
+allow|ledger.sh pause --by orchestrator --reason-file f --until 2099-01-01T00:00Z
+allow|ledger.sh resume --by orchestrator
+allow|ledger.sh paused
 ask|pr-watch.sh reply 12 --body-file f
 ask|pr-watch.sh comment 12 --body-file f
 allow|ledger.sh record HEF-1 --worktree w --branch b
@@ -313,6 +325,15 @@ if mut_begin tests/smoke-signatures.sh "SC-003 the record body-file ask dropped"
   jq --arg r "Bash($REPO/hooks/ledger.sh record * --body-file*)" '.permissions.ask -= [$r]' "$sg_base/reduced.json" > "$sg_base/grammar-mut.json"
   grep -qF 'body-file' <<<"$(sg_table "$sg_base/grammar-mut.json")" || bad "mutation survived (SC-003): the record * --body-file* ask dropped, yet the table held"
   mut_end; fi
+# board-pause/FR-017: setup itself mutated, its settings file read by the same table ($SG_F is not read again below)
+if mut_begin hooks/hefesto-setup.sh "board-pause FR-017 the flag-first ask rules dropped"; then
+  sg_fixture; sg_su_mut '/ledger[.]sh pause --reviewed-by-human:/d'; sg_su "$sg_p" "$sg_cfg" --lanes >/dev/null 2>&1
+  grep -qF "'ledger.sh resume --reviewed-by-human --by A' is allow, not ask" <<<"$(sg_table "$SG_F")" || bad "mutation survived (board-pause/FR-017): no flag-first rule, yet resume --reviewed-by-human --by A still asked"
+  sg_su_restore; mut_end; fi
+if mut_begin hooks/hefesto-setup.sh "board-pause FR-017 pause left out of LEDGER_DELEGABLE"; then
+  sg_fixture; sg_su_mut 's/"op drop" pause resume)/"op drop" resume)/'; sg_su "$sg_p" "$sg_cfg" --lanes >/dev/null 2>&1
+  grep -qF "'ledger.sh pause --reason-file f --by orchestrator' is none, not allow" <<<"$(sg_table "$SG_F")" || bad "mutation survived (board-pause/FR-017): pause left out of LEDGER_DELEGABLE, yet its delegated form was allowed"
+  sg_su_restore; mut_end; fi
 
 # SC-003 live (SMOKE_LIVE=1; tasks T014): the same table against Claude Code's own matcher. The rules are written by
 # setup for a stub root beside the repo (trusted) whose ledger.sh and pr-watch.sh only print their arguments, so a

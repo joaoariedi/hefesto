@@ -30,6 +30,10 @@ Then run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh metrics` —
 (report 17 §7). **Its non-zero exit is normal** on a repository without a ledger: it means the brief
 has no fifth section, never that the brief stops.
 
+And run with the Bash tool: `${CLAUDE_PLUGIN_ROOT}/hooks/ledger.sh paused` — is the board on hold? Exit 3 is normal (not
+paused). Exit 0 prints one line, `paused: <reason> (by <name>, since <time>[, until <time>])`. On exit 1 the pause
+record cannot be read: show its error in the brief and go on.
+
 ## Instructions
 
 1. **Read the helper output.** It is the only source of figures in this brief. For a tasks
@@ -39,7 +43,8 @@ has no fifth section, never that the brief stops.
    opted in). For a GitHub Project it prints the board status distribution, one bar per epic from
    its sub-issue summary, and the roadmap quarter.
 
-2. **Present, concisely, in four sections:**
+2. **Present, concisely, in four sections.** Under a pause the brief opens with the `paused: …` line, word for word: no
+   stage run starts on any item until it is lifted. The sections:
    - **Where we are** — quarter, days left, delivered vs remaining, what is in flight now
      (`doing` items, or `In Progress` on the board).
    - **By epic / workstream** — each bar with done/total and, in a few words, what is left.

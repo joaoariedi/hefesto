@@ -154,7 +154,7 @@ prefixes=("$CLONE"); for c in ${cfgs[@]+"${cfgs[@]}"}; do prefixes+=("$c/plugins
 # `--by orchestrator` form — and their person's form (--reviewed-by-human) asks. unblock --merge-sha and record --rfc
 # lost their own asks: their person's form asks through `unblock|record * --reviewed-by-human*`.
 LEDGER_SIGN_WHOLE=(drop fold supersede reopen "merge-auto grant" "merge-auto revoke" "autonomy grant" "autonomy revoke" prioritize)   # prioritize: next-priority FR-017
-LEDGER_DELEGABLE=(approve answer revise "op close" "op drop")
+LEDGER_DELEGABLE=(approve answer revise "op close" "op drop" pause resume)   # pause, resume: board-pause FR-017
 LEDGER_SIGN_FLAG=("unblock --reviewed-by-human" "record --body-file" "record --body-from-board"
   "release --reviewed-by-human" "record --reviewed-by-human" "record --repo" "forward --past-cap" "rework --past-cap")   # it records a person's name → a signature (spec Clarifications
 # 2026-11-09); record --repo (HEF-66): re-filing moves where the merge evidence is checked — a person's decision, so even
@@ -167,7 +167,7 @@ LEDGER_SIGN_FLAG=("unblock --reviewed-by-human" "record --body-file" "record --b
 LEDGER_LAUNCHER=(claim run automerge rework)
 # the delegable verbs' person's form: `<sub> * --reviewed-by-human*` (sign_asks splits on the last space: "op close")
 for _s in "${LEDGER_DELEGABLE[@]}"; do LEDGER_SIGN_FLAG+=("$_s --reviewed-by-human"); done; unset _s
-LEDGER_ALLOW=(board list next show decisions runs watch metrics register publish escalate questions request actions action "op new" direct
+LEDGER_ALLOW=(board list next paused show decisions runs watch metrics register publish escalate questions request actions action "op new" direct
   directives directive note lanes deployed record advance handoff block release unblock verdict init where branches spec-roots
   merge-by    # read-only (HEF-30)
   reap        # releases dead launchers' claims only, refused inside a worker (single-lane-driver FR-003)
@@ -197,6 +197,8 @@ sign_asks() { # $1 hooks folder → one rule per line; an older root gets its ow
   for s in "${wh[@]}"; do printf 'Bash(%s/ledger.sh %s:*)\n' "$1" "$s"; done
   # split on the LAST space (HEF-61): "op close --reviewed-by-human" → `op close * --reviewed-by-human*`
   for s in "${fl[@]}"; do printf 'Bash(%s/ledger.sh %s * %s*)\n' "$1" "${s% *}" "${s##* }"; done
+  # board-pause FR-017: these two take no id, so the person's flag may come first, which `<sub> * --reviewed-by-human*` misses
+  old_root "$1" || printf 'Bash(%s/ledger.sh pause --reviewed-by-human:*)\nBash(%s/ledger.sh resume --reviewed-by-human:*)\n' "$1" "$1"
   # pr-watch's two verbs that write to GitHub (a reply, a comment) ask — the rest of it reads
   printf 'Bash(%s/pr-watch.sh reply:*)\nBash(%s/pr-watch.sh comment:*)\n' "$1" "$1"
 }

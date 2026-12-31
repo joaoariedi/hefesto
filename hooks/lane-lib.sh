@@ -70,7 +70,7 @@ is_launcher_sub() { # $1 subcommand, then its arguments
 is_person_sub() { # $1 subcommand, then its arguments → 0 when it records a person's decision
   local a
   case "${1:-}" in
-    approve|answer|revise|request|direct|op|unblock|drop|fold|supersede|reopen|prioritize) return 0 ;;   # prioritize: next-priority FR-009
+    approve|answer|revise|request|direct|op|unblock|drop|fold|supersede|pause|resume|reopen|prioritize) return 0 ;;   # prioritize: next-priority FR-009; pause, resume: board-pause FR-016
     merge-auto) case "${2:-}" in grant|revoke) return 0 ;; esac ;;   # HEF-30 FR-015; ledger-automerge.sh gates it too
     autonomy) case "${2:-}" in grant|revoke) return 0 ;; esac ;;     # HEF-61 FR-002/FR-011; ledger-autonomy.sh gates it too
     release|record) shift; for a in "$@"; do case "$a" in --reviewed-by-human|--repo|--body-file|--body-from-board|--rfc) return 0 ;; esac; done ;;   # --repo: record's re-file (HEF-66)
