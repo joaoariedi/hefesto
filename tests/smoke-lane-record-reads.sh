@@ -82,12 +82,22 @@ lr_unrecorded() {
   done
   lr_is "--run still replays the earlier run (lane-record/FR-008)" "· started (opus)" "$(lr_rf HEF-1 --run implement.20261201T000000Z.7)"
 }
+lr_waiting() { # a follow that waits already when --prepare claims: the record that opens a second later is followed, not said to be missing
+  local p s f=HEF-1.implement.20261231T100000Z.lane1.events.jsonl; lr_fresh; mkdir -p "$lrr"; rm -f "$lrt/live"
+  (cd "$lrw" && lr_env RUN_FOLLOW_WAIT="$1" bash "$(lr_hooks)/run-follow.sh" HEF-1 --live) > "$lrt/live" 2>&1 & p=$!
+  sleep "$2"; lr_claim_by_hand HEF-1; s="$(jq -r .owner.started "$lrl/HEF-1.json")"; sleep 2.2
+  lr_lib lr_step started "started (lr-build)" > "$lrr/$f"; lr_lib lr_step 'done' "done" >> "$lrr/$f"
+  jq -nc --arg f "$f" --arg s "$s" '{file: $f, started: $s, role: "implement"}' > "$lrr/HEF-1.current"; wait "$p"
+  lr_is "a follow that waited before the claim follows its record (lane-record/FR-008, US1)" $'· started (lr-build)\n■ done' "$(cat "$lrt/live")"
+}
+lr_waiting_long() { lr_waiting 60 6; }
+lr_waiting_last() { lr_waiting 4 3; }   # the claim comes as the wait runs out
 lr_runs() { # kept, gone, none, a launch that has its claim and not yet its stream
   local o tag; lr_fresh; lr_prep HEF-1; tag="$(sed -n 's/^record: //p' "$lrt/out")"
   lr_j "a lane's pass is a running run, with its record (lane-record/FR-009, FR-010)" ".[0].runs | length == 1 and (.[0] | .state == \"running\" and .role == \"implement\" and .session_name == \"lr-build\" and .tag == \"$tag\" and .record == \"kept\" and .events != null and .exit == null)" "$(lr_lg runs HEF-1 --json)"
   lr_fin HEF-1; lr_set HEF-1 '.runs += [{role: "plan", exit: 0, usd: 2, tag: "plan.20260101T000000Z.lane1"}, {role: "plan", exit: 0, usd: 2}]'; o="$(lr_lg runs HEF-1 --json)"
   lr_j "kept, gone and none (lane-record/FR-010)" '.[0].runs | map(.record) == ["kept", "gone", "none"] and .[0].tag != null' "$o"
-  lr_claim_by_hand HEF-1; lr_j "a claim nothing records (lane-record/FR-009, FR-010)" '.[0].runs[-1] | .state == "running" and .tag == null and .record == "none"' "$(lr_lg runs HEF-1 --json)"
+  sleep 1; lr_claim_by_hand HEF-1; lr_j "a claim nothing records (lane-record/FR-009, FR-010)" '.[0].runs[-1] | .state == "running" and .tag == null and .record == "none"' "$(lr_lg runs HEF-1 --json)"
   lr_set HEF-1 '.owner.pid = 77 | del(.owner.mode)'; lr_j "a launch that is starting (lane-record/FR-010)" '.[0].runs[-1] | .state == "running" and .record == null and has("record")' "$(lr_lg runs HEF-1 --json)"
 }
 lr_watched() { # started when the lane claims, ended with the tag when its row is written
@@ -106,8 +116,10 @@ lr_old_rows() { # rows of an earlier release
   lr_set HEF-1 ".runs = [$n + {note: \"in-lane\"}, $n + {note: \"released by Ana\"}, $n, $n + {note: \"launch failed\"}, $n + {note: \"in-lane\", tag: \"implement.a.lane1\"}, $n + {note: \"in-lane\", usd: 2}]"
   lr_j "0 was no cost for an in-lane run or a released claim, and is one for the others (lane-record/FR-019)" '.[0].runs | map(.usd) == [null, null, 0, 0, 0, 2]' "$(lr_lg runs HEF-1 --json)"
 }
-lr_unrecorded; lr_runs; lr_watched; lr_released; lr_old_rows
+lr_unrecorded; lr_waiting_long; lr_waiting_last; lr_runs; lr_watched; lr_released; lr_old_rows
 mut_run hooks/run-follow.sh "FR-008 the start of the claim not compared" lr_mut run-follow.sh 's/^  ! { \[ "\$(current \.started)" = "\$st" \] \&\& /  ! { /' lr_unrecorded
+mut_run hooks/run-follow.sh "FR-008 the four seconds counted from the start of the follow" lr_mut run-follow.sh 's/^\(seen_for() { .*\)\$((waited - since))/\1$((waited))/' lr_waiting_long
+mut_run hooks/run-follow.sh "FR-008 a claim seen as the wait ends given no time" lr_mut run-follow.sh 's/ \[ "\$waited" -le "\$WAIT" \] || seen_for 4; }; do$/ [ "$waited" -le "$WAIT" ]; }; do/' lr_waiting_last
 mut_run hooks/ledger-reads-live.sh "FR-009 a claim with no launcher left out of runs" lr_mut ledger-reads-live.sh 's/if (\$o | type) != "object" then empty/if ($o | type) != "object" or $o.pid == null then empty/' lr_runs
 mut_run hooks/ledger-reads-live.sh "FR-011 a claim with no launcher left out of watch" lr_mut ledger-reads-live.sh 's/if \.gone or \.seen\.owner == null or/if .gone or .seen.owner.pid == null or/' lr_watched
 mut_run hooks/ledger-reads-live.sh "FR-010 a record that is gone said to be none" lr_mut ledger-reads-live.sh 's/ elif \.tag != null then "gone"//' lr_runs
@@ -149,6 +161,14 @@ lr_two() { # A, then B, in one session: the steps and the cost go to the pass pr
   lr_fresh; lr_prep HEF-1; sleep 1; lr_prep HEF-2; a="$(lr_of HEF-1)"; lr_fin HEF-2; lr_bash 'git log'
   lr_is "in the other order, a call after the second's finish is the first's (lane-record/FR-004)" "run|run: git log" "$(lr_said "$a" | tail -n 1)"
 }
+lr_two_unrecorded() { # the second pass gets no record: its cost and its steps are not the first's, in this conversation nor after /clear
+  local a; lr_fresh; lr_gauge 1; lr_prep HEF-1; a="$(lr_of HEF-1)"; touch -t "$(lr_ago 660)" "$lrs/$LR_A.alive.json"; sleep 1; lr_prep HEF-2
+  grep -qF 'record: none' "$lrt/out" || lr_red "the fixture's second pass must have no record — $(grep record "$lrt/out")"
+  lr_bash 'git add'; lr_is "a step of the pass with no record is not the earlier pass's (lane-record/FR-004)" "started|started (lr-build)" "$(lr_said "$a")"
+  lr_start clear lr-build "$LR_B"; LR_AS="$LR_B" lr_bash 'git add'; lr_is "nor after /clear (lane-record/FR-004, FR-006)" "started|started (lr-build)" "$(lr_said "$a")"
+  lr_fin HEF-2; lr_bash 'git log'; lr_is "once it finished, a call is the earlier pass's again (lane-record/FR-004)" "run|run: git log" "$(lr_said "$a" | tail -n 1)"
+  lr_gauge 9; lr_fin HEF-1; lr_usd HEF-1 null "a pass another one followed, though that one had no record (lane-record/FR-018)"
+}
 lr_two_clear() { # both held, then /clear: the order stays
   local b; lr_fresh; lr_prep HEF-2; sleep 1; lr_prep HEF-1; b="$(lr_of HEF-1)"; lr_start clear lr-build "$LR_B"; LR_AS="$LR_B" lr_bash 'git log'
   lr_is "after /clear a call is still the last pass's (lane-record/FR-004, FR-006)" "run|run: git log" "$(lr_said "$b" | tail -n 1)"
@@ -173,12 +193,15 @@ lr_start_prunes() { # the session start applies the age limit
   lr_fresh; mkdir -p "$lrr"; echo x > "$lrr/HEF-1.plan.20260101T000000Z.lane1.events.jsonl"; touch -t "$(lr_ago 2678400)" "$lrr/HEF-1.plan.20260101T000000Z.lane1.events.jsonl"
   lr_start startup lr-build "$LR_B"; [ -z "$(ls "$lrr")" ] || lr_red "the session start removes an old record (lane-record/FR-014) — $(ls "$lrr")"
 }
-lr_cost; lr_no_start; lr_no_end; lr_odd_value; lr_smaller; lr_resumed; lr_two; lr_two_clear; lr_other_tag; lr_new_session; lr_unknown_usd; lr_start_prunes
+lr_cost; lr_no_start; lr_no_end; lr_odd_value; lr_smaller; lr_resumed; lr_two; lr_two_unrecorded; lr_two_clear; lr_other_tag; lr_new_session; lr_unknown_usd; lr_start_prunes
 mut_run hooks/lane-record-lib.sh "FR-018 a value older than the pass taken" lr_mut lane-record-lib.sh 's/ and \$c\.at >= \$p\.at and/ and/' lr_no_end
 mut_run hooks/lane-record-lib.sh "FR-018 a smaller value taken" lr_mut lane-record-lib.sh 's/ and \$c\.usd >= \$p\.usd0$//' lr_smaller
 mut_run hooks/lane-record-lib.sh "FR-018 no value at the start counted as 0" lr_mut lane-record-lib.sh 's/if (\$p\.usd0 | type) == "number" and/if true and/; s/(\$c\.usd - \$p\.usd0)/($c.usd - ($p.usd0 \/\/ 0))/' lr_no_start
 mut_run hooks/lane-record-lib.sh "FR-018 a text at the end taken" lr_mut lane-record-lib.sh 's/ and (\$c\.usd | type) == "number" and/ and/; s/((\$c\.usd - \$p\.usd0)/((($c.usd | tonumber) - $p.usd0)/' lr_odd_value
-mut_run hooks/lane-record-lib.sh "FR-018 the other passes' cost kept" lr_mut lane-record-lib.sh 's/; lr_forget_cost "\$CALLER_SID" "\$LR_PASS"   #/   #/' lr_two
+mut_run hooks/lane-record-lib.sh "FR-018 the other passes' cost kept" lr_mut lane-record-lib.sh '/^  lr_forget_cost "\$CALLER_SID"   #/d' lr_two
+mut_run hooks/lane-record-lib.sh "FR-018 the other passes' cost kept when this one gets no record" lr_mut lane-record-lib.sh '/^  lr_forget_cost "\$CALLER_SID"   #/d; s/^  LR_EV="\$LR_RD\//  lr_forget_cost "$CALLER_SID"; &/' lr_two_unrecorded
+mut_run hooks/lane-record-lib.sh "FR-004 a pass with no record leaves no word of it" lr_mut lane-record-lib.sh 's/RUNTAG=""; lr_mark_unrecorded; }$/RUNTAG=""; }/' lr_two_unrecorded
+mut_run hooks/lane-record-lib.sh "FR-004 a pass with no record forgotten after /clear" lr_mut lane-record-lib.sh 's/ && lr_record_ok "\$rd\/\$file" || file=""$/ \&\& lr_record_ok "$rd\/$file" || continue/' lr_two_unrecorded
 mut_run hooks/lane-record-lib.sh "FR-005 the tag not compared" lr_mut lane-record-lib.sh 's/^  if \[ "\$(jq .* "\$LR_PASS" 2>\/dev\/null)" = "\$ID\.\$RUNTAG\.events\.jsonl" \]; then/  if true; then/' lr_other_tag
 mut_run hooks/lane-record-lib.sh "FR-004 the order lost after /clear" lr_mut lane-record-lib.sh 's/file: \$f, at: \$s, usd0/file: $f, at: (now | todate), usd0/' lr_two_clear
 mut_run hooks/lane-record-lib.sh "FR-006 another lane's claim relinked" lr_mut lane-record-lib.sh 's/ and \.owner\.session_name == \$n and/ and/' lr_new_session

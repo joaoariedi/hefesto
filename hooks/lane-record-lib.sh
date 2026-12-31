@@ -112,10 +112,10 @@ lr_claim_holds() { # $1 a pass file → 0 while the entry's claim is that pass's
   jq -e --arg s "$s" '.owner | type == "object" and .started == $s and .mode == "interactive" and .pid == null' "$(lr_entry_of "$1")" >/dev/null 2>&1
 }
 lr_worktree() { jq -r '.worktree | strings' "$(lr_entry_of "$1")" 2>/dev/null; }   # $1 a pass file → its item's worktree, or nothing
-lr_forget_cost() { # $1 session id, [$2 a pass file to leave out] → the cost at the start of its passes is not known any more (FR-018)
+lr_forget_cost() { # $1 session id → the cost at the start of its passes is not known any more (FR-018)
   local f
   for f in "$(lr_sessions)/$1".*.pass.json; do
-    [ -f "$f" ] && [ "$f" != "${2:-}" ] || continue
+    [ -f "$f" ] || continue
     jq -c '.usd0 = null' "$f" 2>/dev/null | lr_put "$f"
   done
   return 0
@@ -127,27 +127,32 @@ lr_alive() { # $1 session id → 0 when the recorder gave a sign of life in the 
   while [ -z "$(find "$f" -mmin -10 2>/dev/null)" ]; do [ "$i" -lt 9 ] || return 1; sleep 0.1; i=$((i + 1)); done
 }
 lr_begin() { # globals ID ROLE LANE CALLER_SID LEDGER RUNTAG → LR_EV and LR_PASS made, .current moved last; or 1, with LR_WHY
-  local ld rd s usd0
+  local usd0
   LR_WHY="this session is not known"; lr_sid_ok "${CALLER_SID:-}" || return 1
+  lr_forget_cost "$CALLER_SID"   # the session's other passes would hold this one's cost too, also when this one gets no record
+  LR_WHY="the claim could not be read"; LR_LD="$("$LEDGER" dir 2>/dev/null)" && LR_AT="$(jq -r '.owner.started | strings' "$LR_LD/$ID.json" 2>/dev/null)" && [ -n "$LR_AT" ] || return 1
   LR_WHY="the recorder gave no sign of life in this session in the last 10 minutes"; lr_alive "$CALLER_SID" || return 1
-  LR_WHY="the claim could not be read"; ld="$("$LEDGER" dir 2>/dev/null)" && s="$(jq -r '.owner.started | strings' "$ld/$ID.json" 2>/dev/null)" && [ -n "$s" ] || return 1
-  LR_WHY="the record could not be written"; rd="$(lr_runs_dir "$ld")"
-  { mkdir -p "$rd" && chmod 700 "$rd"; } 2>/dev/null || return 1
-  LR_EV="$rd/$ID.$RUNTAG.events.jsonl"
+  LR_WHY="the record could not be written"; LR_RD="$(lr_runs_dir "$LR_LD")"
+  [ ! -L "$LR_RD" ] && { mkdir -p "$LR_RD" && chmod 700 "$LR_RD"; } 2>/dev/null || return 1   # the link first: chmod follows it (NR-005)
+  LR_EV="$LR_RD/$ID.$RUNTAG.events.jsonl"
   ( umask 077; set -C; lr_step started "started ($LANE)" > "$LR_EV" ) 2>/dev/null && lr_record_ok "$LR_EV" || return 1
-  LR_PASS="$(lr_pass_file "$CALLER_SID" "$ID")"; lr_forget_cost "$CALLER_SID" "$LR_PASS"   # another pass would hold this one's cost too
+  LR_PASS="$(lr_pass_file "$CALLER_SID" "$ID")"
   usd0="$(jq -c '.usd | numbers' "$(lr_sessions)/$CALLER_SID.cost.json" 2>/dev/null)"
-  lr_pass_json "$ID" "$ROLE" "$s" "$ld" "$rd" "${LR_EV##*/}" "${usd0:-null}" | lr_put "$LR_PASS" || return 1
-  jq -nc --arg f "${LR_EV##*/}" --arg s "$s" --arg r "$ROLE" '{file: $f, started: $s, role: $r}' | lr_put "$rd/$ID.current" || return 1
-  lr_prune_item "$rd" "$ID"
+  lr_pass_json "$ID" "$ROLE" "$LR_AT" "$LR_LD" "$LR_RD" "${LR_EV##*/}" "${usd0:-null}" | lr_put "$LR_PASS" || return 1
+  jq -nc --arg f "${LR_EV##*/}" --arg s "$LR_AT" --arg r "$ROLE" '{file: $f, started: $s, role: $r}' | lr_put "$LR_RD/$ID.current" || return 1
+  lr_prune_item "$LR_RD" "$ID"
 }
-lr_pass_json() { # $1 id, $2 stage, $3 the claim's start, $4 ledger folder, $5 runs folder, $6 the record's name, $7 usd0 or null
+lr_pass_json() { # $1 id, $2 stage, $3 the claim's start, $4 ledger folder, $5 runs folder, $6 the record's name or "", $7 usd0 or null
   jq -nc --arg id "$1" --arg st "$2" --arg s "$3" --arg e "$4/$1.json" --arg d "$5" --arg f "$6" --argjson u "$7" \
-    '{id: $id, stage: $st, started: $s, entry: $e, dir: $d, file: $f, at: $s, usd0: $u}'   # at: the claim's own start, so the order survives /clear
+    '{id: $id, stage: $st, started: $s, entry: $e, dir: $d, file: (if $f == "" then null else $f end), at: $s, usd0: $u}'   # at: the claim's own start, so the order survives /clear
+}
+lr_mark_unrecorded() { # a pass with no record has a pass file too, which names none: else its steps would go to an earlier pass of the session (FR-004)
+  [ -n "$LR_AT" ] || return 0
+  LR_PASS="$(lr_pass_file "$CALLER_SID" "$ID")"; lr_pass_json "$ID" "$ROLE" "$LR_AT" "$LR_LD" "" "" null | lr_put "$LR_PASS" || LR_PASS=""
 }
 lr_open() { # the pass's record, once the claim is held → RUNTAG names it, or is empty and LR_WHY says why. Always 0 (FR-001, FR-012)
-  LR_EV=""; LR_PASS=""; LR_WHY=""; RUNTAG="$ROLE.$(date -u +%Y%m%dT%H%M%SZ).lane$$"
-  lr_begin || { rm -f ${LR_EV:+"$LR_EV"} ${LR_PASS:+"$LR_PASS"} 2>/dev/null; LR_EV=""; LR_PASS=""; RUNTAG=""; }
+  LR_EV=""; LR_PASS=""; LR_WHY=""; LR_AT=""; RUNTAG="$ROLE.$(date -u +%Y%m%dT%H%M%SZ).lane$$"
+  lr_begin || { rm -f ${LR_EV:+"$LR_EV"} ${LR_PASS:+"$LR_PASS"} 2>/dev/null; LR_EV=""; LR_PASS=""; RUNTAG=""; lr_mark_unrecorded; }
   return 0
 }
 lr_note() { if [ -n "${RUNTAG:-}" ]; then echo "record: $RUNTAG"; else echo "record: none (${LR_WHY:-no record was opened})"; fi; }
@@ -162,10 +167,10 @@ lr_cost() { # $1 pass file, $2 cost file → the pass's cost, or "unknown": neve
 lr_end() { # $1 <id>.prepare → RUNTAG (its tag, or empty), LR_EV, LR_PASS and LR_USD (a number or "unknown"). Always 0
   local ev; LR_EV=""; LR_PASS=""; LR_USD=unknown
   RUNTAG="$(jq -r '.tag | strings' "$1" 2>/dev/null)"
-  [[ "$RUNTAG" =~ ^[A-Za-z0-9]+(\.[A-Za-z0-9]+)*$ ]] || { RUNTAG=""; return 0; }
+  ! lr_sid_ok "${CALLER_SID:-}" || LR_PASS="$(lr_pass_file "$CALLER_SID" "$ID")"
+  [[ "$RUNTAG" =~ ^[A-Za-z0-9]+(\.[A-Za-z0-9]+)*$ ]] || { RUNTAG=""; jq -e 'has("file") and .file == null' "$LR_PASS" >/dev/null 2>&1 || LR_PASS=""; return 0; }
   ev="$(lr_runs_dir "${1%/*}")/$ID.$RUNTAG.events.jsonl"; ! lr_record_ok "$ev" || LR_EV="$ev"
-  lr_sid_ok "${CALLER_SID:-}" || return 0
-  LR_PASS="$(lr_pass_file "$CALLER_SID" "$ID")"
+  [ -n "$LR_PASS" ] || return 0
   # one tag, one pass. The claim cannot serve for this: a forwarded pass has lost it before --finish
   if [ "$(jq -r '.file | strings' "$LR_PASS" 2>/dev/null)" = "$ID.$RUNTAG.events.jsonl" ]; then LR_USD="$(lr_cost "$LR_PASS" "$(lr_sessions)/$CALLER_SID.cost.json")"
   else LR_PASS=""; fi
@@ -180,7 +185,7 @@ lr_close() { # $1 the outcome, $2 the cost or "unknown" → the `done` step, ove
 }
 
 # --- a new conversation (session-start-context.sh) --------------------------------------------------------------------------------
-lr_relink() { # $1 session id, $2 the lane's name, $3 the ledger folder → a pass file for each recorded claim the lane holds (FR-006)
+lr_relink() { # $1 session id, $2 the lane's name, $3 the ledger folder → a pass file for each claim the lane holds, which names its record or none (FR-006)
   local f id s stage rd file pf
   rd="$(lr_runs_dir "$3")"
   for f in "$3"/*.json; do
@@ -189,9 +194,9 @@ lr_relink() { # $1 session id, $2 the lane's name, $3 the ledger folder → a pa
       | [.id, .owner.role, .owner.started] | select(all(type == "string")) | @tsv' "$f" 2>/dev/null) || continue
     [ "$id.json" = "${f##*/}" ] || continue
     file="$(jq -r --arg s "$s" 'select(.started == $s) | .file | strings' "$rd/$id.current" 2>/dev/null)"
-    [ -n "$file" ] && [ "${file%%.*}" = "$id" ] && lr_record_ok "$rd/$file" || continue
+    [ -n "$file" ] && [ "${file%%.*}" = "$id" ] && lr_record_ok "$rd/$file" || file=""
     pf="$(lr_pass_file "$1" "$id")"
-    [ "$(jq -r '.file | strings' "$pf" 2>/dev/null)" = "$file" ] || lr_pass_json "$id" "$stage" "$s" "$3" "$rd" "$file" null | lr_put "$pf"
+    [ "$(jq -r '"\(.started) \(.file // "")"' "$pf" 2>/dev/null)" = "$s $file" ] || lr_pass_json "$id" "$stage" "$s" "$3" "$rd" "$file" null | lr_put "$pf"
   done
   return 0
 }

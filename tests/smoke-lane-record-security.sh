@@ -139,6 +139,14 @@ lr_linked() { # the record replaced by a link: neither the hook nor --finish wri
   lr_fin HEF-1; lr_e HEF-1 '.owner == null and .runs[-1].note == "in-lane"' "--finish goes on (lane-record/FR-016)"
   lr_is "the file behind the link is as it was (lane-record/NR-005)" '{"type":"system","subtype":"init","model":"victim"}' "$(cat "$lrt/victim")"
 }
+lr_linked_folder() { # the ledger's runs folder is a link: nothing is made, changed or read behind it
+  local t=implement.20260101T000000Z.lane1 m; lr_fresh; rm -rf "${lrt:?}/behind"; mkdir -p "$lrt/behind" "${lrr%/*}"; chmod 755 "$lrt/behind"; ln -s "$lrt/behind" "$lrr"
+  lr_prep HEF-1; lr_none "a linked runs folder" "the record could not be written"
+  m="$(find "$lrt/behind" -perm 755)"; { [ "$m" = "$lrt/behind" ] && [ -z "$(ls "$lrt/behind")" ]; } || lr_red "nothing is written nor changed behind the link (lane-record/NR-005) — $(ls -la "$lrt/behind")"
+  lr_lib lr_step run "run: ls" > "$lrt/behind/HEF-1.$t.events.jsonl"; lr_set HEF-1 ".runs = [{role: \"implement\", exit: 0, usd: 1, tag: \"$t\"}]"
+  ! lr_rf HEF-1 --run "$t" >"$lrt/rf" || lr_red "run-follow reads nothing behind it (lane-record/NR-005) — $(head -c 200 "$lrt/rf")"
+  lr_j "nor does runs (lane-record/NR-005)" '.[0].runs[0] | .record == "gone" and .events == null' "$(lr_lg runs HEF-1 --json)"; rm -f "$lrr"
+}
 lr_escape() { # a pass file whose names lead elsewhere
   local p v="$lrr/../out.events.jsonl" t; lr_fresh; lr_prep HEF-1; p="$lrs/$LR_A.HEF-1.pass.json"; cp "$p" "$lrt/p0"; t="$(jq -r .file "$p")"; mkdir -p "$lrt/else/1"; : > "$lrt/else/1/$t"; : > "$v"
   for f in '.file = "../out.events.jsonl"' ".dir = \"$lrt/else/1\"" ".dir = \"$lrr/../../../../else/1\"" '.file = "x/../" + .file' '.dir += "/."'; do
@@ -146,7 +154,10 @@ lr_escape() { # a pass file whose names lead elsewhere
   done
   lr_is "and the pass's own record has no step from it (lane-record/NR-005)" "started|started (lr-build)" "$(lr_said "$lrr/$t")"; rm -f "$v"
 }
-lr_linked; lr_escape
+lr_linked; lr_linked_folder; lr_escape
+mut_run hooks/lane-record-lib.sh "NR-005 a linked runs folder opened" lr_mut lane-record-lib.sh 's/^  \[ ! -L "\$LR_RD" \] && {/  {/' lr_linked_folder
+mut_run hooks/run-follow.sh "NR-005 a record read in a linked folder" lr_mut run-follow.sh '/^  \[ ! -L "\$RD" \] || return 1$/d' lr_linked_folder
+mut_run hooks/ledger-reads-live.sh "NR-005 a record in a linked folder listed" lr_mut ledger-reads-live.sh 's/^    \[ -L "\$1" \] || \[ ! -f/    [ ! -f/' lr_linked_folder
 mut_run hooks/lane-record-lib.sh "NR-005 a record written through a link" lr_mut lane-record-lib.sh 's/ && \[ -f "\$1" \] && \[ ! -L "\$1" \]$/ \&\& [ -f "$1" ]/' lr_linked
 mut_run hooks/lane-record-lib.sh "NR-005 a name taken as it is" lr_mut lane-record-lib.sh 's/^  lr_record_ok "\$f" && printf/  [ -f "$f" ] \&\& printf/' lr_escape
 [ "$x_fail" -eq 0 ] && ok "a record that is a link is neither written nor read, and a pass file that names a path outside the runs folder writes nothing (lane-record/NR-005)"

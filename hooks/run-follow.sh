@@ -77,7 +77,8 @@ to_done() { # stdin the lines of $EV → the same, a lane's record up to its fir
   case "$EV" in *.lane[0-9]*.events.jsonl) sed '/"event":"done"/q' ;; *) cat ;; esac
 }
 current() { jq -r "$1 // empty" "$RD/$ID.current" 2>/dev/null; }
-stream_path() { # $1 a stream's name → its path, or 1: a plain file of this item in the runs folder, never a path or a link
+stream_path() { # $1 a stream's name → its path, or 1: a plain file of this item in the runs folder, never a path or a link, nor in a linked folder
+  [ ! -L "$RD" ] || return 1
   case "$1" in */*) return 1 ;; "$ID".*.events.jsonl) ;; *) return 1 ;; esac
   [ -f "$RD/$1" ] && [ ! -L "$RD/$1" ] && printf '%s\n' "$RD/$1"
 }
@@ -106,14 +107,16 @@ fi
 
 # --live: wait (up to $WAIT s) for the current claim's run — its <id>.current names the claim's start time —
 # then follow its stream line by line, ending at a top-level result event, or at the `done` of a lane's record.
-waited=0
-while [ -z "$EV" ] && [ "$waited" -le "$WAIT" ]; do
-  st="$(owner_started)"
+waited=0; st=""; held=""; since=0
+seen_for() { [ -n "$st" ] && [ $((waited - since)) -le "$1" ]; }   # the claim was first seen at most $1 seconds ago
+# a claim gets four seconds from when it is first seen, not from the start of the follow: --prepare writes it just before <id>.current
+while [ -z "$EV" ] && { [ "$waited" -le "$WAIT" ] || seen_for 4; }; do
+  st="$(owner_started)"; [ "$st" = "$held" ] || { held="$st"; since="$waited"; }
   if [ -n "$st" ] && [ "$(current .started)" = "$st" ] && EV="$(stream_path "$(current .file)")"; then break; fi
-  [ "$waited" -lt 4 ] || ! unrecorded || no_record   # four seconds: --prepare writes the claim just before <id>.current
+  [ -z "$st" ] || seen_for 3 || ! unrecorded || no_record
   sleep 2; waited=$((waited + 2))
 done
-[ -n "$EV" ] || ! unrecorded || no_record
+[ -n "$EV" ] || [ -z "$st" ] || ! unrecorded || no_record
 [ -n "$EV" ] || no_run "■ no run of $ID is going (no claim, or its launch has not started) — see ledger.sh show $ID" "no run of $ID is going (no claim, or its launch has not started)"
 START="$(current .started)"   # read once, beside EV: the start of the claim the followed stream belongs to
 # over when that claim is gone, also when the item was claimed again with no record, which leaves <id>.current as it is; and when

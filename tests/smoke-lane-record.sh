@@ -142,12 +142,13 @@ head_ "lane record: no sign of life, no record; no claim of this pass, no step; 
 x_fail=0
 lr_ago() { jq -rn --argjson s "$1" 'now - $s | localtime | strftime("%Y%m%d%H%M.%S")'; }   # <seconds> → touch -t's form
 lr_none() { # <label> <a text of the reason>: the pass goes on without a record
-  [ "$LR_RC" = 0 ] && grep -qF "record: none ($2" "$lrt/out" && [ -z "$(ls "$lrr"/*.events.jsonl "$lrs"/*.pass.json 2>/dev/null)" ] \
+  [ "$LR_RC" = 0 ] && grep -qF "record: none ($2" "$lrt/out" && [ -z "$(ls "$lrr"/*.events.jsonl 2>/dev/null)" ] && [ -z "$(cat "$lrs"/*.pass.json 2>/dev/null | jq -r '.file | strings')" ] \
     || lr_red "$1: record: none and why, no file, exit 0 (lane-record/FR-012) — rc $LR_RC $(grep record "$lrt/out") $(ls "$lrr" 2>/dev/null | head -3) $(head -c 200 "$lrt/err")"
 }
 lr_alive_rules() {
   lr_fresh; rm -f "$lrs/$LR_A.alive.json"; lr_prep HEF-1; lr_none "no sign of life" "the recorder gave no sign of life"
   lr_fin HEF-1; lr_e HEF-1 '.owner == null and .runs[0].tag == null and .runs[0].usd == null' "and its row has no tag (lane-record/FR-012)"
+  [ -z "$(ls "$lrs"/*.pass.json 2>/dev/null)" ] || lr_red "and the session holds no pass any more (lane-record/FR-012)"
   lr_fresh; touch -t "$(lr_ago 660)" "$lrs/$LR_A.alive.json"; lr_prep HEF-1; lr_none "a sign eleven minutes old" "the recorder gave no sign of life"
 }
 lr_alive_again() { # the hook runs again on an old sign file: its time moves, and the record opens
@@ -194,7 +195,7 @@ mut_run hooks/lane-record.sh "FR-012 the sign not renewed" lr_mut lane-record.sh
 mut_run hooks/lane-record-lib.sh "FR-004 the claim's start not compared" lr_mut lane-record-lib.sh 's/ and \.started == \$s and \.mode/ and .mode/' lr_claims
 mut_run hooks/lane-record-lib.sh "FR-004 a launcher's claim taken for the lane's" lr_mut lane-record-lib.sh 's/ and \.mode == "interactive" and \.pid == null'"'"' "\$(lr_entry_of/ and .mode == "interactive"'"'"' "$(lr_entry_of/' lr_claims
 mut_run hooks/lane-record.sh "NR-004 a worker recorded" lr_mut lane-record.sh '/^\[ -z "\${HEFESTO_WORKER:-}" \]/d' lr_worker
-mut_run hooks/lane-record-lib.sh "FR-016 a record that cannot be opened stops --prepare" lr_mut lane-record-lib.sh 's/LR_EV=""; LR_PASS=""; RUNTAG=""; }$/die "no record"; }/' lr_failures
+mut_run hooks/lane-record-lib.sh "FR-016 a record that cannot be opened stops --prepare" lr_mut lane-record-lib.sh 's/RUNTAG=""; lr_mark_unrecorded; }$/die "no record"; }/' lr_failures
 mut_run hooks/lane-record-lib.sh "FR-004 a wider session id" lr_mut lane-record-lib.sh 's/^\(lr_sid_ok() .*\){8,80}/\1{1,80}/' lr_names
 [ "$x_fail" -eq 0 ] && ok "no record without a sign of life in ten minutes or a known session, and the reason said; no step for a claim that is not this pass's, a worker or a session with no pass; a read-only folder and torn files stop nothing (lane-record/FR-004, FR-012, FR-016, NR-004)"
 

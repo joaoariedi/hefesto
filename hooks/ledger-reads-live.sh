@@ -18,8 +18,8 @@ lv_runs_dir() { # → the folder session-launch.sh keeps this ledger's run files
   printf '%s/hefesto/runs/%s' "${XDG_CACHE_HOME:-$HOME/.cache}" "$(printf '%s' "$DIR" | cksum | cut -d' ' -f1)"
 }
 lv_kept_streams() { # $1 the runs folder, $2 id → the names of the entry's event streams still there, as a JSON list
-  local f; for f in "$1/$2".*.events.jsonl; do
-    [ ! -f "$f" ] || [ -L "$f" ] || printf '%s\n' "${f##*/}"
+  local f; for f in "$1/$2".*.events.jsonl; do   # never through a link, the folder's own included (lane-record NR-005)
+    [ -L "$1" ] || [ ! -f "$f" ] || [ -L "$f" ] || printf '%s\n' "${f##*/}"
   done | jq -Rsc 'split("\n") | map(select(. != ""))'
 }
 lv_claim_tag() { # $1 id, $2 when its claim started → the tag of the run that claim launched, or nothing. For the reaper, whose dead
