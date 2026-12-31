@@ -183,14 +183,21 @@ nr_odd_tool() {
 }
 nr_odd_reason_long() { nr_odd "a reason of 5,000 characters" '.structured_output.not_run = [{check: "tests", reason: ("r" * 5000)}]' '.not_run[0].reason == ("r" * 200)'; }
 nr_odd_reason() { nr_odd "a reason with control characters" '.structured_output.not_run = [{check: "tests", reason: "a\u001b[31m\nb\u0000c"}]' '.not_run[0].reason == "a [31m b c"'; }
-nr_lane_git() { # lane mode: a .git file a sandboxed session redirected, to the main checkout's here, gives no head; the run is recorded
-  local keep; keep="$(cat "$nr_wt/.git")"; nr_entry implement; printf 'printf "gitdir: %s/.git\\n" > "%s/.git"\n' "$nr_w" "$nr_wt" > "$nr_t/during.sh"
+nr_lane_run() { # one background build in lane mode
   nr_result "$(nr_ask '[]')"; NR_RC=0
   (cd "$nr_w" && nr_env env HEFESTO_TRUSTED_TOP="$nr_w" bash "$(nr_hooks)/session-launch.sh" implement HEF-1) </dev/null >"$nr_t/out" 2>"$nr_t/err" || NR_RC=$?
+}
+nr_lane_head() { # lane mode, nothing redirected: the head is read, from the branch
+  nr_entry implement; nr_lane_run; nr_is "lane mode: the row has the branch's commit (not-run-checks/FR-007)" '.owner == null and (.runs[0] | .checks_reported == true and .head == "'"$nr_h"'")'
+}
+nr_lane_git() { # lane mode: a .git file a sandboxed session redirected, to the main checkout's here, gives no head; the run is recorded
+  local keep; keep="$(cat "$nr_wt/.git")"; nr_entry implement; printf 'printf "gitdir: %s/.git\\n" > "%s/.git"\n' "$nr_w" "$nr_wt" > "$nr_t/during.sh"
+  nr_lane_run
   printf '%s\n' "$keep" > "$nr_wt/.git"; rm -f "$nr_t/during.sh"
   nr_is "a redirected .git file: no head, the run recorded (not-run-checks/NR-003 not-run-checks/FR-007)" '.owner == null and (.runs | length) == 1 and (.runs[0] | .checks_reported == true and (has("head") | not))'
 }
-nr_odd_outcome; nr_odd_lists; nr_odd_calls; nr_odd_tool_long; nr_odd_tool; nr_odd_reason_long; nr_odd_reason; nr_lane_git
+nr_odd_outcome; nr_odd_lists; nr_odd_calls; nr_odd_tool_long; nr_odd_tool; nr_odd_reason_long; nr_odd_reason; nr_lane_head; nr_lane_git
+mut_run hooks/launch-item.sh "FR-007 no head in lane mode" nr_mut launch-item.sh 's/^\(      if \[ "\${LANE_MODE:-0}" = 1 \]; then\) b=.*$/\1 :/' nr_lane_head
 mut_run hooks/launch-item.sh "NR-003 an outcome that is no object stops the filter" nr_mut launch-item.sh 's/(\$r\.structured_output \/\/ \$r | if type == "object" then \. else {} end)/($r.structured_output \/\/ $r)/' nr_odd_outcome
 mut_run hooks/launch-item.sh "NR-003 a list of refused calls that is none stops the filter" nr_mut launch-item.sh 's/permission_denials | arrays | \.\[\] | objects$/permission_denials | .[]/' nr_odd_lists
 mut_run hooks/launch-item.sh "NR-003 a tool_input that is no object stops the filter" nr_mut launch-item.sh 's/| \.tool_input | objects | \.command/| .tool_input | .command/' nr_odd_calls

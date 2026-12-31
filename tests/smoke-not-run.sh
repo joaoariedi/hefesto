@@ -94,6 +94,11 @@ nr_list() { # one closed list behind the schema, the sentence and the ledger
   grep -qF ": ${names// /, }. " <<<"$(. "$(nr_hooks)/forge-lib.sh"; printf '%s' "${NOT_RUN_RULE//lint (type checks too)/lint}")" || nr_red "the prompt's sentence names CHECK_NAMES, in its order (not-run-checks/FR-002)"
   [ "${names// /, }" = "$NR_NAMES" ] || nr_red "the list is the spec's seven names (not-run-checks/FR-001) — got $names"
 }
+nr_rule_says() { # what FR-002 wants the sentence to say, in its own words here: the prompt tests below compare with the constant
+  local r s; r="$(. "$(nr_hooks)/forge-lib.sh"; printf '%s' "$NOT_RUN_RULE")"
+  for s in 'Always set not_run in the structured output: every check of this list that this run did not execute to its end, refused calls included, each with a reason of at most 200 characters:' \
+    'Leave out a check this project has no command for.' 'An empty list says that every one of them ran.'; do grep -qF -- "$s" <<<"$r" || nr_red "the prompt's sentence says: $s (not-run-checks/FR-002)"; done
+}
 nr_report() { # <role>
   nr_entry "$1"; nr_run "$1" "$NR_T1"
   nr_is "$1: the row holds the head, the report and the check (not-run-checks/FR-003)" '.owner == null and (.runs | length) == 1 and (.runs[0] | .head == "'"$nr_h"'" and .checks_reported == true and .not_run == [{check: "tests", source: "reported", reason: "refused by the sandbox"}] and (has("ran") or has("denied") or has("denied_total") | not))'
@@ -135,10 +140,13 @@ nr_no_forge() { # ledger.sh with no forge-lib.sh beside it: every read answers, 
   was="$(cksum < "$nr_e")"; o="$(nr_ll run HEF-1 --role implement --exit 0 --usd 0 --checks '{"checks_reported":true}')" || rc=$?
   { [ "$rc" != 0 ] && grep -qF 'hooks/forge-lib.sh is missing' <<<"$o" && [ "$(cksum < "$nr_e")" = "$was" ]; } || nr_red "run --checks refuses and names the missing file (not-run-checks/FR-004) — rc $rc: $(head -c 300 <<<"$o")"
 }
-nr_list; nr_order; nr_invalid; nr_no_forge
+nr_list; nr_rule_says; nr_order; nr_invalid; nr_no_forge
 for nr_c in implement verify; do nr_report "$nr_c"; nr_empty "$nr_c"; nr_absent "$nr_c"; nr_finish "$nr_c"; done
 mut_run hooks/forge-lib.sh "FR-001 a name of the list left out of the schema" nr_mut forge-lib.sh '/^NOT_RUN_SCHEMA=/s/,"graph"//' nr_list
 mut_run hooks/forge-lib.sh "FR-002 a name of the list left out of the sentence" nr_mut forge-lib.sh '/^NOT_RUN_RULE=/s/, graph\././' nr_list
+mut_run hooks/forge-lib.sh "FR-002 the rule reversed" nr_mut forge-lib.sh '/^NOT_RUN_RULE=/s/Always set not_run in the structured output: /Leave not_run out: /' nr_rule_says
+mut_run hooks/forge-lib.sh "FR-002 a check with no command not left out" nr_mut forge-lib.sh '/^NOT_RUN_RULE=/s/ Leave out a check this project has no command for\.//' nr_rule_says
+mut_run hooks/forge-lib.sh "FR-002 the meaning of an empty list left out" nr_mut forge-lib.sh '/^NOT_RUN_RULE=/s/ An empty list says .* ran\.//' nr_rule_says
 mut_run hooks/launch-item.sh "FR-003 the worker's list not recorded" nr_mut launch-item.sh 's/then \$o\.not_run else null end/then null else null end/' nr_report implement
 mut_run hooks/launch-item.sh "FR-003 a verifier's list not recorded" nr_mut launch-item.sh 's/IN("implement", "verify")) as \$judged/IN("implement")) as $judged/' nr_report verify
 mut_run hooks/launch-item.sh "FR-003 no --checks on a run with an outcome" nr_mut launch-item.sh '/--summary-stdin$/s/ \${ck:+--checks "\$ck"}//' nr_report implement
