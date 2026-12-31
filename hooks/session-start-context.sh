@@ -117,6 +117,15 @@ if [ -n "$SET_TOP" ] && valid_sid "$SID"; then
       '{title: $title, role: $role, name: (if $role == "" then "" else $title end), lanes: ($lanes == 1), worker: ($worker != ""),
         top: $top, board: $board, ledger: $ledger, excluded: $excl, at: (now | todate)}' > "$SDIR/.$SID.tmp" 2>/dev/null \
       && mv "$SDIR/.$SID.tmp" "$SDIR/$SID.json"
+    # lane-record (HEF-100): the passes this session holds. Their cost may have started again, except after a compaction
+    # (FR-018); a lane of the map goes on in the record of each claim it holds, under its new session id (FR-006)
+    if [ -f "$HERE/lane-record-lib.sh" ]; then
+      # shellcheck source=hooks/lane-record-lib.sh
+      . "$HERE/lane-record-lib.sh"
+      [ "$SOURCE" = compact ] || lr_forget_cost "$SID"
+      { [ -z "$LANE" ] || [ ! -d "$LDIR" ]; } || lr_relink "$SID" "$TITLE" "$LDIR"
+      lr_prune_old
+    fi
   fi
 fi
 # Resume (FR-025, #140): after a compaction or a restart a lane picks up where it was, with no re-brief — the items it

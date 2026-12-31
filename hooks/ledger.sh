@@ -36,7 +36,7 @@ usage: ledger.sh <subcommand> …
   block <id> --kind stall --cause usage-limit --tier <t> --role <r> [--resets <time>]   the launcher's own: a usage limit stopped the run; a block that is there stays
   unblock <id> [--reviewed-by-human --by <name>] [--merge-sha <sha> <decider>]   human:* kinds need artifact evidence (intake and plan-approval: a person's name; merge: the branch, or the PR's merge commit once the branch is deleted)
     <decider> (HEF-61) is exactly one of: --reviewed-by-human --by <name> [--decision-kind <1-4|name>] (the person, a dialog) or --by orchestrator (delegated: classified, under the autonomy grant)
-  run <id> --role <role> --exit <n> --usd <x> [--session-id <s>] [--tag <t>] [--summary-stdin] [--tier <t>] [--reviewer-tier <t>] [--limit]   records the run, releases owner (--limit: a usage limit stopped it, its attempt does not count)
+  run <id> --role <role> --exit <n> --usd <x|unknown> [--session-id <s>] [--tag <t>] [--summary-stdin] [--tier <t>] [--reviewer-tier <t>] [--limit]   records the run, releases owner (--limit: a usage limit stopped it, its attempt does not count)
   record <id> [--worktree w] [--branch b] [--route r] [--pr url] [--spec-dir d] [--body-file f] [--item-kind k [--reviewed-by-human --by <name>]] [--rfc <decider>] [--body-from-board] [--spec-root <app|.>]   (--spec-root: the owning app, or . for the top, until spec_dir is recorded; --body-file / --body-from-board re-hash the item, person-only; --rfc pins its RFC; one person form signs --rfc --item-kind)
   record <id> --repo <name> --reviewed-by-human --by <name> [--decision-kind k]   external board: re-file the entry under another board repo, alone and person-only; clears its verified head and withdraws its open merge actions
   register <id> --ref <column>#<id> | register --board   route, detect the kind and init in one call; an existing entry's steering (priority, position, owner lane) follows the board, nothing else; --board: the todo/doing/backlog columns in one call (exit 4 = one or more refused)
@@ -786,8 +786,8 @@ case "$SUB" in
     [ -z "$RTIER" ] || forge_tier_ok "$RTIER" || die "ledger run $ID: --tier must be haiku, sonnet, opus or fable (got '$RTIER')"
     [ -z "$RVTIER" ] || forge_tier_ok "$RVTIER" || die "ledger run $ID: --reviewer-tier must be haiku, sonnet, opus or fable (got '$RVTIER')"
     E=$(entry "$ID") || exit 1
-    [[ "$RC" =~ ^-?[0-9]+$ ]] && [[ "$USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "ledger run $ID: --exit must be an integer and --usd a non-negative number (got '$RC', '$USD')"
-    jq --arg r "$ROLE" --argjson rc "$RC" --argjson usd "$USD" --arg sid "$SID" --arg p "$RPID" --arg note "$RNOTE" --arg tag "$RTAG" --argjson sum "${RSUM:-null}" --arg tier "$RTIER" --arg rvt "$RVTIER" --argjson lim "$RLIM" \
+    [[ "$RC" =~ ^-?[0-9]+$ ]] && [[ "$USD" =~ ^([0-9]+(\.[0-9]+)?|unknown)$ ]] || die "ledger run $ID: --exit must be an integer and --usd a non-negative number, or unknown (got '$RC', '$USD')"
+    jq --arg r "$ROLE" --argjson rc "$RC" --argjson usd "${USD/unknown/null}" --arg sid "$SID" --arg p "$RPID" --arg note "$RNOTE" --arg tag "$RTAG" --argjson sum "${RSUM:-null}" --arg tier "$RTIER" --arg rvt "$RVTIER" --argjson lim "$RLIM" \
       '((.owner.pid // null) == null or ((.owner.pid | tostring) == $p)) as $mine
        # HEF-70 FR-005: a run a usage limit stopped takes back the attempt its claim counted, in the write that frees the
        # claim, and only for a claim still held. Not $mine, which is true for an entry with no owner too: a person released
@@ -803,7 +803,7 @@ case "$SUB" in
                     tag: (if $tag == "" then null else $tag end), summary: $sum}
                   + (if $note != "" then {note: $note} else {} end) + (if $tier != "" then {tier: $tier} else {} end)
                   + (if $rvt != "" then {reviewer_tier: $rvt} else {} end) + (if $lim then {limit: true} else {} end)]
-       | .budget.usd_spent += $usd
+       | .budget.usd_spent += ($usd // 0)   # an unknown cost is null on the row, never 0 (lane-record FR-018)
        # a claim made by a launcher (it has a pid) is released only by that launcher (--pid) — never by a worker or a
        # later run without one; a claim made without a pid, by hand, releases as before (review 2026-10-22)
        | (if $mine then .owner = null else . end)' <<<"$E" | write_entry "$ID" || exit 1

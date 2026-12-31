@@ -3,7 +3,7 @@
 # a hook that errors or times out lets the call through otherwise (docs, 2026-10-23).
 #
 # File tools, every project: an Edit/Write whose real path (symlinks resolved) lies in hefesto's own state —
-# ~/.cache/hefesto/{ledger,approvals,sessions} — is denied. The permission rules match the literal path only, so a
+# ~/.cache/hefesto/{ledger,approvals,sessions,runs} — is denied. The permission rules match the literal path only, so a
 # lane could reach the ledger through a symlink it made (plan review round 2).
 #
 # Bash, in a project hefesto-setup.sh set up (the session has a record, lane-lib.sh):
@@ -42,13 +42,20 @@ protected() { # $1 physical path → 0 when it is hefesto's own state
     case "$1" in "$base/$sub"|"$base/$sub/"*) return 0 ;; esac
     [ -n "$phys" ] && case "$1" in "$phys/$sub"|"$phys/$sub/"*) return 0 ;; esac
   done
+  # the lanes' records and the runs' streams (lane-record NR-003): session-launch.sh keeps them under XDG_CACHE_HOME when it is
+  # set. real_path of the folder, so a linked cache folder is covered before `runs` exists, and a linked `runs` too
+  for base in "$base/runs" "${XDG_CACHE_HOME:-$HOME/.cache}/hefesto/runs"; do
+    phys="$(real_path "$base")"
+    case "$1" in "$base"|"$base/"*) return 0 ;; esac
+    [ -n "$phys" ] && case "$1" in "$phys"|"$phys/"*) return 0 ;; esac
+  done
   return 1
 }
 case "$TOOL" in
   Edit|Write|MultiEdit|NotebookEdit)
     f="$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' <<<"$IN")"; [ -n "$f" ] || exit 0
     rp="$(real_path "$f")"
-    { [ -n "$rp" ] && protected "$rp"; } && deny "$f is hefesto's own state (it resolves to $rp) — the ledger, the approvals and the session records are written only by hefesto's helpers"
+    { [ -n "$rp" ] && protected "$rp"; } && deny "$f is hefesto's own state (it resolves to $rp) — the ledger, the approvals, the session records and the runs' records are written only by hefesto's helpers"
     exit 0 ;;
   Bash) ;;
   *) exit 0 ;;

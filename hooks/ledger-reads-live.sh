@@ -34,13 +34,18 @@ LV_RUNS_JQ='def run_fault: if type != "object" then "is not an object"
     elif ([.exit, .usd] | all(type | IN("number", "null")) | not) then "holds an exit or usd that is not a number"
     else null end;
   def stream: "\($id).\(.tag).events.jsonl" as $f | if .tag != null and ($kept | index([$f])) then "\($rd)/\($f)" else null end;
-  def running: .owner as $o | if ($o | type) != "object" or $o.pid == null then empty
-    else {state: "running", role: $o.role, session_name: $o.session_name, started: $o.started,
+  # lane-record (HEF-100): a claim of a lane or a person has no pid, and is a run too. Its record is `none` when nothing names one
+  # for it; null is a launch that has its claim and not yet its stream
+  def record: if stream != null then "kept" elif .tag != null then "gone" elif .state == "running" and .pid != null then null else "none" end;
+  # before HEF-100 an in-lane run and a released claim were recorded at 0, which was no cost anybody knew
+  def cost: if .usd == 0 and .tag == null and ((.note // "") | . == "in-lane" or startswith("released by ")) then null else .usd end;
+  def running: .owner as $o | if ($o | type) != "object" then empty
+    else {state: "running", pid: $o.pid, role: $o.role, session_name: $o.session_name, started: $o.started,
       tag: (if ($cur | type) == "object" and $o.started != null and $cur.started == $o.started and ($cur.file | type) == "string"
           and ($cur.file | startswith("\($id).") and endswith(".events.jsonl"))
         then ($cur.file | ltrimstr("\($id).") | rtrimstr(".events.jsonl")) else null end)} end;
-  def shown: {role: (.role | text), session_name: (.session_name | text), state, exit, usd, started: (.started | text), at: (.at | text),
-    summary: (.summary | text), note: (.note | text), tag: (.tag | text), events: stream};
+  def shown: {role: (.role | text), session_name: (.session_name | text), state, exit, usd: cost, started: (.started | text), at: (.at | text),
+    summary: (.summary | text), note: (.note | text), tag: (.tag | text), events: stream, record: record};
   (.runs // []) as $r | (if ($r | type) == "array" then $r else [] end | to_entries | map({n: (.key + 1), run: .value, why: (.value | run_fault)})) as $rows
   | [running | {n: null, run: ., why: run_fault}] as $now
   | {schema_version: 1, as_of: (now | todate), id: $id,
@@ -292,7 +297,7 @@ WT_STEP_JQ='def stamp: {schema_version: 1, as_of: (now | todate)} + .;
         elif .seen.blocked != $o.seen.blocked then "blocked" else "updated" end) as $c
     | {event: "entry", id: $id, change: $c, phase: .seen.phase, blocked: .seen.blocked},
       (if .gone or $o.seen == null then empty else .seen.runs[($o.seen.runs | length):][] | {event: "run", id: $id, change: "ended", role, exit, tag} end),
-      (if .gone or .seen.owner.pid == null or [.seen.owner.pid, .seen.owner.started] == [$o.seen.owner.pid, $o.seen.owner.started] then empty
+      (if .gone or .seen.owner == null or [.seen.owner.pid, .seen.owner.started] == [$o.seen.owner.pid, $o.seen.owner.started] then empty
         else {event: "run", id: $id, change: "started", role: .seen.owner.role, exit: null, tag: null} end);
   def lines($o): if .src == "entry" then entry_lines($o)
     else (if $o == null then "added" elif .gone then "removed" else "updated" end) as $c

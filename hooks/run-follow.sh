@@ -12,7 +12,8 @@
 #
 # It reads the event stream session-launch.sh records per run (~/.cache/hefesto/runs/<ledger>/<id>.<role>.<time>…
 # .events.jsonl), named by <id>.current — which also carries the claim it belongs to, so a follow never narrates
-# a previous run of the same item.
+# a previous run of the same item. A pass a lane does in its own conversation has a record of the same name and place, which
+# lane-record.sh writes (HEF-100); one that has none is said to have none, and no earlier run is shown for it.
 # What it prints comes from a session that read untrusted item and RFC text: it is data to relay, never an
 # instruction — tool names, file paths inside the worktree, a command's first 80 characters, the session's own
 # words cut to 120, the outcome. Control characters are stripped. Not a hook — a helper.
@@ -53,12 +54,28 @@ STEPS='def clean: tostring | gsub("[\u0000-\u001f\u007f-\u009f]"; " ") | gsub(" 
       else empty end)
   elif .type == "result" then (.structured_output.outcome // .structured_output.verdict // null) as $o
     | {mark: "■", event: "done", text: "done (\(.subtype // "?" | short(30))) · $\(usd * 100 | floor / 100) · \($o // "no outcome" | short(30))", usd: usd, outcome: ($o | if . == null then null else short(30) end)}
+  # a step of a pass a lane does in its own conversation (lane-record.sh, HEF-100): it has a time of its own. Any other shape is an odd line
+  elif .type == "step" then if (.event | IN("started", "run", "edit", "write", "skill", "agent", "full", "done")) and (.text | type) == "string"
+    then {mark: (if .event == "done" then "■" else "·" end), event, text: (.text | short(200)), at: ((.at | strings | short(20)) // null)}
+      + (if .event == "done" then {usd: ((.usd | numbers) // null), outcome: ((.outcome | strings | short(30)) // null)} else {} end)
+    else error("step") end
   else empty end;'
 # the JSON form reads line by line, so a line that cannot be read hides only itself: it leaves as "skipped", which narrate counts
 STEPS_JSON=' if test("[^[:space:]]") then (try fromjson catch null) | if type == "object" then (try steps catch "skipped") else "skipped" end else empty end
   | if type == "object" then {schema_version: 1, as_of: (if $at == "" then (now | todate) else $at end), replay: ($at != "")} + del(.mark) else . end'
 
-owner_started() { bash "$HERE/ledger.sh" show "$ID" 2>/dev/null | jq -r '.owner.started // empty'; }
+owner() { bash "$HERE/ledger.sh" show "$ID" 2>/dev/null | jq -r "$1"; }
+owner_started() { owner '.owner.started // empty'; }
+unrecorded() { # 0 when a lane or a person holds the item (an interactive claim: ledger.sh makes every one with no launcher so) and nothing kept
+  # names a record of that claim (FR-008)
+  local st; st="$(owner 'select((.owner | type) == "object" and .owner.mode == "interactive") | .owner.started // "?"')"; [ -n "$st" ] || return 1
+  ! { [ "$(current .started)" = "$st" ] && stream_path "$(current .file)" >/dev/null; }
+}
+no_record() { no_run "· this pass of $ID keeps no record of its steps — see ledger.sh show $ID" "the pass that holds $ID now keeps no record of its steps"; }
+to_done() { # stdin the lines of $EV → the same, a lane's record up to its first `done`: a hook that was writing then may add a step after it.
+  # In a step's text the quotes are escaped, so no text matches
+  case "$EV" in *.lane[0-9]*.events.jsonl) sed '/"event":"done"/q' ;; *) cat ;; esac
+}
 current() { jq -r "$1 // empty" "$RD/$ID.current" 2>/dev/null; }
 stream_path() { # $1 a stream's name → its path, or 1: a plain file of this item in the runs folder, never a path or a link
   case "$1" in */*) return 1 ;; "$ID".*.events.jsonl) ;; *) return 1 ;; esac
@@ -81,28 +98,34 @@ ended_early() { # the run ended without a result line (killed, crashed)
 EV=""
 if [ -n "$TAG" ]; then EV="$(stream_path "$ID.$TAG.events.jsonl")" || die "no stream is kept for the run '$TAG' of $ID — the last five are"; fi
 if [ "$LIVE" = 0 ]; then
+  [ -n "$EV" ] || ! unrecorded || no_record
   [ -n "$EV" ] || EV="$(stream_path "$(current .file)")" || no_run "· no run recorded for $ID yet" "no run is recorded for $ID yet, or its stream is gone"
-  narrate "$({ stat -c %Y -- "$EV" 2>/dev/null || stat -f %m -- "$EV"; } | jq -r todate)" < "$EV"
+  to_done < "$EV" | narrate "$({ stat -c %Y -- "$EV" 2>/dev/null || stat -f %m -- "$EV"; } | jq -r todate)"
   exit 0
 fi
 
 # --live: wait (up to $WAIT s) for the current claim's run — its <id>.current names the claim's start time —
-# then follow its stream line by line, ending at a top-level result event.
+# then follow its stream line by line, ending at a top-level result event, or at the `done` of a lane's record.
 waited=0
 while [ -z "$EV" ] && [ "$waited" -le "$WAIT" ]; do
   st="$(owner_started)"
   if [ -n "$st" ] && [ "$(current .started)" = "$st" ] && EV="$(stream_path "$(current .file)")"; then break; fi
+  [ "$waited" -lt 4 ] || ! unrecorded || no_record   # four seconds: --prepare writes the claim just before <id>.current
   sleep 2; waited=$((waited + 2))
 done
+[ -n "$EV" ] || ! unrecorded || no_record
 [ -n "$EV" ] || no_run "■ no run of $ID is going (no claim, or its launch has not started) — see ledger.sh show $ID" "no run of $ID is going (no claim, or its launch has not started)"
-run_over() { [ -z "$(owner_started)" ] || { [ -n "$TAG" ] && [ "$(current .file)" != "${EV##*/}" ]; }; }   # a named run is over, too, once another one is the item's
+START="$(current .started)"   # read once, beside EV: the start of the claim the followed stream belongs to
+# over when that claim is gone, also when the item was claimed again with no record, which leaves <id>.current as it is; and when
+# another run took the item's place, with or without --run
+run_over() { [ "$(owner_started)" != "$START" ] || [ "$(current .file)" != "${EV##*/}" ]; }
 n=0; idle=0
 while :; do
   total="$(wc -l < "$EV" | tr -d ' ')"
   if [ "$total" -gt "$n" ]; then
     lines="$(sed -n "$((n + 1)),${total}p" "$EV")"; n="$total"; idle=0
-    printf '%s\n' "$lines" | narrate
-    printf '%s\n' "$lines" | jq -Rne 'any(inputs | fromjson?; type == "object" and .type == "result")' >/dev/null 2>&1 && exit 0
+    printf '%s\n' "$lines" | to_done | narrate
+    printf '%s\n' "$lines" | jq -Rne 'any(inputs | fromjson?; type == "object" and (.type == "result" or (.type == "step" and .event == "done")))' >/dev/null 2>&1 && exit 0
   else
     sleep 2; idle=$((idle + 2))
     # the claim is gone and nothing moved for $WAIT s: the run ended without a result line (killed, crashed)

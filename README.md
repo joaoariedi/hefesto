@@ -23,7 +23,7 @@ by building the wrong thing well.
 
 Hefesto is a Claude Code plugin that adds the missing middle: a **workflow** (idea → spec → plan →
 tasks → code → verification, with a human gate at each seam), **seven specialist agents** the workflow
-dispatches, **sixteen hooks** that enforce the gates, **skills** the agents reason with, and a set
+dispatches, **seventeen hooks** that enforce the gates, **skills** the agents reason with, and a set
 of **rules** that load into every session. It is one namespace of 27 `hef.*` commands; you pick the
 path that fits the change, from a one-line fix to a full specification pipeline.
 

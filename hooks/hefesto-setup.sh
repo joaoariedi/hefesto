@@ -15,7 +15,7 @@
 #                             answer, revise, drop, fold, supersede, reopen, op close|drop; unblock/record/release with
 #                             their signature flag anywhere after the id) and pr-watch.sh reply|comment — their dialog
 #                             always shows
-#   permissions.deny          Edit on ~/.cache/hefesto/{ledger,approvals,sessions}, by every spelling of the path
+#   permissions.deny          Edit on ~/.cache/hefesto/{ledger,approvals,sessions,runs}, by every spelling of the path
 #   sandbox.enabled / failIfUnavailable  true: a lane never runs unsandboxed by accident
 #   sandbox.excludedCommands  session-launch.sh, lane-driver.sh, ledger.sh, pr-watch.sh, status-board.sh, `gh *`, and each
 #                             --unsandboxed-command (an absolute path no sandboxed session can write)
@@ -294,7 +294,7 @@ if [ "$LANES" = 1 ] && [ -n "${BTOP:-}" ]; then
   done < <(jq -r '.repos // {} | .[]' <<<"$BCTX")
 fi
 HC="$HOME/.cache/hefesto"; HCP="$(mkdir -p "$HC" 2>/dev/null; cd -P "$HC" 2>/dev/null && pwd -P)"
-for b in "$HC" ${HCP:+"$HCP"}; do for sub in ledger approvals sessions; do r="Edit(/$b/$sub/**)"; case " ${x_deny[*]-} " in *" $r "*) ;; *) x_deny+=("$r") ;; esac; done; done
+for b in "$HC" ${HCP:+"$HCP"}; do for sub in ledger approvals sessions runs; do r="Edit(/$b/$sub/**)"; case " ${x_deny[*]-} " in *" $r "*) ;; *) x_deny+=("$r") ;; esac; done; done
 cmd_ok() { # $1 a command pattern → 0 when safe to write as a rule (review round 1 #6, code review of PR A)
   local w
   case "$1" in ""|"*"*|*$'\n'*) return 1 ;; esac

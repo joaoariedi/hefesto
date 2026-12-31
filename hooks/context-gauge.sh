@@ -37,6 +37,15 @@ user_line() { # the profile's own status line, first line only; nothing on any f
   case "$cmd" in *context-gauge.sh*) return 0 ;; esac
   printf '%s' "$in" | bash -c "$cmd" 2>/dev/null | head -1
 }
+keep_cost() { # the session's cost, for lane-record-lib.sh (HEF-100); only a set-up session's; silent on every failure
+  local s v d="$HOME/.cache/hefesto/sessions"
+  read -r s v < <(jq -r 'select((.session_id | type) == "string" and (.cost.total_cost_usd | type) == "number") | "\(.session_id) \(.cost.total_cost_usd)"' <<<"$in" 2>/dev/null) || return 0
+  [[ "$s" =~ ^[A-Za-z0-9_-]{8,80}$ ]] && [ -f "$d/$s.json" ] || return 0
+  # moved whole, for --finish may read it now. A leftover ends in .json, so the sessions folder's 30 days apply to it
+  { jq -nc --argjson v "$v" '{usd: $v, at: (now | todate)}' > "$d/$s.cost.$$.json" && mv -f "$d/$s.cost.$$.json" "$d/$s.cost.json"; } 2>/dev/null
+  return 0
+}
+keep_cost   # before the person's own line, which may be slow: Claude Code cancels a status line when the next update comes
 U=""; [ "$WITH_USER" = 1 ] && U="$(user_line)"
 ledger_dir() { # $1 project folder → its ledger folder, or nothing — git-free (the status line must stay fast)
   # The key is board-lib's ledger_key: the sha256 of the board's physical git common dir (hefesto 9 keeps the

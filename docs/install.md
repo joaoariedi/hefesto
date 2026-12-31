@@ -471,7 +471,8 @@ For the short path — install, one lane or four, a new or a running project —
      the permission rules, never by the sandbox). Only gh's read
      forms and `gh pr create` are allowed; `gh pr merge`, `gh pr review` and `gh api` need an approved action
      (with `--lanes`) or your dialog (a single lane);
-   - `Edit` denied on hefesto's own state (`~/.cache/hefesto/{ledger,approvals,sessions}`);
+   - `Edit` denied on hefesto's own state (`~/.cache/hefesto/{ledger,approvals,sessions,runs}`; `runs` is new, so run
+     the setup again in a project set up earlier — until then the `lane-guard.sh` hook alone protects it);
    - the sandbox on (`enabled`, `failIfUnavailable`), and sandboxed commands running without a dialog
      (`--strict` keeps 8.0's every-command-asks);
    - the trusted project folder, the context gauge;
@@ -654,7 +655,9 @@ For the short path — install, one lane or four, a new or a running project —
    <its name>`. That makes every check a launch makes, claims the item for the lane (no lease: it ends with
    `--finish`, or `ledger.sh release` by a person) and makes the worktree and the prompt. The lane then does the stage
    with the `/hefesto:hef.*` commands in its own conversation. `--finish --lane <name> --outcome-file <f>` checks its outcome
-   against the role's schema and records it exactly as a background run's ($0, `note: in-lane`). An interactive build
+   against the role's schema and records it exactly as a background run's (`note: in-lane`). The pass keeps a record of
+   its steps, which `run-follow.sh` shows, and its cost where the status line has hefesto's gauge
+   ([what a record holds](hooks.md#the-record-of-a-lanes-pass)). An interactive build
    verifies through `/hefesto:hef.verify` and `/hefesto:hef.review`, whose reviewers run in a fresh context; their verdicts are
    recorded as `<lane>:code-reviewer`. That name is the lane's claim, not proof: keep `"build": "worker"` when you
    want the separate verifier session. On an external board the lanes work in the code repos' worktrees, which
@@ -1005,7 +1008,8 @@ Spend: open by default — neither cap is set unless you add it, and each is opt
 `orchestrate.usd_cap` becomes `--max-budget-usd` on each session (no key → no flag). With
 `daily_usd_cap` set, the launcher refuses when today's total across the ledger plus the next session's
 cap would exceed it; with `daily_usd_cap` but no `usd_cap`, it refuses once today's total has reached
-the daily cap. Cost per merged PR comes from the `runs[]` on each entry.
+the daily cap. A pass a lane does in its own conversation counts in that total when its cost is known (it counted as 0
+before); the cap refuses only launches. Cost per merged PR comes from the `runs[]` on each entry.
 
 **Two hosts, if you run the by-stage layout** ([Pane layouts](#pane-layouts), below): the `deploy` pane splits along the
 trust boundary in `docs/architecture.md` — CI, the PR and the babysitter on the always-on

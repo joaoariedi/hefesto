@@ -2,6 +2,8 @@
 # launch-item.sh — the item and RFC readers of session-launch.sh, sourced by it (github-project-board R2 #5:
 # session-launch.sh is at its 500-code-line limit). Functions only; they read session-launch's ROLE, ID, E, BOARD,
 # LEDGER and DRY, and its die (verify_deny_write also its WORKTREE, WT and TOP).
+# shellcheck source=hooks/lane-record-lib.sh
+. "$HERE/lane-record-lib.sh" || exit 1   # lr_open, lr_note, lr_end, lr_close, lr_prune_item: a lane's pass keeps a record (HEF-100)
 
 # FR-014: an item edited after it was registered is reported, not dispatched — the hash taken at init is
 # compared with the board's current text. `ledger.sh record <id> --body-file <f>` re-hashes after a person
