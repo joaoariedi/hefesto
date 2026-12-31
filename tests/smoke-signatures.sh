@@ -579,6 +579,7 @@ if mut_begin hooks/lane-guard.sh "FR-007 the signature-spelling check removed"; 
   rm -f "$sg_md/lane-guard.sh"; ln -s "$REPO/hooks/lane-guard.sh" "$sg_md/lane-guard.sh"; LG_GD=""
   mut_end; fi
 
+# shellcheck disable=SC2034  # LG_GD is read by tests/smoke.sh's gd
 if mut_begin hooks/lane-guard.sh "board-pause FR-017 a tab behind the person's flag accepted"; then
   rm -f "$sg_md/lane-guard.sh"; sed '/signature and asks for a dialog/!s/^    \[\[ "\$text" =~ .*{f}(.*$/    [[ "$text" =~ \\ ${f}([[:space:]=]|$) ]] \\/' "$REPO/hooks/lane-guard.sh" > "$sg_md/lane-guard.sh"; LG_GD="$sg_md/lane-guard.sh"
   if cmp -s "$REPO/hooks/lane-guard.sh" "$sg_md/lane-guard.sh"; then mut_not_applied "board-pause/FR-017: the sed matched nothing"
