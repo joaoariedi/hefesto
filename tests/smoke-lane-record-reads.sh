@@ -203,7 +203,7 @@ mut_run hooks/lane-record-lib.sh "FR-018 the other passes' cost kept when this o
 mut_run hooks/lane-record-lib.sh "FR-004 a pass with no record leaves no word of it" lr_mut lane-record-lib.sh 's/RUNTAG=""; lr_mark_unrecorded; }$/RUNTAG=""; }/' lr_two_unrecorded
 mut_run hooks/lane-record-lib.sh "FR-004 a pass with no record forgotten after /clear" lr_mut lane-record-lib.sh 's/ && lr_record_ok "\$rd\/\$file" || file=""$/ \&\& lr_record_ok "$rd\/$file" || continue/' lr_two_unrecorded
 mut_run hooks/lane-record-lib.sh "FR-005 the tag not compared" lr_mut lane-record-lib.sh 's/^  if \[ "\$(jq .* "\$LR_PASS" 2>\/dev\/null)" = "\$ID\.\$RUNTAG\.events\.jsonl" \]; then/  if true; then/' lr_other_tag
-mut_run hooks/lane-record-lib.sh "FR-004 the order lost after /clear" lr_mut lane-record-lib.sh 's/file: \$f, at: \$s, usd0/file: $f, at: (now | todate), usd0/' lr_two_clear
+mut_run hooks/lane-record-lib.sh "FR-004 the order lost after /clear" lr_mut lane-record-lib.sh 's/ end), at: \$s, usd0/ end), at: (now | todate), usd0/' lr_two_clear
 mut_run hooks/lane-record-lib.sh "FR-006 another lane's claim relinked" lr_mut lane-record-lib.sh 's/ and \.owner\.session_name == \$n and/ and/' lr_new_session
 mut_run hooks/session-start-context.sh "FR-018 the cost forgotten for a lane of the map only" lr_mut session-start-context.sh 's/\[ "\$SOURCE" = compact \] || lr_forget_cost/[ "$SOURCE" = compact ] || [ -z "$LANE" ] || lr_forget_cost/' lr_resumed
 mut_run hooks/session-start-context.sh "FR-018 the cost forgotten at a compaction" lr_mut session-start-context.sh 's/\[ "\$SOURCE" = compact \] || lr_forget_cost/lr_forget_cost/' lr_resumed
