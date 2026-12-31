@@ -186,6 +186,8 @@ build_child() { # $1 id, $2 seq: implement, then — exit 0, the entry at verify
   st="$(drv_call "$LEDGER" show "$1" 2>/dev/null | jq -r '.phase + "/" + (.blocked_on.kind // "")')"
   [ "$st" = "verify/" ] || return 0
   lock_mine || return 0   # FR-013: stopped or taken over — no verify; the next driver's verify candidate picks it up
+  # board-pause FR-014: a pause that came while it was built holds the chained verify too; the next pass says so. 3 = not paused
+  drv_call "$LEDGER" paused >/dev/null 2>&1; [ $? -eq 3 ] || return 0
   run_launch verify "$1" "$2"
 }
 pause_read() { # → 0 with PAUSED the line in force, or ""; 1 with DRV_ERR when the record cannot be read, never "no pause"

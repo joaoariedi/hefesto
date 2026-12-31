@@ -139,22 +139,34 @@ pz_broken_folder() { # a pause/ folder that cannot be searched hides the record:
   local s; pz_clean; pz_put PB-1 implement; pz_hold; s="$(pz_sum "$pz_f")"; chmod 000 "$pz_ld/pause"; pz_broken_calls "a folder that cannot be searched"; chmod 700 "$pz_ld/pause"
   [ "$(pz_sum "$pz_f")" = "$s" ] || pz_red "a folder that cannot be searched: the record is byte-identical (board-pause/NR-001)"
 }
+pz_broken_ledger() { # the ledger folder itself: next and list cannot answer there either, so only who asks for the pause is read
+  local o rc c; for c in paused resume; do
+    pz_clean; pz_hold; chmod 000 "$pz_ld"; rc=0
+    # shellcheck disable=SC2086  # the person's flags of resume are words
+    o="$(pz_l $c $([ "$c" = paused ] || echo --reviewed-by-human --by Ana) 2>&1)" || rc=$?; chmod 700 "$pz_ld"
+    [ "$rc" = 1 ] || pz_red "a ledger folder that cannot be searched: $c fails, never 'not paused' (board-pause/NR-001) — rc $rc: $(head -c 300 <<<"$o")"
+  done
+}
 pz_broken_place() { # pause/ itself is a dangling link (moved, or a disk not mounted), or a file: the record that was there is out of reach
   pz_clean; pz_put PB-1 implement; ln -s "$pz_t/nowhere" "$pz_ld/pause"; pz_broken_calls "pause/ a dangling link"
   [ -L "$pz_ld/pause" ] && [ ! -e "$pz_t/nowhere" ] || pz_red "pause/ a dangling link is left as it is (board-pause/NR-001)"
   pz_clean; pz_put PB-1 implement; printf 'x' > "$pz_ld/pause"; pz_broken_calls "pause/ a file"
   [ "$(cat "$pz_ld/pause")" = x ] || pz_red "a file in the place of pause/ is left as it is (board-pause/NR-001)"
 }
-pz_broken; pz_broken_fields; pz_broken_link; pz_broken_place; [ "$(id -u)" = 0 ] || pz_broken_folder   # root searches every folder
+pz_broken; pz_broken_fields; pz_broken_link; pz_broken_place; [ "$(id -u)" = 0 ] || { pz_broken_folder; pz_broken_ledger; }   # root searches every folder
 mut_run hooks/ledger-priority.sh "board-pause NR-001 a damaged record read as none" pz_mut ledger-priority.sh 's/^    || die "ledger: the pause record .*$/    || l=none/' pz_broken
 mut_run hooks/ledger-priority.sh "board-pause NR-001 pause replaces a damaged record" pz_mut ledger-priority.sh 's/^  case "\$rc" in 0|3) ;; \*) exit 1 ;; esac .*$/  :/' pz_broken_fields
-mut_run hooks/ledger-priority.sh "board-pause NR-001 a dangling link read as none" pz_mut ledger-priority.sh 's/^  if \[ ! -e "\$f" \] && \[ ! -L "\$f" \]; then$/  if [ ! -e "$f" ]; then/' pz_broken_link
+mut_run hooks/ledger-priority.sh "board-pause NR-001 a dangling link read as none" pz_mut ledger-priority.sh 's/&& \[ ! -e "\$f" \] && \[ ! -L "\$f" \]; then$/\&\& [ ! -e "$f" ]; then/' pz_broken_link
 mut_run hooks/ledger-priority.sh "board-pause NR-001 a pause/ that is no folder read as none" pz_mut ledger-priority.sh 's/{ \[ ! -e "\$d" \] && \[ ! -L "\$d" \]; }/[ ! -d "$d" ]/' pz_broken_place
 if mut_begin hooks/ledger-priority.sh "board-pause NR-001 a folder that cannot be searched read as none"; then
   if [ "$(id -u)" = 0 ]; then mut_skip "root searches every folder"
   else pz_mut ledger-priority.sh 's/ && \[ -x "\$d" \]; }/; }/' pz_broken_folder; fi
   mut_end; fi
-[ "$x_fail" -eq 0 ] && ok "an empty file, two objects, a wrong shape, an empty or missing field, a bad date, a dangling link, a pause/ that is a dangling link or a file, and a folder with no search permission: claim, pause, resume, paused and a launch fail naming the file, nothing written; next and list answer and print the error (board-pause/NR-001)"
+if mut_begin hooks/ledger-priority.sh "board-pause NR-001 a ledger folder that cannot be searched read as none"; then
+  if [ "$(id -u)" = 0 ]; then mut_skip "root searches every folder"
+  else pz_mut ledger-priority.sh 's/^  if { \[ ! -e "\$DIR" \] || \[ -x "\$DIR" \]; } && /  if /' pz_broken_ledger; fi
+  mut_end; fi
+[ "$x_fail" -eq 0 ] && ok "an empty file, two objects, a wrong shape, an empty or missing field, a bad date, a dangling link, a pause/ that is a dangling link or a file, and a folder with no search permission, the ledger's own too: claim, pause, resume, paused and a launch fail naming the file, nothing written; next and list answer and print the error (board-pause/NR-001)"
 
 # --- forged lines ----------------------------------------------------------------------------------------------------------------
 # board-pause/NR-003

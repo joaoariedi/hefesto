@@ -409,7 +409,15 @@ pz_drv_race() { # the pause lands between the driver's check and its launch: a l
   { [ "$PZ_RC" = 0 ] && grep -qx 'launch implement PB-1' "$pz_t/dout" && grep -qx 'busy PB-1 — retry in 5s' "$pz_t/dout" && ! grep -qE '^(✖|idle)' "$pz_t/dout" && [ ! -s "$pz_t/claude.log" ]; } \
     || pz_red "a pause that lands after the driver's check is a busy retry, never ✖ (board-pause/FR-014 board-pause/NR-004) — $(pz_why)"
 }
-pz_drv_once; pz_drv_waits; pz_drv_empty; pz_drv_damaged; pz_drv_race
+pz_drv_chain() { # the pause lands while the build runs: the build ends and is recorded, its chained verify is held
+  pz_clean; pz_put PB-1 implement; pz_say "held during a build"
+  printf 'cd "%s" && env -u HEFESTO_WORKER -u CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR="%s" bash "%s/hooks/ledger.sh" pause --reason-file "%s" --reviewed-by-human --by Ana >/dev/null 2>&1\n' "$pz_w" "$pz_t/cfg" "$REPO" "$pz_t/reason.md" > "$pz_t/during.sh"
+  pz_dbg --once --interval 5; pz_dwait 900; rm -f "$pz_t/during.sh"
+  { [ "$PZ_RC" = 0 ] && [ -e "$pz_f" ] && grep -qx 'launch implement PB-1' "$pz_t/dout" && [ "$(jq -r .phase "$pz_ld/PB-1.json")" = verify ]; } || pz_red "a build that is running when the pause lands ends as before (board-pause/FR-009 board-pause/FR-014) — $(pz_why)"
+  { ! grep -qE '^(launch verify|busy|✖)' "$pz_t/dout" && [ "$(wc -l < "$pz_t/claude.log" | tr -d ' ')" = 1 ]; } || pz_red "its chained verify is not launched under the pause (board-pause/FR-014) — $(pz_why)"
+}
+pz_drv_once; pz_drv_waits; pz_drv_empty; pz_drv_damaged; pz_drv_race; pz_drv_chain
+mut_run hooks/lane-driver.sh "board-pause FR-014 the chained verify launched under a pause" pz_mut lane-driver.sh 's/^  drv_call "\$LEDGER" paused .*$/  :/' pz_drv_chain
 mut_run hooks/lane-driver.sh "board-pause FR-014 the driver launches under a pause" pz_mut lane-driver.sh 's/^  \[ -z "\$PAUSED" \] || { HELD=1; return 0; }$/  :/' pz_drv_once
 mut_run hooks/lane-driver.sh "board-pause FR-014 idle for a held item" pz_mut lane-driver.sh 's/ || \[ "\$HELD" = 1 \] || echo idle/ || echo idle/' pz_drv_once
 mut_run hooks/lane-driver.sh "board-pause FR-014 the driver stops while an item is held" pz_mut lane-driver.sh 's/^should_stop() { \[ "\$HELD" = 0 \] && /should_stop() { /' pz_drv_waits
@@ -417,7 +425,7 @@ mut_run hooks/lane-driver.sh "board-pause FR-014 the line printed on every pass"
 mut_run hooks/lane-driver.sh "board-pause FR-014 the driver never stops under a pause" pz_mut lane-driver.sh 's/^should_stop() { \[ "\$HELD" = 0 \]/should_stop() { [ -z "$PAUSED" ]/' pz_drv_empty
 mut_run hooks/lane-driver.sh "board-pause NR-001 the driver reads a damaged record as none" pz_mut lane-driver.sh 's/^    3) PAUSED="" ;;$/    1|3) PAUSED="" ;;/' pz_drv_damaged
 mut_run hooks/launch-item.sh "board-pause FR-014 the launcher's 75 as 1" pz_mut launch-item.sh '/^launch_pause_gate()/,/^}/s/exit 75/exit 1/' pz_drv_race
-[ "$x_fail" -eq 0 ] && ok "the driver under a pause: --once launches nothing, exit 0, never idle or ✖ for a held item; it waits over two passes with the line printed once and launches after resume; with nothing to launch it stops; a damaged record stops it; a late pause is a busy retry (board-pause/FR-014, NR-004, SC-003)"
+[ "$x_fail" -eq 0 ] && ok "the driver under a pause: --once launches nothing, exit 0, never idle or ✖ for a held item; it waits over two passes with the line printed once and launches after resume; with nothing to launch it stops; a damaged record stops it; a late pause is a busy retry; one that lands during a build holds its chained verify (board-pause/FR-014, NR-004, SC-003)"
 
 # --- the commands and the documents --------------------------------------------------------------------------------------------------
 # board-pause/FR-013 board-pause/FR-018
