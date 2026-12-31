@@ -8,52 +8,53 @@ in plan.md, Tests. `hooks/session-launch.sh` stays at 500 code lines or fewer: e
 anchors that `research.md` lists. "Review N" is optional change N of the approved round (plan-review.md, 2026-12-31).
 
 ## Phase 1: Setup
-- [ ] T001 [US2] [FR-005] Run the jq of plan.md's Sketches 2 to 4 once, before anything relies on it: on a real result file with refused calls from the runs folder, then on the command table of the plan. Read the output by eye; never paste a real command into the repository. If this session is refused `jq`, stop here and say that the orchestrator must run it. Correct a defect in the sketch first, with a line on what was wrong `.specify/specs/not-run-checks/plan.md`
-- [ ] T002 [US1] Create the part with its fixture (the one of `tests/smoke-usage-limit.sh:20-68`): a tasks board, a worktree with a commit, a `FakeClaude` that prints a chosen result, `hooks/` as links so that one file can be a mutant. First case, red: an implement run that reports `not_run` with `tests` `tests/smoke-not-run.sh`
-- [ ] T003 [US1] Create the security part: it uses the same fixture and removes it at its end `tests/smoke-not-run-security.sh`
-- [ ] T004 [US1] Source the two parts, the main one first; both run under `--changed` when a file they check is touched `tests/smoke.sh`
+- [x] T001 [US2] [FR-005] Run the jq of plan.md's Sketches 2 to 4 once, before anything relies on it: on a real result file with refused calls from the runs folder, then on the command table of the plan. Read the output by eye; never paste a real command into the repository. If this session is refused `jq`, stop here and say that the orchestrator must run it. Correct a defect in the sketch first, with a line on what was wrong `.specify/specs/not-run-checks/plan.md`
+  Done by the orchestrator, 2026-12-31, with jq on 13 real results with refused calls, the command table with its near misses, 24 hostile commands and 14 odd outcomes: every run answered, and no word of a command was in the output. One defect, the one Review 1 names: with `orchestrate.tests` ending in `| tail -40`, `$own` keeps a trailing blank and a refused plain `make verify` names no check. In `parts`, `bare | sub("\\s+$"; "") | select(. != "")` fixes it (tried: no defect left). T010 writes it so.
+- [x] T002 [US1] Create the part with its fixture (the one of `tests/smoke-usage-limit.sh:20-68`): a tasks board, a worktree with a commit, a `FakeClaude` that prints a chosen result, `hooks/` as links so that one file can be a mutant. First case, red: an implement run that reports `not_run` with `tests` `tests/smoke-not-run.sh`
+- [x] T003 [US1] Create the security part: it uses the same fixture and removes it at its end `tests/smoke-not-run-security.sh`
+- [x] T004 [US1] Source the two parts, the main one first; both run under `--changed` when a file they check is touched `tests/smoke.sh`
 
 ## Phase 2: Foundational
-- [ ] T005 [FR-001] `CHECK_NAMES`, `NOT_RUN_SCHEMA` and `NOT_RUN_RULE` (Sketch 1). Check: the schema's enum and the names in the rule equal `CHECK_NAMES` `hooks/forge-lib.sh`
-- [ ] T006 [FR-004] `checks_row` (Sketch 4): keys at every level, types and bounds; an unknown check answers with the seven names; nothing of the argument is quoted; without `forge-lib.sh` it refuses and names the missing file `hooks/ledger-lifecycle.sh`
-- [ ] T007 [FR-010] `JQ_CHECKS_NOTE` (Sketch 4), and `JQ_NO_SUMMARY` without the reasons and the refused calls, written so that a row with no `not_run` or an odd one is no error (Review 2) `hooks/ledger-lifecycle.sh`
-- [ ] T008 [FR-004] `run --checks <json>`: refused before the write, its fields on the row; `show` adds the computed `checks_note`; the usage text `hooks/ledger.sh`
+- [x] T005 [FR-001] `CHECK_NAMES`, `NOT_RUN_SCHEMA` and `NOT_RUN_RULE` (Sketch 1). Check: the schema's enum and the names in the rule equal `CHECK_NAMES` `hooks/forge-lib.sh`
+- [x] T006 [FR-004] `checks_row` (Sketch 4): keys at every level, types and bounds; an unknown check answers with the seven names; nothing of the argument is quoted; without `forge-lib.sh` it refuses and names the missing file `hooks/ledger-lifecycle.sh`
+- [x] T007 [FR-010] `JQ_CHECKS_NOTE` (Sketch 4), and `JQ_NO_SUMMARY` without the reasons and the refused calls, written so that a row with no `not_run` or an odd one is no error (Review 2) `hooks/ledger-lifecycle.sh`
+- [x] T008 [FR-004] `run --checks <json>`: refused before the write, its fields on the row; `show` adds the computed `checks_note`; the usage text `hooks/ledger.sh`
 
 ## Phase 3: User Stories (by priority)
 ### P1 — Must Have
-- [ ] T009 [US3] [FR-007] `run_head` (Sketch 2): the commit given for verify, the branch's commit for implement and deploy, nothing when it cannot be read `hooks/launch-item.sh`
-- [ ] T010 [US2] [FR-006] `CHECK_COMMANDS` and the defs `bare`, `parts` and `named` (Sketch 3); `parts` trims trailing blanks too (Review 1). Only names of the closed list leave `named` `hooks/launch-item.sh`
-- [ ] T011 [US1] [US2] [FR-003] [FR-005] The body of `RUN_CHECKS_JQ`, `run_checks`, and `record_run` passing `--checks` on both of its calls (Sketch 2); no `--checks` when the object is `{}`, so a plan run's arguments stay as they are (Review 3) `hooks/launch-item.sh`
-- [ ] T012 [US2] [FR-005] The crash message prints the result without `permission_denials` (`:786`, NR-002) `hooks/session-launch.sh`
-- [ ] T013 [US3] [FR-009] `TESTS_RAN`: empty when the file is sourced, `tests` after a pass or a failure, not after the time limit, a command that could not start or a signal (Sketch 5) `hooks/session-launch-tests.sh`
-- [ ] T014 [US4] [FR-002] [FR-012] `checks_rule` (Sketch 5) `hooks/launch-item.sh`
-- [ ] T015 [US1] [US4] [FR-001] [FR-002] On existing lines: `not_run` in the implement and verify schemas (`:500`, `:569`), the rule in their prompts (`:501`, `:567`); plan and deploy unchanged `hooks/session-launch.sh`
-- [ ] T016 [US1] [FR-001] Take the added sentence and schema field out by exact string before the comparison with the 9.2.0 fixture (SC-006) `tests/smoke-spec-roots.sh`
-- [ ] T017 [US1] [FR-010] `merge_lines` prints the sentence before `same_tier_review` `hooks/ledger-reads.sh`
-- [ ] T018 [US1] [FR-011] The merge form lists `checks_note` word for word and says when the head it names is not the pull request's; the brief's waiting line shows it `commands/hef.orchestrate.md`
-- [ ] T019 [US1] [FR-003] Checks and mutants of the report: present, empty and absent, for implement and verify, in a background run and in `--finish`; `ledger.sh` with no `forge-lib.sh`; cites FR-001, FR-003, FR-004 and FR-010 `tests/smoke-not-run.sh`
-- [ ] T020 [US2] [FR-006] Checks and mutants of the refused calls: the plan's rows from "two refused calls" to "a plan and a deploy run", the whole command table with its near misses, and a refused plain `make verify` with `orchestrate.tests` set to `make verify | tail -40`; cites FR-005 and FR-006 `tests/smoke-not-run.sh`
-- [ ] T021 [US3] [FR-008] Checks and mutants of "missing": same head, other head, reverse order, no report, `ran` alone, and every way `orchestrate.tests` can end; cites FR-007, FR-008 and FR-009 `tests/smoke-not-run.sh`
-- [ ] T022 [US4] [FR-012] Checks and mutants of the prompts: dry runs of the four implement prompts, verify with and without a missing check, `--prepare`, plan and deploy; the test command still runs after a build that reported `tests`; cites FR-002 and FR-012 `tests/smoke-not-run.sh`
-- [ ] T023 [US2] [FR-005] Security checks and mutants of NR-002: every hostile command of the plan's row, in a build with an outcome, in a crash and in a usage-limit stop; neither marker is in the entry's file, in any output or in any message `tests/smoke-not-run-security.sh`
-- [ ] T024 [US1] [FR-004] The other security rows of the plan with their mutants: refused `--checks` values with no marker in the message, `--finish`, odd values and tool names, reasons, hand-edited rows, old rows (NR-001, NR-003, NR-004), calls from a worker or a session, a redirected `.git` file `tests/smoke-not-run-security.sh`
+- [x] T009 [US3] [FR-007] `run_head` (Sketch 2): the commit given for verify, the branch's commit for implement and deploy, nothing when it cannot be read `hooks/launch-item.sh`
+- [x] T010 [US2] [FR-006] `CHECK_COMMANDS` and the defs `bare`, `parts` and `named` (Sketch 3); `parts` trims trailing blanks too (Review 1). Only names of the closed list leave `named` `hooks/launch-item.sh`
+- [x] T011 [US1] [US2] [FR-003] [FR-005] The body of `RUN_CHECKS_JQ`, `run_checks`, and `record_run` passing `--checks` on both of its calls (Sketch 2); no `--checks` when the object is `{}`, so a plan run's arguments stay as they are (Review 3) `hooks/launch-item.sh`
+- [x] T012 [US2] [FR-005] The crash message prints the result without `permission_denials` (`:786`, NR-002) `hooks/session-launch.sh`
+- [x] T013 [US3] [FR-009] `TESTS_RAN`: empty when the file is sourced, `tests` after a pass or a failure, not after the time limit, a command that could not start or a signal (Sketch 5) `hooks/session-launch-tests.sh`
+- [x] T014 [US4] [FR-002] [FR-012] `checks_rule` (Sketch 5) `hooks/launch-item.sh`
+- [x] T015 [US1] [US4] [FR-001] [FR-002] On existing lines: `not_run` in the implement and verify schemas (`:500`, `:569`), the rule in their prompts (`:501`, `:567`); plan and deploy unchanged `hooks/session-launch.sh`
+- [x] T016 [US1] [FR-001] Take the added sentence and schema field out by exact string before the comparison with the 9.2.0 fixture (SC-006) `tests/smoke-spec-roots.sh`
+- [x] T017 [US1] [FR-010] `merge_lines` prints the sentence before `same_tier_review` `hooks/ledger-reads.sh`
+- [x] T018 [US1] [FR-011] The merge form lists `checks_note` word for word and says when the head it names is not the pull request's; the brief's waiting line shows it `commands/hef.orchestrate.md`
+- [x] T019 [US1] [FR-003] Checks and mutants of the report: present, empty and absent, for implement and verify, in a background run and in `--finish`; `ledger.sh` with no `forge-lib.sh`; cites FR-001, FR-003, FR-004 and FR-010 `tests/smoke-not-run.sh`
+- [x] T020 [US2] [FR-006] Checks and mutants of the refused calls: the plan's rows from "two refused calls" to "a plan and a deploy run", the whole command table with its near misses, and a refused plain `make verify` with `orchestrate.tests` set to `make verify | tail -40`; cites FR-005 and FR-006 `tests/smoke-not-run.sh`
+- [x] T021 [US3] [FR-008] Checks and mutants of "missing": same head, other head, reverse order, no report, `ran` alone, and every way `orchestrate.tests` can end; cites FR-007, FR-008 and FR-009 `tests/smoke-not-run.sh`
+- [x] T022 [US4] [FR-012] Checks and mutants of the prompts: dry runs of the four implement prompts, verify with and without a missing check, `--prepare`, plan and deploy; the test command still runs after a build that reported `tests`; cites FR-002 and FR-012 `tests/smoke-not-run.sh`
+- [x] T023 [US2] [FR-005] Security checks and mutants of NR-002: every hostile command of the plan's row, in a build with an outcome, in a crash and in a usage-limit stop; neither marker is in the entry's file, in any output or in any message `tests/smoke-not-run-security.sh`
+- [x] T024 [US1] [FR-004] The other security rows of the plan with their mutants: refused `--checks` values with no marker in the message, `--finish`, odd values and tool names, reasons, hand-edited rows, old rows (NR-001, NR-003, NR-004), calls from a worker or a session, a redirected `.git` file `tests/smoke-not-run-security.sh`
 
 ### P2 — Should Have
-- [ ] T025 [US1] [FR-016] `CHECKS_LOST` and `checks_lost_note` (Sketch 2) `hooks/launch-item.sh`
-- [ ] T026 [US1] [FR-016] Call it in the EXIT trap (`:764`), before `worker_env_log`, and in `--finish` (`:452-454`), there also when `transcribe` ends the script (Review 4); the exit code does not change `hooks/session-launch.sh`
-- [ ] T027 [US1] [FR-016] Checks and mutants of a filter that fails: a good run, a crash, the stop trap, `--finish`, and `--finish` with a `transcribe` that dies; the line is printed once, after the line that names the cause `tests/smoke-not-run.sh`
-- [ ] T028 [US1] [FR-013] The automatic merge's event carries the sentence; the merge is not stopped `hooks/ledger-automerge.sh`
-- [ ] T029 [US1] [FR-013] Check and mutant of that event, beside the fake GitHub it needs `tests/smoke-automerge-flag.sh`
-- [ ] T030 [US2] [FR-014] `runs --json`: `head`, `not_run`, `denied` (tool, checks, count) and `denied_total`, null when absent `hooks/ledger-reads-live.sh`
-- [ ] T031 [US2] [FR-014] The exact field list at `:154`; the `record_run` arguments at `:81` stay as they are (T011) `tests/smoke-ui-reads-live.sh`
-- [ ] T032 [US2] [FR-014] Check and mutant: the four fields on a new row, null on an old one `tests/smoke-not-run.sh`
+- [x] T025 [US1] [FR-016] `CHECKS_LOST` and `checks_lost_note` (Sketch 2) `hooks/launch-item.sh`
+- [x] T026 [US1] [FR-016] Call it in the EXIT trap (`:764`), before `worker_env_log`, and in `--finish` (`:452-454`), there also when `transcribe` ends the script (Review 4); the exit code does not change `hooks/session-launch.sh`
+- [x] T027 [US1] [FR-016] Checks and mutants of a filter that fails: a good run, a crash, the stop trap, `--finish`, and `--finish` with a `transcribe` that dies; the line is printed once, after the line that names the cause `tests/smoke-not-run.sh`
+- [x] T028 [US1] [FR-013] The automatic merge's event carries the sentence; the merge is not stopped `hooks/ledger-automerge.sh`
+- [x] T029 [US1] [FR-013] Check and mutant of that event, beside the fake GitHub it needs `tests/smoke-automerge-flag.sh`
+- [x] T030 [US2] [FR-014] `runs --json`: `head`, `not_run`, `denied` (tool, checks, count) and `denied_total`, null when absent `hooks/ledger-reads-live.sh`
+- [x] T031 [US2] [FR-014] The exact field list at `:154`; the `record_run` arguments at `:81` stay as they are (T011) `tests/smoke-ui-reads-live.sh`
+- [x] T032 [US2] [FR-014] Check and mutant: the four fields on a new row, null on an old one `tests/smoke-not-run.sh`
 
 ## Phase 4: Polish
-- [ ] T033 [P] [FR-015] The field, its two sources, the sentence, and that a report is the worker's word `docs/install.md` owns: docs/install.md
-- [ ] T034 [P] [FR-015] `--checks`, the row's fields and the four fields of `runs --json` `docs/hooks.md` owns: docs/hooks.md
-- [ ] T035 [P] [FR-015] The `[Unreleased]` entry `CHANGELOG.md` owns: CHANGELOG.md
-- [ ] T036 [P] [FR-015] The one sentence of the item's text at `:855-857`, as plan.md words it: tool and checks, no word of the command. Nothing else of the board changes `tasks/TODO.md` owns: tasks/TODO.md
-- [ ] T037 [FR-015] Checks that the documents and the command name the field and the sentence; cites FR-011 and FR-015 `tests/smoke-not-run.sh`
+- [x] T033 [P] [FR-015] The field, its two sources, the sentence, and that a report is the worker's word `docs/install.md` owns: docs/install.md
+- [x] T034 [P] [FR-015] `--checks`, the row's fields and the four fields of `runs --json` `docs/hooks.md` owns: docs/hooks.md
+- [x] T035 [P] [FR-015] The `[Unreleased]` entry `CHANGELOG.md` owns: CHANGELOG.md
+- [x] T036 [P] [FR-015] The one sentence of the item's text at `:855-857`, as plan.md words it: tool and checks, no word of the command. Nothing else of the board changes `tasks/TODO.md` owns: tasks/TODO.md
+- [x] T037 [FR-015] Checks that the documents and the command name the field and the sentence; cites FR-011 and FR-015 `tests/smoke-not-run.sh`
 - [ ] T038 [US1] [US2] [US3] [US4] Full gate: `bash tests/smoke.sh --changed` green with every new mutant caught (SC-001 to SC-006); `bash -n` and shellcheck on the changed scripts; the macOS static guard; the size limits, with `hooks/session-launch.sh` at 500 code lines or fewer `tests/smoke.sh`
 
 ---

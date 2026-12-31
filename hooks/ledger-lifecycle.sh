@@ -19,8 +19,10 @@ JQ_LIVE_OWNER="def live_owner: .owner != null and ((.phase // \"\") as \$p | $DO
 JQ_LIST_STALE='if $a == 1 then map(if .owner != null then .owner.stale = (live_owner | not) else . end) else . end'
 # show and list: an entry without its runs' summaries. Every launch ends with `show`, so a lane would read a worker's own
 # words, a command in them too, as the launcher's output (forge-setup SC-004; HEF-91). `runs <id> --json` is their reader
+# Also without the reasons a worker gave for a check it did not run, and without the refused calls (HEF-71 NR-001). Total: a
+# row without these fields, or one edited by hand, is no error
 # shellcheck disable=SC2034,SC2016
-JQ_NO_SUMMARY='del(.runs | arrays | .[] | objects | .summary)'
+JQ_NO_SUMMARY='del(.runs | arrays | .[] | objects | (.summary, .denied, (.not_run | arrays | .[] | objects | .reason)))'
 # The flag of a review made on the builder's own tier (HEF-70 FR-011), one rule for show, decisions and the automatic merge:
 # a sentence, or null. A tier that is not recorded is not guessed: no flag. The builder is the last build run that worked:
 # not one a usage limit stopped, nor one whose session never started
@@ -29,6 +31,60 @@ JQ_SAME_TIER='def same_tier_review:
     ([(.runs // [])[] | select(.role == "implement" and .limit != true and (.note | IN("launch failed", "prepare failed") | not))] | last | .tier) as $b
   | ([(.verdicts // [])[] | select(.gate == "review")] | last | .tier) as $r
   | if $r != null and $r == $b then "reviewer not independent: the review and the build both ran on the \($r) tier" else null end;'
+
+# --- The checks a run did not run (not-run-checks, HEF-71) ----------------------------------------------------------
+# The names of forge-lib.sh as a JSON list, empty in a copy that runs without that file: every read still answers then
+CHECKS_SEP='","'; CHECKS_JSON='[]'; [ -z "${CHECK_NAMES:-}" ] || CHECKS_JSON="[\"${CHECK_NAMES// /$CHECKS_SEP}\"]"
+# What no run of the current head ran, one rule for show, decisions, the automatic merge and, through show, the verify brief:
+# a sentence, or null. The current head is that of the newest row that has one. A row ran a check when its worker reported
+# (checks_reported) and did not name it, or when the launcher ran it itself (ran). Only fixed words, names of the list and hex
+# digits leave it, whatever a row holds (NR-001), and every access is filtered by type, so an odd row hides nothing
+# shellcheck disable=SC2034,SC2016
+JQ_CHECKS_NOTE='def checks_note: '"$CHECKS_JSON"' as $names
+  | [.runs | arrays | .[] | objects | select(.head | strings | test("\\A[0-9a-f]{40}([0-9a-f]{24})?\\z"))] as $h
+  | if $h == [] then null else ($h[-1].head) as $c
+    | [$h[] | select(.head == $c) | {rep: (.checks_reported == true), ran: [.ran | arrays | .[]], not: [.not_run | arrays | .[] | objects]}] as $r
+    | any($r[]; .rep) as $told
+    | [$names[] as $n | select(any($r[]; .not | any(.check == $n)))
+        | select(any($r[]; (.ran | index([$n])) != null or (.rep and (.not | any(.check == $n) | not))) | not)
+        | "\($n) (\(if any($r[]; .not | any(.check == $n and .source == "refused")) then "refused" else "reported" end))"] as $miss
+    | if $names == [] then "the checks of head \($c[:12]) cannot be listed: hooks/forge-lib.sh is missing"
+      elif $miss != [] then "not run on head \($c[:12]): \($miss | join(", "))" + (if $told then "" else "; no run reported its other checks" end)
+      elif $told then null else "no run reported which checks it ran on head \($c[:12])" end end;'
+# What `run --checks` may add to a row, and nothing else at any level. `why` is null, or fixed words, the names of the list and
+# the name of a known field: never a word of the argument, for a refused command may have held a secret (NR-002)
+# shellcheck disable=SC2016
+JQ_CHECKS_ROW='def only($k): type == "object" and (keys - $k) == [];
+  def is_check: type == "string" and IN($all[]);
+  def check_list: type == "array" and all(.[]; is_check) and (unique | length) == length;
+  def whole: type == "number" and . == floor and . >= 1;
+  def not_run_row: only(["check", "source", "reason"]) and (.check | is_check) and (.source | IN("refused", "reported"))
+    and ((has("reason") | not) or (.reason | type == "string" and length <= 200));
+  def denied_row: only(["tool", "checks", "count"]) and (.count | whole) and (.tool | type == "string" and test("\\A[A-Za-z0-9_.:-]{1,128}\\z"))
+    and ((has("checks") | not) or (.checks | check_list));
+  def fits($k): if $k == "head" then type == "string" and test("\\A[0-9a-f]{40}([0-9a-f]{24})?\\z")
+    elif $k == "checks_reported" then . == true
+    elif $k == "not_run" then type == "array" and all(.[]; not_run_row) and (map(.check) | check_list)
+    elif $k == "ran" then check_list
+    elif $k == "denied" then type == "array" and length <= 20 and all(.[]; denied_row)
+    else whole end;
+  def names_unknown: [(.not_run | arrays | .[] | objects | .check), (.ran | arrays | .[]), (.denied | arrays | .[] | objects | .checks | arrays | .[])]
+    | any(.[]; type == "string" and (is_check | not));
+  def why: ["head", "checks_reported", "not_run", "ran", "denied", "denied_total"] as $fields
+    | if type != "object" then "wrong shape: one JSON object is expected"
+      elif names_unknown then "a check name outside the list — expected one of: \($all | join(", "))"
+      elif only($fields) | not then "wrong shape: a field that is not one of \($fields | join(", "))"
+      else [to_entries[] | .key as $k | select(.value | fits($k) | not) | "wrong shape in \($k)"][0] end;'
+checks_row() { # $1 --checks → the row's fields as JSON, or 1 with the reason on stdout
+  local out why
+  [ -n "${CHECK_NAMES:-}" ] || { echo "hooks/forge-lib.sh is missing, so the names of the checks are not known (reinstall the plugin)"; return 1; }
+  # jq's own error text is dropped: it can quote its input
+  out="$(jq -Rsc "$CHECKS_JSON"' as $all | '"$JQ_CHECKS_ROW"' [fromjson?] | .[0] | {why: why, row: .}' <<<"$1" 2>/dev/null)" && [ -n "$out" ] \
+    || { echo "wrong shape: one JSON object is expected"; return 1; }
+  why="$(jq -r '.why // empty' <<<"$out")"
+  [ -z "$why" ] || { printf '%s\n' "$why"; return 1; }
+  jq -c .row <<<"$out"
+}
 
 is_done_phase() { jq -e --arg p "$1" "$DONE_PHASES | any(. == \$p)" <<<'null' >/dev/null; }   # is_done_phase <phase>
 

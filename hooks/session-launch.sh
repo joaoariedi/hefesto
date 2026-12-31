@@ -447,7 +447,7 @@ if [ "$MODE" = finish ]; then
   SCHEMA="$(jq -c '.schema' "$PF")"; PR_MODE="$(jq -r '.pr_mode // empty' "$PF")"; VH0="$(jq -r '.head // empty' "$PF")"
   BAD="$(schema_errors "$SCHEMA" "$SO")"; [ -z "$BAD" ] || die "session-launch $ROLE $ID --finish: the outcome does not fit the $ROLE schema — $BAD"
   RC=0; NAME="$LANE"; [ "$ROLE" = verify ] && NAME="$LANE:code-reviewer"; RVT="$(reviewer_fallback <<<"$SO")"   # FR-018: the lane's fresh-context reviewers; HEF-70 FR-009: the tier they fell back to
-  case "$ROLE" in verify|deploy) WT="$WORKTREE" ;; esac
+  case "$ROLE" in verify|deploy) WT="$WORKTREE" ;; esac; trap checks_lost_note EXIT   # HEF-71 FR-016: a trap, for transcribe can end the script
   # HEF-27 FR-010: claim/run carry the launcher marker per call, never exported — the claude worker would inherit it
   [ "$FWD" = 1 ] || { record_run - --exit 0 --usd 0 --session-id in-lane --note in-lane ${RVT:+--reviewer-tier "$RVT"} <<<"$SO" >/dev/null || exit 1   # $SO, never the file again: the lane can write it
     transcribe; }
@@ -497,8 +497,8 @@ $FUBLK
 $TXTBLK
 EOF
     fi
-    SCHEMA='{"type":"object","required":["summary","route","outcome"],"properties":{"summary":{"type":"string","maxLength":2000},"route":{"enum":["fix","light","full"]},"outcome":{"enum":["pr","blocked","failed"]},"pr_url":{"type":["string","null"]},"blocked_on":{"enum":["human:clarify","human:plan-review","human:merge","ci","conflict",null]},"spec_dir":{"type":["string","null"]},"infra_cause":{"enum":["push-refused","host-denied","credential-helper-missing",null]},"infra_host":{"type":["string","null"],"maxLength":253},"reviewer_tier":{"enum":["haiku","sonnet","opus","fable",null]}}}'
-    [ -z "$FWP$RWP" ] || SCHEMA="$(forward_schema "$SCHEMA")" ;;   # merge-forward FR-012, HEF-57 FR-009: neither → the 9.2.0 schema, byte for byte
+    SCHEMA='{"type":"object","required":["summary","route","outcome"],"properties":{"summary":{"type":"string","maxLength":2000},"route":{"enum":["fix","light","full"]},"outcome":{"enum":["pr","blocked","failed"]},"pr_url":{"type":["string","null"]},"blocked_on":{"enum":["human:clarify","human:plan-review","human:merge","ci","conflict",null]},"spec_dir":{"type":["string","null"]},"infra_cause":{"enum":["push-refused","host-denied","credential-helper-missing",null]},"infra_host":{"type":["string","null"],"maxLength":253},"reviewer_tier":{"enum":["haiku","sonnet","opus","fable",null]},'"$NOT_RUN_SCHEMA"'}}'
+    [ -z "$FWP$RWP" ] || SCHEMA="$(forward_schema "$SCHEMA")"; PROMPT="$PROMPT$(checks_rule)" ;;   # merge-forward FR-012, HEF-57 FR-009; HEF-71 FR-002: the four build prompts meet here
   plan)
     # A plan run never reopens a planned item, nor runs over a person's block — and both refusals come BEFORE
     # the RFC pin below, which would otherwise re-take an approved pin with no dialog (code review 2026-10-19).
@@ -564,9 +564,9 @@ EOF
     read -r -d '' PROMPT <<EOF || true
 Verify the change for board item $ID on branch ${BRANCH:-<unknown>} in this worktree (diff base: $INTEG). You are a separate reviewer: you have not seen how the change was made and must not look for its transcript. Read-only — do not edit, approve, merge, or push. Run in order: $CHAIN. Report one verdict per gate (PASS, FAIL, or SKIPPED with the reason) with the command output as evidence, and a summary ≤2000 chars. ${REVIEWER_TIER_RULE}
 EOF
-    RB="$(verify_ruling_block)" || exit 1; [ -z "$RB" ] || PROMPT="$PROMPT"$'\n\n'"$RB"   # HEF-57 FR-012: only with a ruling since the last reopen
+    RB="$(verify_ruling_block)" || exit 1; [ -z "$RB" ] || PROMPT="$PROMPT"$'\n\n'"$RB"; PROMPT="$PROMPT$(checks_rule)"   # HEF-57 FR-012: only with a ruling since the last reopen; HEF-71 FR-002, FR-012
     GATE_ENUM='"verify","review","quality","scan","mutate"'; [ -n "$KIND_GATE" ] && GATE_ENUM="$GATE_ENUM,\"$ITEM_KIND\""   # only the entry's OWN kind gate
-    SCHEMA='{"type":"object","required":["summary","verdicts"],"properties":{"summary":{"type":"string","maxLength":2000},"verdicts":{"type":"array","items":{"type":"object","required":["gate","verdict"],"properties":{"gate":{"enum":['"$GATE_ENUM"']},"verdict":{"enum":["PASS","FAIL","SKIPPED"]},"evidence":{"type":"string","maxLength":500}}}},"reviewer_tier":{"enum":["haiku","sonnet","opus","fable",null]}}}' ;;
+    SCHEMA='{"type":"object","required":["summary","verdicts"],"properties":{"summary":{"type":"string","maxLength":2000},"verdicts":{"type":"array","items":{"type":"object","required":["gate","verdict"],"properties":{"gate":{"enum":['"$GATE_ENUM"']},"verdict":{"enum":["PASS","FAIL","SKIPPED"]},"evidence":{"type":"string","maxLength":500}}}},"reviewer_tier":{"enum":["haiku","sonnet","opus","fable",null]},'"$NOT_RUN_SCHEMA"'}}' ;;
   deploy)
     # stage-roles FR-007: one babysitter pass per launch; the ledger is written HERE from its result — a
     # worker's sandbox root is the worktree, so /hefesto:hef.babysit's own ledger calls fail inside it (it tolerates that).
@@ -627,7 +627,7 @@ if [ "$MODE" = prepare ]; then
   # HEF-27 FR-010: the launcher marker per call, never exported (the claude worker would inherit it)
   HEFESTO_LAUNCHER=1 "$LEDGER" claim "$ID" --session "$LANE" --role "$ROLE" --mode interactive >/dev/null || { rm -f "${RFC_PIN:-}"; exit 1; }
   # the RFC pin, recorded after the claim here too (HEF-25 verify: the prepare path had lost it)
-  undo() { record_run "" --exit 1 --usd 0 --session-id in-lane --note "prepare failed" >/dev/null 2>&1; die "$1"; }; rfc_pin_record || undo "session-launch $ROLE $ID --prepare: cannot record the RFC pin"
+  undo() { trap checks_lost_note EXIT; record_run "" --exit 1 --usd 0 --session-id in-lane --note "prepare failed" >/dev/null 2>&1; die "$1"; }; rfc_pin_record || undo "session-launch $ROLE $ID --prepare: cannot record the RFC pin"
   [ -z "$APP_NEW" ] || "$LEDGER" record "$ID" --spec-root "$APP_NEW" >/dev/null || undo "session-launch $ROLE $ID --prepare: cannot record the app"
   case "$ROLE:$PHASE" in
     implement:queued|implement:tasks) "$LEDGER" advance "$ID" implement >/dev/null || undo "session-launch implement $ID --prepare: advance failed" ;;
@@ -754,14 +754,14 @@ ls -1t "$RUNDIR/$ID".*.events.jsonl 2>/dev/null | sed -n '6,$p' | while IFS= rea
 # VH0: the head before the worker starts — a commit landing in the worktree during the run is never the verified head
 # (and before tier 1: rework_route hands it as --head on a tests FAIL). single-lane-driver Sketch 6: the trap and the
 # heartbeat come first, over whichever child is current (CHILD, and its pid in CHILDF), so they cover the suite too.
-LEASE="$("$LEDGER" dir)/$ID.lease"; touch "$LEASE" 2>/dev/null || true; CHILD=""; CHILDF="$RUNDIR/$ID.$RUNTAG.child"; : > "$CHILDF"; VH0="$(git -C "$WT" rev-parse HEAD 2>/dev/null)"
+LEASE="$("$LEDGER" dir)/$ID.lease"; touch "$LEASE" 2>/dev/null || true; CHILD=""; CHILDF="$RUNDIR/$ID.$RUNTAG.child"; : > "$CHILDF"; VH0="$(git -C "$WT" rev-parse HEAD 2>/dev/null)"; [ "$ROLE" != verify ] || HEAD_GIVEN="$(git -C "$WORKTREE" rev-parse HEAD 2>/dev/null)"   # HEF-71 FR-007
 # renewed while the launcher OR its current child lives: a SIGKILL of the launcher cannot be trapped, and its worker
 # must keep its claim while it runs (review 2026-10-22). touch, not ": >", moves the mtime on every filesystem.
 ( while kill -0 "$$" 2>/dev/null || { c="$(cat "$CHILDF" 2>/dev/null)"; [ -n "$c" ] && kill -0 "$c" 2>/dev/null; }; do touch "$LEASE" 2>/dev/null; sleep 20; done ) >/dev/null 2>&1 &
 # HEF-69 FR-011: worker_env_log here, so its lines print on every exit after this trap is set and come last: lane-driver.sh
 # reports a failure by the first line of this stderr. No `exit` in the trap: it would replace the run's code.
 # disown: macOS's bash 3.2 announces a killed job ("Terminated: 15 …") on stderr, and that was the first line the driver read.
-HB=$!; disown; trap 'rm -f "$CHILDF" "$OUT.tests" "$OUT.sum"; worker_env_log' EXIT   # after the fork: the per-run files go on every exit path but a SIGKILL
+HB=$!; disown; trap 'rm -f "$CHILDF" "$OUT.tests" "$OUT.sum"; checks_lost_note; worker_env_log' EXIT   # after the fork: the per-run files go on every exit path but a SIGKILL
 trap '[ -z "$CHILD" ] || { kill "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; }; kill "$HB" 2>/dev/null; NOSID="$(launch_note "$EVENTS")"; record_run "" --exit 143 --usd 0 --pid "$$" --tier "$TIER" ${NOSID:+--note "$NOSID"} >/dev/null 2>&1; exit 143' TERM INT HUP
 [ "$ROLE" != verify ] || tests_run_step || { "$LEDGER" show "$ID"; exit 0; }   # tier 1 (FR-014): a FAIL is already recorded and transcribed
 worker_env_exec "${CMD[@]}" > "$EVENTS" 2>"$OUT.err" & CHILD=$!; echo "$CHILD" > "$CHILDF"
@@ -783,7 +783,7 @@ if jq -e '(.subtype // "") | test("budget")' "$OUT" >/dev/null 2>&1; then
   die "session-launch $ROLE $ID: the session stopped at the spend cap ($USD_CAP USD) — blocked_on: budget; split the item or raise orchestrate.usd_cap, then ledger.sh unblock $ID"
 fi
 SO="$(jq -e '.structured_output // empty' "$OUT" 2>/dev/null)" \
-  || die "session-launch $ROLE $ID: no structured_output in the result (exit $RC) — stdout: $(head -c 300 "$OUT" | tr '\n' ' ') stderr: $(head -c 300 "$OUT.err" | tr '\n' ' ')"
+  || die "session-launch $ROLE $ID: no structured_output in the result (exit $RC) — stdout: $(jq -c 'walk(if type == "object" then del(.permission_denials) else . end)' "$OUT" 2>/dev/null | head -c 300 | tr '\n' ' ') stderr: $(head -c 300 "$OUT.err" | tr '\n' ' ')"
 transcribe
 rm -f "$OUT" "$OUT.err"
 "$LEDGER" show "$ID"
