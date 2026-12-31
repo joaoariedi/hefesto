@@ -27,6 +27,8 @@ file that makes it true.
 - **Which command each actor runs** — in this repository the builder's in-session run, the verify stage and the
   orchestrator's own checks run `bash tests/smoke.sh --changed`; a release runs `tests/smoke.sh --all`
   (`commands/hef.release.md`, `hooks/release.sh`); CI runs the two tiers as separate jobs (below).
+  In a read-only checkout (a verify worker has one) the suite runs to its end as well: what must stand outside every temp
+  folder goes to `$SMOKE_BESIDE`, the checkout itself where it can be written, else `$XDG_CACHE_HOME`.
 - **Tier 2** — `SMOKE_LIVE=1 tests/smoke.sh`: installs the plugin into a throwaway `CLAUDE_CONFIG_DIR` and runs a real
   command headlessly against a scratch repo. It needs a logged-in `claude` and spends tokens; without a login the
   end-to-end check prints `skip` and tier 1 still runs (`tests/smoke.sh`).

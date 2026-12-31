@@ -203,7 +203,7 @@ done
 
 # autonomy-policy/FR-010
 head_ "Autonomy review: setup keeps an older installed root's own dialogs — no decider gate there (HEF-61, F10)"
-au_fail=0; au_o4="$(mktemp -d "$REPO/.smoke-au-old.XXXXXX")"   # beside the repo: setup skips a root in a temp folder
+au_fail=0; au_o4="$(mktemp -d "$SMOKE_BESIDE/.smoke-au-old.XXXXXX")"   # beside the repo: setup skips a root in a temp folder
 # shellcheck disable=SC2154  # au_t is part 21's fixture root (sourced before this part)
 mkdir -p "$au_o4/hooks" "$au_t/f10home/.claude/plugins" "$au_t/f10tmp"; printf '#!/bin/bash\n' > "$au_o4/hooks/ledger.sh"
 jq -n --arg p "$au_o4" '{plugins: {"hefesto@hefesto": [{scope: "user", installPath: $p}]}}' > "$au_t/f10home/.claude/plugins/installed_plugins.json"

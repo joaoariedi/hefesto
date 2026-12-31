@@ -46,8 +46,16 @@ if [ "$SMOKE_TIER" = list ]; then tiers_list_main; exit $?; fi
 # Claude Code sandbox's shared temp directory to its quota (2026-10-30). Write-protected leftovers are made writable
 # first (the read-only TMPDIR tests chmod a-w their dirs). A template, because BSD mktemp ignores $TMPDIR without one.
 SMOKE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/hefesto-smoke.XXXXXXXX")" || { echo "smoke: cannot create a temp dir" >&2; exit 1; }
-smoke_cleanup() { chmod -R u+w "$SMOKE_TMP" 2>/dev/null; rm -rf -- "${SMOKE_TMP:?}"; }
+smoke_cleanup() { chmod -R u+w "$SMOKE_TMP" 2>/dev/null; rm -rf -- "${SMOKE_TMP:?}"; [ -z "${SMOKE_BESIDE_TMP:-}" ] || rm -rf -- "$SMOKE_BESIDE_TMP"; }
 trap smoke_cleanup EXIT
+# Where a part makes a plugin root that hefesto-setup.sh accepts: it skips one in a temp folder. That is beside the hooks; in a
+# read-only checkout (a verify worker's, HEF-103) it is the worker's own cache, read here, before the suite sets its own below.
+SMOKE_BESIDE="$REPO"; SMOKE_BESIDE_TMP=""
+if ! smoke_probe="$(mktemp -d "$REPO/.smoke-probe.XXXXXX" 2>/dev/null)"; then
+  SMOKE_BESIDE_TMP="$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/hefesto-smoke-beside.XXXXXX")" \
+    || { echo "smoke: this checkout is read-only, and ${XDG_CACHE_HOME:-$HOME/.cache} cannot be written either — some parts need a folder outside every temp folder" >&2; exit 1; }
+  SMOKE_BESIDE="$(cd "$SMOKE_BESIDE_TMP" && pwd -P)"
+else rmdir "$smoke_probe"; fi
 tiers_init   # the run's verdict, fixture, registry and result files (suite-tiers D13)
 export TMPDIR="$SMOKE_TMP"
 # The launcher keeps a run's files under ~/.cache (where no sandboxed session writes); the suite gets its own.
@@ -7970,6 +7978,16 @@ ns_rc=0; ns_bad="$(cd "$REPO" && git grep -n -E '(^|[^A-Za-z0-9_./:-])/hef\.[a-z
 [ "$ns_rc" -le 1 ] || ns_bad="git grep could not run in $REPO (exit $ns_rc): ${ns_bad:0:200}"
 [ -z "$ns_bad" ] && ok "no bare /hef.<name> outside history: every command is /hefesto:hef.<name>" \
   || bad "a bare /hef.<name> does not resolve in Claude Code — write /hefesto:hef.<name>: $(tr '\n' ' ' <<<"$ns_bad" | head -c 400)"
+
+# HEF-103: a verify worker's checkout is read-only. A part that made its folder beside the hooks stopped the suite there, long
+# before its end; such a folder goes to $SMOKE_BESIDE. The one mktemp allowed in the repository is the probe that sets it.
+head_ "No test part writes in the checkout: a verify worker has it read-only (HEF-103)"
+in_checkout() { grep -nE 'mktemp [^|;&)]*"?\$\{?REPO\}?/' "$@" | grep -v '\.smoke-probe\.'; }   # <file>… → the lines that make a file or folder in the repository
+wr_f="$(mktemp)"; printf 'x="$(mktemp -d "$REPO/.smoke-x.XXXXXX")"\n' > "$wr_f"
+if ! in_checkout "$wr_f" >/dev/null; then bad "the check for a folder made in the checkout does not see one"
+elif wr_o="$(in_checkout "$REPO"/tests/*.sh | grep -v "printf 'x=")"; then bad "a test part makes its folder in the checkout, which a verify worker cannot write — use \$SMOKE_BESIDE: $(head -c 400 <<<"$wr_o")"
+else ok "every test part makes its folders outside the checkout, or in \$SMOKE_BESIDE"; fi
+rm -f "$wr_f"
 
 # --- Result --------------------------------------------------------------------------
 rmdir "$SMOKE_NO_GH_DIR" 2>/dev/null
