@@ -414,9 +414,11 @@ pz_drv_chain() { # the pause lands while the build runs: the build ends and is r
   printf 'cd "%s" && env -u HEFESTO_WORKER -u CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR="%s" bash "%s/hooks/ledger.sh" pause --reason-file "%s" --reviewed-by-human --by Ana >/dev/null 2>&1\n' "$pz_w" "$pz_t/cfg" "$REPO" "$pz_t/reason.md" > "$pz_t/during.sh"
   pz_dbg --once --interval 5; pz_dwait 900; rm -f "$pz_t/during.sh"
   { [ "$PZ_RC" = 0 ] && [ -e "$pz_f" ] && grep -qx 'launch implement PB-1' "$pz_t/dout" && [ "$(jq -r .phase "$pz_ld/PB-1.json")" = verify ]; } || pz_red "a build that is running when the pause lands ends as before (board-pause/FR-009 board-pause/FR-014) — $(pz_why)"
-  { ! grep -qE '^(launch verify|busy|✖)' "$pz_t/dout" && [ "$(wc -l < "$pz_t/claude.log" | tr -d ' ')" = 1 ]; } || pz_red "its chained verify is not launched under the pause (board-pause/FR-014) — $(pz_why)"
+  [ "$(grep -c '^paused: held during a build (by Ana, since ' "$pz_t/dout")" = 1 ] || pz_red "--once says why the verify is held (board-pause/FR-014) — $(pz_why)"
+  { ! grep -qE '^(launch verify|busy|✖|idle)' "$pz_t/dout" && [ "$(wc -l < "$pz_t/claude.log" | tr -d ' ')" = 1 ]; } || pz_red "its chained verify is not launched under the pause (board-pause/FR-014) — $(pz_why)"
 }
 pz_drv_once; pz_drv_waits; pz_drv_empty; pz_drv_damaged; pz_drv_race; pz_drv_chain
+mut_run hooks/lane-driver.sh "board-pause FR-014 --once says idle for a held chained verify" pz_mut lane-driver.sh 's/ held_after || { echo "\$DRV_ERR" >&2; exit 1; };//' pz_drv_chain
 mut_run hooks/lane-driver.sh "board-pause FR-014 the chained verify launched under a pause" pz_mut lane-driver.sh 's/^  drv_call "\$LEDGER" paused .*$/  :/' pz_drv_chain
 mut_run hooks/lane-driver.sh "board-pause FR-014 the driver launches under a pause" pz_mut lane-driver.sh 's/^  \[ -z "\$PAUSED" \] || { HELD=1; return 0; }$/  :/' pz_drv_once
 mut_run hooks/lane-driver.sh "board-pause FR-014 idle for a held item" pz_mut lane-driver.sh 's/ || \[ "\$HELD" = 1 \] || echo idle/ || echo idle/' pz_drv_once

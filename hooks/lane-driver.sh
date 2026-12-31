@@ -187,7 +187,7 @@ build_child() { # $1 id, $2 seq: implement, then — exit 0, the entry at verify
   [ "$st" = "verify/" ] || return 0
   lock_mine || return 0   # FR-013: stopped or taken over — no verify; the next driver's verify candidate picks it up
   # board-pause FR-014: a pause that came while it was built holds the chained verify too; the next pass says so. 3 = not paused
-  drv_call "$LEDGER" paused >/dev/null 2>&1; [ $? -eq 3 ] || return 0
+  drv_call "$LEDGER" paused >/dev/null 2>&1; [ $? -eq 3 ] || { : > "$CHDIR/held"; return 0; }
   run_launch verify "$1" "$2"
 }
 pause_read() { # → 0 with PAUSED the line in force, or ""; 1 with DRV_ERR when the record cannot be read, never "no pause"
@@ -278,6 +278,10 @@ drive_pass() { # one pass: reap, the lists, then at most one launch per kind whi
 }
 
 # --- the loop, the stop rule and the report (FR-001, FR-006, FR-012) -------------------------------------------------
+held_after() { # --once has no next pass: a chained verify held while its build ran is told here → 1 with DRV_ERR as in a pass
+  [ -e "$CHDIR/held" ] || return 0
+  HELD=1; pause_read
+}
 should_stop() { [ "$HELD" = 0 ] && [ "$LAUNCHED" = 0 ] && [ -z "$CHILDREN" ] && [ -z "$BUSY" ] && [ "$(live_runs)" = 0 ]; }
 wait_round() { # 1 s steps until a non-75 child exit (EARLY) or NEXT_AT; the lock renewed every 5 s
   local n=0
@@ -320,7 +324,7 @@ drive() {
   while :; do
     NEXT_AT=$(( $(date +%s) + INTERVAL ))
     drive_pass || { echo "$DRV_ERR" >&2; exit 1; }
-    if [ "$ONCE" = 1 ]; then wait_all; break; fi
+    if [ "$ONCE" = 1 ]; then wait_all; held_after || { echo "$DRV_ERR" >&2; exit 1; }; break; fi
     should_stop && break
     wait_round
   done

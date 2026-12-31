@@ -135,6 +135,11 @@ pz_broken_link() {
   pz_clean; pz_put PB-1 implement; mkdir -p "$pz_ld/pause"; ln -s "$pz_t/nowhere.json" "$pz_f"; pz_broken_calls "a dangling link"
   [ -L "$pz_f" ] && [ ! -e "$pz_t/nowhere.json" ] || pz_red "a dangling link is left as it is (board-pause/NR-001)"
 }
+pz_broken_deploy() { # a deploy launch writes before it claims, so only the launcher's own gate stands between it and the entry
+  pz_clean; pz_put PB-1 deploy "$PZ_MERGE"; mkdir -p "$pz_ld/pause"; : > "$pz_f"; PZ_S="$(pz_sum "$pz_ld/PB-1.json")"; pz_sl deploy PB-1
+  { [ "$PZ_RC" = 1 ] && grep -qF "$pz_f" "$pz_t/err" && [ "$(pz_sum "$pz_ld/PB-1.json")" = "$PZ_S" ] && [ ! -s "$pz_t/gh.log" ]; } \
+    || pz_red "a deploy launch over a damaged record fails naming the file, no merge recorded (board-pause/NR-001 board-pause/FR-008) — rc $PZ_RC: $(head -c 300 "$pz_t/err")"
+}
 pz_broken_folder() { # a pause/ folder that cannot be searched hides the record: still no "no pause"
   local s; pz_clean; pz_put PB-1 implement; pz_hold; s="$(pz_sum "$pz_f")"; chmod 000 "$pz_ld/pause"; pz_broken_calls "a folder that cannot be searched"; chmod 700 "$pz_ld/pause"
   [ "$(pz_sum "$pz_f")" = "$s" ] || pz_red "a folder that cannot be searched: the record is byte-identical (board-pause/NR-001)"
@@ -146,6 +151,9 @@ pz_broken_ledger() { # the ledger folder itself: next and list cannot answer the
     o="$(pz_l "$c" ${who[@]+"${who[@]}"} 2>&1)" || rc=$?; chmod 700 "$pz_ld"
     [ "$rc" = 1 ] || pz_red "a ledger folder that cannot be searched: $c fails, never 'not paused' (board-pause/NR-001) — rc $rc: $(head -c 300 <<<"$o")"
   done
+  # the folder above it: the ledger folder then looks as if it did not exist
+  pz_clean; pz_hold; chmod 000 "${pz_ld%/*}"; rc=0; o="$(pz_l paused 2>&1)" || rc=$?; chmod 700 "${pz_ld%/*}"
+  [ "$rc" = 1 ] || pz_red "the folder above the ledger cannot be searched: paused fails, never 'not paused' (board-pause/NR-001) — rc $rc: $(head -c 300 <<<"$o")"
 }
 pz_broken_place() { # pause/ itself is a dangling link (moved, or a disk not mounted), or a file: the record that was there is out of reach
   pz_clean; pz_put PB-1 implement; ln -s "$pz_t/nowhere" "$pz_ld/pause"; pz_broken_calls "pause/ a dangling link"
@@ -153,20 +161,25 @@ pz_broken_place() { # pause/ itself is a dangling link (moved, or a disk not mou
   pz_clean; pz_put PB-1 implement; printf 'x' > "$pz_ld/pause"; pz_broken_calls "pause/ a file"
   [ "$(cat "$pz_ld/pause")" = x ] || pz_red "a file in the place of pause/ is left as it is (board-pause/NR-001)"
 }
-pz_broken; pz_broken_fields; pz_broken_link; pz_broken_place; [ "$(id -u)" = 0 ] || { pz_broken_folder; pz_broken_ledger; }   # root searches every folder
+pz_broken; pz_broken_fields; pz_broken_link; pz_broken_place; pz_broken_deploy; [ "$(id -u)" = 0 ] || { pz_broken_folder; pz_broken_ledger; }   # root searches every folder
 mut_run hooks/ledger-priority.sh "board-pause NR-001 a damaged record read as none" pz_mut ledger-priority.sh 's/^    || die "ledger: the pause record .*$/    || l=none/' pz_broken
 mut_run hooks/ledger-priority.sh "board-pause NR-001 pause replaces a damaged record" pz_mut ledger-priority.sh 's/^  case "\$rc" in 0|3) ;; \*) exit 1 ;; esac .*$/  :/' pz_broken_fields
-mut_run hooks/ledger-priority.sh "board-pause NR-001 a dangling link read as none" pz_mut ledger-priority.sh 's/&& \[ ! -e "\$f" \] && \[ ! -L "\$f" \]; then$/\&\& [ ! -e "$f" ]; then/' pz_broken_link
-mut_run hooks/ledger-priority.sh "board-pause NR-001 a pause/ that is no folder read as none" pz_mut ledger-priority.sh 's/{ \[ ! -e "\$d" \] && \[ ! -L "\$d" \]; }/[ ! -d "$d" ]/' pz_broken_place
+mut_run hooks/ledger-priority.sh "board-pause NR-001 a dangling link read as none" pz_mut ledger-priority.sh 's/^  \[ ! -e "\$1" \] && \[ ! -L "\$1" \] || return 1$/  [ ! -e "$1" ] || return 1/' pz_broken_link
+mut_run hooks/ledger-priority.sh "board-pause NR-001 a pause/ that is no folder read as none" pz_mut ledger-priority.sh 's/^  { \[ ! -e "\$2" \] && \[ ! -L "\$2" \]; }/  [ ! -d "$2" ]/' pz_broken_place
 if mut_begin hooks/ledger-priority.sh "board-pause NR-001 a folder that cannot be searched read as none"; then
   if [ "$(id -u)" = 0 ]; then mut_skip "root searches every folder"
-  else pz_mut ledger-priority.sh 's/ && \[ -x "\$d" \]; }/; }/' pz_broken_folder; fi
+  else pz_mut ledger-priority.sh 's/^\(  { .*\) && \[ -x "\$2" \]; }$/\1; }/' pz_broken_folder; fi
   mut_end; fi
 if mut_begin hooks/ledger-priority.sh "board-pause NR-001 a ledger folder that cannot be searched read as none"; then
   if [ "$(id -u)" = 0 ]; then mut_skip "root searches every folder"
-  else pz_mut ledger-priority.sh 's/^  if { \[ ! -e "\$DIR" \] || \[ -x "\$DIR" \]; } && /  if /' pz_broken_ledger; fi
+  else pz_mut ledger-priority.sh '/^  while :; do \[ ! -e "\$p" \]/d' pz_broken_ledger; fi
   mut_end; fi
-[ "$x_fail" -eq 0 ] && ok "an empty file, two objects, a wrong shape, an empty or missing field, a bad date, a dangling link, a pause/ that is a dangling link or a file, and a folder with no search permission, the ledger's own too: claim, pause, resume, paused and a launch fail naming the file, nothing written; next and list answer and print the error (board-pause/NR-001)"
+if mut_begin hooks/ledger-priority.sh "board-pause NR-001 only the ledger folder itself looked at"; then
+  if [ "$(id -u)" = 0 ]; then mut_skip "root searches every folder"
+  else pz_mut ledger-priority.sh 's/case "\$p" in \*\/\*) p="\${p%\/\*}" ;; \*) break ;; esac; \[ -n "\$p" \] || break; done/break; done/' pz_broken_ledger; fi
+  mut_end; fi
+mut_run hooks/launch-item.sh "board-pause NR-001 the launcher reads a damaged record as none" pz_mut launch-item.sh '/^launch_pause_gate()/,/^}/s/^    \*) die .*$/    *) return 0 ;;/' pz_broken_deploy
+[ "$x_fail" -eq 0 ] && ok "an empty file, two objects, a wrong shape, an empty or missing field, a bad date, a dangling link, a pause/ that is a dangling link or a file, and a folder with no search permission, the ledger's own or one above it too: claim, pause, resume, paused and a launch fail naming the file, nothing written; next and list answer and print the error (board-pause/NR-001)"
 
 # --- forged lines ----------------------------------------------------------------------------------------------------------------
 # board-pause/NR-003

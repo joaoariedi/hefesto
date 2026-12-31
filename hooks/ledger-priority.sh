@@ -149,13 +149,17 @@ PAUSE_JQ='def oneline: explode | map(if . < 32 or (. > 126 and . < 160) or . == 
   def when: fromdateiso8601;   # a value that is no UTC time fails the read
   def line: "paused: \(.reason | oneline) (by \(.by | oneline), since \(.at | oneline)\(if .until then ", until \(.until | oneline)" else "" end))";'
 pause_file() { printf '%s/pause/state.json\n' "$DIR"; }
+pause_absent() { # $1 the record, $2 its folder → 0 only when it is certain that no record is there (NR-001)
+  local p="$DIR"
+  [ ! -e "$1" ] && [ ! -L "$1" ] || return 1
+  # a folder that cannot be searched, at any level, hides what is below it: "does not exist" means nothing there
+  while :; do [ ! -e "$p" ] || [ -x "$p" ] || return 1; case "$p" in */*) p="${p%/*}" ;; *) break ;; esac; [ -n "$p" ] || break; done
+  # no pause/ at all, or a folder that can be searched. A dangling link, or a file in the folder's place, is neither
+  { [ ! -e "$2" ] && [ ! -L "$2" ]; } || { [ -d "$2" ] && [ -x "$2" ]; }
+}
 pause_line() { # → 0 and the line in force | 3 none | dies on a damaged record, never "none" (NR-001)
-  local f d l; f=$(pause_file); d="${f%/*}"
-  # none: no pause/ at all, or a folder that can be searched and holds no record. Anything else that hides the record (a
-  # dangling link, a file in the folder's place, no search permission on it or on the ledger folder) goes on, and the read fails
-  if { [ ! -e "$DIR" ] || [ -x "$DIR" ]; } && [ ! -e "$f" ] && [ ! -L "$f" ]; then
-    { [ ! -e "$d" ] && [ ! -L "$d" ]; } || { [ -d "$d" ] && [ -x "$d" ]; } && return 3
-  fi
+  local f l; f=$(pause_file)
+  ! pause_absent "$f" "${f%/*}" || return 3
   l=$(jq -ers "$PAUSE_JQ"' if length == 1 and (.[0] | type == "object" and has("pause") and (.log | type) == "array") then .[0].pause else error("shape") end
       | if . == null then "none"
         elif (.reason | oneline) == "" or (.at | when | not) then error("shape")

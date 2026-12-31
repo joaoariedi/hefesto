@@ -21,7 +21,7 @@ drv_call "$SL" "$1" "$2" >/dev/null 2>"$err"; rc=$?
 printf '%s\n%s\n%s\n%s\n' "$1" "$rc" "$err" "$d" > "$CHDIR/$3.res" 2>/dev/null
 ls -1t "$RUNDIR/$2".driver.*.err 2>/dev/null | sed -n '6,$p' | while IFS= read -r old; do rm -f "$old"; done   # the last five per item
 st="$(drv_call "$LEDGER" show "$1" 2>/dev/null | jq -r '.phase + "/" + (.blocked_on.kind // "")')"
-drv_call "$LEDGER" paused >/dev/null 2>&1; [ $? -eq 3 ] || return 0
+drv_call "$LEDGER" paused >/dev/null 2>&1; [ $? -eq 3 ] || { : > "$CHDIR/held"; return 0; }
 out="$(drv_call "$LEDGER" paused 2>"$CHDIR/paused.err")" || rc=$?
 *) relay_err ledger.sh paused "$CHDIR/paused.err"; DRV_ERR="lane-driver: ledger.sh paused exited $rc"; return 1 ;;
 fail_add() { # $1 id, $2 rc, $3 err file → never launched again by this driver, reported ✖
@@ -35,6 +35,7 @@ relay_err ledger.sh "list${*:+ $*}" "$CHDIR/list.err"; DRV_ERR="lane-driver: led
 id="$(drv_call "$LEDGER" next --stage "$1" --skip "$(skip_csv)" 2>"$CHDIR/next.err")"; rc=$?
 case "$rc" in 0) ;; 3) return 1 ;; *) relay_err ledger.sh "next --stage $1" "$CHDIR/next.err"; DRV_ERR="lane-driver: ledger.sh next --stage $1 exited $rc"; return 1 ;; esac
 out="$(drv_call "$LEDGER" reap 2>"$CHDIR/reap.err")" || { relay_err ledger.sh reap "$CHDIR/reap.err"; DRV_ERR="lane-driver: ledger.sh reap failed — nothing launched"; return 1; }
+[ -e "$CHDIR/held" ] || return 0
 [ ! -s "$CHDIR/failed" ] || cat "$CHDIR/failed"
 [ -n "$lines" ] || [ -s "$CHDIR/failed" ] || [ -n "$BUSY" ] || [ "$HELD" = 1 ] || echo idle
 [ -n "$lines" ] || [ ! -s "$CHDIR/failed" ] || exit 1
