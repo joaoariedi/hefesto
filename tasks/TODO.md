@@ -1633,3 +1633,24 @@ Follow-up of HEF-70 (kind: bug), from the suggestions of its review. Each was re
 grammar takes the two endings and no clock time that does not exist. The note on the reviewer's tier skips a run it cannot read.
 
 **Done when:** each case above has a test and a mutant, and with the claim taken over by another launcher the entry stays byte for byte as it was.
+
+## HEF-105 — a release's merge is accepted as merged, and several merges are recorded in one call
+
+Reported by the orchestrator of a project with three branches, 2026-12-31 (kind: bug), and confirmed in the code: `merge_evidence`
+(`hooks/ledger.sh:217`) looks for a merge only in the integration branch.
+
+- An item whose pull request merges into an environment branch (a release: into staging, then into the final one) can never become `merged`. `advance <id> merged`
+  and `unblock <id> --merge-sha` answer "merge commit … is in neither dev nor origin/dev", although the commit is in staging and in the final branch. Nine
+  release items stayed at `pr` on one board, and a page that counts by phase counts them wrongly.
+- Recording merges takes one call per item. After a day of merges on the forge, 60 calls were made by hand, each already proven in git.
+
+**Change:**
+- The merge is looked for in the branch the pull request was merged into. That branch is read from the forge and must be one of the project's branch model (integration
+  or an environment); any other base is refused, and named. Without a readable forge the rule stays as it is today: the integration branch.
+- An item merged into the final environment is recorded as what it is: the plan says whether that is `merged` or `released`, and keeps `deployed` working.
+- One command records the merges of several items: for each id it gathers the same evidence as today and writes only the proven ones, and it prints one line per id
+  with the reason for each one it left alone. A person's gate stays a person's: it clears no more than `advance <id> merged` clears for one item.
+
+**Done when:** with a three-branch fixture, a release pull request merged into staging becomes `merged` with its commit as evidence; one merged into a branch outside
+the model is refused, as is a base given by a worker or a caller; and in a call with five ids, of which two are not merged, three are recorded, two are named with
+their reasons, and those two entries stay byte for byte as they were. Each rule has a mutant.
