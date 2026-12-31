@@ -140,10 +140,10 @@ pz_broken_folder() { # a pause/ folder that cannot be searched hides the record:
   [ "$(pz_sum "$pz_f")" = "$s" ] || pz_red "a folder that cannot be searched: the record is byte-identical (board-pause/NR-001)"
 }
 pz_broken_ledger() { # the ledger folder itself: next and list cannot answer there either, so only who asks for the pause is read
-  local o rc c; for c in paused resume; do
+  local o rc c; local -a who; for c in paused resume; do
+    who=(); [ "$c" = paused ] || who=(--reviewed-by-human --by Ana)
     pz_clean; pz_hold; chmod 000 "$pz_ld"; rc=0
-    # shellcheck disable=SC2086  # the person's flags of resume are words
-    o="$(pz_l $c $([ "$c" = paused ] || echo --reviewed-by-human --by Ana) 2>&1)" || rc=$?; chmod 700 "$pz_ld"
+    o="$(pz_l "$c" ${who[@]+"${who[@]}"} 2>&1)" || rc=$?; chmod 700 "$pz_ld"
     [ "$rc" = 1 ] || pz_red "a ledger folder that cannot be searched: $c fails, never 'not paused' (board-pause/NR-001) — rc $rc: $(head -c 300 <<<"$o")"
   done
 }
