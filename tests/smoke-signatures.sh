@@ -23,7 +23,7 @@ head_ "Signature dialogs: ask only where a person signs, one spelling per root (
 sg_fail=0
 SG_SU="$REPO/hooks/hefesto-setup.sh"
 # beside the repo (trusted by setup), removed at the end of this part
-sg_base="$(mktemp -d "$REPO/.smoke-sig.XXXXXX")"
+sg_base="$(mktemp -d "$SMOKE_BESIDE/.smoke-sig.XXXXXX")"
 sg_git() { git -c user.email=t@t -c user.name=t "$@"; }
 sg_project() { # → a fresh git project (a temp folder: its own files are what a lane can write)
   local p; p="$(cd "$(mktemp -d)" && pwd -P)"; (cd "$p" && sg_git init -q -b main . && sg_git commit -q --allow-empty -m init && mkdir -p .claude)
@@ -341,7 +341,7 @@ if mut_begin hooks/hefesto-setup.sh "board-pause FR-017 pause left out of LEDGER
 # mechanic runs. A red here → the fallback: unblock and record back into LEDGER_SIGN_WHOLE (flag-qualified dialogs
 # are not expressible). Then the spelling probe: --plugin-dir <clone> and <clone>/, the hooks path each substitutes.
 if [ "${SMOKE_LIVE:-0}" = 1 ] && command -v claude >/dev/null 2>&1; then
-  sg_lv="$(mktemp -d "$REPO/.smoke-live.XXXXXX")"; cp -R "$REPO/hooks" "$sg_lv/hooks"; mkdir -p "$sg_lv/cfg"
+  sg_lv="$(mktemp -d "$SMOKE_BESIDE/.smoke-live.XXXXXX")"; cp -R "$REPO/hooks" "$sg_lv/hooks"; mkdir -p "$sg_lv/cfg"
   for sg_f in ledger.sh pr-watch.sh; do printf '#!/bin/bash\necho "STUB-RAN %s $*"\n' "$sg_f" > "$sg_lv/hooks/$sg_f"; chmod +x "$sg_lv/hooks/$sg_f"; done
   sg_lp="$(sg_project)"
   (cd "$sg_lp" && HOME="$sg_thome" CLAUDE_CONFIG_DIR="$sg_lv/cfg" bash "$sg_lv/hooks/hefesto-setup.sh") >/dev/null 2>&1
